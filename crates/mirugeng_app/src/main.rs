@@ -9,9 +9,11 @@ mod app_ui;
 mod app_world;
 mod player;
 mod spawn;
+mod start_menu;
 mod ui_menu;
 mod weather;
 mod world_gen;
+mod world_save;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -40,9 +42,11 @@ use spawn::{
     ensure_safe_spawn_above_world, find_biome_teleport_target, find_scenic_spawn,
     next_random_seed, DISCOVERY_TARGETS,
 };
+use start_menu::{landing_hit_test, start_menu_hit_test, LandingHit, NewWorldField, StartScreen};
 use ui_menu::menu_hit_test;
 use weather::WeatherSystem;
 use world_gen::{build_landscape_parallel, compute_csm_matrices, BuiltLandscape};
+use world_save::{list_saved_worlds, SavedWorld};
 
 const DOUBLE_TAP_WINDOW_SECS: f32 = 0.30;
 // KRİTİK: `ctx`, `window` yok edilmeden önce düşmelidir (Wayland/X11).
@@ -85,6 +89,15 @@ pub(crate) struct MirugengApp {
     pub(crate) last_vp: Mat4,
     pub(crate) menu_open: bool,
     pub(crate) menu_dirty: bool,
+    pub(crate) start_screen: Option<StartScreen>,
+    pub(crate) world_name: String,
+    pub(crate) world_slug: String,
+    pub(crate) new_name_buf: String,
+    pub(crate) new_seed_buf: String,
+    pub(crate) active_field: NewWorldField,
+    pub(crate) saved_worlds: Vec<SavedWorld>,
+    pub(crate) landing_target_xz: (f32, f32),
+    pub(crate) hovered_landing: Option<LandingHit>,
     pub(crate) map_open: bool,
     pub(crate) map_dirty: bool,
     pub(crate) map_layer: u8,
@@ -168,15 +181,42 @@ impl MirugengApp {
             .ok()
             .and_then(|s| s.parse::<u8>().ok())
             .map(|v| v.min(3));
+        let start_screen = if max_frames.is_none()
+            && screenshot_path.is_none()
+            && !orbit_test
+            && !mid_orbit_test
+            && !far_fly
+            && !map_test
+        {
+            Some(StartScreen::Home)
+        } else {
+            None
+        };
+        if start_screen.is_some() {
+            feet = Vec3::new(0.0, 68_000.0, 0.0);
+        }
         let t0 = Instant::now();
-        let mut built = build_landscape_parallel(seed, feet);
+        let mut built = if start_screen.is_none() {
+            build_landscape_parallel(seed, feet)
+        } else {
+            BuiltLandscape {
+                vertices: Vec::new(),
+                indices: Vec::new(),
+                chunks: Vec::new(),
+                initial_keys: Vec::new(),
+                near_chunks: std::collections::HashMap::new(),
+                total_naive_quads: 0,
+                total_greedy_quads: 0,
+            }
+        };
         let near_chunks = std::mem::take(&mut built.near_chunks);
         let initial_keys = std::mem::take(&mut built.initial_keys);
         let world = EditableMicroWorld::new_from_chunks(seed, near_chunks);
-        if !far_fly && !orbit_test && !mid_orbit_test {
+        if start_screen.is_none() && !far_fly && !orbit_test && !mid_orbit_test {
             feet = ensure_safe_spawn_above_world(&world, feet);
         }
         let streamer = InfiniteChunkStreamer::new(seed, initial_keys);
+        let saved_worlds = list_saved_worlds();
         let gen_ms = t0.elapsed().as_secs_f32() * 1000.0;
         let vram_bytes = built.vertices.len() * std::mem::size_of::<VoxelVertex>()
             + built.indices.len() * std::mem::size_of::<u32>();
@@ -199,7 +239,7 @@ impl MirugengApp {
 
         let target = if orbit_test {
             Vec3::new(1_200_000.0, -400_000.0, -900_000.0)
-        } else if mid_orbit_test {
+        } else if mid_orbit_test || start_screen.is_some() {
             Vec3::new(140_000.0, 0.0, -140_000.0)
         } else if far_fly {
             Vec3::new(spawn_x + 90.0, spawn_y + 20.0, spawn_z - 120.0)
@@ -207,7 +247,7 @@ impl MirugengApp {
             scenic_target
         };
         let mut player = PlayerController::new(feet, target);
-        player.fly_mode = wireframe || far_fly || orbit_test || mid_orbit_test;
+        player.fly_mode = wireframe || far_fly || orbit_test || mid_orbit_test || start_screen.is_some();
 
         let genesis_active = false;
         let map_open = map_test;
@@ -240,6 +280,15 @@ impl MirugengApp {
             last_vp: Mat4::IDENTITY,
             menu_open: false,
             menu_dirty: true,
+            start_screen,
+            world_name: "MIRUGENG-1".to_string(),
+            world_slug: "mirugeng-1".to_string(),
+            new_name_buf: format!("MIRUGENG-{}", saved_worlds.len() + 1),
+            new_seed_buf: String::new(),
+            active_field: NewWorldField::Name,
+            saved_worlds,
+            landing_target_xz: (scenic_feet.x, scenic_feet.z),
+            hovered_landing: None,
             map_open,
             map_dirty: true,
             map_layer,
@@ -332,7 +381,7 @@ impl MirugengApp {
         let dt = (now - self.last_frame_time).as_secs_f32().min(0.1);
         self.last_frame_time = now;
 
-        let ui_blocking = self.menu_open || self.map_open;
+        let ui_blocking = self.menu_open || self.map_open || self.start_screen.is_some();
         if !ui_blocking {
             self.player.update(dt, &self.pressed_keys, &self.world);
         }
@@ -372,7 +421,11 @@ impl MirugengApp {
             }
         }
 
-        if self.map_open {
+        if self.start_screen.is_some() {
+            if self.menu_dirty || self.total_frames == 0 {
+                self.refresh_start_screen();
+            }
+        } else if self.map_open {
             if self.map_dirty || self.total_frames == 0 {
                 self.refresh_map();
             }
@@ -410,7 +463,7 @@ impl MirugengApp {
         let show_hud = self.show_hud;
         let shadows_enabled = self.shadows_enabled;
         let cloud_mode = self.cloud_mode;
-        let overlay_open = self.menu_open || self.map_open;
+        let overlay_open = self.menu_open || self.map_open || self.start_screen.is_some();
         let (seed_ox, seed_oz) = seed_planet_offset(self.seed);
 
         let Some(state) = self.render.as_mut() else {
@@ -513,7 +566,7 @@ impl MirugengApp {
         state.pipeline.update_scene(&state.ctx, &ubo);
 
         // GPU-Instanced Biyom Bitki Örtüsü (24 m'lik sabit dünya ızgarasında yalnızca hücre/seed değişince ~4 ms güncellenir!)
-        if eye_f64.y < 1550.0 {
+        if self.start_screen.is_none() && eye_f64.y < 1550.0 {
             let snap_x = (eye_f64.x / 24.0).floor() as i32;
             let snap_z = (eye_f64.z / 24.0).floor() as i32;
             let flora_key = (snap_x, snap_z, self.seed);
@@ -693,7 +746,10 @@ impl ApplicationHandler for MirugengApp {
         event: WindowEvent,
     ) {
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => {
+                self.save_current_world();
+                event_loop.exit();
+            }
             WindowEvent::Focused(false) => {
                 self.set_cursor_lock(false);
                 self.pressed_keys.clear();
@@ -706,6 +762,37 @@ impl ApplicationHandler for MirugengApp {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_pos = (position.x as f32, position.y as f32);
+                if let Some(screen) = self.start_screen {
+                    if let Some(state) = self.render.as_ref() {
+                        let ext = state.ctx.swapchain.extent;
+                        if screen == StartScreen::LandingSelect {
+                            let hit = landing_hit_test(
+                                self.cursor_pos.0,
+                                self.cursor_pos.1,
+                                ext.width,
+                                ext.height,
+                            );
+                            if hit != self.hovered_landing {
+                                self.hovered_landing = hit;
+                                self.menu_dirty = true;
+                            }
+                        } else {
+                            let hit = start_menu_hit_test(
+                                screen,
+                                self.cursor_pos.0,
+                                self.cursor_pos.1,
+                                ext.width,
+                                ext.height,
+                                self.saved_worlds.len(),
+                            );
+                            if hit != self.hovered_menu_idx {
+                                self.hovered_menu_idx = hit;
+                                self.menu_dirty = true;
+                            }
+                        }
+                    }
+                    return;
+                }
                 if self.menu_open {
                     if let Some(state) = self.render.as_ref() {
                         let ext = state.ctx.swapchain.extent;
@@ -747,6 +834,107 @@ impl ApplicationHandler for MirugengApp {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     match event.state {
                         ElementState::Pressed => {
+                            if let Some(screen) = self.start_screen {
+                                match screen {
+                                    StartScreen::Home => {
+                                        if code == KeyCode::Escape {
+                                            event_loop.exit();
+                                        } else if !event.repeat {
+                                            match code {
+                                                KeyCode::Digit1 => self.activate_start_menu(0, event_loop),
+                                                KeyCode::Digit2 => self.activate_start_menu(1, event_loop),
+                                                _ => {}
+                                            }
+                                        }
+                                    }
+                                    StartScreen::NewWorld => {
+                                        if code == KeyCode::Escape {
+                                            self.activate_start_menu(4, event_loop);
+                                        } else if code == KeyCode::Tab && !event.repeat {
+                                            self.active_field = match self.active_field {
+                                                NewWorldField::Name => NewWorldField::Seed,
+                                                NewWorldField::Seed => NewWorldField::Name,
+                                            };
+                                            self.menu_dirty = true;
+                                        } else if code == KeyCode::Enter && !event.repeat {
+                                            self.begin_landing_selection();
+                                        } else if code == KeyCode::Backspace {
+                                            match self.active_field {
+                                                NewWorldField::Name => {
+                                                    self.new_name_buf.pop();
+                                                }
+                                                NewWorldField::Seed => {
+                                                    self.new_seed_buf.pop();
+                                                }
+                                            }
+                                            self.menu_dirty = true;
+                                        } else if let Some(txt) = event.text.as_ref() {
+                                            for ch in txt.chars() {
+                                                if !ch.is_ascii() || ch.is_control() {
+                                                    continue;
+                                                }
+                                                match self.active_field {
+                                                    NewWorldField::Name => {
+                                                        if self.new_name_buf.len() < 22
+                                                            && (ch.is_ascii_alphanumeric()
+                                                                || ch == ' '
+                                                                || ch == '-'
+                                                                || ch == '_')
+                                                        {
+                                                            self.new_name_buf
+                                                                .push(ch.to_ascii_uppercase());
+                                                        }
+                                                    }
+                                                    NewWorldField::Seed => {
+                                                        if self.new_seed_buf.len() < 20
+                                                            && (ch.is_ascii_alphanumeric()
+                                                                || ch == '-')
+                                                        {
+                                                            self.new_seed_buf.push(ch);
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            self.menu_dirty = true;
+                                        }
+                                    }
+                                    StartScreen::LoadWorld => {
+                                        if code == KeyCode::Escape {
+                                            self.activate_start_menu(6, event_loop);
+                                        }
+                                    }
+                                    StartScreen::LandingSelect => {
+                                        if !event.repeat {
+                                            match code {
+                                                KeyCode::Escape => {
+                                                    self.activate_landing_hit(LandingHit::Back);
+                                                }
+                                                KeyCode::Enter | KeyCode::Space => {
+                                                    self.activate_landing_hit(LandingHit::Confirm);
+                                                }
+                                                KeyCode::Digit1 => {
+                                                    self.map_layer = 0;
+                                                    self.menu_dirty = true;
+                                                }
+                                                KeyCode::Digit2 => {
+                                                    self.map_layer = 1;
+                                                    self.menu_dirty = true;
+                                                }
+                                                KeyCode::Digit3 => {
+                                                    self.map_layer = 2;
+                                                    self.menu_dirty = true;
+                                                }
+                                                KeyCode::Digit4 => {
+                                                    self.map_layer = 3;
+                                                    self.menu_dirty = true;
+                                                }
+                                                _ => {}
+                                            }
+                                        }
+                                    }
+                                }
+                                return;
+                            }
                             if code == KeyCode::Escape {
                                 if !event.repeat {
                                     if self.map_open {
@@ -972,6 +1160,33 @@ impl ApplicationHandler for MirugengApp {
                     }
                 }
                 MouseButton::Left => {
+                    if let Some(screen) = self.start_screen {
+                        if state == ElementState::Pressed {
+                            if let Some(st) = self.render.as_ref() {
+                                let ext = st.ctx.swapchain.extent;
+                                if screen == StartScreen::LandingSelect {
+                                    if let Some(hit) = landing_hit_test(
+                                        self.cursor_pos.0,
+                                        self.cursor_pos.1,
+                                        ext.width,
+                                        ext.height,
+                                    ) {
+                                        self.activate_landing_hit(hit);
+                                    }
+                                } else if let Some(idx) = start_menu_hit_test(
+                                    screen,
+                                    self.cursor_pos.0,
+                                    self.cursor_pos.1,
+                                    ext.width,
+                                    ext.height,
+                                    self.saved_worlds.len(),
+                                ) {
+                                    self.activate_start_menu(idx, event_loop);
+                                }
+                            }
+                        }
+                        return;
+                    }
                     if self.map_open {
                         return;
                     }
@@ -1009,7 +1224,11 @@ impl ApplicationHandler for MirugengApp {
         event: DeviceEvent,
     ) {
         if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
-            if !self.menu_open && !self.map_open && (self.cursor_locked || self.right_mouse_looking) {
+            if self.start_screen.is_none()
+                && !self.menu_open
+                && !self.map_open
+                && (self.cursor_locked || self.right_mouse_looking)
+            {
                 self.saw_raw_motion = true;
                 self.player.rotate(dx as f32, dy as f32);
             }

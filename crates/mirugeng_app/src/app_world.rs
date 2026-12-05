@@ -11,10 +11,128 @@ use mirugeng_voxel::{
 
 use crate::spawn::{ensure_safe_spawn_above_world, find_scenic_spawn};
 use crate::world_gen::build_landscape_parallel;
+use crate::world_save::{sanitize_slug, save_world, SavedWorld};
 use crate::MirugengApp;
 
 impl MirugengApp {
+    pub(crate) fn save_current_world(&self) {
+        if self.start_screen.is_some() {
+            return;
+        }
+        let save = SavedWorld {
+            slug: self.world_slug.clone(),
+            name: self.world_name.clone(),
+            seed: self.seed,
+            pos_x: self.player.feet_pos.x,
+            pos_y: self.player.feet_pos.y,
+            pos_z: self.player.feet_pos.z,
+            yaw: self.player.yaw,
+            pitch: self.player.pitch,
+            fly_mode: self.player.fly_mode,
+            updated_epoch: SavedWorld::now_epoch(),
+        };
+        if let Err(e) = save_world(&save) {
+            eprintln!("[Mirugeng] Dunya kayit hatasi: {e}");
+        }
+    }
+
+    pub(crate) fn land_at_selected_spot(&mut self) {
+        let (wx, wz) = self.landing_target_xz;
+        let surf_y =
+            sample_landscape_height_m(wx, wz, self.seed).max(LANDSCAPE_WATER_Y_M + 1.5);
+        self.player.feet_pos = glam::DVec3::new(wx as f64, surf_y as f64 + 1.5, wz as f64);
+        self.player.vel_y = 0.0;
+        self.player.glide_vel = Vec3::ZERO;
+        self.player.grounded = false;
+        self.player.glide_mode = false;
+        self.player.fly_mode = false;
+        self.player.pitch = -0.08;
+        let trimmed = self.new_name_buf.trim();
+        self.world_name = if trimmed.is_empty() {
+            "MIRUGENG-1".to_string()
+        } else {
+            trimmed.to_string()
+        };
+        self.world_slug = sanitize_slug(&self.world_name);
+        self.start_screen = None;
+        self.hovered_menu_idx = None;
+        self.hovered_landing = None;
+        self.rebuild_world_keeping_player(self.seed);
+        self.save_current_world();
+        self.set_cursor_lock(true);
+    }
+
+    pub(crate) fn load_saved_world(&mut self, w: SavedWorld) {
+        self.world_name = w.name;
+        self.world_slug = w.slug;
+        self.player.feet_pos = glam::DVec3::new(w.pos_x, w.pos_y, w.pos_z);
+        self.player.yaw = w.yaw;
+        self.player.pitch = w.pitch;
+        self.player.vel_y = 0.0;
+        self.player.glide_vel = Vec3::ZERO;
+        self.player.glide_mode = false;
+        self.player.fly_mode = w.fly_mode;
+        self.start_screen = None;
+        self.hovered_menu_idx = None;
+        self.rebuild_world_keeping_player(w.seed);
+        self.set_cursor_lock(true);
+    }
+
+    pub(crate) fn rebuild_world_keeping_player(&mut self, new_seed: u64) {
+        self.seed = new_seed;
+        self.pending_world_rebuild = false;
+        let t0 = Instant::now();
+        let center = self.player.feet_position_f32();
+        let built = build_landscape_parallel(new_seed, center);
+        let init_len = built.initial_keys.len();
+        self.world = EditableMicroWorld::new_from_chunks(new_seed, built.near_chunks);
+        if !self.player.fly_mode && !self.player.glide_mode {
+            let safe = ensure_safe_spawn_above_world(&self.world, self.player.feet_position_f32());
+            self.player.feet_pos = safe.as_dvec3();
+        }
+        self.streamer = InfiniteChunkStreamer::new(new_seed, built.initial_keys);
+        self.streamer.set_lod_quality(self.lod_quality);
+        self.covered_parents.clear();
+        self.stream_loaded = init_len;
+        self.stream_pending = 0;
+        self.total_naive_quads = built.total_naive_quads;
+        self.total_greedy_quads = built.total_greedy_quads;
+        let vram_bytes = built.vertices.len() * std::mem::size_of::<VoxelVertex>()
+            + built.indices.len() * std::mem::size_of::<u32>();
+        self.vram_mb = vram_bytes as f32 / (1024.0 * 1024.0);
+        self.greedy_ratio =
+            built.total_naive_quads as f32 / built.total_greedy_quads.max(1) as f32;
+
+        if let Some(state) = self.render.as_mut() {
+            unsafe {
+                let _ = state.ctx.device.device_wait_idle();
+            }
+            state.pipeline.destroy(&state.ctx);
+            state.pipeline = VoxelMeshPipeline::new(
+                &state.ctx,
+                bytemuck::cast_slice(&built.vertices),
+                bytemuck::cast_slice(&built.indices),
+                built.chunks,
+            )
+            .expect("Dunya icin VoxelMeshPipeline olusturulamadi");
+            let atlas = get_or_build_atlas(new_seed);
+            state.pipeline.update_planet_atlas(&atlas.to_gpu_rgba32f());
+        }
+        self.menu_dirty = true;
+        self.map_dirty = true;
+        println!(
+            "[Mirugeng] Dunya hazir '{}' (SEED: {}, {:.0} ms).",
+            self.world_name,
+            new_seed,
+            t0.elapsed().as_secs_f32() * 1000.0
+        );
+    }
+
     pub(crate) fn pump_infinite_streaming(&mut self) {
+        if self.start_screen.is_some() {
+            self.stream_pending = 0;
+            return;
+        }
         let (forward, _, _) = self.player.basis();
         let feet_p = self.player.feet_position_f32();
         let surf_here =

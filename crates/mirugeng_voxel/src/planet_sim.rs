@@ -256,6 +256,15 @@ pub fn world_xz_to_atlas_uv(wx: f32, wz: f32) -> (f32, f32) {
     (u, v)
 }
 
+/// Atlas UV `(u in [0..1], v in [0..1])` koordinatını dünya `(wx, wz)` konumuna çevirir.
+#[inline]
+pub fn atlas_uv_to_world_xz(u: f32, v: f32) -> (f32, f32) {
+    let wx = (u.clamp(0.0, 1.0) - 0.5) * (2.0 * PLANET_HALF_CIRC_M);
+    let lat = (0.5 - v.clamp(0.0, 1.0)) * std::f32::consts::PI;
+    let wz = PLANET_EQUATOR_Z_M - lat * PLANET_RADIUS_M;
+    (wx, wz)
+}
+
 #[inline]
 fn atlas_uv_to_sphere(u: f32, v: f32) -> (f32, f32, f32) {
     let lon = (u - 0.5) * std::f32::consts::TAU;

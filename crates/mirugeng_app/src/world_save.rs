@@ -1,0 +1,192 @@
+//! Dünya kayıt ve yükleme sistemi (`saves/*.miru`).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedWorld {
+    pub slug: String,
+    pub name: String,
+    pub seed: u64,
+    pub pos_x: f64,
+    pub pos_y: f64,
+    pub pos_z: f64,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub fly_mode: bool,
+    pub updated_epoch: u64,
+}
+
+impl SavedWorld {
+    pub fn now_epoch() -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    }
+
+    pub fn serialize(&self) -> String {
+        format!(
+            "name={}\nseed={}\npos_x={:.3}\npos_y={:.3}\npos_z={:.3}\nyaw={:.5}\npitch={:.5}\nfly={}\nupdated={}\n",
+            self.name.replace('\n', " "),
+            self.seed,
+            self.pos_x,
+            self.pos_y,
+            self.pos_z,
+            self.yaw,
+            self.pitch,
+            if self.fly_mode { 1 } else { 0 },
+            self.updated_epoch
+        )
+    }
+
+    pub fn deserialize(slug: String, raw: &str) -> Option<Self> {
+        let mut name = slug.clone();
+        let mut seed = None;
+        let mut pos_x = 0.0;
+        let mut pos_y = 80.0;
+        let mut pos_z = 0.0;
+        let mut yaw = 0.0;
+        let mut pitch = 0.0;
+        let mut fly_mode = false;
+        let mut updated_epoch = 0;
+
+        for line in raw.lines() {
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            let v = v.trim();
+            match k.trim() {
+                "name" if !v.is_empty() => name = v.to_string(),
+                "seed" => seed = v.parse::<u64>().ok(),
+                "pos_x" => pos_x = v.parse::<f64>().unwrap_or(0.0),
+                "pos_y" => pos_y = v.parse::<f64>().unwrap_or(80.0),
+                "pos_z" => pos_z = v.parse::<f64>().unwrap_or(0.0),
+                "yaw" => yaw = v.parse::<f32>().unwrap_or(0.0),
+                "pitch" => pitch = v.parse::<f32>().unwrap_or(0.0),
+                "fly" => fly_mode = v == "1" || v.eq_ignore_ascii_case("true"),
+                "updated" => updated_epoch = v.parse::<u64>().unwrap_or(0),
+                _ => {}
+            }
+        }
+
+        Some(Self {
+            slug,
+            name,
+            seed: seed?,
+            pos_x,
+            pos_y,
+            pos_z,
+            yaw,
+            pitch,
+            fly_mode,
+            updated_epoch,
+        })
+    }
+}
+
+pub fn sanitize_slug(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+            out.push(ch.to_ascii_lowercase());
+        } else if ch == ' ' && !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    let trimmed = out.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        "dunya".to_string()
+    } else {
+        trimmed
+    }
+}
+
+pub fn saves_dir() -> PathBuf {
+    PathBuf::from("saves")
+}
+
+pub fn list_saved_worlds_in(dir: &Path) -> Vec<SavedWorld> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("miru") {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if let Ok(raw) = fs::read_to_string(&path) {
+            if let Some(w) = SavedWorld::deserialize(stem.to_string(), &raw) {
+                out.push(w);
+            }
+        }
+    }
+    out.sort_by(|a, b| b.updated_epoch.cmp(&a.updated_epoch));
+    out
+}
+
+pub fn save_world_in(dir: &Path, world: &SavedWorld) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let path = dir.join(format!("{}.miru", world.slug));
+    fs::write(path, world.serialize())
+}
+
+pub fn list_saved_worlds() -> Vec<SavedWorld> {
+    list_saved_worlds_in(&saves_dir())
+}
+
+pub fn save_world(world: &SavedWorld) -> std::io::Result<()> {
+    save_world_in(&saves_dir(), world)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_world_save_roundtrip_and_sort() {
+        let dir = std::env::temp_dir().join("mirugeng_test_saves");
+        let _ = fs::remove_dir_all(&dir);
+
+        let w1 = SavedWorld {
+            slug: sanitize_slug("Ilk Dunya"),
+            name: "Ilk Dunya".to_string(),
+            seed: 123456,
+            pos_x: 10.5,
+            pos_y: 72.25,
+            pos_z: -44.0,
+            yaw: 1.2,
+            pitch: -0.1,
+            fly_mode: false,
+            updated_epoch: 100,
+        };
+        let w2 = SavedWorld {
+            slug: sanitize_slug("Ikinci Dunya"),
+            name: "Ikinci Dunya".to_string(),
+            seed: 987654,
+            pos_x: -300.0,
+            pos_y: 120.0,
+            pos_z: 88.0,
+            yaw: -0.5,
+            pitch: 0.2,
+            fly_mode: true,
+            updated_epoch: 200,
+        };
+        save_world_in(&dir, &w1).unwrap();
+        save_world_in(&dir, &w2).unwrap();
+
+        let list = list_saved_worlds_in(&dir);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].name, "Ikinci Dunya");
+        assert_eq!(list[0].seed, 987654);
+        assert!(list[0].fly_mode);
+        assert_eq!(list[1].name, "Ilk Dunya");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

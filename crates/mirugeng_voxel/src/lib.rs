@@ -28,9 +28,9 @@ pub use greedy_mesher::{
     MICRO_VOXEL_M,
 };
 pub use planet_sim::{
-    get_or_build_atlas, get_or_build_planet_atlas, world_xz_to_atlas_uv, PlanetAtlas, PlanetSample,
-    TectonicPlate, ATLAS_H, ATLAS_W, PLANET_EQUATOR_Z_M, PLANET_HALF_CIRC_M, PLANET_QUARTER_CIRC_M,
-    PLANET_RADIUS_M,
+    atlas_uv_to_world_xz, get_or_build_atlas, get_or_build_planet_atlas, world_xz_to_atlas_uv,
+    PlanetAtlas, PlanetSample, TectonicPlate, ATLAS_H, ATLAS_W, PLANET_EQUATOR_Z_M,
+    PLANET_HALF_CIRC_M, PLANET_QUARTER_CIRC_M, PLANET_RADIUS_M,
 };
 
 pub const DEFAULT_WORLD_SEED: u64 = 42_1337;
