@@ -12,8 +12,6 @@ pub mod flora_gen;
 pub mod greedy_mesher;
 pub mod planet_sim;
 pub mod procedural_trees;
-pub mod voxel_physics;
-pub mod water_sim;
 
 pub use editable_world::{
     lod_aligned_xz_range, lod_aligned_xz_range_q, lod_cy_range, ChunkKey, EditableMicroWorld,
@@ -32,8 +30,6 @@ pub use planet_sim::{
     TectonicPlate, ATLAS_H, ATLAS_W, PLANET_EQUATOR_Z_M, PLANET_HALF_CIRC_M, PLANET_QUARTER_CIRC_M,
     PLANET_RADIUS_M,
 };
-pub use voxel_physics::{detach_floating_islands, grab_world_cluster, FallingVoxelCluster};
-pub use water_sim::WaterSimulator;
 
 pub const DEFAULT_WORLD_SEED: u64 = 42_1337;
 

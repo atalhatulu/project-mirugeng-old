@@ -245,15 +245,6 @@ impl PlayerController {
         );
     }
 
-    pub fn update_with_solid<F: Fn(Vec3) -> bool>(
-        &mut self,
-        dt: f32,
-        keys: &HashSet<KeyCode>,
-        is_solid: F,
-    ) {
-        self.update_with_queries(dt, keys, is_solid, |p| p.y < LANDSCAPE_WATER_Y_M);
-    }
-
     pub fn update_with_queries<F: Fn(Vec3) -> bool, W: Fn(Vec3) -> bool>(
         &mut self,
         dt: f32,

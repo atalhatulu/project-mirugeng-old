@@ -7,7 +7,6 @@
 
 mod ambient_audio;
 mod audio;
-mod gravity_gun;
 mod player;
 mod ui_menu;
 mod weather;
@@ -26,9 +25,9 @@ use mirugeng_render::{
 use mirugeng_voxel::biome_gen::{classify_biome, BiomeId};
 use mirugeng_voxel::greedy_mesher::sample_planet_climate;
 use mirugeng_voxel::{
-    get_or_build_atlas, material, parse_world_seed, sample_landscape_height_m, seed_planet_offset,
+    get_or_build_atlas, parse_world_seed, sample_landscape_height_m, seed_planet_offset,
     ChunkKey, EditableMicroWorld, GreedyChunkMesh, InfiniteChunkStreamer, VoxelVertex,
-    WaterSimulator, DEFAULT_WORLD_SEED, GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M, MICRO_VOXEL_M,
+    DEFAULT_WORLD_SEED, GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M, MICRO_VOXEL_M,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
@@ -40,7 +39,6 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
 use ambient_audio::AmbientAudio;
-use gravity_gun::GravityGunController;
 use player::PlayerController;
 use ui_menu::{
     draw_debug_hud, draw_pause_menu, draw_world_map_2d, menu_hit_test, HudViewState, MenuViewState,
@@ -50,16 +48,6 @@ use world_gen::{build_landscape_parallel, compute_csm_matrices, BuiltLandscape};
 
 const DOUBLE_TAP_WINDOW_SECS: f32 = 0.30;
 const EDIT_REACH_M: f32 = 14.0;
-const EDIT_COOLDOWN_SECS: f32 = 0.10;
-
-const BUILD_PALETTE: [(u8, &str); 6] = [
-    (material::STONE, "1:STONE"),
-    (material::WOOD, "2:WOOD"),
-    (material::GRASS, "3:GRASS"),
-    (material::SAND, "4:SAND"),
-    (material::CRYSTAL, "5:CRYSTAL"),
-    (material::WATER, "6:WATER"),
-];
 
 const DISCOVERY_TARGETS: [(BiomeId, &str); 6] = [
     (BiomeId::TemperateForest, "FOREST / ARCH"),
@@ -276,16 +264,7 @@ struct MirugengApp {
     last_flora_key: Option<(i32, i32, u64)>,
     cursor_pos: (f32, f32),
     hovered_menu_idx: Option<usize>,
-    selected_mat_idx: usize,
-    left_mouse_held: bool,
-    right_mouse_held: bool,
-    edit_cooldown: f32,
-    total_edited_voxels: usize,
-    brush_radius_m: f32,
     weather: WeatherSystem,
-    water_sim: WaterSimulator,
-    demo_edit_pending: bool,
-    gravity_gun: GravityGunController,
     ambient_audio: AmbientAudio,
     discovery_idx: usize,
     discovery_notice: Option<(String, Instant)>,
@@ -318,7 +297,6 @@ impl MirugengApp {
             .and_then(|v| v.parse::<u64>().ok());
         let screenshot_path = std::env::var("MIRUGENG_SCREENSHOT").ok();
         let wireframe = std::env::var("MIRUGENG_WIREFRAME").is_ok();
-        let demo_edit_pending = std::env::var("MIRUGENG_DEMO_EDIT").is_ok();
         let far_fly = std::env::var("MIRUGENG_FAR_FLY").is_ok();
         let orbit_test = std::env::var("MIRUGENG_ORBIT_TEST").is_ok();
         let mid_orbit_test = std::env::var("MIRUGENG_MID_ORBIT_TEST").is_ok();
@@ -341,8 +319,6 @@ impl MirugengApp {
         let (scenic_feet, scenic_target) = find_scenic_spawn(seed);
         let (spawn_x, spawn_z) = if far_fly {
             (600.0f32, -450.0f32)
-        } else if demo_edit_pending {
-            (-8.0f32, 8.0f32)
         } else {
             (scenic_feet.x, scenic_feet.z)
         };
@@ -354,8 +330,6 @@ impl MirugengApp {
             Vec3::new(0.0, 68_000.0, 0.0)
         } else if far_fly {
             Vec3::new(spawn_x, spawn_y + 28.0, spawn_z)
-        } else if demo_edit_pending {
-            Vec3::new(spawn_x, spawn_y + 0.5, spawn_z)
         } else {
             scenic_feet
         };
@@ -391,15 +365,13 @@ impl MirugengApp {
             vram_mb,
         );
         println!(
-            "[Mirugeng 0.4] Kontroller: Esc = Ayarlar Menusu | G = Suzul | 2x Space = Ucus | Z = Zoom | T = Gun/Gece | Sol/Sag Tik = Kazi/Insa"
+            "[Mirugeng 0.4] Kontroller: Esc = Ayarlar Menusu | G = Suzul | 2x Space = Ucus | Z = Zoom | T = Gun/Gece"
         );
 
         let target = if orbit_test {
             Vec3::new(1_200_000.0, -400_000.0, -900_000.0)
         } else if mid_orbit_test {
             Vec3::new(140_000.0, 0.0, -140_000.0)
-        } else if demo_edit_pending {
-            Vec3::new(-4.0, spawn_y + 1.2, 4.0)
         } else if far_fly {
             Vec3::new(spawn_x + 90.0, spawn_y + 20.0, spawn_z - 120.0)
         } else {
@@ -454,16 +426,7 @@ impl MirugengApp {
             last_flora_key: None,
             cursor_pos: (0.0, 0.0),
             hovered_menu_idx: None,
-            selected_mat_idx: 0,
-            left_mouse_held: false,
-            right_mouse_held: false,
-            edit_cooldown: 0.0,
-            total_edited_voxels: 0,
-            brush_radius_m: 0.50,
             weather: WeatherSystem::default(),
-            water_sim: WaterSimulator::new(),
-            demo_edit_pending,
-            gravity_gun: GravityGunController::new(),
             ambient_audio,
             discovery_idx: 0,
             discovery_notice: None,
@@ -516,8 +479,6 @@ impl MirugengApp {
             let _ = state.window.set_cursor_grab(CursorGrabMode::None);
             state.window.set_cursor_visible(true);
             self.cursor_locked = false;
-            self.left_mouse_held = false;
-            self.right_mouse_held = false;
         }
     }
 
@@ -537,78 +498,6 @@ impl MirugengApp {
             "ALACAKARANLIK"
         } else {
             "GECE"
-        }
-    }
-
-    fn apply_edit(&mut self, is_build: bool) {
-        let eye = self.player.eye_position();
-        let (forward, _, _) = self.player.basis();
-        if !is_build && self.gravity_gun.try_launch_held(forward) {
-            return;
-        }
-        let Some(hit) = self.world.raycast(eye, forward, EDIT_REACH_M) else {
-            return;
-        };
-        let brush_vox = (self.brush_radius_m / MICRO_VOXEL_M).round().clamp(1.0, 40.0) as i32;
-        let (center_vox, radius, mat) = if is_build {
-            let (m, _) = BUILD_PALETTE[self.selected_mat_idx];
-            (hit.prev_air, brush_vox, m)
-        } else {
-            (hit.voxel, brush_vox, material::AIR)
-        };
-        self.apply_sphere_edit(center_vox, radius, mat);
-    }
-
-    fn apply_sphere_edit(&mut self, center_vox: [i32; 3], radius: i32, mat: u8) {
-        let (changed, rebuilt) = self.world.edit_sphere(center_vox, radius, mat);
-        if changed == 0 || rebuilt.is_empty() {
-            return;
-        }
-        self.total_edited_voxels += changed;
-        if mat == material::AIR {
-            self.ambient_audio.play_dig();
-        } else {
-            self.ambient_audio.play_build();
-        }
-        let span_m = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
-        let uploads: Vec<DynamicChunkUpload<'_>> = rebuilt
-            .iter()
-            .map(|(key, origin, mesh)| DynamicChunkUpload {
-                key: (0, key.0, key.1, key.2),
-                origin: *origin,
-                voxel_m: MICRO_VOXEL_M,
-                span_m,
-                vertex_bytes: bytemuck::cast_slice(&mesh.vertices),
-                index_bytes: bytemuck::cast_slice(&mesh.indices),
-                index_count: mesh.indices.len() as u32,
-                water_vertex_bytes: bytemuck::cast_slice(&mesh.water_vertices),
-                water_index_bytes: bytemuck::cast_slice(&mesh.water_indices),
-                water_index_count: mesh.water_indices.len() as u32,
-                voxel_count: mesh.naive_quad_count / 6,
-            })
-            .collect();
-        if let Some(state) = self.render.as_mut() {
-            if let Err(e) = state.pipeline.update_dynamic_chunks(&state.ctx, &uploads) {
-                eprintln!("[Mirugeng] Dinamik chunk guncelleme hatasi: {e}");
-            }
-        }
-        if mat == material::AIR || mat == material::WATER {
-            self.water_sim.notify_sphere(&self.world, center_vox, radius);
-        }
-        if mat == material::AIR {
-            self.last_flora_key = None;
-            let dirty = self.gravity_gun.on_carve(
-                &mut self.world,
-                self.seed,
-                center_vox,
-                None,
-                None,
-            );
-            if !dirty.is_empty() {
-                if let Some(state) = self.render.as_mut() {
-                    GravityGunController::upload_dirty(&dirty, &state.ctx, &mut state.pipeline);
-                }
-            }
         }
     }
 
@@ -710,20 +599,6 @@ impl MirugengApp {
                 eprintln!("[Mirugeng] Akis chunk GPU hatasi: {e}");
             }
         }
-    }
-
-    fn run_demo_edit(&mut self) {
-        let base_x = -4.0f32;
-        let base_z = 4.0f32;
-        let base_y = sample_landscape_height_m(base_x, base_z, self.seed)
-            .max(LANDSCAPE_WATER_Y_M + 0.1);
-        let c = EditableMicroWorld::world_to_voxel(Vec3::new(base_x, base_y, base_z));
-        self.apply_sphere_edit([c[0], c[1] + 2, c[2]], 5, material::STONE);
-        for dy in 2..18 {
-            self.apply_sphere_edit([c[0], c[1] + dy, c[2]], 2, material::STONE);
-        }
-        self.apply_sphere_edit([c[0], c[1] + 10, c[2]], 2, material::AIR);
-        self.apply_sphere_edit([c[0], c[1] + 20, c[2]], 3, material::CRYSTAL);
     }
 
     fn refresh_menu(&mut self) {
@@ -848,7 +723,6 @@ impl MirugengApp {
         } else {
             "WALK".to_string()
         };
-        let (_, build_name) = BUILD_PALETTE[self.selected_mat_idx];
         let discovery_label = self
             .discovery_notice
             .as_ref()
@@ -876,11 +750,6 @@ impl MirugengApp {
             total_greedy_quads: self.total_greedy_quads,
             vram_mb: self.vram_mb,
             hit,
-            total_edited_voxels: self.total_edited_voxels,
-            selected_mat_idx: self.selected_mat_idx,
-            brush_radius_m: self.brush_radius_m,
-            holding_cluster: self.gravity_gun.held_idx.is_some(),
-            build_name,
             weather_label: self.weather.mode.label(),
             biome_label: weather::biome_label(self.weather.active_biome),
             discovery_label,
@@ -943,7 +812,6 @@ impl MirugengApp {
         self.stream_pending = 0;
         self.total_naive_quads = built.total_naive_quads;
         self.total_greedy_quads = built.total_greedy_quads;
-        self.total_edited_voxels = 0;
         let vram_bytes = built.vertices.len() * std::mem::size_of::<VoxelVertex>()
             + built.indices.len() * std::mem::size_of::<u32>();
         self.vram_mb = vram_bytes as f32 / (1024.0 * 1024.0);
@@ -994,11 +862,6 @@ impl MirugengApp {
         let dt = (now - self.last_frame_time).as_secs_f32().min(0.1);
         self.last_frame_time = now;
 
-        if self.demo_edit_pending && self.render.is_some() {
-            self.demo_edit_pending = false;
-            self.run_demo_edit();
-        }
-
         let ui_blocking = self.menu_open || self.map_open;
         let prev_feet = self.player.feet_pos;
         if !ui_blocking {
@@ -1033,50 +896,8 @@ impl MirugengApp {
                     wind_speed,
                 );
             }
-            self.gravity_gun.step(
-                dt,
-                &self.world,
-                eye,
-                forward,
-                self.render.as_mut().map(|r| &mut r.pipeline),
-            );
-            let water_rebuilt = self.water_sim.update(dt, &mut self.world, eye, 96);
-            if !water_rebuilt.is_empty() {
-                let span_m = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
-                let uploads: Vec<DynamicChunkUpload<'_>> = water_rebuilt
-                    .iter()
-                    .map(|(key, origin, mesh)| DynamicChunkUpload {
-                        key: (0, key.0, key.1, key.2),
-                        origin: *origin,
-                        voxel_m: MICRO_VOXEL_M,
-                        span_m,
-                        vertex_bytes: bytemuck::cast_slice(&mesh.vertices),
-                        index_bytes: bytemuck::cast_slice(&mesh.indices),
-                        index_count: mesh.indices.len() as u32,
-                        water_vertex_bytes: bytemuck::cast_slice(&mesh.water_vertices),
-                        water_index_bytes: bytemuck::cast_slice(&mesh.water_indices),
-                        water_index_count: mesh.water_indices.len() as u32,
-                        voxel_count: mesh.naive_quad_count / 6,
-                    })
-                    .collect();
-                if let Some(state) = self.render.as_mut() {
-                    if let Err(e) = state.pipeline.update_dynamic_chunks(&state.ctx, &uploads) {
-                        eprintln!("[Mirugeng] Su akisi chunk guncelleme hatasi: {e}");
-                    }
-                }
-            }
         }
         self.pump_infinite_streaming();
-
-        if self.edit_cooldown > 0.0 {
-            self.edit_cooldown = (self.edit_cooldown - dt).max(0.0);
-        }
-        if !ui_blocking && self.cursor_locked && self.edit_cooldown <= 0.0 {
-            if self.left_mouse_held {
-                self.apply_edit(false);
-                self.edit_cooldown = EDIT_COOLDOWN_SECS;
-            }
-        }
 
         if self.auto_sun {
             self.sun_angle += dt * 0.35;
@@ -1199,22 +1020,7 @@ impl MirugengApp {
             _ => 0.00014, // ULTRA (~24.6 km)
         };
 
-        let (forward, _, _) = self.player.basis();
-        let brush_sphere = if !self.menu_open
-            && !self.map_open
-            && self.gravity_gun.held_idx.is_none()
-        {
-            if let Some(hit) = self.world.raycast(eye, forward, EDIT_REACH_M) {
-                let hx = (hit.voxel[0] as f32 + 0.5) * MICRO_VOXEL_M;
-                let hy = (hit.voxel[1] as f32 + 0.5) * MICRO_VOXEL_M;
-                let hz = (hit.voxel[2] as f32 + 0.5) * MICRO_VOXEL_M;
-                [hx - eye.x, hy - eye.y, hz - eye.z, self.brush_radius_m]
-            } else {
-                [0.0; 4]
-            }
-        } else {
-            [0.0; 4]
-        };
+        let brush_sphere = [0.0; 4];
 
         let cam_surf_y = sample_landscape_height_m(eye.x, eye.z, self.seed);
         let cam_depth = if self.world.is_water_at(eye) {
@@ -1609,9 +1415,6 @@ impl ApplicationHandler for MirugengApp {
                                             self.genesis_active = false;
                                             self.map_layer = 0;
                                             self.map_dirty = true;
-                                        } else {
-                                            self.selected_mat_idx = 0;
-                                            self.menu_dirty = true;
                                         }
                                     }
                                     KeyCode::Digit2 => {
@@ -1619,9 +1422,6 @@ impl ApplicationHandler for MirugengApp {
                                             self.genesis_active = false;
                                             self.map_layer = 1;
                                             self.map_dirty = true;
-                                        } else {
-                                            self.selected_mat_idx = 1;
-                                            self.menu_dirty = true;
                                         }
                                     }
                                     KeyCode::Digit3 => {
@@ -1629,9 +1429,6 @@ impl ApplicationHandler for MirugengApp {
                                             self.genesis_active = false;
                                             self.map_layer = 2;
                                             self.map_dirty = true;
-                                        } else {
-                                            self.selected_mat_idx = 2;
-                                            self.menu_dirty = true;
                                         }
                                     }
                                     KeyCode::Digit4 => {
@@ -1639,18 +1436,7 @@ impl ApplicationHandler for MirugengApp {
                                             self.genesis_active = false;
                                             self.map_layer = 3;
                                             self.map_dirty = true;
-                                        } else {
-                                            self.selected_mat_idx = 3;
-                                            self.menu_dirty = true;
                                         }
-                                    }
-                                    KeyCode::Digit5 => {
-                                        self.selected_mat_idx = 4;
-                                        self.menu_dirty = true;
-                                    }
-                                    KeyCode::Digit6 => {
-                                        self.selected_mat_idx = 5;
-                                        self.menu_dirty = true;
                                     }
                                     KeyCode::F8 => {
                                         self.weather.cycle_mode();
@@ -1673,7 +1459,6 @@ impl ApplicationHandler for MirugengApp {
                                                 self.player.glide_vel = Vec3::ZERO;
                                                 self.player.grounded = false;
                                                 self.player.glide_mode = false;
-                                                self.gravity_gun = GravityGunController::new();
                                                 self.last_flora_key = None;
                                                 self.rebuild_world_for_seed(self.seed);
                                                 self.discovery_notice =
@@ -1739,48 +1524,9 @@ impl ApplicationHandler for MirugengApp {
                     }
                 }
             }
-            WindowEvent::MouseWheel { delta, .. } => {
-                if !self.menu_open && !self.map_open {
-                    let notches = match delta {
-                        MouseScrollDelta::LineDelta(_, y) => y,
-                        MouseScrollDelta::PixelDelta(p) => (p.y as f32) / 40.0,
-                    };
-                    if notches.abs() > 0.001 {
-                        self.brush_radius_m =
-                            (self.brush_radius_m * 1.18f32.powf(notches)).clamp(0.125, 5.0);
-                        self.menu_dirty = true;
-                    }
-                }
-            }
             WindowEvent::MouseInput { state, button, .. } => match button {
                 MouseButton::Right => {
-                    if self.cursor_locked {
-                        let pressed = state == ElementState::Pressed;
-                        self.right_mouse_held = pressed;
-                        {
-                            let eye = self.player.eye_position();
-                            let (forward, _, _) = self.player.basis();
-                            let grab_vox =
-                                (self.brush_radius_m / MICRO_VOXEL_M).round().clamp(1.0, 10.0) as i32;
-                            let dirty = self.gravity_gun.handle_right_mouse(
-                                pressed,
-                                &mut self.world,
-                                self.seed,
-                                eye,
-                                forward,
-                                grab_vox,
-                            );
-                            if !dirty.is_empty() {
-                                if let Some(st) = self.render.as_mut() {
-                                    GravityGunController::upload_dirty(
-                                        &dirty,
-                                        &st.ctx,
-                                        &mut st.pipeline,
-                                    );
-                                }
-                            }
-                        }
-                    } else {
+                    if !self.cursor_locked {
                         self.right_mouse_looking = state == ElementState::Pressed;
                     }
                 }
@@ -1804,18 +1550,8 @@ impl ApplicationHandler for MirugengApp {
                         }
                         return;
                     }
-                    if state == ElementState::Pressed {
-                        if !self.cursor_locked {
-                            self.set_cursor_lock(true);
-                        } else {
-                            self.left_mouse_held = true;
-                            if self.edit_cooldown <= 0.0 {
-                                self.apply_edit(false);
-                                self.edit_cooldown = EDIT_COOLDOWN_SECS;
-                            }
-                        }
-                    } else {
-                        self.left_mouse_held = false;
+                    if state == ElementState::Pressed && !self.cursor_locked {
+                        self.set_cursor_lock(true);
                     }
                 }
                 _ => {}

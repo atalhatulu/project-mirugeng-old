@@ -55,11 +55,6 @@ pub struct HudViewState<'a> {
     pub total_greedy_quads: u64,
     pub vram_mb: f32,
     pub hit: Option<MicroRaycastHit>,
-    pub total_edited_voxels: usize,
-    pub selected_mat_idx: usize,
-    pub brush_radius_m: f32,
-    pub holding_cluster: bool,
-    pub build_name: &'a str,
     pub weather_label: &'a str,
     pub biome_label: &'a str,
     pub discovery_label: Option<&'a str>,
@@ -236,13 +231,8 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
         h.vram_mb
     );
     let l4 = match h.hit {
-        Some(hit) => format!(
-            "AIM: {} ({:.1}M)  EDIT:{}",
-            material::name(hit.material),
-            hit.distance_m,
-            h.total_edited_voxels
-        ),
-        None => format!("AIM: NONE  EDIT:{}", h.total_edited_voxels),
+        Some(hit) => format!("AIM: {} ({:.1}M)", material::name(hit.material), hit.distance_m),
+        None => "AIM: NONE".to_string(),
     };
     let l5 = if let Some(tp_label) = h.discovery_label {
         format!("KESIF (F9): {}", tp_label)
@@ -273,52 +263,12 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
         },
     );
 
-    // Aktif arac + firca boyutu cubugu (y = 116..132)
-    canvas.fill_rect(6, 116, 500, 16, HUD_BG);
-    let tool_line = if h.holding_cluster {
-        "TOOL:GRAV-GUN [HOLD]".to_string()
-    } else {
-        format!("TOOL:BUILD [{}]", h.build_name)
-    };
-    let brush_norm = ((h.brush_radius_m - 0.125) / (5.0 - 0.125)).clamp(0.0, 1.0);
-    let filled_segs = ((brush_norm * 8.0).round() as usize).clamp(1, 8);
-    let mut gauge = String::with_capacity(10);
-    gauge.push('[');
-    for s in 0..8 {
-        gauge.push(if s < filled_segs { '#' } else { '.' });
-    }
-    gauge.push(']');
-    let brush_line = format!("BRUSH:{:.2}M {}", h.brush_radius_m, gauge);
-    canvas.draw_text_at(10, 120, &tool_line, HUD_GREEN, 1);
-    canvas.draw_text_at(170, 120, &brush_line, HUD_GOLD, 1);
-    canvas.draw_text_at(348, 120, "LMB:CARVE RMB:GRAV/BUILD", HUD_WHITE, 1);
-
-    // 1..6 Materyal Hotbar (y = 134..158)
-    const HOTBAR_LABELS: [&str; 6] = [
-        "1:STONE", "2:WOOD", "3:GRASS", "4:SAND", "5:CRYST", "6:WATER",
-    ];
-    for (i, label) in HOTBAR_LABELS.iter().enumerate() {
-        let sx = 6 + i * 84;
-        let sy = 134;
-        let sw = 80;
-        let sh = 24;
-        let active = h.selected_mat_idx == i;
-        canvas.fill_rect(sx, sy, sw, sh, if active { HUD_SHADOW } else { HUD_BG });
-        canvas.draw_rect_border(sx, sy, sw, sh, 2, if active { HUD_GOLD } else { HUD_SHADOW });
-        let text_col = if active { HUD_GOLD } else { HUD_WHITE };
-        let tx = sx + (sw.saturating_sub(label.len() * 6)) / 2;
-        canvas.draw_text_at(tx, sy + 7, label, text_col, 1);
-        if active {
-            canvas.fill_rect(sx + 6, sy + sh - 4, sw - 12, 2, HUD_GOLD);
-        }
-    }
-
     // Alt kontrol ipucu seridi (y = 161..174, sky_hud.frag 512x176 siniri icinde)
     canvas.fill_rect(6, 161, 500, 13, HUD_BG);
     canvas.draw_text_at(
         10,
         164,
-        "1-6:PALET SCRL:FIRCA F8:HAVA F9:KESIF G:SUZUL 2xSPC:UCUS T:ZMN M:MAP ESC:MNU",
+        "F8:HAVA F9:KESIF G:SUZUL 2xSPC:UCUS Z:ZOOM T:ZAMAN M:HARITA ESC:MENU",
         HUD_WHITE,
         1,
     );
