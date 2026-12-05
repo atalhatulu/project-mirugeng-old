@@ -8,23 +8,16 @@ use mirugeng_render::{
     MAP_RIFT_CYAN, MAP_SAVANNA, MAP_SEA_ICE, MAP_SHALLOW_OCEAN, MAP_TAIGA, MAP_TEMPERATE,
     MAP_TROPICAL_REEF, MAP_TUNDRA,
 };
-use mirugeng_voxel::{
-    get_or_build_atlas, material, MicroRaycastHit, ATLAS_H, ATLAS_W, LANDSCAPE_WATER_Y_M,
-};
+use mirugeng_voxel::{get_or_build_atlas, ATLAS_H, ATLAS_W, LANDSCAPE_WATER_Y_M};
 
 pub struct MenuViewState<'a> {
-    pub page: u8,
     pub lod_quality: u8,
     pub cloud_mode: u32,
     pub shadows_enabled: bool,
     pub fps_cap: u32,
     pub auto_sun: bool,
     pub sun_phase: &'a str,
-    pub wireframe: bool,
-    pub frustum_frozen: bool,
     pub show_hud: bool,
-    pub debug_lod_colors: bool,
-    pub view_mode: u8,
     pub fly_mode: bool,
     pub hovered_idx: Option<usize>,
 }
@@ -52,7 +45,6 @@ pub struct HudViewState<'a> {
     #[allow(dead_code)]
     pub total_greedy_quads: u64,
     pub vram_mb: f32,
-    pub hit: Option<MicroRaycastHit>,
     pub weather_label: &'a str,
     pub biome_label: &'a str,
     pub discovery_label: Option<&'a str>,
@@ -66,7 +58,7 @@ pub fn menu_hit_test(px: f32, py: f32, ext_w: u32, ext_h: u32) -> Option<usize> 
     if !(24..488).contains(&lx) {
         return None;
     }
-    for i in 0..10usize {
+    for i in 0..11usize {
         let y0 = 60 + i as i32 * 35;
         if ly >= y0 && ly < y0 + 31 {
             return Some(i);
@@ -79,12 +71,7 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
     canvas.clear();
     canvas.fill_rect(0, 0, HUD_WIDTH, HUD_HEIGHT, HUD_BG);
     canvas.draw_rect_border(0, 0, HUD_WIDTH, HUD_HEIGHT, 2, HUD_BORDER);
-    let title = if st.page == 0 {
-        "MIRUGENG AYARLAR"
-    } else {
-        "MOTOR & DENEYSEL"
-    };
-    canvas.draw_text_at(134, 20, title, HUD_GOLD, 2);
+    canvas.draw_text_at(134, 20, "MIRUGENG AYARLAR", HUD_GOLD, 2);
     canvas.fill_rect(24, 48, 464, 2, HUD_BORDER);
 
     let on_off = |b: bool, on_col: u8, off_col: u8| -> (&'static str, u8) {
@@ -95,80 +82,47 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
         }
     };
 
-    if st.page == 0 {
-        let cld_val = match st.cloud_mode {
-            2 => ("ULTRA", HUD_GREEN),
-            1 => ("MED", HUD_GOLD),
-            _ => ("KAPALI", HUD_RED),
-        };
-        let csm_val = on_off(st.shadows_enabled, HUD_GREEN, HUD_RED);
-        let fps_str = match st.fps_cap {
-            60 => "60 FPS",
-            120 => "120 FPS",
-            _ => "SINIRSIZ",
-        };
-        let fps_val = (fps_str, if st.fps_cap == 60 { HUD_GREEN } else { HUD_GOLD });
-        let auto_val = on_off(st.auto_sun, HUD_GREEN, HUD_WHITE);
-        let sun_val = (st.sun_phase, HUD_GOLD);
-        let lod_val = match st.lod_quality {
-            0 => ("KISA (4.1KM)", HUD_WHITE),
-            1 => ("ORTA (6.1KM)", HUD_GOLD),
-            2 => ("YUKSEK (12.3KM)", HUD_GREEN),
-            _ => ("ULTRA (24.6KM)", HUD_GREEN),
-        };
-        let hud_val = on_off(st.show_hud, HUD_GREEN, HUD_RED);
+    let cld_val = match st.cloud_mode {
+        2 => ("ULTRA", HUD_GREEN),
+        1 => ("MED", HUD_GOLD),
+        _ => ("KAPALI", HUD_RED),
+    };
+    let csm_val = on_off(st.shadows_enabled, HUD_GREEN, HUD_RED);
+    let fps_str = match st.fps_cap {
+        60 => "60 FPS",
+        120 => "120 FPS",
+        _ => "SINIRSIZ",
+    };
+    let fps_val = (fps_str, if st.fps_cap == 60 { HUD_GREEN } else { HUD_GOLD });
+    let auto_val = on_off(st.auto_sun, HUD_GREEN, HUD_WHITE);
+    let sun_val = (st.sun_phase, HUD_GOLD);
+    let lod_val = match st.lod_quality {
+        0 => ("KISA (4.1KM)", HUD_WHITE),
+        1 => ("ORTA (6.1KM)", HUD_GOLD),
+        2 => ("YUKSEK (12.3KM)", HUD_GREEN),
+        _ => ("ULTRA (24.6KM)", HUD_GREEN),
+    };
+    let hud_val = on_off(st.show_hud, HUD_GREEN, HUD_RED);
+    let fly_val = on_off(st.fly_mode, HUD_GREEN, HUD_WHITE);
 
-        let items: [(&str, Option<(&str, u8)>, u8); 10] = [
-            ("DEVAM ET (ESC)", None, HUD_GREEN),
-            ("LOD KALITESI", Some(lod_val), HUD_WHITE),
-            ("BULUTLAR", Some(cld_val), HUD_WHITE),
-            ("GOLGELER (CSM)", Some(csm_val), HUD_WHITE),
-            ("FPS KILIDI", Some(fps_val), HUD_WHITE),
-            ("GUN/GECE DONGUSU", Some(auto_val), HUD_WHITE),
-            ("ZAMAN / GUNES", Some(sun_val), HUD_WHITE),
-            ("MOTOR & DENEYSEL >>", Some(("AC", HUD_GOLD)), HUD_GOLD),
-            ("DEBUG HUD", Some(hud_val), HUD_WHITE),
-            ("OYUNDAN CIK", None, HUD_RED),
-        ];
+    let items: [(&str, Option<(&str, u8)>, u8); 11] = [
+        ("DEVAM ET (ESC)", None, HUD_GREEN),
+        ("LOD KALITESI", Some(lod_val), HUD_WHITE),
+        ("BULUTLAR", Some(cld_val), HUD_WHITE),
+        ("GOLGELER (CSM)", Some(csm_val), HUD_WHITE),
+        ("FPS KILIDI", Some(fps_val), HUD_WHITE),
+        ("GUN/GECE DONGUSU", Some(auto_val), HUD_WHITE),
+        ("ZAMAN / GUNES", Some(sun_val), HUD_WHITE),
+        ("UCUS MODU (FLY)", Some(fly_val), HUD_WHITE),
+        ("HARITA / ATLAS (M)", Some(("AC", HUD_GREEN)), HUD_WHITE),
+        ("DEBUG HUD (F3)", Some(hud_val), HUD_WHITE),
+        ("OYUNDAN CIK", None, HUD_RED),
+    ];
 
-        for (i, (label, val, col)) in items.iter().enumerate() {
-            let y0 = 60 + i * 35;
-            let hovered = st.hovered_idx == Some(i);
-            canvas.draw_button(24, y0, 464, 31, label, *val, hovered, *col);
-        }
-    } else {
-        let dbg_val = on_off(st.debug_lod_colors, HUD_GOLD, HUD_WHITE);
-        let vm_val = match st.view_mode {
-            1 => ("POZISYON", HUD_GOLD),
-            2 => ("NORMAL RGB", HUD_GREEN),
-            3 => ("VOKSEL UV", HUD_GOLD),
-            4 => ("DERINLIK", HUD_WHITE),
-            _ => ("NORMAL", HUD_WHITE),
-        };
-        let wire_val = on_off(st.wireframe, HUD_GOLD, HUD_WHITE);
-        let frz_val = if st.frustum_frozen {
-            ("DONDURULDU", HUD_GOLD)
-        } else {
-            ("NORMAL", HUD_WHITE)
-        };
-        let fly_val = on_off(st.fly_mode, HUD_GREEN, HUD_WHITE);
-
-        let items: [(&str, Option<(&str, u8)>, u8); 8] = [
-            ("<< ANA MENUYE DON", None, HUD_GOLD),
-            ("VOKSEL LOD DEBUG RENK", Some(dbg_val), HUD_WHITE),
-            ("GORUNTU MODU", Some(vm_val), HUD_GOLD),
-            ("TEL KAFES (WIRE)", Some(wire_val), HUD_WHITE),
-            ("FRUSTUM CULLING", Some(frz_val), HUD_WHITE),
-            ("UCUS MODU (FLY)", Some(fly_val), HUD_WHITE),
-            ("HARITA / ATLAS (M)", Some(("AC", HUD_GREEN)), HUD_WHITE),
-            ("DEVAM ET (ESC)", None, HUD_GREEN),
-        ];
-
-        for (i, (label, val, col)) in items.iter().enumerate() {
-            let y0 = 60 + i * 35;
-            let hovered = st.hovered_idx == Some(i);
-            canvas.draw_button(24, y0, 464, 31, label, *val, hovered, *col);
-        }
+    for (i, (label, val, col)) in items.iter().enumerate() {
+        let y0 = 60 + i * 35;
+        let hovered = st.hovered_idx == Some(i);
+        canvas.draw_button(24, y0, 464, 31, label, *val, hovered, *col);
     }
 
     canvas.draw_text_at(24, 461, "F8: HAVA   F9: KESIF   G: SUZUL   2xSPC: UCUS   Z: ZOOM   M: HARITA   ESC", HUD_WHITE, 1);
@@ -225,11 +179,7 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
         h.greedy_ratio,
         h.vram_mb
     );
-    let l4 = match h.hit {
-        Some(hit) => format!("AIM: {} ({:.1}M)", material::name(hit.material), hit.distance_m),
-        None => "AIM: NONE".to_string(),
-    };
-    let l5 = if let Some(tp_label) = h.discovery_label {
+    let l4 = if let Some(tp_label) = h.discovery_label {
         format!("KESIF (F9): {}", tp_label)
     } else {
         format!(
@@ -247,10 +197,9 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     canvas.draw_line(1, &l1, HUD_GREEN);
     canvas.draw_line(2, &l2, HUD_WHITE);
     canvas.draw_line(3, &l3, HUD_GOLD);
-    canvas.draw_line(4, &l4, HUD_GOLD);
     canvas.draw_line(
-        5,
-        &l5,
+        4,
+        &l4,
         if h.discovery_label.is_some() {
             HUD_GREEN
         } else {

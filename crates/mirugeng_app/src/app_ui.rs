@@ -6,24 +6,19 @@ use crate::ui_menu::{
     draw_debug_hud, draw_pause_menu, draw_world_map_2d, HudViewState, MenuViewState,
 };
 use crate::weather;
-use crate::{MirugengApp, EDIT_REACH_M};
+use crate::MirugengApp;
 
 impl MirugengApp {
     pub(crate) fn refresh_menu(&mut self) {
         let phase = self.sun_phase_label();
         let view = MenuViewState {
-            page: self.menu_page,
             lod_quality: self.lod_quality,
             cloud_mode: self.cloud_mode,
             shadows_enabled: self.shadows_enabled,
             fps_cap: self.fps_cap,
             auto_sun: self.auto_sun,
             sun_phase: phase,
-            wireframe: self.wireframe,
-            frustum_frozen: self.frozen_cull_vp.is_some(),
             show_hud: self.show_hud,
-            debug_lod_colors: self.debug_lod_colors,
-            view_mode: self.view_mode,
             fly_mode: self.player.fly_mode,
             hovered_idx: self.hovered_menu_idx,
         };
@@ -35,86 +30,55 @@ impl MirugengApp {
     }
 
     pub(crate) fn activate_menu_item(&mut self, idx: usize, event_loop: &ActiveEventLoop) {
-        if self.menu_page == 0 {
-            match idx {
-                0 => {
-                    self.menu_open = false;
-                    self.set_cursor_lock(true);
-                }
-                1 => {
-                    self.lod_quality = (self.lod_quality + 1) % 4;
-                    self.streamer.set_lod_quality(self.lod_quality);
-                }
-                2 => {
-                    self.cloud_mode = match self.cloud_mode {
-                        1 => 2,
-                        2 => 0,
-                        _ => 1,
-                    };
-                }
-                3 => self.shadows_enabled = !self.shadows_enabled,
-                4 => {
-                    self.fps_cap = match self.fps_cap {
-                        60 => 120,
-                        120 => 0,
-                        _ => 60,
-                    };
-                }
-                5 => self.auto_sun = !self.auto_sun,
-                6 => {
-                    let sy = self.sun_direction().y;
-                    self.sun_angle = if sy > 0.45 {
-                        0.26
-                    } else if sy > 0.05 {
-                        -1.25
-                    } else {
-                        1.15
-                    };
-                }
-                7 => {
-                    self.menu_page = 1;
-                    self.hovered_menu_idx = None;
-                }
-                8 => self.show_hud = !self.show_hud,
-                9 => event_loop.exit(),
-                _ => {}
+        match idx {
+            0 => {
+                self.menu_open = false;
+                self.set_cursor_lock(true);
             }
-        } else {
-            match idx {
-                0 => {
-                    self.menu_page = 0;
-                    self.hovered_menu_idx = None;
-                }
-                1 => self.debug_lod_colors = !self.debug_lod_colors,
-                2 => self.view_mode = (self.view_mode + 1) % 5,
-                3 => self.wireframe = !self.wireframe,
-                4 => {
-                    if self.frozen_cull_vp.is_some() {
-                        self.frozen_cull_vp = None;
-                    } else {
-                        self.frozen_cull_vp = Some((self.last_vp, self.player.eye_position_f64()));
-                    }
-                }
-                5 => self.player.fly_mode = !self.player.fly_mode,
-                6 => {
-                    self.menu_open = false;
-                    self.map_open = true;
-                    self.map_dirty = true;
-                }
-                7 => {
-                    self.menu_open = false;
-                    self.set_cursor_lock(true);
-                }
-                _ => {}
+            1 => {
+                self.lod_quality = (self.lod_quality + 1) % 4;
+                self.streamer.set_lod_quality(self.lod_quality);
             }
+            2 => {
+                self.cloud_mode = match self.cloud_mode {
+                    1 => 2,
+                    2 => 0,
+                    _ => 1,
+                };
+            }
+            3 => self.shadows_enabled = !self.shadows_enabled,
+            4 => {
+                self.fps_cap = match self.fps_cap {
+                    60 => 120,
+                    120 => 0,
+                    _ => 60,
+                };
+            }
+            5 => self.auto_sun = !self.auto_sun,
+            6 => {
+                let sy = self.sun_direction().y;
+                self.sun_angle = if sy > 0.45 {
+                    0.26
+                } else if sy > 0.05 {
+                    -1.25
+                } else {
+                    1.15
+                };
+            }
+            7 => self.player.fly_mode = !self.player.fly_mode,
+            8 => {
+                self.menu_open = false;
+                self.map_open = true;
+                self.map_dirty = true;
+            }
+            9 => self.show_hud = !self.show_hud,
+            10 => event_loop.exit(),
+            _ => {}
         }
         self.menu_dirty = true;
     }
 
     pub(crate) fn refresh_hud(&mut self, extent_w: u32, extent_h: u32) {
-        let eye = self.player.eye_position();
-        let (forward, _, _) = self.player.basis();
-        let hit = self.world.raycast(eye, forward, EDIT_REACH_M);
         let mode_label = if self.player.glide_mode {
             format!("GLIDE {:.0}M/S", self.player.glide_vel.length())
         } else if self.player.fly_mode {
@@ -155,7 +119,6 @@ impl MirugengApp {
             total_naive_quads: self.total_naive_quads,
             total_greedy_quads: self.total_greedy_quads,
             vram_mb: self.vram_mb,
-            hit,
             weather_label: self.weather.mode.label(),
             biome_label: weather::biome_label(self.weather.active_biome),
             discovery_label,

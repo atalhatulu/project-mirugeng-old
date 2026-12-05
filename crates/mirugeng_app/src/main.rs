@@ -45,8 +45,6 @@ use weather::WeatherSystem;
 use world_gen::{build_landscape_parallel, compute_csm_matrices, BuiltLandscape};
 
 const DOUBLE_TAP_WINDOW_SECS: f32 = 0.30;
-pub(crate) const EDIT_REACH_M: f32 = 14.0;
-
 // KRİTİK: `ctx`, `window` yok edilmeden önce düşmelidir (Wayland/X11).
 pub(crate) struct RenderState {
     pub(crate) pipeline: VoxelMeshPipeline,
@@ -86,7 +84,6 @@ pub(crate) struct MirugengApp {
     pub(crate) frozen_cull_vp: Option<(Mat4, DVec3)>,
     pub(crate) last_vp: Mat4,
     pub(crate) menu_open: bool,
-    pub(crate) menu_page: u8,
     pub(crate) menu_dirty: bool,
     pub(crate) map_open: bool,
     pub(crate) map_dirty: bool,
@@ -242,7 +239,6 @@ impl MirugengApp {
             frozen_cull_vp: None,
             last_vp: Mat4::IDENTITY,
             menu_open: false,
-            menu_page: 0,
             menu_dirty: true,
             map_open,
             map_dirty: true,
