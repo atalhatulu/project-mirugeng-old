@@ -44,8 +44,6 @@ fn main() {
         "weather.frag",
         "hiz_build.comp",
         "chunk_cull.comp",
-        "bloom.comp",
-        "ssr_ssgi.comp",
     ] {
         compile_shader(&manifest_dir, &out_dir, shader);
     }

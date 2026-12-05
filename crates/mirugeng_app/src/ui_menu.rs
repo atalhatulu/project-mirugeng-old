@@ -24,7 +24,6 @@ pub struct MenuViewState<'a> {
     pub wireframe: bool,
     pub frustum_frozen: bool,
     pub show_hud: bool,
-    pub ssr_enabled: bool,
     pub debug_lod_colors: bool,
     pub view_mode: u8,
     pub fly_mode: bool,
@@ -139,7 +138,6 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
             canvas.draw_button(24, y0, 464, 31, label, *val, hovered, *col);
         }
     } else {
-        let ssr_val = on_off(st.ssr_enabled, HUD_GREEN, HUD_RED);
         let dbg_val = on_off(st.debug_lod_colors, HUD_GOLD, HUD_WHITE);
         let vm_val = match st.view_mode {
             1 => ("POZISYON", HUD_GOLD),
@@ -156,9 +154,8 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
         };
         let fly_val = on_off(st.fly_mode, HUD_GREEN, HUD_WHITE);
 
-        let items: [(&str, Option<(&str, u8)>, u8); 9] = [
+        let items: [(&str, Option<(&str, u8)>, u8); 8] = [
             ("<< ANA MENUYE DON", None, HUD_GOLD),
-            ("SSR + SSGI YANSIMA", Some(ssr_val), HUD_WHITE),
             ("VOKSEL LOD DEBUG RENK", Some(dbg_val), HUD_WHITE),
             ("GORUNTU MODU", Some(vm_val), HUD_GOLD),
             ("TEL KAFES (WIRE)", Some(wire_val), HUD_WHITE),
@@ -175,7 +172,6 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
         }
     }
 
-    canvas.draw_text_at(24, 447, "1-6: BLOK PALETI   SCROLL: FIRCA BOYUTU   LMB/RMB: KAZI / GRAV-INSA", HUD_GOLD, 1);
     canvas.draw_text_at(24, 461, "F8: HAVA   F9: KESIF   G: SUZUL   2xSPC: UCUS   Z: ZOOM   M: HARITA   ESC", HUD_WHITE, 1);
 }
 

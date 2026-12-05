@@ -6,12 +6,10 @@
 //! - [`pipelines`]: SPIR-V yükleyici, CSM gölge hattı ve grafik pipeline kurucuları
 
 mod arena;
-mod bloom;
 mod cull_hiz;
 mod culling;
 mod gpu_resources;
 mod pipelines;
-mod ssr_ssgi;
 
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
@@ -31,9 +29,7 @@ use arena::{
     ArenaDynamicChunk, ArenaSlice, FreeListArena, GpuChunkMeta, PendingDmaBlob, ARENA_INDEX_CAP,
     ARENA_VERTEX_CAP, MAX_MDI_DRAWS, STAGING_RING_BYTES,
 };
-use bloom::BloomResources;
 use cull_hiz::HizCullResources;
-use ssr_ssgi::SsrSsgiResources;
 pub use culling::{ChunkDrawRecord, DynamicChunkUpload, MeshFrameStats};
 use culling::{aabb_in_frustum, extract_frustum_planes};
 use gpu_resources::{GpuBuf, RenderTargetImage, ShadowMapArray};
@@ -137,8 +133,6 @@ pub struct VoxelMeshPipeline {
     cloud_pipeline: vk::Pipeline,
     hud_pipeline: vk::Pipeline,
     hiz_cull: HizCullResources,
-    bloom: BloomResources,
-    ssr_ssgi: SsrSsgiResources,
     destroyed: bool,
 }
 
@@ -705,14 +699,6 @@ impl VoxelMeshPipeline {
             &chunk_meta_ssbos,
             &indirect_buffers,
         )?;
-        let bloom = BloomResources::create(ctx, ext, color_target.view)?;
-        let ssr_ssgi = SsrSsgiResources::create(
-            ctx,
-            ext,
-            &scene_ubos,
-            depth_target.view,
-            color_target.view,
-        )?;
 
         Ok(Self {
             color_target,
@@ -764,14 +750,8 @@ impl VoxelMeshPipeline {
             cloud_pipeline,
             hud_pipeline,
             hiz_cull,
-            bloom,
-            ssr_ssgi,
             destroyed: false,
         })
-    }
-
-    pub fn set_ssr_enabled(&mut self, enabled: bool) {
-        self.ssr_ssgi.enabled = enabled;
     }
 
     pub fn move_dynamic_chunk_origin(
@@ -1246,14 +1226,6 @@ impl VoxelMeshPipeline {
             }
         }
         self.hiz_cull.resize(ctx, target, self.depth_target.view)?;
-        self.bloom.resize(ctx, target, self.color_target.view)?;
-        self.ssr_ssgi.resize(
-            ctx,
-            target,
-            &self.scene_ubos,
-            self.depth_target.view,
-            self.color_target.view,
-        )?;
         Ok(())
     }
 
@@ -2210,12 +2182,6 @@ impl VoxelMeshPipeline {
             // 1.6 Sonraki kare için Hi-Z Max-Depth Mip Piramidi üret (COMPUTE)
             self.hiz_cull.dispatch_build_hiz(ctx, cmd);
 
-            // 1.7 Compute Screen-Space Reflections (SSR) + SSGI
-            if !wireframe {
-                self.ssr_ssgi
-                    .dispatch(ctx, cmd, frame_slot, self.color_target.image);
-            }
-
             // Pass 2 (Yalnızca Renk, LOAD_OP_LOAD): Derinlik-duyarlı 3B Hacimsel Bulut Denizi + HUD
             let color_att_post = vk::RenderingAttachmentInfo::default()
                 .image_view(self.color_target.view)
@@ -2263,11 +2229,6 @@ impl VoxelMeshPipeline {
             }
 
             ctx.device.cmd_end_rendering(cmd);
-
-            // 2.5 Hafif Compute HDR Bloom (HUD'dan önce -> HUD jilet gibi keskin kalır!)
-            if !wireframe {
-                self.bloom.dispatch(ctx, cmd, self.color_target.image);
-            }
 
             // Pass 2B: Debug HUD + Nişangah (veya ESC Ayarlar Menüsü)
             ctx.device.cmd_begin_rendering(cmd, &post_ri);
@@ -2457,8 +2418,6 @@ impl VoxelMeshPipeline {
         self.color_target.destroy(ctx);
         self.depth_target.destroy(ctx);
         self.hiz_cull.destroy(ctx);
-        self.bloom.destroy(ctx);
-        self.ssr_ssgi.destroy(ctx);
         self.shadow_map.destroy(ctx);
         for ubo in &mut self.scene_ubos {
             ubo.destroy(ctx);

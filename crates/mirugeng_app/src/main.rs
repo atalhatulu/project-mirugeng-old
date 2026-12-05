@@ -245,7 +245,6 @@ struct MirugengApp {
     wireframe: bool,
     debug_lod_colors: bool,
     view_mode: u8,
-    ssr_enabled: bool,
     shadows_enabled: bool,
     cloud_mode: u32,
     lod_quality: u8,
@@ -407,7 +406,6 @@ impl MirugengApp {
             wireframe,
             debug_lod_colors: true,
             view_mode: 0,
-            ssr_enabled: true,
             shadows_enabled: true,
             cloud_mode: 2,  // Varsayilan ULTRA
             lod_quality: 1, // Varsayilan ORTA (6.1 km sis ufku)
@@ -614,7 +612,6 @@ impl MirugengApp {
             wireframe: self.wireframe,
             frustum_frozen: self.frozen_cull_vp.is_some(),
             show_hud: self.show_hud,
-            ssr_enabled: self.ssr_enabled,
             debug_lod_colors: self.debug_lod_colors,
             view_mode: self.view_mode,
             fly_mode: self.player.fly_mode,
@@ -678,24 +675,23 @@ impl MirugengApp {
                     self.menu_page = 0;
                     self.hovered_menu_idx = None;
                 }
-                1 => self.ssr_enabled = !self.ssr_enabled,
-                2 => self.debug_lod_colors = !self.debug_lod_colors,
-                3 => self.view_mode = (self.view_mode + 1) % 5,
-                4 => self.wireframe = !self.wireframe,
-                5 => {
+                1 => self.debug_lod_colors = !self.debug_lod_colors,
+                2 => self.view_mode = (self.view_mode + 1) % 5,
+                3 => self.wireframe = !self.wireframe,
+                4 => {
                     if self.frozen_cull_vp.is_some() {
                         self.frozen_cull_vp = None;
                     } else {
                         self.frozen_cull_vp = Some((self.last_vp, self.player.eye_position_f64()));
                     }
                 }
-                6 => self.player.fly_mode = !self.player.fly_mode,
-                7 => {
+                5 => self.player.fly_mode = !self.player.fly_mode,
+                6 => {
                     self.menu_open = false;
                     self.map_open = true;
                     self.map_dirty = true;
                 }
-                8 => {
+                7 => {
                     self.menu_open = false;
                     self.set_cursor_lock(true);
                 }
@@ -1101,8 +1097,6 @@ impl MirugengApp {
                     .update_flora_instances(DVec3::new(ax, 0.0, az), &gpu_lists);
             }
         }
-
-        state.pipeline.set_ssr_enabled(self.ssr_enabled);
 
         self.last_stats = state.pipeline.record_and_blit(
             &state.ctx,
