@@ -5,8 +5,6 @@
 //! - [`ui_menu`]: `Esc` ayarlar menüsü ve Debug HUD çizimi
 //! - [`world_gen`]: paralel başlangıç arazi üretimi ve texel-hizalı 2-kademeli CSM matrisleri
 
-mod ambient_audio;
-mod audio;
 mod player;
 mod ui_menu;
 mod weather;
@@ -38,7 +36,6 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
-use ambient_audio::AmbientAudio;
 use player::PlayerController;
 use ui_menu::{
     draw_debug_hud, draw_pause_menu, draw_world_map_2d, menu_hit_test, HudViewState, MenuViewState,
@@ -264,7 +261,6 @@ struct MirugengApp {
     cursor_pos: (f32, f32),
     hovered_menu_idx: Option<usize>,
     weather: WeatherSystem,
-    ambient_audio: AmbientAudio,
     discovery_idx: usize,
     discovery_notice: Option<(String, Instant)>,
     player: PlayerController,
@@ -383,10 +379,6 @@ impl MirugengApp {
         let map_open = map_test;
         let map_layer = map_layer_env.unwrap_or(3);
         let now = Instant::now();
-        let mut ambient_audio = AmbientAudio::new();
-        if max_frames.is_some() || screenshot_path.is_some() {
-            ambient_audio.set_muted(true);
-        }
         Self {
             seed,
             world,
@@ -425,7 +417,6 @@ impl MirugengApp {
             cursor_pos: (0.0, 0.0),
             hovered_menu_idx: None,
             weather: WeatherSystem::default(),
-            ambient_audio,
             discovery_idx: 0,
             discovery_notice: None,
             player,
@@ -859,39 +850,12 @@ impl MirugengApp {
         self.last_frame_time = now;
 
         let ui_blocking = self.menu_open || self.map_open;
-        let prev_feet = self.player.feet_pos;
         if !ui_blocking {
             self.player.update(dt, &self.pressed_keys, &self.world);
         }
         {
             let eye = self.player.eye_position();
-            let (forward, _, _) = self.player.basis();
             self.weather.update(dt, eye.x, eye.y, eye.z, self.seed);
-            if !ui_blocking {
-                let new_feet = self.player.feet_pos;
-                let horiz_speed = ((new_feet.x - prev_feet.x).hypot(new_feet.z - prev_feet.z)
-                    as f32)
-                    / dt.max(0.001);
-                let feet_f32 = self.player.feet_position_f32();
-                let in_water = self.world.is_water_at(feet_f32 + Vec3::Y * 0.8);
-                let ground_v = EditableMicroWorld::world_to_voxel(feet_f32 - Vec3::Y * 0.15);
-                let ground_mat = self.world.get_voxel(ground_v[0], ground_v[1], ground_v[2]);
-                let rain_intensity = self.weather.weather_params()[0];
-                let wp = self.weather.wind_params();
-                let wind_speed = (wp[0] * wp[0] + wp[1] * wp[1]).sqrt();
-                self.ambient_audio.update(
-                    dt,
-                    horiz_speed,
-                    self.player.grounded,
-                    in_water,
-                    self.player.fly_mode,
-                    self.player.glide_mode,
-                    self.player.vel_y,
-                    ground_mat,
-                    rain_intensity,
-                    wind_speed,
-                );
-            }
         }
         self.pump_infinite_streaming();
 
