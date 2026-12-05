@@ -1,0 +1,784 @@
+//! Deterministik Çok-Katmanlı Prosedürel Ağaç Üreticisi.
+//!
+//! Her ağaç kendi tohumu (`tree_seed`) ile:
+//! - Kıvrımlı ana gövde ve yüzey kökleri,
+//! - 3 seviyeli budaklı dal iskeleti (ana dallar -> ikincil dallar -> ince uç dallar),
+//! - Dalların ucunda yuvarlak/oval toplar yerine 3B gürültüyle kenarları oyulmuş,
+//!   dal yönüne uzanan anizotropik, basamaklı/köşeli yaprak rafları ve doğal gökyüzü boşlukları üretir.
+
+use glam::{Vec3, Vec3Swizzles};
+
+use crate::greedy_mesher::{PaddedChunk, PADDED_SIZE};
+use crate::{hash3_f32, material};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProcTreeKind {
+    Oak,
+    Birch,
+    AutumnOak,
+    WeepingWillow,
+    Pine,
+    Jungle,
+    Acacia,
+}
+
+#[inline]
+fn rng_f32(state: &mut u64) -> f32 {
+    *state = state
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    ((*state >> 33) as u32) as f32 / (u32::MAX as f32)
+}
+
+#[inline]
+fn dist_sq_point_segment(p: Vec3, a: Vec3, b: Vec3) -> (f32, f32) {
+    let ab = b - a;
+    let len2 = ab.length_squared().max(1e-6);
+    let t = ((p - a).dot(ab) / len2).clamp(0.0, 1.0);
+    let proj = a + ab * t;
+    ((p - proj).length_squared(), t)
+}
+
+#[inline]
+fn smoothstep(t: f32) -> f32 {
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// 3B tutarlı değer gürültüsü ([-1.0, 1.0]); tekil voksel paraziti yerine
+/// çok-vokselli bloklu çıkıntılar, oyuklar ve katmanlı kenarlar üretir.
+#[inline]
+fn value_noise_3d(p: Vec3, seed: i32) -> f32 {
+    let fx = p.x.floor();
+    let fy = p.y.floor();
+    let fz = p.z.floor();
+    let ix = fx as i32;
+    let iy = fy as i32;
+    let iz = fz as i32;
+
+    let ux = smoothstep(p.x - fx);
+    let uy = smoothstep(p.y - fy);
+    let uz = smoothstep(p.z - fz);
+
+    let c000 = hash3_f32(ix + seed, iy, iz - seed);
+    let c100 = hash3_f32(ix + 1 + seed, iy, iz - seed);
+    let c010 = hash3_f32(ix + seed, iy + 1, iz - seed);
+    let c110 = hash3_f32(ix + 1 + seed, iy + 1, iz - seed);
+    let c001 = hash3_f32(ix + seed, iy, iz + 1 - seed);
+    let c101 = hash3_f32(ix + 1 + seed, iy, iz + 1 - seed);
+    let c011 = hash3_f32(ix + seed, iy + 1, iz + 1 - seed);
+    let c111 = hash3_f32(ix + 1 + seed, iy + 1, iz + 1 - seed);
+
+    let x00 = c000 + (c100 - c000) * ux;
+    let x10 = c010 + (c110 - c010) * ux;
+    let x01 = c001 + (c101 - c001) * ux;
+    let x11 = c011 + (c111 - c011) * ux;
+
+    let y0 = x00 + (x10 - x00) * uy;
+    let y1 = x01 + (x11 - x01) * uy;
+
+    (y0 + (y1 - y0) * uz) * 2.0 - 1.0
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct LeafShelf {
+    pub center: Vec3,
+    pub forward: Vec3,
+    pub right: Vec3,
+    pub up: Vec3,
+    /// Anizotropik yarı-boyutlar: (x: dal yönü uzunluğu, y: kalınlık, z: yan genişlik)
+    pub half_extents: Vec3,
+    pub droop: f32,
+    pub aabb_half: Vec3,
+    pub seed_offset: i32,
+}
+
+impl LeafShelf {
+    fn new(
+        center: Vec3,
+        dir_hint: Vec3,
+        up_hint: Vec3,
+        half_extents: Vec3,
+        droop: f32,
+        seed_offset: i32,
+    ) -> Self {
+        let up_n = up_hint.normalize_or_zero();
+        let up = if up_n.length_squared() > 0.5 {
+            up_n
+        } else {
+            Vec3::Y
+        };
+        let mut fwd = dir_hint - up * dir_hint.dot(up);
+        if fwd.length_squared() < 1e-4 {
+            fwd = Vec3::X;
+        }
+        let forward = fwd.normalize();
+        let right = forward.cross(up).normalize_or_zero();
+        let up = right.cross(forward).normalize();
+
+        let hx = half_extents.x.max(0.28);
+        let hy = half_extents.y.max(0.20);
+        let hz = half_extents.z.max(0.26);
+        let ext = Vec3::new(hx, hy, hz);
+
+        // Dünya eksenli muhafazakar AABB yarı-boyutları (gürültü ve sarkma payı dahil)
+        let pad = 1.48;
+        let ax = (forward.x.abs() * hx + up.x.abs() * hy + right.x.abs() * hz) * pad;
+        let ay = (forward.y.abs() * hx + up.y.abs() * hy + right.y.abs() * hz) * pad + droop + 0.35;
+        let az = (forward.z.abs() * hx + up.z.abs() * hy + right.z.abs() * hz) * pad;
+
+        Self {
+            center,
+            forward,
+            right,
+            up,
+            half_extents: ext,
+            droop,
+            aabb_half: Vec3::new(ax, ay, az),
+            seed_offset,
+        }
+    }
+}
+
+pub struct TreeSkeleton {
+    pub kind: ProcTreeKind,
+    pub trunk_mat: u8,
+    pub leaf_mat: u8,
+    pub trunk_segs: Vec<(Vec3, Vec3, f32, f32)>, // (a, b, r_a, r_b)
+    pub leaf_shelves: Vec<LeafShelf>,
+    pub willow_strands: Vec<(Vec3, f32, i32)>, // (anchor, drop_len, seed_offset)
+    pub max_radius: f32,
+    pub total_height: f32,
+}
+
+/// Her ağaç konumu ve tohumu için 3 seviyeli budaklı dal iskeleti ve
+/// köşeli/basamaklı anizotropik yaprak rafları oluşturur.
+pub fn build_tree_skeleton(kind: ProcTreeKind, tree_seed: u64, voxel_m: f32) -> TreeSkeleton {
+    let mut rng = tree_seed ^ 0x9E37_79B9_7F4A_7C15;
+    let base_yaw = rng_f32(&mut rng) * std::f32::consts::TAU;
+    let lean_x = (rng_f32(&mut rng) - 0.5) * 0.14;
+    let lean_z = (rng_f32(&mut rng) - 0.5) * 0.14;
+
+    let (trunk_mat, leaf_mat, h_min, h_max, base_r): (u8, u8, f32, f32, f32) = match kind {
+        ProcTreeKind::Oak => (material::WOOD, material::LEAVES, 9.0, 14.2, 0.44),
+        ProcTreeKind::Birch => (material::BIRCH_WOOD, material::BIRCH_LEAVES, 8.0, 12.4, 0.24),
+        ProcTreeKind::AutumnOak => (material::WOOD, material::AUTUMN_LEAVES, 8.4, 13.4, 0.40),
+        ProcTreeKind::WeepingWillow => (material::WOOD, material::LEAVES, 8.6, 12.6, 0.46),
+        ProcTreeKind::Pine => (material::WOOD, material::LEAVES, 9.8, 15.6, 0.36),
+        ProcTreeKind::Jungle => (material::WOOD, material::LEAVES, 12.4, 17.6, 0.56),
+        ProcTreeKind::Acacia => (material::WOOD, material::LEAVES, 7.0, 10.6, 0.34),
+    };
+
+    let height = h_min + rng_f32(&mut rng) * (h_max - h_min);
+    let r0 = base_r.max(voxel_m * 0.58);
+    let min_twig_r = (voxel_m * 0.48).max(0.11);
+    let mut trunk_segs = Vec::with_capacity(64);
+    let mut leaf_shelves = Vec::with_capacity(48);
+    let mut willow_strands = Vec::new();
+
+    let mut max_r = 2.5f32;
+    let mut max_y = height;
+
+    // 1. Kıvrımlı ana gövde (5 segment)
+    let trunk_top_frac = match kind {
+        ProcTreeKind::Pine => 0.92,
+        ProcTreeKind::Birch => 0.84,
+        ProcTreeKind::Jungle => 0.76,
+        ProcTreeKind::Acacia => 0.54,
+        _ => 0.64,
+    };
+    let segs = 5usize;
+    let mut prev = Vec3::ZERO;
+    for s in 1..=segs {
+        let f = s as f32 / segs as f32;
+        let y = height * trunk_top_frac * f;
+        let wiggle_amp = match kind {
+            ProcTreeKind::Pine => 0.16,
+            ProcTreeKind::Acacia => 0.52,
+            ProcTreeKind::Jungle => 0.28,
+            _ => 0.34,
+        };
+        let wiggle_x = (f * 3.7 + base_yaw).sin() * wiggle_amp * f;
+        let wiggle_z = (f * 3.1 + base_yaw).cos() * wiggle_amp * f;
+        let next = Vec3::new(lean_x * y + wiggle_x, y, lean_z * y + wiggle_z);
+        let ra = r0 * (1.0 - (f - 1.0 / segs as f32) * 0.52);
+        let rb = (r0 * (1.0 - f * 0.58)).max(voxel_m * 0.46);
+        trunk_segs.push((prev, next, ra, rb));
+        max_y = max_y.max(next.y + 0.5);
+        prev = next;
+    }
+    let trunk_tip = prev;
+
+    // 2. Güçlü, iki segmentli kıvrımlı yüzey/payanda kökleri (eğimde havada kalmaz!)
+    let root_cnt = match kind {
+        ProcTreeKind::Birch => 3,
+        ProcTreeKind::Jungle => 6,
+        _ => 4 + (rng_f32(&mut rng) * 2.0) as usize,
+    };
+    for ri in 0..root_cnt {
+        let ang = base_yaw
+            + (ri as f32 / root_cnt as f32) * std::f32::consts::TAU
+            + (rng_f32(&mut rng) - 0.5) * 0.45;
+        let len = (0.95 + rng_f32(&mut rng) * 0.95)
+            * match kind {
+                ProcTreeKind::Birch => 0.62,
+                ProcTreeKind::Jungle => 1.55,
+                _ => 1.05,
+            };
+        let root_h = if kind == ProcTreeKind::Jungle {
+            1.45 + rng_f32(&mut rng) * 0.65
+        } else {
+            0.78 + rng_f32(&mut rng) * 0.36
+        };
+        let a = Vec3::new(0.0, root_h, 0.0);
+        let mid = Vec3::new(ang.cos() * len * 0.52, root_h * 0.32, ang.sin() * len * 0.52);
+        let b = Vec3::new(ang.cos() * len, -0.22, ang.sin() * len);
+        trunk_segs.push((a, mid, r0 * 0.68, r0 * 0.46));
+        trunk_segs.push((mid, b, r0 * 0.46, (voxel_m * 0.48).max(0.14)));
+    }
+
+    let mut seed_idx = 101i32;
+    let mut push_shelf =
+        |center: Vec3, dir_hint: Vec3, up_hint: Vec3, rx: f32, ry: f32, rz: f32, droop: f32| {
+            seed_idx = seed_idx.wrapping_add(37);
+            let shelf = LeafShelf::new(
+                center,
+                dir_hint,
+                up_hint,
+                Vec3::new(rx, ry, rz),
+                droop,
+                seed_idx,
+            );
+            max_r = max_r.max(center.xz().length() + shelf.aabb_half.x.max(shelf.aabb_half.z) + 0.25);
+            max_y = max_y.max(center.y + shelf.aabb_half.y + 0.25);
+            leaf_shelves.push(shelf);
+        };
+
+    if kind == ProcTreeKind::Pine {
+        // Çam: oval yastık değil, merkezden dışa uzanan ve hafif aşağı sarkan yıldız/kol şeklinde iğne yapraklı dallar
+        let tiers = 7 + (rng_f32(&mut rng) * 2.0) as usize;
+        let golden = 2.399_963_2f32;
+        for ti in 0..tiers {
+            let f = ti as f32 / tiers.max(1) as f32;
+            let y = height * (0.24 + f * 0.66);
+            let wiggle_x = (f * 3.7 + base_yaw).sin() * 0.16 * f;
+            let wiggle_z = (f * 3.1 + base_yaw).cos() * 0.16 * f;
+            let start = Vec3::new(lean_x * y + wiggle_x, y, lean_z * y + wiggle_z);
+            let tier_reach =
+                (3.3 * (1.0 - f * 0.74) + (rng_f32(&mut rng) - 0.5) * 0.45).max(0.80);
+            let spokes = if f < 0.55 { 4 } else { 3 };
+
+            for si in 0..spokes {
+                let ang = base_yaw
+                    + (ti as f32 * 1.18)
+                    + si as f32 * golden
+                    + (rng_f32(&mut rng) - 0.5) * 0.36;
+                let dir = Vec3::new(ang.cos(), 0.0, ang.sin());
+                let side = Vec3::new(-dir.z, 0.0, dir.x);
+                let blen = tier_reach * (0.80 + rng_f32(&mut rng) * 0.34);
+
+                // Seviye 1: Ana çam kolu (dirsekli, hafif aşağı sarkan)
+                let mid_dy = -0.15 - (1.0 - f) * 0.14;
+                let mid = start + dir * (blen * 0.55) + Vec3::Y * mid_dy;
+                let tip_dy = -0.48 - (1.0 - f) * 0.30 + rng_f32(&mut rng) * 0.22;
+                let tip = start + dir * blen + Vec3::Y * tip_dy;
+                let br_r = (r0 * 0.36).max(min_twig_r);
+                trunk_segs.push((start, mid, br_r, (br_r * 0.72).max(min_twig_r)));
+                trunk_segs.push((mid, tip, (br_r * 0.72).max(min_twig_r), min_twig_r));
+
+                // İnce, dal boyunca uzanan dar iğne yaprak kolu (yuvarlak değil, uzun ince şerit/raf!)
+                let arm_len = (blen * 0.40).clamp(0.46, 1.15);
+                let arm_w = (arm_len * 0.38).clamp(0.28, 0.52);
+                push_shelf(
+                    start.lerp(tip, 0.64) + Vec3::Y * 0.14,
+                    dir,
+                    Vec3::Y,
+                    arm_len,
+                    0.24 + rng_f32(&mut rng) * 0.10,
+                    arm_w,
+                    0.22 + rng_f32(&mut rng) * 0.14,
+                );
+                push_shelf(
+                    tip + dir * 0.16 + Vec3::Y * 0.08,
+                    dir,
+                    Vec3::Y,
+                    arm_len * 0.85,
+                    0.22 + rng_f32(&mut rng) * 0.10,
+                    arm_w * 0.88,
+                    0.34 + rng_f32(&mut rng) * 0.16,
+                );
+
+                // Seviye 2: Ana koldan yanlara ayrılan 2 küçük iğne dalcığı
+                if blen > 1.25 {
+                    for &lat_sign in &[-1.0f32, 1.0f32] {
+                        let lat_dir = (dir * 0.72 + side * (lat_sign * 0.68)).normalize();
+                        let lat_start = start.lerp(tip, 0.52 + rng_f32(&mut rng) * 0.18);
+                        let lat_len = blen * (0.34 + rng_f32(&mut rng) * 0.12);
+                        let lat_tip = lat_start + lat_dir * lat_len + Vec3::Y * (-0.18);
+                        trunk_segs.push((lat_start, lat_tip, min_twig_r, min_twig_r * 0.85));
+                        push_shelf(
+                            lat_tip + lat_dir * 0.08 + Vec3::Y * 0.10,
+                            lat_dir,
+                            Vec3::Y,
+                            (lat_len * 0.62).clamp(0.34, 0.72),
+                            0.22,
+                            0.30 + rng_f32(&mut rng) * 0.12,
+                            0.26,
+                        );
+                    }
+                }
+            }
+        }
+
+        // Sivri ve kademeli çam tepesi
+        for sp in 0..4 {
+            let sf = sp as f32;
+            let s_ang = base_yaw + sf * 1.9;
+            let dir = Vec3::new(s_ang.cos(), 0.0, s_ang.sin());
+            let off = Vec3::new(dir.x * 0.16, 0.20 + sf * 0.38, dir.z * 0.16);
+            let r_top = (0.64 - sf * 0.12).max(0.28);
+            push_shelf(
+                trunk_tip + off,
+                dir,
+                Vec3::Y,
+                r_top,
+                0.26,
+                r_top * 0.58,
+                0.18,
+            );
+        }
+    } else {
+        // Oak, AutumnOak, Birch, WeepingWillow, Jungle, Acacia: 3 Seviyeli Budaklı Dal İskeleti
+        let branch_cnt = match kind {
+            ProcTreeKind::Jungle => 6 + (rng_f32(&mut rng) * 2.0) as usize,
+            ProcTreeKind::Acacia => 4 + (rng_f32(&mut rng) * 2.0) as usize,
+            _ => 5 + (rng_f32(&mut rng) * 2.0) as usize,
+        };
+        let golden = 2.399_963_2f32;
+
+        for bi in 0..branch_cnt {
+            let bf = bi as f32 / branch_cnt.max(1) as f32;
+            let start_y = match kind {
+                ProcTreeKind::Jungle => trunk_tip.y * (0.64 + bf * 0.34),
+                ProcTreeKind::Acacia => trunk_tip.y * (0.58 + bf * 0.38),
+                _ => trunk_tip.y * (0.42 + bf * 0.52),
+            };
+            let f_t = (start_y / (height * trunk_top_frac)).clamp(0.0, 1.0);
+            let start = Vec3::new(
+                lean_x * start_y + (f_t * 3.7 + base_yaw).sin() * 0.34 * f_t,
+                start_y,
+                lean_z * start_y + (f_t * 3.1 + base_yaw).cos() * 0.34 * f_t,
+            );
+            let ang = base_yaw + bi as f32 * golden + (rng_f32(&mut rng) - 0.5) * 0.44;
+            let b_dir = Vec3::new(ang.cos(), 0.0, ang.sin());
+            let blen = match kind {
+                ProcTreeKind::Birch => 1.35 + rng_f32(&mut rng) * 0.95,
+                ProcTreeKind::WeepingWillow => 2.35 + rng_f32(&mut rng) * 1.25,
+                ProcTreeKind::Jungle => 2.85 + rng_f32(&mut rng) * 1.55,
+                ProcTreeKind::Acacia => 2.65 + rng_f32(&mut rng) * 1.35,
+                _ => 2.25 + rng_f32(&mut rng) * 1.45,
+            };
+            let up_dy = match kind {
+                ProcTreeKind::Birch => 1.35 + rng_f32(&mut rng) * 0.95,
+                ProcTreeKind::WeepingWillow => 1.05 + rng_f32(&mut rng) * 0.85,
+                ProcTreeKind::Jungle => 1.25 + rng_f32(&mut rng) * 1.15,
+                ProcTreeKind::Acacia => 1.35 + rng_f32(&mut rng) * 0.70,
+                _ => 0.85 + rng_f32(&mut rng) * 1.05,
+            };
+
+            // Seviye 1 (Ana Dal): dirsekli iki segment (start -> elbow -> bough_end)
+            let elbow_ang = ang + (if bi % 2 == 0 { 0.18 } else { -0.18 });
+            let elbow_dir = Vec3::new(elbow_ang.cos(), 0.0, elbow_ang.sin());
+            let elbow = start + elbow_dir * (blen * 0.48) + Vec3::Y * (up_dy * 0.52);
+            let bough_end_dy = if kind == ProcTreeKind::WeepingWillow {
+                up_dy * 0.72
+            } else {
+                up_dy
+            };
+            let bough_end = start + b_dir * blen + Vec3::Y * bough_end_dy;
+
+            let br_r = (r0 * 0.48).max(min_twig_r);
+            let br_mid_r = (br_r * 0.74).max(min_twig_r);
+            let br_end_r = (br_r * 0.56).max(min_twig_r);
+            trunk_segs.push((start, elbow, br_r, br_mid_r));
+            trunk_segs.push((elbow, bough_end, br_mid_r, br_end_r));
+
+            // Seviye 2 (İkincil Dallar): dirsekten 1, ana dal ucundan 2 ikincil dal
+            let sec_configs: [(Vec3, f32, f32); 3] = [
+                (elbow, ang + (if bi % 2 == 0 { -0.68 } else { 0.68 }), 0.52),
+                (bough_end, ang - 0.52 + (rng_f32(&mut rng) - 0.5) * 0.30, 0.56),
+                (bough_end, ang + 0.52 + (rng_f32(&mut rng) - 0.5) * 0.30, 0.56),
+            ];
+
+            for &(sec_origin, sec_ang, sec_scale) in &sec_configs {
+                let sec_dir = Vec3::new(sec_ang.cos(), 0.0, sec_ang.sin());
+                let sec_len = blen * sec_scale * (0.82 + rng_f32(&mut rng) * 0.32);
+                let sec_dy = match kind {
+                    ProcTreeKind::Birch => 0.65 + rng_f32(&mut rng) * 0.65,
+                    ProcTreeKind::WeepingWillow => 0.10 + rng_f32(&mut rng) * 0.35,
+                    ProcTreeKind::Acacia => 0.12 + rng_f32(&mut rng) * 0.25,
+                    _ => 0.25 + rng_f32(&mut rng) * 0.60,
+                };
+                let sec_end = sec_origin + sec_dir * sec_len + Vec3::Y * sec_dy;
+                let sec_r = (br_end_r * 0.76).max(min_twig_r);
+                trunk_segs.push((sec_origin, sec_end, br_end_r, sec_r));
+
+                // Seviye 3 (İnce Uç Dallar): her ikincil daldan 2 ince uç dal -> yaprak rafı taşır
+                for tw_i in 0..2 {
+                    let tw_sign = if tw_i == 0 { -1.0 } else { 1.0 };
+                    let tw_ang = sec_ang + tw_sign * (0.42 + rng_f32(&mut rng) * 0.28);
+                    let tw_dir = Vec3::new(tw_ang.cos(), 0.0, tw_ang.sin());
+                    let tw_len = sec_len * (0.48 + rng_f32(&mut rng) * 0.24);
+                    let tw_dy = match kind {
+                        ProcTreeKind::Birch => 0.42 + rng_f32(&mut rng) * 0.45,
+                        ProcTreeKind::WeepingWillow => -0.18 + rng_f32(&mut rng) * 0.28,
+                        ProcTreeKind::Acacia => 0.04 + rng_f32(&mut rng) * 0.16,
+                        _ => 0.16 + rng_f32(&mut rng) * 0.38,
+                    };
+                    let tw_tip = sec_end + tw_dir * tw_len + Vec3::Y * tw_dy;
+                    trunk_segs.push((sec_end, tw_tip, sec_r, min_twig_r));
+
+                    match kind {
+                        ProcTreeKind::Birch => {
+                            // Huş: ince yükselen dallar boyunca dağınık, dikey-açılı havadar küçük yaprak öbekleri
+                            let up_tilt = (Vec3::Y * 0.82 + tw_dir * 0.57).normalize();
+                            let rx = 0.42 + rng_f32(&mut rng) * 0.22;
+                            let ry = 0.46 + rng_f32(&mut rng) * 0.22;
+                            let rz = 0.34 + rng_f32(&mut rng) * 0.18;
+                            push_shelf(
+                                tw_tip + tw_dir * 0.12 + Vec3::Y * 0.24,
+                                tw_dir,
+                                up_tilt,
+                                rx,
+                                ry,
+                                rz,
+                                0.05,
+                            );
+                            if rng_f32(&mut rng) > 0.42 {
+                                push_shelf(
+                                    sec_end.lerp(tw_tip, 0.45) + Vec3::Y * 0.28,
+                                    tw_dir,
+                                    up_tilt,
+                                    rx * 0.78,
+                                    ry * 0.80,
+                                    rz * 0.78,
+                                    0.04,
+                                );
+                            }
+                        }
+                        ProcTreeKind::WeepingWillow => {
+                            // Salkım Söğüt: üstte düzensiz yayılan ince raflar + aşağı sarkan yaprak perdeleri
+                            let rx = 0.76 + rng_f32(&mut rng) * 0.34;
+                            let rz = 0.56 + rng_f32(&mut rng) * 0.28;
+                            push_shelf(
+                                tw_tip + tw_dir * 0.18 + Vec3::Y * 0.24,
+                                tw_dir,
+                                Vec3::Y,
+                                rx,
+                                0.30 + rng_f32(&mut rng) * 0.12,
+                                rz,
+                                0.28,
+                            );
+                            // Düzensiz sarkan perde tutamları
+                            for st in 0..3 {
+                                let t_st = 0.35 + st as f32 * 0.32;
+                                let side_w = Vec3::new(-tw_dir.z, 0.0, tw_dir.x);
+                                let anchor = sec_end.lerp(tw_tip, t_st)
+                                    + side_w * ((rng_f32(&mut rng) - 0.5) * 0.75)
+                                    + tw_dir * (rng_f32(&mut rng) * 0.25);
+                                let drop_len = 1.8 + rng_f32(&mut rng) * 2.4;
+                                let strand_seed = 700 + (bi as i32) * 31 + (tw_i as i32) * 11 + st * 19;
+                                willow_strands.push((anchor, drop_len, strand_seed));
+                            }
+                        }
+                        ProcTreeKind::Jungle => {
+                            // Yağmur Ormanı Ağacı: geniş çok katmanlı şemsiye taç + seyrek sarkan sarmaşıklar
+                            let rx = 1.12 + rng_f32(&mut rng) * 0.48;
+                            let rz = rx * (0.66 + rng_f32(&mut rng) * 0.24);
+                            let ry = 0.34 + rng_f32(&mut rng) * 0.16;
+                            push_shelf(
+                                tw_tip + tw_dir * 0.24 + Vec3::Y * (0.28 + rng_f32(&mut rng) * 0.18),
+                                tw_dir,
+                                Vec3::Y,
+                                rx,
+                                ry,
+                                rz,
+                                0.10,
+                            );
+                            if rng_f32(&mut rng) > 0.52 {
+                                let vine_seed = 900 + (bi as i32) * 29 + (tw_i as i32) * 17;
+                                willow_strands.push((
+                                    tw_tip + Vec3::Y * 0.1,
+                                    2.2 + rng_f32(&mut rng) * 3.0,
+                                    vine_seed,
+                                ));
+                            }
+                        }
+                        ProcTreeKind::Acacia => {
+                            // Akasya: ince, yatay olarak genişleyen düz şemsiye yaprak tablaları
+                            let rx = 1.15 + rng_f32(&mut rng) * 0.42;
+                            let rz = rx * (0.72 + rng_f32(&mut rng) * 0.22);
+                            let ry = 0.21 + rng_f32(&mut rng) * 0.08;
+                            push_shelf(
+                                tw_tip + tw_dir * 0.28 + Vec3::Y * 0.18,
+                                tw_dir,
+                                Vec3::Y,
+                                rx,
+                                ry,
+                                rz,
+                                0.03,
+                            );
+                        }
+                        ProcTreeKind::Oak | ProcTreeKind::AutumnOak => {
+                            // Meşe & Sonbahar Meşesi: dal yönüne uzanan, üstü yassılaşmış, kenarları girintili geniş yaprak rafları
+                            let rx = 0.88 + rng_f32(&mut rng) * 0.42;
+                            let rz = rx * (0.58 + rng_f32(&mut rng) * 0.28);
+                            let ry = 0.30 + rng_f32(&mut rng) * 0.14;
+                            push_shelf(
+                                tw_tip + tw_dir * 0.22 + Vec3::Y * (0.26 + rng_f32(&mut rng) * 0.14),
+                                tw_dir,
+                                Vec3::Y,
+                                rx,
+                                ry,
+                                rz,
+                                0.08,
+                            );
+                            // Basamaklı yan/üst alt-raf (aralardan gökyüzü süzülmesi için boşluklu)
+                            if rng_f32(&mut rng) > 0.25 {
+                                let lat_dir = Vec3::new(-tw_dir.z, 0.0, tw_dir.x) * tw_sign;
+                                let sub_c = tw_tip
+                                    + lat_dir * (0.48 + rng_f32(&mut rng) * 0.35)
+                                    + Vec3::Y * (0.42 + rng_f32(&mut rng) * 0.22);
+                                push_shelf(
+                                    sub_c,
+                                    (tw_dir + lat_dir * 0.5).normalize(),
+                                    Vec3::Y,
+                                    rx * 0.68,
+                                    ry * 0.90,
+                                    rz * 0.74,
+                                    0.06,
+                                );
+                            }
+                        }
+                        ProcTreeKind::Pine => {}
+                    }
+                }
+            }
+        }
+
+        // Tepe tacı: dikey uzantı + asimetrik, basamaklı küçük raflar
+        let top_dir_cnt = if kind == ProcTreeKind::Birch { 3 } else { 4 };
+        for ti in 0..top_dir_cnt {
+            let t_ang = base_yaw + ti as f32 * 1.65 + (rng_f32(&mut rng) - 0.5) * 0.50;
+            let t_dir = Vec3::new(t_ang.cos(), 0.0, t_ang.sin());
+            let rad = if ti == top_dir_cnt - 1 {
+                0.20
+            } else {
+                0.75 + rng_f32(&mut rng) * 0.55
+            };
+            let top_tip = trunk_tip + t_dir * rad + Vec3::Y * (0.75 + ti as f32 * 0.35);
+            trunk_segs.push((trunk_tip, top_tip, (r0 * 0.38).max(min_twig_r), min_twig_r));
+
+            let (rx, ry, rz) = match kind {
+                ProcTreeKind::Birch => (0.48, 0.45, 0.36),
+                ProcTreeKind::WeepingWillow => (0.85, 0.32, 0.62),
+                ProcTreeKind::Acacia => (1.18, 0.22, 0.88),
+                ProcTreeKind::Jungle => (1.22, 0.36, 0.92),
+                _ => (0.95 + rng_f32(&mut rng) * 0.25, 0.32, 0.68 + rng_f32(&mut rng) * 0.20),
+            };
+            push_shelf(
+                top_tip + t_dir * 0.15 + Vec3::Y * 0.22,
+                t_dir,
+                Vec3::Y,
+                rx,
+                ry,
+                rz,
+                0.08,
+            );
+        }
+    }
+
+    for &(anchor, _, _) in &willow_strands {
+        max_r = max_r.max(anchor.xz().length() + 0.5);
+    }
+
+    TreeSkeleton {
+        kind,
+        trunk_mat,
+        leaf_mat,
+        trunk_segs,
+        leaf_shelves,
+        willow_strands,
+        max_radius: max_r.min(8.5),
+        total_height: (max_y + 0.5).max(height + 1.5),
+    }
+}
+
+/// Hazırlanan prosedürel ağaç iskeletini verilen chunk penceresine damgalar.
+#[allow(clippy::too_many_arguments)]
+pub fn stamp_procedural_tree(
+    chunk: &mut PaddedChunk,
+    skel: &TreeSkeleton,
+    tx: f32,
+    ty: f32,
+    tz: f32,
+    base_x: f32,
+    base_y: f32,
+    base_z: f32,
+    voxel_m: f32,
+    seed_hash: i32,
+) {
+    let lx0 = (((tx - skel.max_radius - base_x) / voxel_m).floor() as i32 + 1)
+        .clamp(0, PADDED_SIZE as i32 - 1) as usize;
+    let lx1 = (((tx + skel.max_radius - base_x) / voxel_m).ceil() as i32 + 1)
+        .clamp(0, PADDED_SIZE as i32 - 1) as usize;
+    let lz0 = (((tz - skel.max_radius - base_z) / voxel_m).floor() as i32 + 1)
+        .clamp(0, PADDED_SIZE as i32 - 1) as usize;
+    let lz1 = (((tz + skel.max_radius - base_z) / voxel_m).ceil() as i32 + 1)
+        .clamp(0, PADDED_SIZE as i32 - 1) as usize;
+    let ly0 = (((ty - 0.30 - base_y) / voxel_m).floor() as i32 + 1)
+        .clamp(0, PADDED_SIZE as i32 - 1) as usize;
+    let ly1 = (((ty + skel.total_height - base_y) / voxel_m).ceil() as i32 + 1)
+        .clamp(0, PADDED_SIZE as i32 - 1) as usize;
+
+    let strand_r = (voxel_m * 0.78).max(0.14);
+    let strand_r2 = strand_r * strand_r;
+
+    for lz in lz0..=lz1 {
+        let wz = base_z + (lz as f32 - 0.5) * voxel_m;
+        let dz = wz - tz;
+        for lx in lx0..=lx1 {
+            let wx = base_x + (lx as f32 - 0.5) * voxel_m;
+            let dx = wx - tx;
+            for ly in ly0..=ly1 {
+                let wy = base_y + (ly as f32 - 0.5) * voxel_m;
+                let dy = wy - ty;
+                if dy < -0.30 || dy > skel.total_height {
+                    continue;
+                }
+                let p = Vec3::new(dx, dy, dz);
+
+                // 1. 3-Seviyeli Gövde / Ana Dal / İkincil Dal / İnce Dal / Kök kontrolü
+                let mut is_wood = false;
+                for &(a, b, ra, rb) in &skel.trunk_segs {
+                    let (d2, t) = dist_sq_point_segment(p, a, b);
+                    let r = ra + (rb - ra) * t;
+                    if d2 <= r * r {
+                        is_wood = true;
+                        break;
+                    }
+                }
+                if is_wood {
+                    chunk.set(lx, ly, lz, skel.trunk_mat);
+                    continue;
+                }
+
+                // 2. Anizotropik, köşeli/basamaklı yaprak rafları + doğal gökyüzü boşlukları
+                if chunk.get(lx, ly, lz) != material::AIR {
+                    continue;
+                }
+
+                let mut min_d = 9.0f32;
+                let mut canopy_noise_cached: Option<(f32, f32)> = None;
+
+                for shelf in &skel.leaf_shelves {
+                    let rel = p - shelf.center;
+                    if rel.x.abs() > shelf.aabb_half.x
+                        || rel.y.abs() > shelf.aabb_half.y
+                        || rel.z.abs() > shelf.aabb_half.z
+                    {
+                        continue;
+                    }
+
+                    let (n_coarse, n_fine) = *canopy_noise_cached.get_or_insert_with(|| {
+                        let nc = value_noise_3d(p * 1.18, seed_hash);
+                        let nf = value_noise_3d(p * 2.55, seed_hash.wrapping_add(73));
+                        (nc, nf)
+                    });
+
+                    // Dal yönüne hizalı lokal koordinatlar
+                    let u = rel.dot(shelf.forward);
+                    let w = rel.dot(shelf.right);
+                    let v = rel.dot(shelf.up);
+
+                    let nu = u.abs() / shelf.half_extents.x;
+                    let nw = w.abs() / shelf.half_extents.z;
+                    let r_uw = (nu * nu + nw * nw).sqrt().min(1.6);
+
+                    let v_eff = v + shelf.droop * r_uw * r_uw;
+                    let nv = v_eff / shelf.half_extents.y;
+
+                    // Köşeli / basamaklı yatay profil (elipsoid değil!)
+                    let h_angular = nu.max(nw) * 0.72 + (nu + nw) * 0.22;
+
+                    // 2 voksellik yatay raf basamakları (terrace ledges)
+                    let step_q =
+                        (p.y / (voxel_m * 2.0)).floor() + (shelf.seed_offset & 7) as f32;
+                    let terrace_shift = (step_q * 1.618).sin() * 0.16;
+
+                    // Alt yüzey düz/keskin kesilir -> dallar açıkta kalır
+                    let v_dist = if nv < 0.0 {
+                        let tooth = if n_fine < -0.26 { -0.22 } else { 0.0 };
+                        (-nv) * 1.55 + tooth
+                    } else {
+                        nv * 1.05
+                    };
+
+                    let base_d = (h_angular + terrace_shift).max(v_dist) * 0.78
+                        + (h_angular + v_dist) * 0.18;
+                    let d = base_d + n_coarse * 0.42 + n_fine * 0.24;
+
+                    if d < min_d {
+                        min_d = d;
+                    }
+                }
+
+                // Salkım Söğüt & Yağmur Ormanı: dallardan sarkan düzensiz yaprak perdeleri / sarmaşıklar
+                let mut willow_hang = false;
+                if (skel.kind == ProcTreeKind::WeepingWillow
+                    || skel.kind == ProcTreeKind::Jungle)
+                    && min_d > 1.0
+                    && p.y > 1.1
+                {
+                    for &(anchor, drop_len, s_off) in &skel.willow_strands {
+                        if p.y <= anchor.y + 0.15 && p.y >= (anchor.y - drop_len).max(1.1) {
+                            let drop_t = (anchor.y - p.y).max(0.0);
+                            let sway_x = (drop_t * 1.7 + s_off as f32).sin() * voxel_m * 0.55;
+                            let sway_z = (drop_t * 1.4 - s_off as f32).cos() * voxel_m * 0.55;
+                            let ddx = p.x - (anchor.x + sway_x);
+                            let ddz = p.z - (anchor.z + sway_z);
+                            if ddx * ddx + ddz * ddz <= strand_r2 {
+                                // Perde içinde doğal kopukluklar
+                                let gap = hash3_f32(
+                                    lx as i32 + s_off,
+                                    ly as i32,
+                                    lz as i32 - s_off,
+                                );
+                                if gap > 0.18 {
+                                    willow_hang = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if min_d <= 1.0 || willow_hang {
+                    let (n_coarse, n_fine) = *canopy_noise_cached.get_or_insert_with(|| {
+                        let nc = value_noise_3d(p * 1.18, seed_hash);
+                        let nf = value_noise_3d(p * 2.55, seed_hash.wrapping_add(73));
+                        (nc, nf)
+                    });
+                    // Rafların içinde gökyüzü ve dalları gösteren doğal hava boşlukları
+                    let sky_pocket = !willow_hang && n_coarse > 0.34 && n_fine > 0.08;
+                    if !sky_pocket {
+                        let edge_rnd =
+                            hash3_f32(lx as i32 + seed_hash, ly as i32, lz as i32 - seed_hash);
+                        if willow_hang || min_d < 0.72 || edge_rnd > 0.24 {
+                            chunk.set(lx, ly, lz, skel.leaf_mat);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

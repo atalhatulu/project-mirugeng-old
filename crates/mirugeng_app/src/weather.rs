@@ -1,0 +1,224 @@
+//! Biyom-duyarlı dinamik hava durumu, yağmur, fırtına, kar ve rüzgar kontrolcüsü.
+
+use glam::Vec2;
+use mirugeng_voxel::biome_gen::{classify_biome, BiomeId};
+use mirugeng_voxel::sample_planet_climate;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WeatherMode {
+    AutoBiome,
+    Clear,
+    Rain,
+    Storm,
+    Snow,
+}
+
+impl WeatherMode {
+    pub fn next(self) -> Self {
+        match self {
+            Self::AutoBiome => Self::Clear,
+            Self::Clear => Self::Rain,
+            Self::Rain => Self::Storm,
+            Self::Storm => Self::Snow,
+            Self::Snow => Self::AutoBiome,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::AutoBiome => "OTO-BIYOM",
+            Self::Clear => "ACIK",
+            Self::Rain => "YAGMUR",
+            Self::Storm => "FIRTINA",
+            Self::Snow => "KAR",
+        }
+    }
+}
+
+pub const fn biome_label(biome: BiomeId) -> &'static str {
+    match biome {
+        BiomeId::TemperateForest => "ORMAN",
+        BiomeId::Taiga => "TAYGA",
+        BiomeId::Jungle => "YAGMUR-ORM",
+        BiomeId::Savanna => "SAVAN",
+        BiomeId::Desert => "COL",
+        BiomeId::Tundra => "TUNDRA",
+    }
+}
+
+pub struct WeatherSystem {
+    pub mode: WeatherMode,
+    pub active_biome: BiomeId,
+    pub rain_intensity: f32,
+    pub snow_intensity: f32,
+    pub wetness: f32,
+    pub snow_cover: f32,
+    pub wind: Vec2,
+    pub precip_time: f32,
+    pub lightning_flash: f32,
+    auto_clock: f32,
+    storm_flash_cooldown: f32,
+}
+
+impl Default for WeatherSystem {
+    fn default() -> Self {
+        Self {
+            mode: WeatherMode::AutoBiome,
+            active_biome: BiomeId::TemperateForest,
+            rain_intensity: 0.0,
+            snow_intensity: 0.0,
+            wetness: 0.0,
+            snow_cover: 0.0,
+            wind: Vec2::new(1.8, 0.7),
+            precip_time: 0.0,
+            lightning_flash: 0.0,
+            auto_clock: 0.0,
+            storm_flash_cooldown: 4.5,
+        }
+    }
+}
+
+impl WeatherSystem {
+    pub fn cycle_mode(&mut self) -> WeatherMode {
+        self.mode = self.mode.next();
+        self.mode
+    }
+
+    /// Her karede aktif biyomu belirler; yağmur, kar, ıslaklık, kar örtüsü ve rüzgarı günceller.
+    pub fn update(
+        &mut self,
+        dt: f32,
+        world_x: f32,
+        world_y: f32,
+        world_z: f32,
+        seed: u64,
+    ) {
+        let dt = dt.clamp(0.0, 0.1);
+        self.precip_time += dt;
+        self.auto_clock += dt;
+
+        let (abs_lat, temp, moisture, _) = sample_planet_climate(world_x, world_z, world_y, seed);
+        let biome = classify_biome(abs_lat, temp, moisture);
+        self.active_biome = biome;
+        let is_cold = matches!(biome, BiomeId::Tundra | BiomeId::Taiga) || temp < 0.34;
+
+        let (target_rain, target_snow, target_wind, storm_active) = match self.mode {
+            WeatherMode::Clear => (0.0, 0.0, Vec2::new(1.4, 0.5), false),
+            WeatherMode::Rain => (0.78, 0.0, Vec2::new(3.8, 1.6), false),
+            WeatherMode::Storm => (1.0, 0.0, Vec2::new(8.5, 3.6), true),
+            WeatherMode::Snow => (0.0, 0.90, Vec2::new(2.2, 1.1), false),
+            WeatherMode::AutoBiome => {
+                let cycle = (self.auto_clock * 0.035).sin() * 0.5 + 0.5;
+                match biome {
+                    BiomeId::Tundra => {
+                        let s = (0.60 + cycle * 0.38).clamp(0.0, 1.0);
+                        (0.0, s, Vec2::new(3.6, 1.8), false)
+                    }
+                    BiomeId::Taiga => {
+                        let s = ((moisture * 0.6 + cycle * 0.5 - 0.32) * 1.4).clamp(0.0, 0.95);
+                        (0.0, s, Vec2::new(2.6, 1.2), false)
+                    }
+                    BiomeId::Jungle => {
+                        let r = ((moisture * 0.75 + cycle * 0.45 - 0.36) * 1.4).clamp(0.0, 1.0);
+                        let storm = r > 0.82;
+                        let w = if storm {
+                            Vec2::new(6.8, 2.9)
+                        } else {
+                            Vec2::new(3.4, 1.5)
+                        };
+                        (r, 0.0, w, storm)
+                    }
+                    BiomeId::TemperateForest => {
+                        let drive = (moisture * 0.70 + cycle * 0.45 - 0.52).clamp(0.0, 1.0);
+                        (drive, 0.0, Vec2::new(2.6, 1.1), false)
+                    }
+                    BiomeId::Savanna => {
+                        let drive = ((moisture * 0.5 + cycle * 0.35 - 0.62) * 1.2).clamp(0.0, 0.45);
+                        (drive, 0.0, Vec2::new(4.2, 1.4), false)
+                    }
+                    BiomeId::Desert => (0.0, 0.0, Vec2::new(5.0, 1.8), false),
+                }
+            }
+        };
+
+        let blend = (dt * 0.85).min(1.0);
+        self.rain_intensity += (target_rain - self.rain_intensity) * blend;
+        self.snow_intensity += (target_snow - self.snow_intensity) * blend;
+
+        let gust = (self.precip_time * 0.65).sin() * 0.25 + 1.0;
+        self.wind = self.wind.lerp(target_wind * gust, (dt * 1.2).min(1.0));
+
+        // Islaklık: yağmurda artar, çöl/açık havada hızlı kurur
+        if self.rain_intensity > 0.05 {
+            self.wetness = (self.wetness + dt * 0.16 * self.rain_intensity).min(1.0);
+            self.snow_cover = (self.snow_cover - dt * 0.10 * self.rain_intensity).max(0.0);
+        } else {
+            let dry_rate = if biome == BiomeId::Desert { 0.18 } else { 0.06 };
+            self.wetness = (self.wetness - dt * dry_rate).max(0.0);
+        }
+
+        // Kar birikimi: Tundra/Taiga veya kar yağışında artar, sıcak biyomlarda erir
+        if self.snow_intensity > 0.05 {
+            self.snow_cover = (self.snow_cover + dt * 0.12 * self.snow_intensity).min(1.0);
+        } else if !is_cold && self.mode != WeatherMode::Snow {
+            let melt_rate = if biome == BiomeId::Desert || biome == BiomeId::Savanna {
+                0.18
+            } else {
+                0.05
+            };
+            self.snow_cover = (self.snow_cover - dt * melt_rate).max(0.0);
+        }
+
+        // Fırtına şimşek parlaması
+        self.lightning_flash = (self.lightning_flash - dt * 4.2).max(0.0);
+        if storm_active && self.rain_intensity > 0.65 {
+            self.storm_flash_cooldown -= dt;
+            if self.storm_flash_cooldown <= 0.0 {
+                self.lightning_flash = 1.0;
+                let h = ((self.precip_time * 17.31).sin().abs() * 6.0) + 3.5;
+                self.storm_flash_cooldown = h;
+            }
+        }
+    }
+
+    pub fn weather_params(&self) -> [f32; 4] {
+        [
+            self.rain_intensity,
+            self.snow_intensity,
+            self.wetness,
+            self.snow_cover,
+        ]
+    }
+
+    pub fn wind_params(&self) -> [f32; 4] {
+        [
+            self.wind.x,
+            self.wind.y,
+            self.precip_time,
+            self.lightning_flash,
+        ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_weather_rain_and_snow_accumulation() {
+        let mut ws = WeatherSystem::default();
+        ws.mode = WeatherMode::Rain;
+        for _ in 0..80 {
+            ws.update(0.1, 0.0, 80.0, 0.0, 421337);
+        }
+        assert!(ws.rain_intensity > 0.7, "Yagmur yogunlugu artmali");
+        assert!(ws.wetness > 0.5, "Yuzey islakligi artmali");
+
+        ws.mode = WeatherMode::Snow;
+        for _ in 0..120 {
+            ws.update(0.1, 0.0, 80.0, 0.0, 421337);
+        }
+        assert!(ws.snow_intensity > 0.8, "Kar yogunlugu artmali");
+        assert!(ws.snow_cover > 0.5, "Kar ortusu birikmeli");
+    }
+}

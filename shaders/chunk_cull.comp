@@ -1,0 +1,123 @@
+#version 460
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 0) uniform SceneUBO {
+    mat4 view_proj;
+    mat4 inv_view_proj;
+    mat4 light_vp[2];
+    vec4 cam_pos_time;
+    vec4 sun_dir_intensity;
+    vec4 fog_color_density;
+    vec4 screen_hud_params;
+    vec4 shadow_params;
+    vec4 planet_seed_params;
+} scene;
+
+struct GpuChunkMeta {
+    vec4 origin_scale;
+    uvec4 flags;
+    vec4 aabb_min;
+    vec4 aabb_max;
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer ChunkMetaBuf {
+    GpuChunkMeta chunk_metas[];
+};
+
+struct DrawIndexedIndirectCommand {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int vertexOffset;
+    uint firstInstance;
+};
+
+layout(std430, set = 0, binding = 2) buffer IndirectBuf {
+    DrawIndexedIndirectCommand cmds[];
+};
+
+layout(set = 0, binding = 3) uniform sampler2D hiz_tex;
+
+layout(push_constant) uniform CullPush {
+    uvec4 cmd_params; // x: solid_offset, y: solid_count, z: water_offset, w: water_count
+    vec4 hiz_params;  // x: hiz_w, y: hiz_h, z: max_mip, w: use_hiz (1.0 / 0.0)
+} pc;
+
+void main() {
+    uint gid = gl_GlobalInvocationID.x;
+    uint total = pc.cmd_params.y + pc.cmd_params.w;
+    if (gid >= total) {
+        return;
+    }
+
+    uint cmd_idx = (gid < pc.cmd_params.y)
+        ? (pc.cmd_params.x + gid)
+        : (pc.cmd_params.z + (gid - pc.cmd_params.y));
+
+    uint meta_idx = cmds[cmd_idx].firstInstance;
+    vec3 bmin = chunk_metas[meta_idx].aabb_min.xyz;
+    vec3 bmax = chunk_metas[meta_idx].aabb_max.xyz;
+
+    // 8 AABB köşesini clip-space'e dönüştür (RTE kamera-merkezli koordinatlar)
+    uint out_left = 0u, out_right = 0u, out_bot = 0u, out_top = 0u, out_near = 0u, out_far = 0u;
+    bool crosses_near = false;
+    vec2 uv_min = vec2(1.0);
+    vec2 uv_max = vec2(0.0);
+    float min_z = 1.0;
+
+    for (int i = 0; i < 8; ++i) {
+        vec3 p = vec3(
+            ((i & 1) != 0) ? bmax.x : bmin.x,
+            ((i & 2) != 0) ? bmax.y : bmin.y,
+            ((i & 4) != 0) ? bmax.z : bmin.z
+        );
+        vec4 c = scene.view_proj * vec4(p, 1.0);
+
+        if (c.x < -c.w) out_left++;
+        if (c.x >  c.w) out_right++;
+        if (c.y < -c.w) out_bot++;
+        if (c.y >  c.w) out_top++;
+        if (c.z <  0.0) out_near++;
+        if (c.z >  c.w) out_far++;
+
+        if (c.w <= 0.05 || c.z < 0.0) {
+            crosses_near = true;
+        } else {
+            vec3 ndc = c.xyz / c.w;
+            vec2 uv = ndc.xy * 0.5 + 0.5;
+            uv_min = min(uv_min, uv);
+            uv_max = max(uv_max, uv);
+            min_z = min(min_z, clamp(ndc.z, 0.0, 1.0));
+        }
+    }
+
+    // 1. GPU Frustum Culling
+    if (out_left == 8u || out_right == 8u || out_bot == 8u || out_top == 8u || out_near == 8u || out_far == 8u) {
+        cmds[cmd_idx].instanceCount = 0u;
+        return;
+    }
+
+    // 2. GPU Hi-Z Occlusion Culling (önceki karenin derinlik piramidine göre muhafazakâr test)
+    if (pc.hiz_params.w > 0.5 && !crosses_near) {
+        uv_min = clamp(uv_min, vec2(0.0), vec2(1.0));
+        uv_max = clamp(uv_max, vec2(0.0), vec2(1.0));
+
+        float px_w = (uv_max.x - uv_min.x) * pc.hiz_params.x;
+        float px_h = (uv_max.y - uv_min.y) * pc.hiz_params.y;
+        float mip = clamp(ceil(log2(max(max(px_w, px_h), 1.0))), 0.0, pc.hiz_params.z);
+
+        float z0 = textureLod(hiz_tex, vec2(uv_min.x, uv_min.y), mip).r;
+        float z1 = textureLod(hiz_tex, vec2(uv_max.x, uv_min.y), mip).r;
+        float z2 = textureLod(hiz_tex, vec2(uv_min.x, uv_max.y), mip).r;
+        float z3 = textureLod(hiz_tex, vec2(uv_max.x, uv_max.y), mip).r;
+        float hiz_max = max(max(z0, z1), max(z2, z3));
+
+        if (min_z > hiz_max + 0.0008) {
+            cmds[cmd_idx].instanceCount = 0u;
+            return;
+        }
+    }
+
+    cmds[cmd_idx].instanceCount = 1u;
+}

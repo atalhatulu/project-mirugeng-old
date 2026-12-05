@@ -1,0 +1,658 @@
+//! Oyuncu kontrolcüsü: yürüme, 3B çarpışma, klasik uçuş (`FLY`), Elytra süzülme (`GLIDE`) ve `Z` zoom.
+
+use std::collections::HashSet;
+
+use glam::{DVec3, Mat4, Vec3};
+use mirugeng_voxel::{EditableMicroWorld, LANDSCAPE_WATER_Y_M, MICRO_VOXEL_M};
+use winit::keyboard::KeyCode;
+
+const PLAYER_HEIGHT: f32 = 1.95;
+const PLAYER_CROUCH_HEIGHT: f32 = 1.35;
+const PLAYER_HALF_WIDTH: f32 = 0.36;
+const PLAYER_EYE_HEIGHT: f32 = 1.75;
+const PLAYER_CROUCH_EYE_HEIGHT: f32 = 1.15;
+const PLAYER_STEP_HEIGHT: f32 = 0.38;
+const GRAVITY: f32 = -20.0;
+const JUMP_VELOCITY: f32 = 7.6;
+const BASE_FOV_DEG: f32 = 68.0;
+const ZOOM_FOV_DEG: f32 = 18.0;
+
+pub struct PlayerController {
+    pub feet_pos: DVec3,
+    pub vel_y: f32,
+    pub glide_vel: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub roll: f32,
+    pub yaw_rate: f32,
+    pub fov_y_radians: f32,
+    pub look_sensitivity: f32,
+    pub grounded: bool,
+    pub fly_mode: bool,
+    pub glide_mode: bool,
+    pub crouching: bool,
+    pub eye_height: f32,
+    pub fly_speed_mult: f32,
+    pub fly_ramp: f32,
+    pub last_fly_speed_mps: f32,
+    bob_phase: f32,
+    bob_amp: f32,
+    landing_dip: f32,
+    water_splash_timer: f32,
+    coyote_timer: f32,
+    was_grounded: bool,
+    was_in_water: bool,
+    prev_vel_y: f32,
+}
+
+impl PlayerController {
+    pub fn new(feet_pos: Vec3, look_target: Vec3) -> Self {
+        let eye = feet_pos + Vec3::Y * PLAYER_EYE_HEIGHT;
+        let dir = (look_target - eye).normalize_or_zero();
+        let pitch = dir.y.clamp(-0.99, 0.99).asin();
+        let yaw = dir.z.atan2(dir.x);
+        Self {
+            feet_pos: feet_pos.as_dvec3(),
+            vel_y: 0.0,
+            glide_vel: Vec3::ZERO,
+            yaw,
+            pitch,
+            roll: 0.0,
+            yaw_rate: 0.0,
+            fov_y_radians: BASE_FOV_DEG.to_radians(),
+            look_sensitivity: 0.0026,
+            grounded: false,
+            fly_mode: false,
+            glide_mode: false,
+            crouching: false,
+            eye_height: PLAYER_EYE_HEIGHT,
+            fly_speed_mult: 1.0,
+            fly_ramp: 1.0,
+            last_fly_speed_mps: 60.0,
+            bob_phase: 0.0,
+            bob_amp: 0.0,
+            landing_dip: 0.0,
+            water_splash_timer: 0.0,
+            coyote_timer: 0.0,
+            was_grounded: false,
+            was_in_water: false,
+            prev_vel_y: 0.0,
+        }
+    }
+
+    pub fn adjust_fly_speed(&mut self, notches: f32) {
+        self.fly_speed_mult = (self.fly_speed_mult * 1.45f32.powf(notches)).clamp(0.1, 50_000.0);
+    }
+
+    pub fn toggle_glide(&mut self) {
+        if self.glide_mode {
+            self.glide_mode = false;
+            self.vel_y = self.glide_vel.y.clamp(-18.0, 12.0);
+        } else {
+            self.glide_mode = true;
+            self.fly_mode = false;
+            self.grounded = false;
+            self.crouching = false;
+            let (forward, _, _) = self.basis();
+            let init_speed = self.glide_vel.length().max(24.0);
+            self.glide_vel = forward * init_speed;
+            if self.feet_pos.y < (LANDSCAPE_WATER_Y_M + 1.0) as f64 {
+                self.feet_pos.y += 1.5;
+            }
+        }
+    }
+
+    #[inline]
+    #[allow(dead_code)]
+    pub fn water_splash_intensity(&self) -> f32 {
+        (self.water_splash_timer / 0.45).clamp(0.0, 1.0)
+    }
+
+    #[inline]
+    pub fn eye_position_f64(&self) -> DVec3 {
+        let zoom_damp = (1.0 / self.zoom_factor().max(1.0)).clamp(0.15, 1.0);
+        let bob_y = self.bob_amp * self.bob_phase.sin() * zoom_damp;
+        let splash_y = if self.water_splash_timer > 0.0 {
+            let t = 1.0 - (self.water_splash_timer / 0.45).clamp(0.0, 1.0);
+            -(t * std::f32::consts::PI).sin() * 0.06 * (1.0 - t)
+        } else {
+            0.0
+        };
+        let cam_offset_y = (self.eye_height + bob_y + self.landing_dip + splash_y).max(0.35);
+        self.feet_pos + DVec3::new(0.0, cam_offset_y as f64, 0.0)
+    }
+
+    #[inline]
+    pub fn eye_position(&self) -> Vec3 {
+        self.eye_position_f64().as_vec3()
+    }
+
+    #[inline]
+    pub fn feet_position_f32(&self) -> Vec3 {
+        self.feet_pos.as_vec3()
+    }
+
+    pub fn basis(&self) -> (Vec3, Vec3, Vec3) {
+        let (sy, cy) = self.yaw.sin_cos();
+        let (sp, cp) = self.pitch.sin_cos();
+        let fwd_flat = Vec3::new(cy, 0.0, sy);
+        let base_right = fwd_flat.cross(Vec3::Y).normalize();
+        let forward = Vec3::new(cy * cp, sp, sy * cp).normalize();
+        let base_up = base_right.cross(forward).normalize();
+        let (sr, cr) = self.roll.sin_cos();
+        let right = base_right * cr + base_up * sr;
+        let up = base_up * cr - base_right * sr;
+        (forward, right, up)
+    }
+
+    /// Kamera-merkezli (RTE / Floating Origin) projeksiyon: kamera her zaman (0, 0, 0) noktasındadır.
+    /// 2.600 km yörüngede ve yüzlerce km uzakta bile 0 kayan nokta titremesi ve tam 24-bit hassasiyet!
+    pub fn view_proj(&self, aspect: f32) -> (Mat4, Mat4) {
+        let eye_y = self.eye_position_f64().y as f32;
+        let (forward, _, up) = self.basis();
+        let view = Mat4::look_to_rh(Vec3::ZERO, forward, up);
+        // 75 km gezegen LOD ufku + 25.000 km yörünge görüşü için dinamik z_near/z_far!
+        let z_near = (0.22 + (eye_y - 400.0).max(0.0) * 0.002).min(250.0);
+        let z_far = (110_000.0 + eye_y.max(0.0) * 12.0).min(25_000_000.0);
+        let mut proj = Mat4::perspective_rh(self.fov_y_radians, aspect.max(0.1), z_near, z_far);
+        proj.y_axis.y *= -1.0; // Vulkan NDC Y-down
+        let vp = proj * view;
+        (vp, vp.inverse())
+    }
+
+    pub fn zoom_factor(&self) -> f32 {
+        BASE_FOV_DEG.to_radians() / self.fov_y_radians.max(0.05)
+    }
+
+    pub fn rotate(&mut self, dx: f32, dy: f32) {
+        let zoom_scale = (self.fov_y_radians / BASE_FOV_DEG.to_radians()).clamp(0.22, 1.0);
+        let sens = self.look_sensitivity * zoom_scale;
+        let dyaw = dx * sens;
+        self.yaw += dyaw;
+        self.yaw_rate = (self.yaw_rate + dyaw * 9.0).clamp(-3.5, 3.5);
+        self.pitch = (self.pitch - dy * sens).clamp(-1.48, 1.48);
+    }
+
+    #[inline]
+    fn current_height(&self) -> f32 {
+        if self.crouching {
+            PLAYER_CROUCH_HEIGHT
+        } else {
+            PLAYER_HEIGHT
+        }
+    }
+
+    fn collides<F: Fn(Vec3) -> bool>(is_solid: &F, feet: Vec3, height: f32) -> bool {
+        let r = PLAYER_HALF_WIDTH;
+        let h_steps = [0.06, height * 0.35, height * 0.68, height - 0.05];
+        let offsets = [
+            (0.0, 0.0),
+            (r, 0.0),
+            (-r, 0.0),
+            (0.0, r),
+            (0.0, -r),
+            (r * 0.7, r * 0.7),
+            (-r * 0.7, r * 0.7),
+            (r * 0.7, -r * 0.7),
+            (-r * 0.7, -r * 0.7),
+        ];
+        for &h in &h_steps {
+            let y = feet.y + h;
+            for &(ox, oz) in &offsets {
+                if is_solid(Vec3::new(feet.x + ox, y, feet.z + oz)) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn try_move_axis<F: Fn(Vec3) -> bool>(&mut self, is_solid: &F, dx: f32, dz: f32) {
+        if dx.abs() < 1e-6 && dz.abs() < 1e-6 {
+            return;
+        }
+        let h = self.current_height();
+        let cand = DVec3::new(
+            self.feet_pos.x + dx as f64,
+            self.feet_pos.y,
+            self.feet_pos.z + dz as f64,
+        );
+        if !Self::collides(is_solid, cand.as_vec3(), h) {
+            self.feet_pos = cand;
+            return;
+        }
+        if self.grounded {
+            for step in 1..=3 {
+                let lift = step as f32 * MICRO_VOXEL_M;
+                if lift > PLAYER_STEP_HEIGHT {
+                    break;
+                }
+                let stepped = DVec3::new(cand.x, cand.y + lift as f64, cand.z);
+                if !Self::collides(is_solid, stepped.as_vec3(), h) {
+                    self.feet_pos = stepped;
+                    return;
+                }
+            }
+        }
+    }
+
+    pub fn update(&mut self, dt: f32, keys: &HashSet<KeyCode>, world: &EditableMicroWorld) {
+        self.update_with_queries(
+            dt,
+            keys,
+            |p| world.is_solid_at(p),
+            |p| world.is_water_at(p),
+        );
+    }
+
+    pub fn update_with_solid<F: Fn(Vec3) -> bool>(
+        &mut self,
+        dt: f32,
+        keys: &HashSet<KeyCode>,
+        is_solid: F,
+    ) {
+        self.update_with_queries(dt, keys, is_solid, |p| p.y < LANDSCAPE_WATER_Y_M);
+    }
+
+    pub fn update_with_queries<F: Fn(Vec3) -> bool, W: Fn(Vec3) -> bool>(
+        &mut self,
+        dt: f32,
+        keys: &HashSet<KeyCode>,
+        is_solid: F,
+        is_water: W,
+    ) {
+        let speed_fov_bonus = if self.glide_mode {
+            ((self.glide_vel.length() - 22.0).max(0.0) * 0.24).clamp(0.0, 18.0)
+        } else {
+            0.0
+        };
+        let target_fov = if keys.contains(&KeyCode::KeyZ) {
+            ZOOM_FOV_DEG.to_radians()
+        } else {
+            (BASE_FOV_DEG + speed_fov_bonus).to_radians()
+        };
+        self.fov_y_radians += (target_fov - self.fov_y_radians) * (dt * 10.0).min(1.0);
+
+        self.landing_dip += (0.0 - self.landing_dip) * (dt * 12.0).min(1.0);
+        if self.water_splash_timer > 0.0 {
+            self.water_splash_timer = (self.water_splash_timer - dt).max(0.0);
+        }
+
+        if self.glide_mode {
+            self.bob_amp += (0.0 - self.bob_amp) * (dt * 12.0).min(1.0);
+            self.was_grounded = false;
+            self.was_in_water = false;
+            self.update_glide(dt, keys, &is_solid);
+            return;
+        }
+
+        self.roll += (0.0 - self.roll) * (dt * 10.0).min(1.0);
+        self.yaw_rate *= (-dt * 12.0).exp();
+
+        let (forward, right, _) = self.basis();
+        if self.fly_mode {
+            self.bob_amp += (0.0 - self.bob_amp) * (dt * 12.0).min(1.0);
+            self.was_grounded = false;
+            self.was_in_water = false;
+            self.crouching = false;
+            self.eye_height += (PLAYER_EYE_HEIGHT - self.eye_height) * (dt * 12.0).min(1.0);
+            let mut m = Vec3::ZERO;
+            if keys.contains(&KeyCode::KeyW) {
+                m += forward;
+            }
+            if keys.contains(&KeyCode::KeyS) {
+                m -= forward;
+            }
+            if keys.contains(&KeyCode::KeyD) {
+                m += right;
+            }
+            if keys.contains(&KeyCode::KeyA) {
+                m -= right;
+            }
+            if keys.contains(&KeyCode::Space) {
+                m += Vec3::Y;
+            }
+            if keys.contains(&KeyCode::ControlLeft) || keys.contains(&KeyCode::ControlRight) {
+                m -= Vec3::Y;
+            }
+            let boost =
+                keys.contains(&KeyCode::ShiftLeft) || keys.contains(&KeyCode::ShiftRight);
+            // İrtifaya uyarlanan + uçtukça ivmelenen + fare tekerleğiyle ayarlanan yörünge uçuş sistemi!
+            let alt_above = (self.feet_pos.y as f32 - 600.0).max(0.0);
+            let alt_mult = (1.0 + alt_above / 180.0).min(25_000.0);
+            let base_speed = if boost { 240.0 } else { 60.0 };
+            if m.length_squared() > 0.0 {
+                self.fly_ramp = (self.fly_ramp + dt * 1.65 * self.fly_ramp.sqrt()).min(16.0);
+                let speed = (base_speed * self.fly_speed_mult * self.fly_ramp * alt_mult)
+                    .min(2_500_000.0);
+                self.last_fly_speed_mps = speed;
+                self.feet_pos += m.normalize().as_dvec3() * (speed as f64 * dt as f64);
+            } else {
+                self.fly_ramp = 1.0;
+                self.last_fly_speed_mps =
+                    (base_speed * self.fly_speed_mult * alt_mult).min(2_500_000.0);
+            }
+            self.vel_y = 0.0;
+            self.grounded = false;
+            return;
+        }
+
+        let feet_v = self.feet_pos.as_vec3();
+        let mut water_hits = 0usize;
+        for i in 0..5 {
+            let frac = (i as f32 + 0.5) / 5.0;
+            if is_water(Vec3::new(feet_v.x, feet_v.y + PLAYER_HEIGHT * frac, feet_v.z)) {
+                water_hits += 1;
+            }
+        }
+        let submersion = water_hits as f32 / 5.0;
+        let in_water = submersion >= 0.40;
+        if in_water {
+            if !self.was_in_water {
+                let impact_v = self.vel_y.min(self.prev_vel_y);
+                if impact_v < -1.5 {
+                    self.landing_dip = (impact_v * 0.022).clamp(-0.26, -0.05);
+                    self.water_splash_timer = 0.45;
+                } else {
+                    self.water_splash_timer = 0.28;
+                }
+                self.vel_y *= 0.42;
+            }
+            self.was_in_water = true;
+            self.was_grounded = false;
+            self.coyote_timer = 0.0;
+            self.bob_amp += (0.0 - self.bob_amp) * (dt * 8.0).min(1.0);
+            // Gerçekçi su içi fiziği: Arşimet kaldırma kuvveti, su direnci ve dalış/yüzey çıkışı
+            self.crouching = false;
+            self.eye_height += (PLAYER_EYE_HEIGHT - self.eye_height) * (dt * 10.0).min(1.0);
+            let mut swim = Vec3::ZERO;
+            if keys.contains(&KeyCode::KeyW) {
+                swim += forward;
+            }
+            if keys.contains(&KeyCode::KeyS) {
+                swim -= forward;
+            }
+            if keys.contains(&KeyCode::KeyD) {
+                swim += right;
+            }
+            if keys.contains(&KeyCode::KeyA) {
+                swim -= right;
+            }
+            let sprint = keys.contains(&KeyCode::ShiftLeft) || keys.contains(&KeyCode::ShiftRight);
+            let swim_speed = if sprint { 10.5 } else { 5.8 };
+            let horiz = Vec3::new(swim.x, 0.0, swim.z);
+            let horiz_v = if horiz.length_squared() > 0.0 {
+                horiz.normalize() * swim_speed
+            } else {
+                Vec3::ZERO
+            };
+
+            // Kaldırma kuvveti: su yüzeyinde (~0.55 batma) dengede kalır, tam batmada yukarı iter
+            let buoyancy_accel = (submersion - 0.52) * 14.0;
+            let mut vert_accel = buoyancy_accel - 2.2;
+            if keys.contains(&KeyCode::Space) {
+                // Yüzeye yakınken zıplayarak kıyıya/havaya çıkabilme desteği
+                let at_surface = !is_water(Vec3::new(feet_v.x, feet_v.y + PLAYER_HEIGHT * 0.9, feet_v.z));
+                vert_accel += if at_surface { 26.0 } else { 18.0 };
+            }
+            if keys.contains(&KeyCode::ControlLeft) || keys.contains(&KeyCode::ControlRight) {
+                vert_accel -= 18.0;
+            }
+            let vert_drive = swim.y * swim_speed * 1.4;
+            self.vel_y = (self.vel_y + (vert_accel + vert_drive) * dt) * (-3.2 * dt).exp();
+            self.vel_y = self.vel_y.clamp(-10.5, 9.5);
+            let move_v = Vec3::new(horiz_v.x, self.vel_y, horiz_v.z);
+            let h = PLAYER_HEIGHT;
+            let substeps = ((dt * 60.0).ceil() as u32).clamp(1, 4);
+            let sub_dt = dt / substeps as f32;
+            for _ in 0..substeps {
+                self.try_move_axis(&is_solid, move_v.x * sub_dt, 0.0);
+                self.try_move_axis(&is_solid, 0.0, move_v.z * sub_dt);
+                let next_y = DVec3::new(
+                    self.feet_pos.x,
+                    self.feet_pos.y + (move_v.y * sub_dt) as f64,
+                    self.feet_pos.z,
+                );
+                if !Self::collides(&is_solid, next_y.as_vec3(), h) {
+                    self.feet_pos = next_y;
+                    self.grounded = false;
+                } else {
+                    if move_v.y < 0.0 {
+                        self.grounded = true;
+                    }
+                    self.vel_y = 0.0;
+                }
+            }
+            self.prev_vel_y = self.vel_y;
+            return;
+        }
+        self.was_in_water = false;
+
+        let wants_crouch =
+            keys.contains(&KeyCode::ControlLeft) || keys.contains(&KeyCode::ControlRight);
+        if wants_crouch {
+            self.crouching = true;
+        } else if self.crouching && !Self::collides(&is_solid, self.feet_pos.as_vec3(), PLAYER_HEIGHT) {
+            self.crouching = false;
+        }
+        let target_eye = if self.crouching {
+            PLAYER_CROUCH_EYE_HEIGHT
+        } else {
+            PLAYER_EYE_HEIGHT
+        };
+        self.eye_height += (target_eye - self.eye_height) * (dt * 14.0).min(1.0);
+
+        let (sy, cy) = self.yaw.sin_cos();
+        let fwd_flat = Vec3::new(cy, 0.0, sy);
+        let right_flat = fwd_flat.cross(Vec3::Y).normalize();
+        let mut wish = Vec3::ZERO;
+        if keys.contains(&KeyCode::KeyW) {
+            wish += fwd_flat;
+        }
+        if keys.contains(&KeyCode::KeyS) {
+            wish -= fwd_flat;
+        }
+        if keys.contains(&KeyCode::KeyD) {
+            wish += right_flat;
+        }
+        if keys.contains(&KeyCode::KeyA) {
+            wish -= right_flat;
+        }
+        let sprint = !self.crouching
+            && (keys.contains(&KeyCode::ShiftLeft) || keys.contains(&KeyCode::ShiftRight));
+        let speed = if self.crouching {
+            2.6
+        } else if sprint {
+            9.5
+        } else {
+            5.0
+        };
+        let horiz = if wish.length_squared() > 0.0 {
+            wish.normalize() * speed
+        } else {
+            Vec3::ZERO
+        };
+
+        if self.grounded {
+            self.coyote_timer = 0.11;
+        } else {
+            self.coyote_timer = (self.coyote_timer - dt).max(0.0);
+        }
+
+        if (self.grounded || self.coyote_timer > 0.0) && keys.contains(&KeyCode::Space) {
+            self.vel_y = JUMP_VELOCITY;
+            self.grounded = false;
+            self.coyote_timer = 0.0;
+        }
+        self.prev_vel_y = self.vel_y;
+        self.vel_y = (self.vel_y + GRAVITY * dt).max(-30.0);
+
+        let substeps = ((dt * 60.0).ceil() as u32).clamp(1, 4);
+        let sub_dt = dt / substeps as f32;
+        let h = self.current_height();
+
+        for _ in 0..substeps {
+            self.try_move_axis(&is_solid, horiz.x * sub_dt, 0.0);
+            self.try_move_axis(&is_solid, 0.0, horiz.z * sub_dt);
+
+            let next_y = DVec3::new(
+                self.feet_pos.x,
+                self.feet_pos.y + (self.vel_y * sub_dt) as f64,
+                self.feet_pos.z,
+            );
+            if !Self::collides(&is_solid, next_y.as_vec3(), h) {
+                self.feet_pos = next_y;
+                self.grounded = false;
+            } else {
+                if self.vel_y < 0.0 {
+                    self.grounded = true;
+                }
+                self.vel_y = 0.0;
+            }
+        }
+
+        if !self.was_grounded && self.grounded && self.prev_vel_y < -2.5 {
+            self.landing_dip = (self.prev_vel_y * 0.018).clamp(-0.24, -0.04);
+        }
+        self.was_grounded = self.grounded;
+
+        let moving_on_ground = self.grounded && horiz.length_squared() > 0.25;
+        let (target_bob_amp, bob_freq) = if !moving_on_ground {
+            (0.0, 0.0)
+        } else if self.crouching {
+            (0.018, 7.0)
+        } else if sprint {
+            (0.056, 13.5)
+        } else {
+            (0.034, 9.5)
+        };
+        self.bob_amp += (target_bob_amp - self.bob_amp) * (dt * 12.0).min(1.0);
+        if moving_on_ground {
+            self.bob_phase = (self.bob_phase + bob_freq * dt) % (std::f32::consts::TAU * 64.0);
+        }
+    }
+
+    fn update_glide<F: Fn(Vec3) -> bool>(&mut self, dt: f32, keys: &HashSet<KeyCode>, is_solid: &F) {
+        self.crouching = false;
+        self.eye_height += (PLAYER_EYE_HEIGHT - self.eye_height) * (dt * 12.0).min(1.0);
+
+        let mut steer_input = 0.0f32;
+        if keys.contains(&KeyCode::KeyA) {
+            steer_input -= 1.0;
+        }
+        if keys.contains(&KeyCode::KeyD) {
+            steer_input += 1.0;
+        }
+        if steer_input.abs() > 0.01 {
+            self.yaw += steer_input * 1.45 * dt;
+        }
+
+        let target_roll =
+            ((self.yaw_rate * 0.36 + steer_input * 0.42).clamp(-0.46, 0.46)) * -1.0;
+        self.roll += (target_roll - self.roll) * (dt * 7.5).min(1.0);
+        self.yaw_rate *= (-dt * 10.0).exp();
+
+        let (forward, _, _) = self.basis();
+        let horiz_fwd = Vec3::new(forward.x, 0.0, forward.z).normalize_or_zero();
+        let pitch_sin = forward.y;
+        let cos_pitch = (1.0 - pitch_sin * pitch_sin).max(0.0).sqrt();
+
+        let lift = cos_pitch * cos_pitch * 15.5;
+        self.glide_vel.y += (-16.5 + lift) * dt;
+
+        if pitch_sin < -0.05 {
+            let dive_gain = (-pitch_sin) * 28.0 * dt;
+            self.glide_vel += horiz_fwd * dive_gain;
+        } else if pitch_sin > 0.08 {
+            let h_speed = Vec3::new(self.glide_vel.x, 0.0, self.glide_vel.z).length();
+            let climb = pitch_sin * h_speed * 0.58 * dt;
+            self.glide_vel.y += climb;
+            self.glide_vel.x *= (1.0 - pitch_sin * 0.35 * dt).max(0.5);
+            self.glide_vel.z *= (1.0 - pitch_sin * 0.35 * dt).max(0.5);
+        }
+
+        let boosting = keys.contains(&KeyCode::ShiftLeft) || keys.contains(&KeyCode::ShiftRight);
+        if boosting {
+            self.glide_vel += forward * 42.0 * dt;
+        } else if keys.contains(&KeyCode::KeyW) {
+            self.glide_vel += forward * 10.0 * dt;
+        } else if keys.contains(&KeyCode::KeyS) {
+            self.glide_vel *= (-dt * 2.2).exp();
+        }
+
+        let speed = self.glide_vel.length().clamp(8.0, 96.0);
+        let aligned = forward * speed;
+        self.glide_vel = self.glide_vel.lerp(aligned, (dt * 3.2).min(1.0));
+        self.glide_vel *= (-dt * 0.14).exp();
+
+        let substeps = ((dt * 60.0).ceil() as u32).clamp(1, 4);
+        let sub_dt = dt / substeps as f32;
+        let h = PLAYER_HEIGHT;
+        for _ in 0..substeps {
+            let next_pos = self.feet_pos + self.glide_vel.as_dvec3() * sub_dt as f64;
+            if !Self::collides(is_solid, next_pos.as_vec3(), h) {
+                self.feet_pos = next_pos;
+            } else {
+                self.glide_mode = false;
+                self.grounded = true;
+                self.vel_y = 0.0;
+                self.glide_vel = Vec3::ZERO;
+                break;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_head_bob_landing_dip_and_water_entry() {
+        let mut p = PlayerController::new(Vec3::new(0.0, 70.0, 0.0), Vec3::new(10.0, 70.0, 0.0));
+        let mut keys = HashSet::new();
+        let flat_ground = |pos: Vec3| pos.y < 70.0;
+        let no_water = |_pos: Vec3| false;
+
+        // Settle onto ground
+        for _ in 0..15 {
+            p.update_with_queries(1.0 / 60.0, &keys, flat_ground, no_water);
+        }
+        assert!(p.grounded);
+        let rest_eye_y = p.eye_position().y;
+
+        // Walk forward -> head bob should become non-zero
+        keys.insert(KeyCode::KeyW);
+        let mut max_delta = 0.0f32;
+        for _ in 0..30 {
+            p.update_with_queries(1.0 / 60.0, &keys, flat_ground, no_water);
+            max_delta = max_delta.max((p.eye_position().y - rest_eye_y).abs());
+        }
+        assert!(max_delta > 0.005, "expected walking head-bob, got {max_delta}");
+
+        // Fall from height -> landing dip should be negative on impact
+        keys.clear();
+        p.feet_pos.y = 78.0;
+        p.grounded = false;
+        p.was_grounded = false;
+        p.vel_y = -10.0;
+        for _ in 0..80 {
+            p.update_with_queries(1.0 / 60.0, &keys, flat_ground, no_water);
+            if p.grounded {
+                break;
+            }
+        }
+        assert!(p.grounded);
+        assert!(p.landing_dip < -0.02, "expected landing dip, got {}", p.landing_dip);
+
+        // Water entry -> splash timer & velocity damping
+        p.feet_pos.y = 66.0;
+        p.grounded = false;
+        p.vel_y = -8.0;
+        let deep_water = |pos: Vec3| pos.y < 64.0;
+        for _ in 0..30 {
+            p.update_with_queries(1.0 / 60.0, &keys, |_p| false, deep_water);
+        }
+        assert!(p.water_splash_intensity() > 0.0);
+    }
+}

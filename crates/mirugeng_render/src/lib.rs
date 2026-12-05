@@ -1,15 +1,24 @@
 //! Mirugeng Vulkan 1.3 donanım katmanı ve kamera yardımcıları.
 //!
-//! Bu katman yalnızca GPU-odaklı micro-voxel compute/raymarching hattı için
-//! gerekli temel Vulkan altyapısını (`context`), compute raymarching hattını (`voxel_pipeline`),
-//! bitmap Debug HUD katmanını (`hud`) ve 3B kamera/ışık yapılarını (`camera_3d`) içerir.
+//! 12.5 cm hibrit micro-voxel mesh işlem hattını (`mesh_pipeline`), GPU-Instanced bitki örtüsünü (`flora`),
+//! Vulkan 1.3 RHI altyapısını (`context`), bitmap Debug HUD katmanını (`hud`) ve 3B kamera/ışık yapılarını (`camera_3d`) içerir.
 
 pub mod camera_3d;
 pub mod context;
+pub mod flora;
 pub mod hud;
-pub mod voxel_pipeline;
+pub mod mesh_pipeline;
 
 pub use camera_3d::{AmbientLight, Camera3D, DirectionalLight};
 pub use context::{Swapchain, VulkanContext, FRAMES_IN_FLIGHT};
-pub use hud::{DebugHudCanvas, HUD_GOLD, HUD_GREEN, HUD_HEIGHT, HUD_WHITE, HUD_WIDTH};
-pub use voxel_pipeline::{RaymarchPushConstants, VoxelComputePipeline};
+pub use hud::{
+    DebugHudCanvas, HUD_BG, HUD_BORDER, HUD_GOLD, HUD_GREEN, HUD_HEIGHT, HUD_RED, HUD_WHITE,
+    HUD_WIDTH, MAP_DEEP_OCEAN, MAP_DESERT, MAP_FAULT_ORANGE, MAP_FAULT_RED, MAP_GRID, MAP_MOUNTAIN,
+    MAP_PLATE_CONT, MAP_PLATE_OCEAN, MAP_POLAR_SNOW, MAP_PURPLE, MAP_RAINFOREST, MAP_RED_CANYON,
+    MAP_RIFT_CYAN, MAP_SAVANNA, MAP_SEA_ICE, MAP_SHALLOW_OCEAN, MAP_TAIGA, MAP_TEMPERATE,
+    MAP_TROPICAL_REEF, MAP_TUNDRA,
+};
+pub use mesh_pipeline::{
+    ChunkDrawRecord, DynamicChunkUpload, MeshFrameStats, MeshSceneUniforms, VoxelMeshPipeline,
+    SHADOW_MAP_RES,
+};

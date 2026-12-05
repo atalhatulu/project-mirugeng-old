@@ -214,8 +214,13 @@ impl VulkanContext {
             .dynamic_rendering(true)
             .synchronization2(true);
 
-        let mut physical_device_features2 =
-            vk::PhysicalDeviceFeatures2::default().push_next(&mut vulkan_13_features);
+        let enabled_features = vk::PhysicalDeviceFeatures::default()
+            .fill_mode_non_solid(true)
+            .multi_draw_indirect(true)
+            .draw_indirect_first_instance(true);
+        let mut physical_device_features2 = vk::PhysicalDeviceFeatures2::default()
+            .features(enabled_features)
+            .push_next(&mut vulkan_13_features);
 
         let device_create_info = vk::DeviceCreateInfo::default()
             .queue_create_infos(std::slice::from_ref(&queue_create_info))
@@ -391,7 +396,7 @@ impl VulkanContext {
         }
 
         // Present Mode Seçimi:
-        // RUGENG_PRESENT_MODE=IMMEDIATE veya MAILBOX ise öncelikle onu seç; yoksa FIFO.
+        // Varsayılan FIFO (VSync -> sessiz fan, sıfır yırtılma). Benchmark için RUGENG_PRESENT_MODE=MAILBOX|IMMEDIATE.
         let present_modes = unsafe {
             surface_loader
                 .get_physical_device_surface_present_modes(physical_device, surface)
@@ -405,15 +410,7 @@ impl VulkanContext {
             "MAILBOX" if present_modes.contains(&vk::PresentModeKHR::MAILBOX) => {
                 vk::PresentModeKHR::MAILBOX
             }
-            _ => {
-                if present_modes.contains(&vk::PresentModeKHR::MAILBOX) {
-                    vk::PresentModeKHR::MAILBOX
-                } else if present_modes.contains(&vk::PresentModeKHR::IMMEDIATE) {
-                    vk::PresentModeKHR::IMMEDIATE
-                } else {
-                    vk::PresentModeKHR::FIFO
-                }
-            }
+            _ => vk::PresentModeKHR::FIFO,
         };
 
         let mut image_usage = vk::ImageUsageFlags::COLOR_ATTACHMENT;

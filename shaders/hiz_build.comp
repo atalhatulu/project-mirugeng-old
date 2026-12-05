@@ -1,0 +1,32 @@
+#version 460
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D src_tex;
+layout(set = 0, binding = 1, r32f) uniform writeonly image2D dst_img;
+
+layout(push_constant) uniform HizPush {
+    uvec4 dims; // x: dst_w, y: dst_h, z: src_w, w: src_h
+} pc;
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= int(pc.dims.x) || gid.y >= int(pc.dims.y)) {
+        return;
+    }
+
+    float d;
+    if (pc.dims.x == pc.dims.z && pc.dims.y == pc.dims.w) {
+        d = texelFetch(src_tex, gid, 0).r;
+    } else {
+        ivec2 max_src = ivec2(int(pc.dims.z) - 1, int(pc.dims.w) - 1);
+        ivec2 base = gid * 2;
+        float d00 = texelFetch(src_tex, clamp(base + ivec2(0, 0), ivec2(0), max_src), 0).r;
+        float d10 = texelFetch(src_tex, clamp(base + ivec2(1, 0), ivec2(0), max_src), 0).r;
+        float d01 = texelFetch(src_tex, clamp(base + ivec2(0, 1), ivec2(0), max_src), 0).r;
+        float d11 = texelFetch(src_tex, clamp(base + ivec2(1, 1), ivec2(0), max_src), 0).r;
+        d = max(max(d00, d10), max(d01, d11));
+    }
+
+    imageStore(dst_img, gid, vec4(d, 0.0, 0.0, 0.0));
+}

@@ -4,7 +4,7 @@
 //! (0 = şeffaf, 1 = koyu kutu, 2 = gölge, 3 = beyaz, 4 = altın, 5 = yeşil) katman üretir.
 
 pub const HUD_WIDTH: usize = 512;
-pub const HUD_HEIGHT: usize = 176;
+pub const HUD_HEIGHT: usize = 480;
 pub const HUD_BYTES: usize = HUD_WIDTH * HUD_HEIGHT;
 
 pub const HUD_TRANSPARENT: u8 = 0;
@@ -13,6 +13,32 @@ pub const HUD_SHADOW: u8 = 2;
 pub const HUD_WHITE: u8 = 3;
 pub const HUD_GOLD: u8 = 4;
 pub const HUD_GREEN: u8 = 5;
+pub const HUD_BTN: u8 = 6;
+pub const HUD_BTN_HOVER: u8 = 7;
+pub const HUD_BORDER: u8 = 8;
+pub const HUD_RED: u8 = 9;
+
+// 2B Dünya Haritası (M tuşu) kartografik biyom renk kodları (sky_hud.frag MAP_PAL ile birebir eşleşir)
+pub const MAP_DEEP_OCEAN: u8 = 16;
+pub const MAP_SHALLOW_OCEAN: u8 = 17;
+pub const MAP_TROPICAL_REEF: u8 = 18;
+pub const MAP_SEA_ICE: u8 = 19;
+pub const MAP_POLAR_SNOW: u8 = 20;
+pub const MAP_TUNDRA: u8 = 21;
+pub const MAP_TAIGA: u8 = 22;
+pub const MAP_TEMPERATE: u8 = 23;
+pub const MAP_RAINFOREST: u8 = 24;
+pub const MAP_SAVANNA: u8 = 25;
+pub const MAP_DESERT: u8 = 26;
+pub const MAP_RED_CANYON: u8 = 27;
+pub const MAP_MOUNTAIN: u8 = 28;
+pub const MAP_GRID: u8 = 29;
+pub const MAP_FAULT_RED: u8 = 30;
+pub const MAP_FAULT_ORANGE: u8 = 31;
+pub const MAP_RIFT_CYAN: u8 = 32;
+pub const MAP_PLATE_OCEAN: u8 = 33;
+pub const MAP_PLATE_CONT: u8 = 34;
+pub const MAP_PURPLE: u8 = 35;
 
 pub struct DebugHudCanvas {
     pixels: Vec<u8>,
@@ -38,6 +64,11 @@ impl DebugHudCanvas {
     #[inline]
     pub fn as_bytes(&self) -> &[u8] {
         &self.pixels
+    }
+
+    #[inline]
+    pub fn set_pixel(&mut self, x: usize, y: usize, val: u8) {
+        self.set_px(x, y, val);
     }
 
     #[inline]
@@ -109,6 +140,89 @@ impl DebugHudCanvas {
                     }
                 }
             }
+        }
+    }
+
+    pub fn fill_rect(&mut self, x: usize, y: usize, w: usize, h: usize, val: u8) {
+        let x1 = (x + w).min(HUD_WIDTH);
+        let y1 = (y + h).min(HUD_HEIGHT);
+        for py in y..y1 {
+            for px in x..x1 {
+                self.pixels[py * HUD_WIDTH + px] = val;
+            }
+        }
+    }
+
+    pub fn draw_rect_border(&mut self, x: usize, y: usize, w: usize, h: usize, t: usize, val: u8) {
+        self.fill_rect(x, y, w, t, val);
+        self.fill_rect(x, y + h.saturating_sub(t), w, t, val);
+        self.fill_rect(x, y, t, h, val);
+        self.fill_rect(x + w.saturating_sub(t), y, t, h, val);
+    }
+
+    pub fn draw_text_at(&mut self, x: usize, y: usize, text: &str, color: u8, scale: usize) {
+        let char_adv = 6 * scale;
+        for (i, ch) in text.chars().enumerate() {
+            let glyph = glyph_5x7(ch.to_ascii_uppercase());
+            let cx = x + i * char_adv;
+            if cx + 5 * scale >= HUD_WIDTH {
+                break;
+            }
+            for (gy, &row_bits) in glyph.iter().enumerate() {
+                for gx in 0..5usize {
+                    if (row_bits & (1 << (4 - gx))) != 0 {
+                        let px = cx + gx * scale;
+                        let py = y + gy * scale;
+                        for sy in 0..scale {
+                            for sx in 0..scale {
+                                self.set_px(px + sx + 1, py + sy + 1, HUD_SHADOW);
+                            }
+                        }
+                    }
+                }
+            }
+            for (gy, &row_bits) in glyph.iter().enumerate() {
+                for gx in 0..5usize {
+                    if (row_bits & (1 << (4 - gx))) != 0 {
+                        let px = cx + gx * scale;
+                        let py = y + gy * scale;
+                        for sy in 0..scale {
+                            for sx in 0..scale {
+                                self.set_px(px + sx, py + sy, color);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Tıklanabilir menü butonu çizer (sol etiket + sağ durum değeri, hover vurgusu).
+    pub fn draw_button(
+        &mut self,
+        x: usize,
+        y: usize,
+        w: usize,
+        h: usize,
+        label: &str,
+        value: Option<(&str, u8)>,
+        hovered: bool,
+        label_color: u8,
+    ) {
+        let bg = if hovered { HUD_BTN_HOVER } else { HUD_BTN };
+        self.fill_rect(x, y, w, h, bg);
+        self.draw_rect_border(x, y, w, h, 1, if hovered { HUD_BORDER } else { HUD_SHADOW });
+
+        let text_y = y + h.saturating_sub(14) / 2;
+        if let Some((val_str, val_col)) = value {
+            self.draw_text_at(x + 14, text_y, label, label_color, 2);
+            let val_w = val_str.chars().count() * 12;
+            let val_x = (x + w).saturating_sub(val_w + 14);
+            self.draw_text_at(val_x, text_y, val_str, val_col, 2);
+        } else {
+            let lbl_w = label.chars().count() * 12;
+            let lbl_x = x + w.saturating_sub(lbl_w) / 2;
+            self.draw_text_at(lbl_x, text_y, label, label_color, 2);
         }
     }
 }

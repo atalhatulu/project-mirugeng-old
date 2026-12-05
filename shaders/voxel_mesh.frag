@@ -1,0 +1,781 @@
+#version 460
+
+layout(location = 0) in vec3 v_rel_pos;
+layout(location = 1) in vec3 v_normal;
+layout(location = 2) in vec3 v_color;
+layout(location = 3) in float v_ao;
+layout(location = 4) flat in uint v_flags;
+layout(location = 5) flat in float v_voxel_m;
+layout(location = 6) flat in uint v_fade_raw;
+layout(location = 7) flat in float v_flash;
+layout(location = 8) in vec3 v_tex_pos;
+
+layout(std140, set = 0, binding = 0) uniform SceneUBO {
+    mat4 view_proj;
+    mat4 inv_view_proj;
+    mat4 light_vp[2];
+    vec4 cam_pos_time;
+    vec4 sun_dir_intensity;
+    vec4 fog_color_density;
+    vec4 screen_hud_params; // z: hud_enabled, w: wireframe (1/0)
+    vec4 shadow_params;     // x: c0_dist, y: c1_dist, z: shadow_enabled (1/0), w: 1.0/shadow_res
+    vec4 planet_seed_params; // z: debug_lod_colors (1/0)
+    vec4 brush_sphere;
+    vec4 weather_params;    // x: rain, y: snow, z: wetness, w: snow_cover
+    vec4 wind_params;       // x: wind_x, y: wind_z, z: precip_time, w: lightning_flash
+} scene;
+
+layout(set = 0, binding = 2) uniform sampler2DArrayShadow shadow_map;
+
+layout(push_constant) uniform ChunkPush {
+    vec4 origin_scale;
+    uvec4 cascade_pad; // y: 0 = opak (hızlı yol), alt 16 bit = lod_fade, bit 16 = fade_out (ters Bayer)
+} pc;
+
+layout(location = 0) out vec4 out_color;
+
+float bayer4x4_lod(ivec2 p) {
+    const float M[16] = float[16](
+         0.0,  8.0,  2.0, 10.0,
+        12.0,  4.0, 14.0,  6.0,
+         3.0, 11.0,  1.0,  9.0,
+        15.0,  7.0, 13.0,  5.0
+    );
+    return (M[(p.x & 3) + ((p.y & 3) << 2)] + 0.5) / 16.0;
+}
+
+float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+float noise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// Devasa bulut katmanının arazi ve su yüzeyine düşürdüğü hareketli gölge (volumetric_clouds.frag 1450..3050 m, cov=0.62 ile %100 senkron!)
+float compute_cloud_shadow(vec3 world_pos, vec3 light_dir, float time) {
+    float height_fade = smoothstep(2600.0, 1750.0, world_pos.y);
+    if (height_fade <= 0.001) {
+        return 1.0;
+    }
+    // Bulut çekirdek yüksekliği (~2100 m) yönünde güneş ışını projeksiyonu (volumetric_clouds.frag ile %100 senkron!)
+    float t_up = max(2100.0 - world_pos.y, 0.0) / max(light_dir.y, 0.14);
+    vec2 hit_xz = world_pos.xz + light_dir.xz * t_up + vec2(time * 28.0, time * 13.0);
+    vec2 w = vec2(
+        noise2(hit_xz * 0.00068 + vec2(5.2, -3.7)) - 0.5,
+        noise2(hit_xz * 0.00068 + vec2(-8.1, 6.4)) - 0.5
+    ) * 310.0;
+    vec2 p = hit_xz + w;
+    float n0 = noise2(p * 0.00088);
+    float n1 = noise2(p * 0.00210 + vec2(17.3, -9.1));
+    float n2 = noise2(p * 0.00480 + vec2(-5.4, 23.7));
+    float macro = n0 * 0.60 + n1 * 0.28 + n2 * 0.12;
+    float cover = smoothstep(0.41, 0.61, macro) * height_fade;
+    // Bütün olarak belirgin hareketli bulut gölgeleri (güneş ışığının %80'ini keser!)
+    return mix(1.0, 0.20, cover);
+}
+
+float hash31f(vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
+}
+
+float vnoise3(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float n000 = hash31f(i + vec3(0.0, 0.0, 0.0));
+    float n100 = hash31f(i + vec3(1.0, 0.0, 0.0));
+    float n010 = hash31f(i + vec3(0.0, 1.0, 0.0));
+    float n110 = hash31f(i + vec3(1.0, 1.0, 0.0));
+    float n001 = hash31f(i + vec3(0.0, 0.0, 1.0));
+    float n101 = hash31f(i + vec3(1.0, 0.0, 1.0));
+    float n011 = hash31f(i + vec3(0.0, 1.0, 1.0));
+    float n111 = hash31f(i + vec3(1.0, 1.0, 1.0));
+    float x00 = mix(n000, n100, f.x);
+    float x10 = mix(n010, n110, f.x);
+    float x01 = mix(n001, n101, f.x);
+    float x11 = mix(n011, n111, f.x);
+    return mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z);
+}
+
+float hash31(ivec3 p) {
+    uvec3 u = uvec3(p);
+    uint n = u.x * 374761393u + u.y * 668265263u + u.z * 2147483647u;
+    n = (n ^ (n >> 13u)) * 1274126177u;
+    n = n ^ (n >> 16u);
+    return float(n & 0xFFFFu) / 32767.5 - 1.0;
+}
+
+vec3 aces_tonemap(vec3 x) {
+    const float a = 2.51;
+    const float b = 0.03;
+    const float c = 2.43;
+    const float d = 0.59;
+    const float e = 0.14;
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+}
+
+vec3 sky_gradient(vec3 rd, vec3 sun_dir) {
+    float up_t = clamp(rd.y, 0.0, 1.0);
+    vec3 horizon = scene.fog_color_density.xyz;
+    vec3 zenith = vec3(0.11, 0.25, 0.54);
+    vec3 col = mix(horizon, zenith, pow(up_t, 0.55));
+    float sdot = max(dot(rd, sun_dir), 0.0);
+    col += vec3(1.0, 0.78, 0.45) * pow(sdot, 16.0) * 0.42;
+    return col;
+}
+
+// 9-ornekli donanim PCF yumusak golge orneklemesi (egim ve gunes acisina duyarli dinamik bias -> 0 shadow acne!)
+float sample_cascade_pcf(int ci, vec3 world_pos, vec3 normal, vec3 light_dir, float ndotl) {
+    float sun_slope = clamp(1.0 - max(dot(normal, light_dir), 0.0), 0.0, 1.0);
+    float texel_world = (ci == 0) ? (104.0 / 2048.0) : (800.0 / 2048.0);
+    float n_bias = max(texel_world * 1.15, v_voxel_m * 0.34) * (0.65 + 1.15 * sun_slope);
+    vec3 p_bias = world_pos + normal * n_bias + light_dir * (n_bias * 0.30);
+    vec4 ls = scene.light_vp[ci] * vec4(p_bias, 1.0);
+    vec3 proj = ls.xyz / ls.w;
+    vec2 uv = proj.xy * 0.5 + 0.5;
+    float d_bias = ((ci == 0) ? 0.00024 : 0.00052) * (1.0 + 1.6 * sun_slope);
+    float depth = proj.z - d_bias;
+    if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998 || depth <= 0.0 || depth >= 1.0) {
+        return 1.0;
+    }
+
+    float texel = scene.shadow_params.w * ((ci == 0) ? 1.15 : 1.35);
+    float sum = 0.0;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            vec2 off = vec2(float(dx), float(dy)) * texel;
+            sum += texture(shadow_map, vec4(uv + off, float(ci), depth));
+        }
+    }
+    return sum / 9.0;
+}
+
+float compute_csm_shadow(vec3 world_pos, vec3 normal, vec3 light_dir, float ndotl, float dist) {
+    if (scene.shadow_params.z < 0.5 || light_dir.y < 0.06) {
+        return 1.0;
+    }
+    float c0_end = scene.shadow_params.x;
+    float c1_end = scene.shadow_params.y;
+    if (dist > c1_end) {
+        return 1.0;
+    }
+    float horizon_fade = smoothstep(0.06, 0.14, light_dir.y);
+    float s;
+    if (dist < c0_end * 0.84) {
+        s = sample_cascade_pcf(0, world_pos, normal, light_dir, ndotl);
+    } else if (dist < c0_end) {
+        float s0 = sample_cascade_pcf(0, world_pos, normal, light_dir, ndotl);
+        float s1 = sample_cascade_pcf(1, world_pos, normal, light_dir, ndotl);
+        float t = smoothstep(c0_end * 0.84, c0_end, dist);
+        s = mix(s0, s1, t);
+    } else {
+        float s1 = sample_cascade_pcf(1, world_pos, normal, light_dir, ndotl);
+        float far_fade = smoothstep(c1_end * 0.82, c1_end, dist);
+        s = mix(s1, 1.0, far_fade);
+    }
+    return mix(1.0, s, horizon_fade);
+}
+
+void main() {
+    // F2 Greedy Meshing Tel Kafesi (Referans Gorsel 2): eksen renkli net cizgiler!
+    if (scene.screen_hud_params.w > 0.5) {
+        vec3 axis_col = abs(v_normal.y) > 0.5
+            ? vec3(0.18, 0.65, 1.0)
+            : (abs(v_normal.x) > 0.5 ? vec3(1.0, 0.32, 0.18) : vec3(0.22, 0.96, 0.42));
+        out_color = vec4(axis_col, 1.0);
+        return;
+    }
+
+    // Geçici LOD geçişi: çıkan (fade_out) chunk ASLA şeffaf delik açmaz (aksi halde alttan gökyüzü şeridi görünür!).
+    // Yalnızca yeni gelen (fade_in) chunk, altındaki eski chunk tam opak kalırken üzerine yumuşakça yerleşir!
+    uint fade_raw = v_fade_raw;
+    if (fade_raw != 0u) {
+        bool fade_out = (fade_raw & 0x10000u) != 0u;
+        if (!fade_out) {
+            float lod_fade = float(fade_raw & 0xFFFFu) / 65535.0;
+            float bayer = bayer4x4_lod(ivec2(gl_FragCoord.xy));
+            if (bayer >= lod_fade) {
+                discard;
+            }
+        }
+    }
+
+    vec3 cam_pos = scene.cam_pos_time.xyz;
+    vec3 v_world_pos = v_rel_pos + cam_pos;
+    // Yüksek yörüngede (> 140 km) yerel 75 km gezegen LOD'ları küresel yörünge görünümüne devredilir
+    if (cam_pos.y > 140000.0) {
+        discard;
+    }
+    // Kare chunk sınırı yerine pürüzsüz dairesel gezegen ufku eritmesi (LOD 9 yarıçapı 36.8 km'nin kesinlikle içinde!)
+    float horiz_d = length(v_rel_pos.xz);
+    float high_alt_t = smoothstep(4000.0, 22000.0, cam_pos.y);
+    if (high_alt_t > 0.001) {
+        // 19..33 km dairesel Bayer eritmesi (36.8 km kare kenarı asla görünmez!)
+        float r_fade = 1.0 - smoothstep(19000.0, 33000.0, horiz_d);
+        float alt_fade = 1.0 - smoothstep(48000.0, 115000.0, cam_pos.y);
+        float keep_prob = mix(1.0, r_fade * alt_fade, high_alt_t);
+        if (keep_prob < 0.999) {
+            float b_orb = bayer4x4_lod(ivec2(gl_FragCoord.xy));
+            if (b_orb >= keep_prob) {
+                discard;
+            }
+        }
+    }
+    float time = scene.cam_pos_time.w;
+    vec3 to_frag = v_rel_pos;
+    float dist = length(to_frag);
+    vec3 view_dir = -to_frag / max(dist, 0.001);
+    vec3 sun_dir = normalize(scene.sun_dir_intensity.xyz);
+    float sun_int = scene.sun_dir_intensity.w;
+    vec3 n = normalize(v_normal);
+    bool is_water = (v_flags & 1u) != 0u;
+    bool is_underside = (!gl_FrontFacing && !is_water);
+    if (is_underside) {
+        n = -n;
+    }
+
+    int dbg_view = int(round(scene.planet_seed_params.z));
+    if (dbg_view >= 11 && dbg_view <= 14) {
+        vec3 dbg_rgb = vec3(0.0);
+        if (dbg_view == 11) {
+            // 1. Pozisyon RGB (dünya koordinat gradyanı)
+            dbg_rgb = fract(v_world_pos * 0.06);
+        } else if (dbg_view == 12) {
+            // 2. Yüzey Normali RGB (X=Kırmızı, Y=Yeşil, Z=Mavi)
+            dbg_rgb = abs(n);
+        } else if (dbg_view == 13) {
+            // 3. Voksel İçi Yerel UV Izgarası
+            float v_sz_u = max(v_voxel_m, 0.125);
+            vec3 f_uv = fract((v_tex_pos - n * (v_sz_u * 0.01)) / v_sz_u);
+            vec2 uv2 = (abs(n.x) > 0.5) ? f_uv.zy : ((abs(n.y) > 0.5) ? f_uv.xz : f_uv.xy);
+            dbg_rgb = vec3(uv2.x, uv2.y, 0.0);
+        } else {
+            // 4. Doğrusal Derinlik (Z-Buffer) Gri Tonlama
+            float d_lin = 1.0 - clamp(dist / 120.0, 0.0, 1.0);
+            dbg_rgb = vec3(d_lin);
+        }
+        out_color = vec4(dbg_rgb, 1.0);
+        return;
+    }
+    bool is_emissive = (v_flags & 2u) != 0u;
+    bool is_foliage = (v_flags & 4u) != 0u;
+    bool is_smooth = (v_flags & 8u) != 0u;
+
+    // 3B prosedürel yüzey dokusu + uzak LOD'larda 12.5 cm / 25 cm alt-voksel (sub-voxel) bölünmesi!
+    float sub_vox = (v_voxel_m > 0.18) ? clamp(v_voxel_m * 0.25, 0.125, 0.50) : max(v_voxel_m, 0.125);
+    vec3 sample_p = v_tex_pos - n * (v_voxel_m * 0.25);
+    ivec3 vox_cell = ivec3(floor(sample_p / sub_vox));
+    float cell_rnd = hash31(vox_cell);
+    // Uzak LOD yüzlerinde bile Z-zoom altında mikro-voksel kırılımı (kaba Minecraft bloğunu yok eder!)
+    ivec3 fine_cell = ivec3(floor((v_tex_pos - n * 0.04) / 0.25));
+    float fine_rnd = hash31(fine_cell);
+
+    // Mesafeye bağlı çok-ölçekli doku sönümlemesi (uzak 3000m+ alp zirvelerinde de zengin mikro-kaya/kar detayı!)
+    float detail_near = exp(-dist * 0.016);
+    float detail_mid = exp(-dist * 0.0018);
+    float detail_far = exp(-dist * 0.00016);
+
+    float n_alpine = vnoise3(v_tex_pos * 0.042);
+    float n_macro = vnoise3(v_tex_pos * 0.18);
+    float n_med = vnoise3(v_tex_pos * 1.45);
+    float n_fine = vnoise3(v_tex_pos * 8.5);
+    float n_micro = vnoise3(v_tex_pos * 24.0);
+    // Uzak alp sırtlarında ince kar/kaya beneklenmesi (pürüzsüz plastik görünümü kırar!)
+    float n_ridge_detail = vnoise3(v_tex_pos * 0.42);
+    float n_ridge_crag = vnoise3(v_tex_pos * 0.11 + vec3(7.3, 1.9, -4.1));
+
+    bool is_grass_like = (v_color.g > v_color.r * 1.02 && v_color.g > v_color.b * 1.18);
+    bool is_snow_like = (min(v_color.r, min(v_color.g, v_color.b)) > 0.72);
+    bool is_sand_like = (v_color.r > 0.64 && v_color.g > 0.54 && v_color.b < 0.56 && !is_snow_like);
+    bool is_black_sand = (max(v_color.r, max(v_color.g, v_color.b)) < 0.28 && v_world_pos.y < 68.5 && n.y > 0.40);
+    bool is_wood_like = (!is_grass_like && !is_snow_like && !is_sand_like && !is_black_sand
+        && v_color.r > v_color.g * 1.06 && v_color.g > v_color.b * 1.12
+        && v_color.r > 0.18 && v_color.r < 0.62);
+
+    vec3 tex_col = v_color;
+    float bump_x = 0.0;
+    float bump_z = 0.0;
+    float sparkle = 0.0;
+    float wet_spec = 0.0;
+    float mat_spec = 0.0;
+
+    if (!is_water && !is_emissive) {
+        // Her LOD voksel boyutuna uyarlanan prosedürel blok renk gürültüsü (12.5 cm -> 64 m tekdüzeliği kırar!)
+        float v_sz = max(v_voxel_m, 0.125);
+        ivec3 lod_cell = ivec3(floor((v_tex_pos - n * (v_sz * 0.12)) / v_sz));
+        float lod_rnd = hash31(lod_cell);
+        float lod_hue = hash31(lod_cell + ivec3(17, -31, 43));
+
+        // Doğal makro renk dalgalanması (uzak LOD dağlarında da zengin ton geçişi!)
+        tex_col *= mix(1.0, 0.85 + 0.30 * n_macro, 0.72 * detail_mid);
+        tex_col *= mix(1.0, 0.88 + 0.24 * n_alpine, 0.65 * detail_far);
+
+        // Voksel başına ince değer + sıcak/soğuk ton varyasyonu (kübik mikro-voksel kimliğini belirginleştirir!)
+        vec3 hue_tint = mix(vec3(0.96, 1.01, 1.03), vec3(1.04, 1.00, 0.95), lod_hue * 0.5 + 0.5);
+        tex_col *= hue_tint * (1.0 + lod_rnd * 0.095 * max(detail_far, 0.35));
+        tex_col *= (1.0 + cell_rnd * 0.08 * detail_mid + fine_rnd * 0.055 * exp(-dist * 0.004));
+
+        // Dik yan yüzlerde yatay jeolojik katmanlaşma (stratified voxel bands!)
+        if (abs(n.y) < 0.5) {
+            float y_band = sin(v_world_pos.y * 0.55 + n_alpine * 3.8) * 0.5 + 0.5;
+            float fine_band = sin(v_world_pos.y * 2.4 + n_macro * 2.5) * 0.5 + 0.5;
+            tex_col *= mix(1.0, 0.86 + 0.24 * mix(y_band, fine_band, 0.35 * detail_mid), 0.70 * detail_far);
+        }
+
+        if (is_black_sand) {
+            // İzlanda siyah volkanik kumu & ıslak çakıl: ince bazalt tanesi + su kenarında ıslak parlama!
+            float grain = (n_micro - 0.5) * 0.36 + (n_fine - 0.5) * 0.20;
+            tex_col *= (1.0 + grain * detail_near);
+            float wetness = smoothstep(67.2, 64.1, v_world_pos.y);
+            tex_col *= mix(1.0, 0.70, wetness);
+            wet_spec = wetness * 0.62;
+            bump_x = (n_fine - 0.5) * 0.16 * detail_near;
+            bump_z = (n_micro - 0.5) * 0.16 * detail_near;
+        } else if (is_grass_like) {
+            // Doğal çayır yeşili + yonca/kır çiçeği mikro tonları + rüzgar gölge dalgası!
+            float tuft = (n_fine * 0.6 + n_micro * 0.4) - 0.5;
+            float far_grass_t = smoothstep(50.0, 160.0, dist);
+            float wind_wave = sin(v_world_pos.x * 0.09 + v_world_pos.z * 0.06 + time * 1.65 + n_macro * 1.8) * 0.5 + 0.5;
+            float horizon_blades = (vnoise3(vec3(v_world_pos.x * 0.85, 0.0, v_world_pos.z * 0.85)) - 0.5) * 0.18;
+            vec3 clover_tint = mix(vec3(0.92, 1.04, 0.88), vec3(1.06, 0.98, 0.86), smoothstep(0.35, 0.75, n_med));
+            tex_col *= clover_tint;
+            tex_col *= (1.0 + (n_med - 0.5) * 0.14 * detail_mid + tuft * 0.26 * detail_near);
+            tex_col *= mix(1.0, (0.89 + 0.20 * wind_wave) * (1.0 + horizon_blades), far_grass_t);
+            bump_x = (n_fine - 0.5) * 0.22 * detail_near + cell_rnd * 0.07 * detail_mid;
+            bump_z = (n_micro - 0.5) * 0.22 * detail_near - cell_rnd * 0.07 * detail_mid;
+        } else if (is_snow_like) {
+            // Alp karı: rüzgar dalgası + soğuk mavi gölge kırılımı + keskin buz kristali parıltısı!
+            float drift = sin(v_world_pos.x * 0.35 + v_world_pos.z * 0.22 + n_alpine * 4.0) * 0.5 + 0.5;
+            float sastrugi = sin(v_world_pos.x * 1.6 - v_world_pos.z * 1.1 + n_med * 3.2) * 0.5 + 0.5;
+            tex_col = mix(tex_col * vec3(0.84, 0.91, 1.04), tex_col * 1.04, drift * 0.52 * detail_far);
+            tex_col *= mix(0.95, 1.04, sastrugi * detail_near);
+            // Dik karlı yamaçlarda rüzgarın süpürdüğü kayalık doku benekleri (uzak zirvelerde ultra detay!)
+            float rock_peek = smoothstep(0.68, 0.42, n.y) * smoothstep(0.46, 0.72, n_ridge_crag * 0.65 + n_ridge_detail * 0.35);
+            tex_col = mix(tex_col, vec3(0.32, 0.35, 0.40), rock_peek * 0.68 * detail_far);
+            // İnce kar-kristal kabartması (hem yakında hem uzakta mikro-voksel taneli kar hissi)
+            float grain_far = (n_ridge_detail - 0.5) * 0.16 * detail_far;
+            tex_col *= (1.0 + grain_far);
+            float glint_n = vnoise3(v_world_pos * 38.0 + view_dir * 3.0);
+            sparkle = smoothstep(0.82, 0.95, glint_n) * detail_near * 1.15;
+            bump_x = (drift - 0.5) * 0.14 * detail_near + (sastrugi - 0.5) * 0.08 * detail_near + (n_ridge_detail - 0.5) * 0.28 * detail_far;
+            bump_z = (n_ridge_crag - 0.5) * 0.28 * detail_far;
+        } else if (is_sand_like) {
+            // Altın kum: çift frekanslı rüzgar dalgası + kuvars parıltısı + su kenarında ıslak koyulaşma
+            float ripple = sin(v_world_pos.x * 3.8 + v_world_pos.z * 1.1 + n_med * 4.5) * 0.5 + 0.5;
+            float fine_ripple = sin(v_world_pos.x * 11.5 - v_world_pos.z * 3.2 + n_fine * 2.0) * 0.5 + 0.5;
+            float wetness = smoothstep(66.5, 64.1, v_world_pos.y);
+            tex_col *= (0.91 + 0.16 * mix(ripple, fine_ripple, 0.30) * detail_near) * (0.93 + 0.14 * n_micro * detail_near);
+            tex_col *= mix(1.0, 0.66, wetness);
+            wet_spec = wetness * 0.44;
+            float sand_glint = vnoise3(v_world_pos * 44.0 + view_dir * 2.2);
+            sparkle = smoothstep(0.88, 0.98, sand_glint) * detail_near * 0.42 * (1.0 - wetness);
+            bump_x = (ripple - 0.5) * 0.18 * detail_near + (fine_ripple - 0.5) * 0.07 * detail_near;
+            bump_z = (n_micro - 0.5) * 0.10 * detail_near;
+        } else if (is_wood_like) {
+            // Doğal ağaç kabuğu / işlenmiş ahşap damarı: dikey lifler + halka dokusu
+            float bark_streak = vnoise3(vec3(v_tex_pos.x * 10.5, v_tex_pos.y * 1.8, v_tex_pos.z * 10.5));
+            float fine_fiber = vnoise3(vec3(v_tex_pos.x * 26.0, v_tex_pos.y * 4.2, v_tex_pos.z * 26.0));
+            float ring_grain = sin(length(v_tex_pos.xz) * 14.0 + bark_streak * 4.5) * 0.5 + 0.5;
+            float grain = mix(bark_streak, ring_grain, abs(n.y) * 0.75);
+            tex_col *= (0.84 + 0.32 * grain * detail_near) * (0.92 + 0.16 * fine_fiber * detail_near);
+            bump_x = (bark_streak - 0.5) * 0.24 * detail_near;
+            bump_z = (fine_fiber - 0.5) * 0.20 * detail_near;
+        } else {
+            // Alp graniti & volkanik bazalt uçurumlar: uzak LOD'larda bile keskin katman + çatlak + mineral parıltısı!
+            float basalt_col = sin(v_world_pos.x * 2.6 + v_world_pos.z * 2.1 + n_med * 2.4) * 0.5 + 0.5;
+            float strata = sin(v_world_pos.y * 0.42 + n_alpine * 4.2) * 0.5 + 0.5;
+            float crack = smoothstep(0.14, 0.015, abs(n_fine - 0.5));
+            float pebble = (n_micro - 0.5) * 0.32;
+            tex_col *= mix(1.0, 0.70 + 0.44 * mix(strata, n_ridge_crag, 0.55), 0.74 * detail_far);
+            tex_col *= (1.0 - crack * 0.30 * detail_near + pebble * detail_near);
+            // Yüksek rakımlı (> 520 m) kayalık uçurumların çıkıntılarına ince kar tutunması (Alp referans hissi!)
+            float alpine_snow_dust = smoothstep(500.0, 820.0, v_world_pos.y)
+                * smoothstep(0.28, 0.72, n.y + (n_ridge_detail - 0.45) * 0.55);
+            tex_col = mix(tex_col, vec3(0.90, 0.94, 0.99), alpine_snow_dust * 0.85 * detail_far);
+            // Alçak rakımlı (< 440 m) uçurum çıkıntılarında hafif yosun tutunması
+            float ledge_moss = smoothstep(0.35, 0.82, n.y) * smoothstep(0.45, 0.75, n_macro) * smoothstep(420.0, 90.0, v_world_pos.y);
+            tex_col = mix(tex_col, vec3(0.26, 0.39, 0.13), ledge_moss * 0.54);
+            mat_spec = (1.0 - ledge_moss) * 0.14 * detail_near;
+            bump_x = (n_fine - 0.5) * 0.28 * detail_near + (n_ridge_crag - 0.5) * 0.38 * detail_far;
+            bump_z = (basalt_col - 0.5) * 0.24 * detail_near + (n_ridge_detail - 0.5) * 0.36 * detail_far;
+        }
+
+        // Mikro-voksel kenar pahı (subtle edge bevel) + köşe derinliği (yalnızca voksel modunda)
+        if (!is_smooth) {
+            vec3 frac_v = fract(sample_p / sub_vox);
+            vec3 edge_d = min(frac_v, 1.0 - frac_v);
+            float min_edge = abs(n.y) > 0.5
+                ? min(edge_d.x, edge_d.z)
+                : (abs(n.x) > 0.5 ? min(edge_d.y, edge_d.z) : min(edge_d.x, edge_d.y));
+            float bevel_fade = smoothstep(260.0, 14.0, dist);
+            float crease = smoothstep(0.0, 0.065, min_edge);
+            float rim_hi = smoothstep(0.055, 0.11, min_edge) * (1.0 - smoothstep(0.11, 0.18, min_edge));
+            tex_col *= mix(0.84, 1.0, mix(1.0, crease, bevel_fade * 0.72));
+            tex_col *= (1.0 + rim_hi * 0.045 * bevel_fade);
+            // Kenar pahı boyunca normali hafifçe bükerek güneş ışığının kenarlarda parlamasını sağla
+            vec2 edge_uv = abs(n.y) > 0.5 ? frac_v.xz : (abs(n.x) > 0.5 ? frac_v.zy : frac_v.xy);
+            vec2 bevel_dir = (edge_uv - 0.5) * smoothstep(0.10, 0.0, min_edge) * bevel_fade * 0.18;
+            bump_x += bevel_dir.x;
+            bump_z += bevel_dir.y;
+        }
+    }
+
+    // Dinamik hava durumu: kar örtüsü ve yağmur ıslaklığı
+    if (!is_water && !is_emissive && v_world_pos.y > 64.12) {
+        float open_sky = smoothstep(0.42, 0.72, v_ao);
+        float dyn_snow = scene.weather_params.w;
+        float snow_mask = 0.0;
+        if (dyn_snow > 0.01 && n.y > 0.30) {
+            float sn_n = vnoise3(v_world_pos * 0.45) * 0.6 + vnoise3(v_world_pos * 1.9) * 0.4;
+            float slope_ok = smoothstep(0.30, 0.68, n.y);
+            snow_mask = smoothstep(1.0 - dyn_snow * 1.15, 1.12 - dyn_snow * 0.85, sn_n) * slope_ok * open_sky;
+            tex_col = mix(tex_col, vec3(0.91, 0.94, 0.99), snow_mask * 0.92);
+            float glint_s = vnoise3(v_world_pos * 30.0 + view_dir * 2.0);
+            sparkle = max(sparkle, smoothstep(0.85, 0.96, glint_s) * detail_near * snow_mask * 0.85);
+            bump_x = mix(bump_x, (n_fine - 0.5) * 0.08 * detail_near, snow_mask);
+            bump_z = mix(bump_z, (n_micro - 0.5) * 0.08 * detail_near, snow_mask);
+        }
+        float dyn_wet = scene.weather_params.z * (1.0 - snow_mask) * open_sky;
+        if (dyn_wet > 0.01) {
+            float puddle = smoothstep(0.45, 0.82, n.y) * smoothstep(0.42, 0.72, n_macro);
+            tex_col *= mix(1.0, 0.68, dyn_wet * (0.55 + 0.45 * puddle));
+            wet_spec = max(wet_spec, dyn_wet * (0.45 + 0.50 * puddle));
+        }
+    }
+
+    // Yüzey normaline ince prosedürel mikro kabartma (bump) — kübik voksel yan yüzleri net ve keskin kalsın!
+    vec3 n_base = n;
+    if (!is_smooth && !is_water && (is_grass_like || is_sand_like || is_snow_like) && abs(n.y) < 0.5) {
+        float step_blend = smoothstep(18.0, 90.0, dist);
+        n_base = normalize(mix(n, vec3(0.0, 1.0, 0.0), step_blend * 0.22));
+    }
+    vec3 n_lit = normalize(n_base + vec3(bump_x, 0.0, bump_z));
+
+    vec3 albedo_srgb = clamp(tex_col, 0.0, 1.0);
+    if (scene.planet_seed_params.z > 0.5) {
+        // VOKSEL + LOD + AKTİF YÜKLENME DEBUG MODU (`V` tuşu):
+        // Her LOD kademesi farklı renkte, her voksel küpü ince kenarlıklı, yeni yüklenenler ise PARLAK PEMBE!
+        vec3 lod_col;
+        if (v_voxel_m < 0.18) {
+            lod_col = vec3(0.16, 0.90, 0.42); // LOD 0 (12.5 cm): Parlak Zümrüt Yeşili
+        } else if (v_voxel_m < 0.36) {
+            lod_col = vec3(0.12, 0.86, 0.96); // LOD 1 (25 cm): Camgöbeği
+        } else if (v_voxel_m < 0.75) {
+            lod_col = vec3(0.98, 0.88, 0.16); // LOD 2 (50 cm): Parlak Sarı
+        } else if (v_voxel_m < 1.5) {
+            lod_col = vec3(0.98, 0.52, 0.12); // LOD 3 (1 m): Turuncu
+        } else if (v_voxel_m < 3.0) {
+            lod_col = vec3(0.94, 0.24, 0.24); // LOD 4 (2 m): Kırmızı
+        } else if (v_voxel_m < 6.0) {
+            lod_col = vec3(0.68, 0.26, 0.96); // LOD 5 (4 m): Mor
+        } else if (v_voxel_m < 12.0) {
+            lod_col = vec3(0.24, 0.44, 0.98); // LOD 6 (8 m): Çivit Mavisi
+        } else {
+            lod_col = vec3(0.45, 0.52, 0.66); // LOD 7..9 (16..64 m): Gri-Mavi
+        }
+        // LOD rengi (flaşsız, temiz görünüm)
+        // Her voksel hücresini net görebilmek için hafif voksel-içi ton + ince kenar çizgisi
+        float v_sz_d = max(v_voxel_m, 0.125);
+        ivec3 dbg_cell = ivec3(floor((v_world_pos - n * (v_sz_d * 0.12)) / v_sz_d));
+        float dbg_rnd = hash31(dbg_cell);
+        vec3 frac_d = fract((v_world_pos - n * (v_sz_d * 0.02)) / v_sz_d);
+        vec3 ed = min(frac_d, 1.0 - frac_d);
+        float min_ed = abs(n.y) > 0.5 ? min(ed.x, ed.z) : (abs(n.x) > 0.5 ? min(ed.y, ed.z) : min(ed.x, ed.y));
+        float grid_line = mix(0.62, 1.0, smoothstep(0.0, 0.08, min_ed));
+        // Ağaç, çiçek ve taş voksellerini ayırt etmek için malzeme dokunuşu koru
+        float mat_mix = is_foliage ? 0.30 : 0.14;
+        albedo_srgb = clamp(mix(lod_col, tex_col, mat_mix) * (0.92 + 0.16 * dbg_rnd) * grid_line, 0.0, 1.0);
+    }
+    vec3 albedo = pow(albedo_srgb, vec3(2.15));
+
+    bool is_day = (sun_dir.y >= 0.0);
+    vec3 light_dir = is_day ? sun_dir : -sun_dir;
+    float day_t = smoothstep(-0.08, 0.22, sun_dir.y);
+    float sunset_t = smoothstep(-0.14, 0.08, sun_dir.y) * (1.0 - smoothstep(0.14, 0.42, sun_dir.y));
+
+    float ndotl = max(dot(n_lit, light_dir), 0.0);
+    // Gercek 2-kademeli donanim golge haritasi (kamera-merkezli RTE!) + hareketli bulut golgesi
+    float csm_shadow = (ndotl > 0.001 || is_water)
+        ? compute_csm_shadow(v_rel_pos, n, light_dir, ndotl, dist)
+        : 0.0;
+    float cloud_shadow = (scene.shadow_params.z > 0.5)
+        ? compute_cloud_shadow(v_world_pos, light_dir, time)
+        : 1.0;
+    float shadow = is_underside ? 0.0 : (csm_shadow * cloud_shadow);
+
+    // Gunduz sicak altin gunes, gece gercekci karanlik gumus-mavi ay isigi (Purkinje etkisi!)
+    vec3 sun_col = mix(vec3(1.00, 0.91, 0.74), vec3(1.00, 0.62, 0.30), sunset_t);
+    vec3 moon_col = vec3(0.30, 0.46, 0.84);
+    vec3 light_col = is_day ? sun_col : moon_col;
+    float active_int = is_day
+        ? sun_int * 0.80 * smoothstep(0.0, 0.14, sun_dir.y)
+        : 0.135 * smoothstep(0.0, 0.18, -sun_dir.y);
+
+    // Per-vertex Voxel AO temas gölgeleri (blok köşeleri, ağaç dipleri ve taş çevreleri)
+    float ao_lin = pow(clamp(v_ao, 0.28, 1.0), 1.55);
+
+    float hemi = n_lit.y * 0.5 + 0.5;
+    vec3 sky_amb = mix(vec3(0.012, 0.022, 0.052), vec3(0.24, 0.36, 0.58), day_t);
+    vec3 ground_amb = mix(vec3(0.005, 0.007, 0.014), vec3(0.14, 0.12, 0.085), day_t);
+    vec3 ambient = mix(ground_amb, sky_amb, hemi) * mix(0.42, 0.68, day_t);
+    float bounce = max(dot(n_lit, normalize(vec3(-light_dir.x, 0.32, -light_dir.z))), 0.0);
+    ambient += light_col * bounce * (is_day ? 0.09 : 0.018);
+    // Yeraltında (mağara/tünel içi) gökyüzü ortam ışığını ve aşırı parlamayı karart
+    float cave_dark = smoothstep(2.0, 22.0, scene.planet_seed_params.w);
+    ambient *= mix(1.0, mix(0.06, 0.35, shadow), cave_dark);
+    active_int *= mix(1.0, 0.55, cave_dark * 0.75);
+
+    // Yaprak/cimen icin yesil isik gecirgenligi (subsurface scattering - gunes ve ay isigi arkadan vurunca!)
+    float sss_view = pow(max(dot(-view_dir, light_dir), 0.0), 2.8);
+    vec3 sss_glow = is_foliage
+        ? vec3(0.36, 0.98, 0.26) * sss_view * (is_day ? 0.52 : 0.28) * max(shadow, 0.20)
+        : vec3(0.0);
+
+    // Gece insan gozunun renk algisi (Purkinje): canli yesil/kirmizi gece serin mavi-griye doner
+    float luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+    vec3 night_albedo = mix(albedo, vec3(luma) * vec3(0.74, 0.86, 1.15), 0.62);
+    vec3 eff_albedo = mix(night_albedo, albedo, day_t);
+    if (is_underside) {
+        eff_albedo = vec3(0.06, 0.055, 0.05) * (0.85 + 0.30 * n_med);
+    }
+
+    vec3 direct = light_col * active_int * (vec3(ndotl * shadow) + sss_glow);
+    float lightning = scene.wind_params.w * smoothstep(0.35, 0.75, v_ao);
+    vec3 lit = eff_albedo * (ambient * ao_lin + direct * mix(0.68, 1.0, ao_lin) + vec3(0.55, 0.72, 1.0) * lightning * (0.35 + 0.65 * max(n_lit.y, 0.15)));
+    lit += light_col * sparkle * shadow * active_int * 0.40;
+    if (mat_spec > 0.001) {
+        vec3 half_m = normalize(light_dir + view_dir);
+        float m_sp = pow(max(dot(n_lit, half_m), 0.0), 28.0) * mat_spec * active_int * shadow;
+        lit += light_col * m_sp * 0.28;
+    }
+    if (wet_spec > 0.001) {
+        vec3 half_w = normalize(light_dir + view_dir);
+        float w_sp = pow(max(dot(n_lit, half_w), 0.0), 56.0) * wet_spec * active_int * shadow;
+        float w_fr = pow(1.0 - max(dot(n_lit, view_dir), 0.0), 3.0) * wet_spec * 0.28;
+        lit += light_col * w_sp * 0.72 + sky_gradient(reflect(-view_dir, n_lit), light_dir) * w_fr * mix(0.12, 0.85, day_t);
+    }
+
+    float out_alpha = 1.0;
+    if (is_emissive) {
+        // Sıcak (CAMPFIRE_EMBER) ve soğuk/kristal (CRYSTAL) ayrımı: nabızlı iç parlama + kenar parıltısı!
+        bool is_warm_ember = (v_color.r > v_color.b * 1.35);
+        float pulse_t = is_warm_ember
+            ? (0.85 + 0.25 * sin(time * 7.5 + v_world_pos.x * 3.1 + v_world_pos.z * 2.7)
+               + 0.12 * sin(time * 17.3 + v_world_pos.y * 5.2))
+            : (0.88 + 0.16 * sin(time * 2.2 + v_world_pos.x * 1.4 + v_world_pos.y * 1.9 + v_world_pos.z * 1.1));
+        float fres_e = pow(1.0 - max(dot(n, view_dir), 0.0), 2.2);
+        float facet_e = 0.78 + 0.44 * vnoise3(v_tex_pos * 4.5);
+        vec3 core_tint = is_warm_ember
+            ? mix(albedo, vec3(1.0, 0.82, 0.35), 0.42)
+            : mix(albedo, vec3(0.72, 0.94, 1.0), 0.32);
+        lit = mix(albedo, core_tint, facet_e * 0.65) * (2.6 + 1.4 * fres_e) * pulse_t;
+    } else if (is_water) {
+        // Çok katmanlı dalgalı, kıyı köpüklü, Fresnel yansımalı ve şeffaf göl/nehir suyu!
+        vec2 wp = v_world_pos.xz;
+        float w1 = sin(wp.x * 1.85 + time * 1.65 + wp.y * 0.65) * 0.024;
+        float w2 = cos(wp.y * 2.45 - time * 1.35 + wp.x * 0.85) * 0.020;
+        float w3 = sin((wp.x - wp.y) * 4.6 + time * 2.5) * 0.012;
+        float w4 = cos((wp.x + wp.y) * 6.4 - time * 2.2) * 0.009;
+        float w5 = (noise2(wp * 3.8 + vec2(time * 0.9, -time * 0.7)) - 0.5) * 0.016 * detail_near;
+        float rain_i = scene.weather_params.x;
+        vec2 ripple_grad = vec2(0.0);
+        float ripple_foam = 0.0;
+        if (rain_i > 0.02 && dist < 85.0) {
+            float fade_r = 1.0 - smoothstep(35.0, 85.0, dist);
+            for (int ri = 0; ri < 2; ri++) {
+                float sc = (ri == 0) ? 1.85 : 3.2;
+                vec2 rp = wp * sc + vec2(float(ri) * 13.7, float(ri) * 7.3);
+                vec2 cell = floor(rp);
+                vec2 f = fract(rp) - 0.5;
+                float rnd = hash21(cell);
+                float t_drop = fract(time * (1.6 + rnd * 0.9) + rnd * 6.28);
+                vec2 center = (vec2(hash21(cell + 19.3), hash21(cell + 47.1)) - 0.5) * 0.55;
+                vec2 d = f - center;
+                float r_len = length(d);
+                float ring = sin((r_len - t_drop * 0.45) * 42.0) * exp(-r_len * 7.0) * (1.0 - t_drop);
+                vec2 dir2 = r_len > 0.001 ? (d / r_len) : vec2(0.0);
+                ripple_grad += dir2 * ring * 0.095 * rain_i * fade_r;
+                ripple_foam += max(ring, 0.0) * rain_i * fade_r * 0.18;
+            }
+        }
+        vec3 wn = normalize(vec3(w1 + w3 + w5 + ripple_grad.x, 1.0, w2 + w4 - w5 + ripple_grad.y));
+
+        float ndotv = max(dot(wn, view_dir), 0.0);
+        float fresnel = pow(1.0 - ndotv, 4.2);
+        vec3 refl_dir = reflect(-view_dir, wn);
+        vec3 refl_col = sky_gradient(refl_dir, light_dir) * mix(0.11, 0.92, day_t);
+
+        // Hareketli üst bulutların su yüzeyine yumuşak yansıması
+        if (refl_dir.y > 0.02) {
+            float t_rc = 190.0 / refl_dir.y;
+            vec2 r_xz = v_world_pos.xz + refl_dir.xz * t_rc + vec2(time * 11.5, time * 4.8);
+            float r_cl = smoothstep(0.46, 0.62, noise2(r_xz * 0.0032) * 0.62 + noise2(r_xz * 0.0074) * 0.38);
+            vec3 r_cl_col = mix(vec3(0.03, 0.04, 0.09), mix(vec3(0.95, 0.88, 0.78), vec3(1.0, 0.62, 0.36), sunset_t), day_t);
+            refl_col = mix(refl_col, r_cl_col, r_cl * 0.48);
+        }
+
+        vec3 half_v = normalize(light_dir + view_dir);
+        float spec_tight = pow(max(dot(wn, half_v), 0.0), 320.0) * active_int * shadow;
+        float spec_broad = pow(max(dot(wn, half_v), 0.0), 36.0) * active_int * shadow * 0.16;
+
+        // Kıyıya yakınlık (v_ao < 0.96 -> canlı turkuaz sığ su + sığ kostik parıltısı + dantelli kıyı köpüğü!)
+        float shore = clamp((0.97 - v_ao) * 3.0, 0.0, 1.0);
+        vec3 shallow_col = mix(vec3(0.008, 0.034, 0.058), vec3(0.028, 0.29, 0.35), day_t);
+        vec3 deep_col = mix(vec3(0.004, 0.014, 0.034), vec3(0.010, 0.092, 0.160), day_t);
+        vec3 water_body = mix(deep_col, shallow_col, shore) * (0.44 + 0.56 * shadow);
+        // Sığ suda yüzeyden görünen hafif kostik ağı
+        if (shore > 0.05 && dist < 120.0) {
+            float sc_a = sin(wp.x * 2.7 + time * 1.9 + sin(wp.y * 2.3 - time * 1.4));
+            float sc_b = cos(wp.y * 2.9 - time * 1.6 + cos(wp.x * 2.1 + time * 1.7));
+            float s_caust = pow(clamp((sc_a * sc_b) * 0.5 + 0.5, 0.0, 1.0), 4.5);
+            water_body += light_col * s_caust * shore * shadow * active_int * 0.24 * (1.0 - smoothstep(45.0, 120.0, dist));
+        }
+
+        // Kıyıda dalgalanan çok katmanlı dantelli beyaz köpük şeritleri
+        float foam_wave = sin(wp.x * 2.8 + wp.y * 2.4 - time * 2.8) * 0.5 + 0.5;
+        float foam_noise = noise2(wp * 4.5 + vec2(time * 0.4, -time * 0.3));
+        float foam_lace = noise2(wp * 13.5 - vec2(time * 0.7, time * 0.5));
+        float foam_mask = smoothstep(0.30, 0.72, shore + (foam_wave * 0.26 + foam_noise * 0.24 + foam_lace * 0.14 - 0.16)) * shore;
+        foam_mask = clamp(foam_mask + ripple_foam, 0.0, 1.0);
+        vec3 foam_col = mix(vec3(0.14, 0.18, 0.28), vec3(0.96, 0.98, 1.00), day_t) * (0.52 + 0.48 * shadow);
+
+        if (cam_pos.y < 64.0 || scene.planet_seed_params.w < -0.5) {
+            // Su altından yukarı bakış: yumuşak Snell Penceresi (ortası doğal gökyüzü, kenarları derin yansıma)
+            float up_cos = max(dot(-wn, view_dir), 0.0);
+            float snell_win = smoothstep(0.38, 0.66, up_cos);
+            vec3 tir_col = mix(vec3(0.003, 0.010, 0.022), vec3(0.010, 0.055, 0.095), day_t);
+            vec3 sky_up = sky_gradient(-view_dir + wn * 0.14, light_dir) * mix(0.10, 0.68, day_t) * vec3(0.65, 0.88, 0.96);
+            lit = mix(tir_col, sky_up, snell_win);
+            out_alpha = mix(0.76, 0.22, snell_win);
+        } else {
+            lit = mix(water_body, refl_col, clamp(0.15 + fresnel * 0.82, 0.0, 0.93));
+            lit += light_col * (spec_tight * 2.1 + spec_broad);
+            lit = mix(lit, foam_col, foam_mask * 0.78);
+            // Zengin yansımalı su yüzeyi
+            out_alpha = clamp(mix(0.54, 0.95, fresnel) + foam_mask * 0.32, 0.52, 0.98);
+        }
+    } else if (v_world_pos.y < 64.0) {
+        // Su altındaki araziye güneş yönüyle hizalı kromatik kostik ağı + hafif su altı ışık sütunları + renk soğurması
+        float depth_under = max(64.0 - v_world_pos.y, 0.0);
+        float d_frac = clamp(depth_under / 45.0, 0.0, 1.0);
+        vec2 cp = v_world_pos.xz + light_dir.xz * (depth_under / max(light_dir.y, 0.22));
+        float c1 = sin(cp.x * 1.9 + time * 1.7 + sin(cp.y * 1.6 - time * 1.2));
+        float c2 = cos(cp.y * 2.1 - time * 1.4 + cos(cp.x * 1.5 + time * 1.5));
+        float c3 = sin((cp.x - cp.y) * 2.8 + time * 2.1);
+        float c4 = cos((cp.x + cp.y) * 3.4 - time * 1.9);
+        float caustic_r = pow(clamp((c1 * c2) * 0.5 + 0.5, 0.0, 1.0), 3.8);
+        float caustic_g = pow(clamp((c2 * c3) * 0.5 + 0.5, 0.0, 1.0), 4.2);
+        float caustic_b = pow(clamp((c3 * c4) * 0.5 + 0.5, 0.0, 1.0), 4.6);
+        vec3 caustic_col = light_col * vec3(caustic_r * 1.05, caustic_g * 0.98, caustic_b * 0.95 + caustic_g * 0.25);
+        lit += caustic_col * shadow * active_int * exp(-depth_under * 0.040) * 0.68;
+        vec3 absorb = exp(-depth_under * vec3(0.032, 0.011, 0.006));
+        lit *= mix(vec3(1.0), absorb, 0.68);
+        vec3 uw_tint = mix(vec3(0.003, 0.010, 0.022), vec3(0.010, 0.055, 0.088), day_t);
+        lit = mix(lit, uw_tint, d_frac * 0.36);
+    }
+
+    // Kamera su altına girerken yumuşak geçiş + berrak doğal deniz atmosferi (neon turkuaz çorba yok!)
+    float sub_t = smoothstep(64.15, 63.25, cam_pos.y);
+    if (sub_t > 0.001) {
+        float cam_depth = clamp((64.0 - cam_pos.y) / 45.0, 0.0, 1.0);
+        vec3 shallow_fog = mix(vec3(0.003, 0.009, 0.022), vec3(0.009, 0.052, 0.082), day_t);
+        vec3 deep_fog = mix(vec3(0.001, 0.004, 0.012), vec3(0.003, 0.020, 0.045), day_t);
+        vec3 uw_col = mix(shallow_fog, deep_fog, cam_depth);
+        float uw_sun = pow(max(dot(-view_dir, light_dir), 0.0), 4.0) * (is_day ? 1.0 : 0.18);
+        uw_col += vec3(0.04, 0.14, 0.18) * uw_sun * (1.0 - cam_depth * 0.65) * 0.45;
+        vec3 transmittance_uw = exp(-dist * vec3(0.028, 0.012, 0.008));
+        vec3 uw_lit = lit * transmittance_uw + uw_col * (vec3(1.0) - transmittance_uw);
+        lit = mix(lit, uw_lit, sub_t);
+    }
+
+    // Adaptive Atmospheric Fog (temiz, kontrastlı Alp atmosferi — dağ arkasındaki güneş gölgede parlamaz!):
+    // 1. Vadi sisi (Height Fog): yalnızca alçak vadilere (~64..320 m) nazikçe çöker, dağ yüzünü süte bulamaz.
+    // 2. Gökyüzü uyumlu Aerial Perspective: her dağ sırtını serin mavi-gri katmanlarla ayırır.
+    // 3. Gölge-duyarlı güneş saçılımı: güneş dağın arkasındaysa (`lit_sun == 0`) parıltı tamamen kesilir!
+    float fog_dist = max(dist - 32.0, 0.0);
+    float base_sigma = scene.fog_color_density.w;
+
+    const float H_FALLOFF = 0.0018;
+    float cam_h = max(cam_pos.y - 64.0, 0.0);
+    float dy = v_world_pos.y - cam_pos.y;
+    float b_dy = H_FALLOFF * dy;
+    float height_integral = (abs(b_dy) > 0.001)
+        ? (1.0 - exp(-b_dy)) / b_dy
+        : 1.0 - 0.5 * b_dy;
+    float valley_optical = fog_dist * (base_sigma * 0.42) * exp(-H_FALLOFF * cam_h) * clamp(height_integral, 0.0, 2.4);
+
+    // Yüksek irtifaya çıkıldıkça atmosfer incelir -> uzak dağ sırtları belirgin atmosferik sisle ayrılır!
+    float strato_thin = exp(-max(cam_pos.y - 1400.0, 0.0) / 7500.0);
+    float aerial_optical = max(dist - 180.0, 0.0) * (base_sigma * 0.38) * strato_thin;
+    float total_optical = valley_optical + aerial_optical;
+    float hor_end = (cam_pos.y > 1500.0) ? 24000.0 : (2.25 / max(base_sigma, 0.00010));
+    float hor_fade = smoothstep(hor_end * 0.68, hor_end * 0.95, dist);
+    float fog_t = max(1.0 - exp(-total_optical), hor_fade);
+
+    // Güneş dağın arkasında kalıyorsa (gölge veya ters yamaç) güneş saçılımını bastır!
+    float sun_lit_gate = clamp(shadow * smoothstep(-0.02, 0.28, ndotl), 0.0, 1.0);
+    float sun_scatter = pow(max(dot(-view_dir, light_dir), 0.0), 6.0) * sun_lit_gate;
+
+    // sky_hud.frag ile piksel-piksel aynı gökyüzü + güneş halosu (ufukta sıfır silüet çizgisi!)
+    vec3 rd_sky = -view_dir;
+    float space_t = smoothstep(8000.0, 55000.0, cam_pos.y);
+    float atmo_vis = 1.0 - space_t;
+    vec3 fog_lin = clamp(scene.fog_color_density.xyz, 0.0, 1.0);
+    float sdot_sky_raw = dot(rd_sky, sun_dir);
+    float sdot_sky = max(sdot_sky_raw, 0.0);
+    float up_sky = clamp(rd_sky.y, 0.0, 1.0);
+    vec3 golden_hor_sky = mix(vec3(1.00, 0.50, 0.22), vec3(0.62, 0.36, 0.52), smoothstep(0.35, -0.45, sdot_sky_raw));
+    vec3 sky_hor = mix(fog_lin * atmo_vis, mix(fog_lin * atmo_vis, golden_hor_sky * atmo_vis, 0.62), sunset_t * atmo_vis);
+    vec3 sky_zen = mix(
+        vec3(0.002, 0.005, 0.016),
+        mix(vec3(0.13, 0.33, 0.74), vec3(0.14, 0.22, 0.54), sunset_t),
+        day_t * atmo_vis
+    );
+    vec3 sky_exact = mix(sky_hor, sky_zen, pow(up_sky, 0.50));
+    float hor_band_sky = pow(1.0 - up_sky, 5.0) * atmo_vis;
+    vec3 mie_band_sky = mix(vec3(0.45, 0.68, 0.96), vec3(1.0, 0.56, 0.26), sunset_t);
+    sky_exact += mie_band_sky * hor_band_sky * (0.14 + 0.38 * pow(sdot_sky, 2.2)) * day_t;
+    if (rd_sky.y < 0.0) {
+        vec3 ground_fog = mix(vec3(0.002, 0.004, 0.010), vec3(0.18, 0.21, 0.29), day_t * atmo_vis);
+        sky_exact = mix(sky_hor * 0.90, ground_fog, clamp(-rd_sky.y * 2.5, 0.0, 1.0));
+    }
+    float sky_sun_vis = max(smoothstep(-0.08, 0.04, sun_dir.y) * smoothstep(-0.02, 0.02, rd_sky.y), space_t);
+    if (sky_sun_vis > 0.001) {
+        vec3 sun_halo = mix(vec3(1.0, 0.76, 0.46), vec3(1.0, 0.46, 0.20), sunset_t);
+        sky_exact += sun_halo * pow(sdot_sky, 5.5) * mix(0.50, 0.05, space_t) * sky_sun_vis;
+    }
+
+    vec3 alpine_cool = mix(vec3(0.010, 0.018, 0.042), vec3(0.56, 0.68, 0.84), day_t);
+    vec3 valley_mist_col = mix(vec3(0.012, 0.020, 0.044), vec3(0.68, 0.76, 0.86), day_t);
+    vec3 scatter_col = is_day ? vec3(1.00, 0.84, 0.62) : vec3(0.14, 0.22, 0.44);
+    float valley_ratio = clamp(valley_optical / max(total_optical, 0.0001), 0.0, 1.0);
+    vec3 base_fog_col = mix(mix(fog_lin, alpine_cool, 0.38), valley_mist_col, valley_ratio * 0.40);
+    vec3 fog_col = mix(
+        base_fog_col,
+        scatter_col,
+        sun_scatter * (is_day ? 0.30 : 0.14)
+    );
+    fog_col = mix(fog_col, sky_exact, hor_fade);
+    vec3 col = mix(lit, fog_col, clamp(fog_t, 0.0, 1.0));
+
+    // Hafif HDR Bloom / parlak nokta halasyonu (ufuk erimesinde gökyüzünü bozmaz)
+    float hdr_luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    vec3 bloom_tint = max(col - vec3(0.95), vec3(0.0));
+    col += bloom_tint * (0.28 + 0.14 * smoothstep(1.0, 3.0, hdr_luma)) * (1.0 - hor_fade);
+
+    col = aces_tonemap(col * 1.05);
+    col = pow(col, vec3(1.0 / 2.2));
+    out_color = vec4(col, out_alpha);
+}

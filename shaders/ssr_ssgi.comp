@@ -1,0 +1,153 @@
+#version 460
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 0) uniform SceneUBO {
+    mat4 view_proj;
+    mat4 inv_view_proj;
+    mat4 light_vp[2];
+    vec4 cam_pos_time;
+    vec4 sun_dir_intensity;
+    vec4 fog_color_density;
+    vec4 screen_hud_params;
+    vec4 shadow_params;
+    vec4 planet_seed_params;
+} scene;
+
+layout(set = 0, binding = 1) uniform sampler2D depth_tex;
+layout(set = 0, binding = 2) uniform sampler2D src_tex;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D dst_gi;
+layout(set = 0, binding = 4, rgba8) uniform image2D color_rw;
+
+layout(push_constant) uniform SsrPush {
+    uvec4 params; // x: mode (0=trace half-res, 1=composite full-res), y: dst_w, z: dst_h, w: enabled
+} pc;
+
+float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+vec3 reconstruct_rel(vec2 uv, float depth) {
+    vec2 ndc = uv * 2.0 - 1.0;
+    vec4 p = scene.inv_view_proj * vec4(ndc, depth, 1.0);
+    return p.xyz / p.w;
+}
+
+vec3 reconstruct_normal(vec2 uv, vec2 texel, vec3 center_pos) {
+    float d_r = textureLod(depth_tex, uv + vec2(texel.x, 0.0), 0.0).r;
+    float d_l = textureLod(depth_tex, uv - vec2(texel.x, 0.0), 0.0).r;
+    float d_u = textureLod(depth_tex, uv + vec2(0.0, texel.y), 0.0).r;
+    float d_d = textureLod(depth_tex, uv - vec2(0.0, texel.y), 0.0).r;
+
+    vec3 p_r = reconstruct_rel(uv + vec2(texel.x, 0.0), d_r);
+    vec3 p_l = reconstruct_rel(uv - vec2(texel.x, 0.0), d_l);
+    vec3 p_u = reconstruct_rel(uv + vec2(0.0, texel.y), d_u);
+    vec3 p_d = reconstruct_rel(uv - vec2(0.0, texel.y), d_d);
+
+    vec3 dx = (length(p_r - center_pos) < length(center_pos - p_l)) ? (p_r - center_pos) : (center_pos - p_l);
+    vec3 dy = (length(p_u - center_pos) < length(center_pos - p_d)) ? (p_u - center_pos) : (center_pos - p_d);
+    return normalize(cross(dy, dx));
+}
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    int w = int(pc.params.y);
+    int h = int(pc.params.z);
+    if (gid.x >= w || gid.y >= h || pc.params.w == 0u) {
+        return;
+    }
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(float(w), float(h));
+
+    if (pc.params.x == 0u) {
+        float depth = textureLod(depth_tex, uv, 0.0).r;
+        if (depth >= 0.999999) {
+            imageStore(dst_gi, gid, vec4(0.0));
+            return;
+        }
+
+        vec3 rel_pos = reconstruct_rel(uv, depth);
+        float dist = length(rel_pos);
+        if (dist > 650.0) {
+            imageStore(dst_gi, gid, vec4(0.0));
+            return;
+        }
+
+        vec2 full_texel = 1.0 / max(scene.screen_hud_params.xy, vec2(1.0));
+        vec3 n = reconstruct_normal(uv, full_texel, rel_pos);
+        vec3 view_dir = normalize(rel_pos); // kameradan yüzeye
+        vec3 world_pos = rel_pos + scene.cam_pos_time.xyz;
+
+        // 1. SSGI (Ekran-Uzayı Sıçrayan Işık - 6 yönlü kısa menzilli renk sıçraması)
+        float rnd = hash12(vec2(gid) + fract(scene.cam_pos_time.w) * 17.0);
+        vec3 gi_accum = vec3(0.0);
+        float gi_weight = 0.0;
+        const float PI2 = 6.2831853;
+        for (int i = 0; i < 6; ++i) {
+            float ang = (float(i) + rnd) * (PI2 / 6.0);
+            vec2 dir2 = vec2(cos(ang), sin(ang));
+            for (int s = 1; s <= 3; ++s) {
+                float rad = (0.012 + 0.024 * float(s)) * clamp(24.0 / max(dist, 4.0), 0.25, 1.8);
+                vec2 suv = uv + dir2 * rad;
+                if (suv.x <= 0.01 || suv.x >= 0.99 || suv.y <= 0.01 || suv.y >= 0.99) continue;
+                float sd = textureLod(depth_tex, suv, 0.0).r;
+                if (sd >= 0.999999) continue;
+                vec3 sp = reconstruct_rel(suv, sd);
+                vec3 diff = sp - rel_pos;
+                float dlen = length(diff);
+                if (dlen > 0.15 && dlen < 14.0) {
+                    float nd = max(dot(n, diff / dlen), 0.0);
+                    if (nd > 0.08) {
+                        vec3 scol = textureLod(src_tex, suv, 0.0).rgb;
+                        float max_sc = max(scol.r, max(scol.g, scol.b));
+                        float min_sc = min(scol.r, min(scol.g, scol.b));
+                        float sat_sc = (max_sc - min_sc) / max(max_sc, 1e-4);
+                        float emissive_bleed = 1.0 + 1.85 * smoothstep(0.76, 0.98, max_sc) * smoothstep(0.20, 0.65, sat_sc);
+                        float atten = 1.0 - dlen / 14.0;
+                        gi_accum += scol * nd * atten * emissive_bleed;
+                        gi_weight += 1.0;
+                    }
+                }
+            }
+        }
+        vec3 gi_col = (gi_weight > 0.0) ? (gi_accum / 6.0) : vec3(0.0);
+
+        // 2. SSR (Ekran-Uzayı Yansıma - yalnızca su yüzeyi)
+        vec3 ssr_col = vec3(0.0);
+        float ssr_alpha = 0.0;
+        bool is_reflective = (world_pos.y < 64.20 && n.y > 0.80);
+        if (is_reflective && dist < 380.0) {
+            vec3 refl = reflect(view_dir, n);
+            float step_len = clamp(dist * 0.06, 0.6, 8.0);
+            vec3 cur_p = rel_pos + n * 0.15;
+            for (int k = 0; k < 16; ++k) {
+                cur_p += refl * step_len;
+                step_len *= 1.18;
+                vec4 clip = scene.view_proj * vec4(cur_p, 1.0);
+                if (clip.w <= 0.05) break;
+                vec3 ndc = clip.xyz / clip.w;
+                vec2 ruv = ndc.xy * 0.5 + 0.5;
+                if (ruv.x <= 0.01 || ruv.x >= 0.99 || ruv.y <= 0.01 || ruv.y >= 0.99) break;
+                float scene_d = textureLod(depth_tex, ruv, 0.0).r;
+                if (ndc.z > scene_d && ndc.z - scene_d < 0.025 && scene_d < 0.999999) {
+                    ssr_col = textureLod(src_tex, ruv, 0.0).rgb;
+                    float edge_fade = smoothstep(0.01, 0.14, min(min(ruv.x, 1.0 - ruv.x), min(ruv.y, 1.0 - ruv.y)));
+                    float fres = pow(1.0 - max(dot(-view_dir, n), 0.0), 2.8);
+                    ssr_alpha = clamp((0.24 + 0.68 * fres) * edge_fade, 0.0, 0.74);
+                    break;
+                }
+            }
+        }
+
+        // gi_col.rgb + ssr karışımı (a: ssr karışım oranı, gi doğrudan eklenir)
+        vec3 packed_rgb = gi_col * 0.30 + ssr_col * ssr_alpha;
+        imageStore(dst_gi, gid, vec4(packed_rgb, ssr_alpha));
+    } else {
+        vec4 base_c = imageLoad(color_rw, gid);
+        vec4 gi_ssr = textureLod(src_tex, uv, 0.0);
+        vec3 out_rgb = clamp(base_c.rgb * (1.0 - gi_ssr.a * 0.45) + gi_ssr.rgb, vec3(0.0), vec3(1.0));
+        imageStore(color_rw, gid, vec4(out_rgb, base_c.a));
+    }
+}

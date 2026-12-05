@@ -1,0 +1,142 @@
+#version 460
+
+// Per-vertex (binding = 0)
+layout(location = 0) in vec4 in_pos_wind;   // xyz: yerel konum, w: rüzgar katsayısı (0..1)
+layout(location = 1) in vec4 in_norm_ao;    // xyz: normal, w: AO
+layout(location = 2) in vec4 in_color_tint; // rgb: taban renk, a: tint maskesi (0=gövde, 1=yaprak/çiçek)
+
+// Per-instance (binding = 1)
+layout(location = 3) in vec4 inst_pos_scale; // xyz: anchor'a göre konum (m), w: ölçek
+layout(location = 4) in vec4 inst_rot_color; // x: yaw (rad), yzw: renk tonu çarpanı
+
+layout(std140, set = 0, binding = 0) uniform SceneUBO {
+    mat4 view_proj;
+    mat4 inv_view_proj;
+    mat4 light_vp[2];
+    vec4 cam_pos_time;      // xyz: cam_pos, w: time
+    vec4 sun_dir_intensity; // xyz: sun_dir, w: intensity
+    vec4 fog_color_density; // xyz: horizon fog rgb, w: fog density
+    vec4 screen_hud_params; // x: w, y: h, z: hud, w: wireframe
+    vec4 shadow_params;     // x: c0_dist, y: c1_dist, z: shadow_on, w: 1/res
+    vec4 planet_seed_params;
+} scene;
+
+layout(push_constant) uniform FloraPush {
+    vec4 anchor_fade; // xyz: (flora_anchor - cam_pos), w: max_fade_dist (m)
+    uvec4 cascade_pad;
+} pc;
+
+layout(location = 0) out vec3 v_rel_pos;
+layout(location = 1) out vec3 v_world_pos;
+layout(location = 2) out vec3 v_normal;
+layout(location = 3) out vec3 v_color;
+layout(location = 4) out float v_ao;
+layout(location = 5) out float v_translucency;
+layout(location = 6) out vec3 v_uv_kind;
+
+float hash_inst(uint id) {
+    uint h = id * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22u) ^ h;
+    return float(h & 0xFFFFFFu) / 16777216.0;
+}
+
+void main() {
+    // 0-50m tam yoğunluk, 50-160m instance_id tabanlı deterministik seyreltme, 160m+ arazi shader'ına devir
+    // Kuşlar (tag -2.0) için 280m'ye kadar uzatılmış görünürlük!
+    float tag = in_norm_ao.w;
+    bool is_creature = (tag < 0.0);
+    bool is_bird = (tag < -1.5 && tag >= -2.5);
+    bool is_fish = (tag < -2.5 && tag >= -3.5);
+    bool is_firefly = (tag < -3.5);
+
+    vec3 base_rel = pc.anchor_fade.xyz + inst_pos_scale.xyz;
+    float dist = length(base_rel);
+    float max_d = is_bird ? max(pc.anchor_fade.w, 280.0) : max(pc.anchor_fade.w, 160.0);
+    if (dist >= max_d) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        return;
+    }
+    float fade_start = is_bird ? 140.0 : 50.0;
+    float density_falloff = 1.0 - smoothstep(fade_start, max_d, dist);
+    if (dist > fade_start && hash_inst(uint(gl_InstanceIndex)) > density_falloff) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        return;
+    }
+
+    float yaw = inst_rot_color.x;
+    float cy = cos(yaw);
+    float sy = sin(yaw);
+
+    float inst_rnd = hash_inst(uint(gl_InstanceIndex) ^ 0x9E37u);
+    float eff_scale = inst_pos_scale.w;
+    vec3 local = in_pos_wind.xyz * eff_scale;
+
+    vec3 world_base = scene.cam_pos_time.xyz + base_rel;
+    float time = scene.cam_pos_time.w;
+
+    // Balık yüzme dalgası (yerel uzayda kuyruk esnemesi, dönüşten önce)
+    if (is_fish) {
+        float swim_wave = sin(time * (8.0 + 3.0 * inst_rnd) + inst_rnd * 21.0 - local.z * 3.2);
+        local.x += swim_wave * abs(in_pos_wind.w) * 0.24 * eff_scale;
+    }
+
+    vec3 rot_p = vec3(local.x * cy - local.z * sy, local.y, local.x * sy + local.z * cy);
+    vec3 n_loc = in_norm_ao.xyz;
+    vec3 rot_n = normalize(vec3(n_loc.x * cy - n_loc.z * sy, n_loc.y, n_loc.x * sy + n_loc.z * cy));
+
+    float firefly_pulse = 0.95;
+    if (is_bird) {
+        // Kuş: geniş ritmik kanat çırpma + gökyüzünde dairesel süzülme
+        float flap = sin(time * (6.8 + 1.8 * inst_rnd) + inst_rnd * 19.0) * 0.42 * eff_scale;
+        rot_p.y += abs(in_pos_wind.w) * flap;
+        float glide_ang = time * (0.32 + 0.16 * inst_rnd) + inst_rnd * 6.28318;
+        float glide_rad = 4.5 + 3.5 * inst_rnd;
+        base_rel.x += cos(glide_ang) * glide_rad;
+        base_rel.z += sin(glide_ang) * glide_rad;
+        base_rel.y += sin(time * 1.15 + inst_rnd * 13.0) * 1.4;
+    } else if (is_fish) {
+        // Balık: su altında dairesel yüzme yörüngesi
+        float swim_ang = time * (0.65 + 0.35 * inst_rnd) + inst_rnd * 6.28318;
+        float swim_rad = 1.2 + 0.9 * inst_rnd;
+        base_rel.x += cos(swim_ang) * swim_rad;
+        base_rel.z += sin(swim_ang) * swim_rad;
+        base_rel.y += sin(time * 1.55 + inst_rnd * 17.0) * 0.16;
+    } else if (is_firefly) {
+        // Ateşböceği: yumuşak süzülme + nabızlı parıltı fazı
+        base_rel.x += sin(time * 0.92 + inst_rnd * 31.0) * 0.85;
+        base_rel.z += cos(time * 0.84 + inst_rnd * 27.0) * 0.85;
+        base_rel.y += sin(time * 1.70 + inst_rnd * 19.0) * 0.42;
+        firefly_pulse = pow(0.5 + 0.5 * sin(time * (2.6 + 2.2 * inst_rnd) + inst_rnd * 43.0), 1.6);
+    } else if (is_creature) {
+        // Kelebek/böcek (tag -1.0): hızlı kanat çırpma + çiçek çevresinde süzülme
+        float flap = sin(time * 22.0 + inst_rnd * 25.0) * 0.14 * eff_scale;
+        rot_p.y += abs(in_pos_wind.w) * flap;
+        base_rel.x += sin(time * 1.25 + inst_rnd * 19.0) * 0.75;
+        base_rel.z += cos(time * 1.05 + inst_rnd * 23.0) * 0.75;
+        base_rel.y += sin(time * 2.30 + inst_rnd * 11.0) * 0.24;
+    } else {
+        float gust = sin(world_base.x * 0.12 + world_base.z * 0.08 + time * 1.8) * 0.65
+                   + cos(world_base.x * 0.27 - world_base.z * 0.19 + time * 2.9) * 0.35;
+        float flutter = sin(world_base.x * 1.85 + world_base.z * 2.15 + time * 6.8 + inst_rnd * 6.28) * 0.28;
+        float bend_w = pow(clamp(in_pos_wind.w, 0.0, 1.0), 1.5);
+        float w_amp = bend_w * eff_scale * 0.16;
+        rot_p.x += (gust + flutter) * w_amp;
+        rot_p.z += (gust * 0.55 - flutter * 0.45) * w_amp;
+    }
+
+    vec3 rel_pos = base_rel + rot_p;
+    vec3 world_pos = scene.cam_pos_time.xyz + rel_pos;
+
+    v_rel_pos = rel_pos;
+    v_world_pos = world_pos;
+    v_normal = rot_n;
+    vec3 inst_hue = inst_rot_color.yzw * (0.90 + 0.20 * inst_rnd);
+    v_color = in_color_tint.rgb * mix(vec3(1.0), inst_hue, clamp(in_color_tint.a, 0.0, 1.0));
+    v_ao = is_firefly ? firefly_pulse : (is_creature ? 0.95 : in_norm_ao.w);
+    v_translucency = min(in_color_tint.a, 1.0);
+    float kind = is_firefly ? -4.0 : (is_fish ? -3.0 : (is_bird ? -2.0 : (is_creature ? -1.0 : ((in_color_tint.a > 1.5) ? 2.0 : ((in_color_tint.a > 0.75) ? 1.0 : 0.0)))));
+    v_uv_kind = vec3(clamp((in_pos_wind.x + 0.25) * 2.0, 0.0, 0.999), clamp(in_pos_wind.y * 2.0, 0.0, 0.999), kind);
+
+    gl_Position = scene.view_proj * vec4(rel_pos, 1.0);
+}

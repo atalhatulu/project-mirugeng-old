@@ -1,8 +1,6 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/mirugeng_core",
-    "crates/mirugeng_scheduler",
     "crates/mirugeng_render",
     "crates/mirugeng_voxel",
     "crates/mirugeng_app",
