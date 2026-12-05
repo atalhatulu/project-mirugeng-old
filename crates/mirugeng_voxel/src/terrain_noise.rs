@@ -1,0 +1,472 @@
+//! Prosedürel gürültü, gezegen iklimi, yükseklik haritası ve yeraltı mağara/kristal alanı.
+
+use crate::greedy_mesher::LANDSCAPE_WATER_Y_M;
+use crate::{hash3_f32, material};
+
+#[inline]
+fn smooth2(t: f32) -> f32 {
+    t * t * (3.0 - 2.0 * t)
+}
+
+#[inline]
+pub(crate) fn hash2_seed(ix: i32, iz: i32, seed: u64) -> f32 {
+    let s = (seed as i32).wrapping_mul(1_664_525);
+    hash3_f32(ix.wrapping_add(s), 137, iz.wrapping_sub(s))
+}
+
+fn vnoise2(x: f32, z: f32, seed: u64) -> f32 {
+    let ix = x.floor() as i32;
+    let iz = z.floor() as i32;
+    let fx = smooth2(x - ix as f32);
+    let fz = smooth2(z - iz as f32);
+    let c00 = hash2_seed(ix, iz, seed);
+    let c10 = hash2_seed(ix + 1, iz, seed);
+    let c01 = hash2_seed(ix, iz + 1, seed);
+    let c11 = hash2_seed(ix + 1, iz + 1, seed);
+    let x0 = c00 + (c10 - c00) * fx;
+    let x1 = c01 + (c11 - c01) * fx;
+    x0 + (x1 - x0) * fz
+}
+
+fn fbm2(mut x: f32, mut z: f32, seed: u64, octaves: usize) -> f32 {
+    let mut sum = 0.0f32;
+    let mut amp = 0.5f32;
+    let mut norm = 0.0f32;
+    for i in 0..octaves {
+        sum += vnoise2(x, z, seed.wrapping_add(i as u64 * 1013)) * amp;
+        norm += amp;
+        x *= 2.03;
+        z *= 2.03;
+        amp *= 0.5;
+    }
+    sum / norm
+}
+
+/// Rust ve GLSL (`sky_hud.frag`) arasında %100 birebir aynı kıta/okyanus/dağ üreten tek ortak hash!
+#[inline]
+pub(crate) fn shared_hash2(ix: i32, iz: i32) -> f32 {
+    let px = (ix as f32 * 0.1031).fract();
+    let py = (iz as f32 * 0.1031).fract();
+    let pz = px;
+    let px = if px < 0.0 { px + 1.0 } else { px };
+    let py = if py < 0.0 { py + 1.0 } else { py };
+    let pz = if pz < 0.0 { pz + 1.0 } else { pz };
+    let d = px * (py + 33.33) + py * (pz + 33.33) + pz * (px + 33.33);
+    let qx = px + d;
+    let qy = py + d;
+    let qz = pz + d;
+    let v = ((qx + qy) * qz).fract();
+    if v < 0.0 { v + 1.0 } else { v }
+}
+
+fn shared_noise2(x: f32, z: f32) -> f32 {
+    let ix = x.floor() as i32;
+    let iz = z.floor() as i32;
+    let fx = smooth2(x - ix as f32);
+    let fz = smooth2(z - iz as f32);
+    let c00 = shared_hash2(ix, iz);
+    let c10 = shared_hash2(ix + 1, iz);
+    let c01 = shared_hash2(ix, iz + 1);
+    let c11 = shared_hash2(ix + 1, iz + 1);
+    let x0 = c00 + (c10 - c00) * fx;
+    let x1 = c01 + (c11 - c01) * fx;
+    x0 + (x1 - x0) * fz
+}
+
+pub(crate) fn shared_fbm2(mut x: f32, mut z: f32, octaves: usize) -> f32 {
+    let mut sum = 0.0f32;
+    let mut amp = 0.5f32;
+    let mut norm = 0.0f32;
+    for _ in 0..octaves {
+        sum += shared_noise2(x, z) * amp;
+        norm += amp;
+        x = x * 2.03 + 13.7;
+        z = z * 2.03 - 9.4;
+        amp *= 0.5;
+    }
+    sum / norm
+}
+
+fn shared_soft_ridged2(mut x: f32, mut z: f32, octaves: usize) -> f32 {
+    let mut sum = 0.0f32;
+    let mut amp = 0.5f32;
+    let mut norm = 0.0f32;
+    for _ in 0..octaves {
+        let v = shared_noise2(x, z) * 2.0 - 1.0;
+        let n = (1.0 - (v * v + 0.05).sqrt()).clamp(0.0, 1.0);
+        sum += n * amp;
+        norm += amp;
+        x = x * 2.04 - 7.3;
+        z = z * 2.04 + 11.9;
+        amp *= 0.48;
+    }
+    sum / norm
+}
+
+/// Her dünya seed'i için deterministik kıta/iklim ofseti üretir (`sky_hud.frag` ile %100 senkron!).
+#[inline]
+pub fn seed_planet_offset(seed: u64) -> (f32, f32) {
+    if seed == 2212 {
+        return (118_000.0, -62_000.0);
+    }
+    let mut h1 = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    h1 = (h1 ^ (h1 >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let mut h2 = (seed ^ 0xA5A5_5A5A_F00D_CAFE).wrapping_mul(0x94D0_49BB_1331_11EB);
+    h2 = (h2 ^ (h2 >> 27)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let u1 = ((h1 >> 40) as f32) / ((1u32 << 24) as f32) - 0.5;
+    let u2 = ((h2 >> 40) as f32) / ((1u32 << 24) as f32) - 0.5;
+    (u1 * 3_600_000.0, u2 * 3_600_000.0)
+}
+
+std::thread_local! {
+    static TL_PLANET_ATLAS: std::cell::RefCell<Option<std::sync::Arc<crate::planet_sim::PlanetAtlas>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[inline]
+fn sample_planet_atlas_fast(wx: f32, wz: f32, seed: u64) -> crate::planet_sim::PlanetSample {
+    TL_PLANET_ATLAS.with(|cell| {
+        let mut opt = cell.borrow_mut();
+        let needs_refresh = match opt.as_ref() {
+            Some(a) => a.seed != seed,
+            None => true,
+        };
+        if needs_refresh {
+            *opt = Some(crate::planet_sim::get_or_build_planet_atlas(seed));
+        }
+        opt.as_ref().unwrap().sample(wx, wz)
+    })
+}
+
+/// 4 Aşamalı 3B Küre `PlanetAtlas` tabanlı Dünya iklim modeli (Kuzey/Güney kutbu + rüzgar yağmur gölgesi + irtifa soğuması).
+/// Dönen değerler: `(abs_lat, temp, moisture, raw_lat)` — `raw_lat = +1` Kuzey Kutbu, `0` Ekvator, `-1` Güney Kutbu.
+#[inline]
+pub fn sample_planet_climate(wx: f32, wz: f32, h_m: f32, seed: u64) -> (f32, f32, f32, f32) {
+    let s = sample_planet_atlas_fast(wx, wz, seed);
+    let raw_lat = ((crate::planet_sim::PLANET_EQUATOR_Z_M - wz)
+        / crate::planet_sim::PLANET_RADIUS_M)
+        .sin();
+    let abs_lat = raw_lat.abs().clamp(0.0, 1.0);
+    // Lokal zirve irtifa soğumasını atlas sıcaklığına ekle (2400 m yüksek zirvelerde kar!)
+    let alt_above = (h_m - LANDSCAPE_WATER_Y_M).max(0.0);
+    let temp = (s.temp_base - alt_above / 2600.0).clamp(0.0, 1.0);
+    (abs_lat, temp, s.moisture, raw_lat)
+}
+
+#[inline]
+fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    let t = t.clamp(0.0, 1.0);
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
+}
+
+#[inline]
+fn smoothstep_f32(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Uzak smooth LOD (`LOD 2..9`) için `sky_hud.frag` ile birebir uyumlu Dünya biyom rengi.
+pub(crate) fn biome_surface_rgba(wx: f32, wz: f32, h_m: f32, slope: f32, seed: u64) -> [u8; 4] {
+    let (abs_lat, temp, moisture, _) = sample_planet_climate(wx, wz, h_m, seed);
+    let desert_t = smoothstep_f32(0.28, 0.14, moisture) * smoothstep_f32(0.48, 0.68, temp);
+    let savanna_t = smoothstep_f32(0.42, 0.24, moisture) * smoothstep_f32(0.42, 0.64, temp);
+    let jungle_t = smoothstep_f32(0.48, 0.68, moisture) * smoothstep_f32(0.58, 0.78, temp);
+    let taiga_t = smoothstep_f32(0.32, 0.18, temp);
+    let tundra_t = smoothstep_f32(0.18, 0.10, temp);
+    let snow_t = smoothstep_f32(0.11, 0.05, temp) * smoothstep_f32(1.95, 1.35, slope);
+
+    let mut col = [0.16, 0.32, 0.10]; // ılıman yeşil ova
+    col = lerp3(col, [0.06, 0.24, 0.07], jungle_t); // ekvator yağmur ormanı
+    col = lerp3(col, [0.46, 0.43, 0.20], savanna_t * 0.75); // savan / step
+    col = lerp3(col, [0.78, 0.66, 0.42], desert_t); // Sahra altın çölü
+    col = lerp3(col, [0.11, 0.21, 0.12], taiga_t); // kuzey tayga ormanı
+    col = lerp3(col, [0.34, 0.31, 0.24], tundra_t); // arktik tundra
+
+    // Kıyı kumsalı (kutup dışı ılıman/tropikal kıyılar)
+    let beach_t = smoothstep_f32(LANDSCAPE_WATER_Y_M + 3.4, LANDSCAPE_WATER_Y_M + 0.5, h_m)
+        * smoothstep_f32(1.35, 0.85, slope)
+        * smoothstep_f32(0.72, 0.58, abs_lat);
+    col = lerp3(col, [0.76, 0.68, 0.49], beach_t);
+
+    // Kayalık dağ yamaçları ve dik uçurumlar (çöl kuşağında kızıl kumtaşı, diğer yerlerde Alp graniti)
+    let rock_col = lerp3([0.35, 0.32, 0.28], [0.58, 0.36, 0.24], desert_t);
+    let rock_t = smoothstep_f32(420.0, 680.0, h_m).max(smoothstep_f32(1.15, 1.65, slope));
+    col = lerp3(col, rock_col, rock_t);
+
+    // Kutup buzulları + yüksek Alp karı
+    col = lerp3(col, [0.91, 0.94, 0.98], snow_t);
+
+    [
+        (col[0] * 255.0).clamp(0.0, 255.0) as u8,
+        (col[1] * 255.0).clamp(0.0, 255.0) as u8,
+        (col[2] * 255.0).clamp(0.0, 255.0) as u8,
+        8, // bit3 = smooth
+    ]
+}
+
+/// 4 Aşamalı Tektonik `PlanetAtlas` + 3B Yerel Dağ/Kanyon/Nehir Detayı (`sky_hud.frag` ile %100 senkron!).
+pub fn sample_landscape_height_m(wx: f32, wz: f32, seed: u64) -> f32 {
+    let s = sample_planet_atlas_fast(wx, wz, seed);
+    let (ox, oz) = seed_planet_offset(seed);
+    let px = wx + ox;
+    let pz = wz + oz;
+    // `sky_hud.frag` ile %100 aynı fraktal kıyı şeridi kırılımı!
+    let coast_break = (shared_fbm2(px * 0.000014 + 3.1, pz * 0.000014 - 5.7, 3) - 0.5) * 32.0;
+    let base_e = s.base_elev_m + coast_break;
+
+    let land_mask = ((base_e - (LANDSCAPE_WATER_Y_M - 2.0)) / 18.0).clamp(0.0, 1.0);
+
+    // 1. Tektonik levha içi: sakin ovalar ve nazik tepeler (30..85 m)
+    let hills = if land_mask > 0.001 {
+        let h_broad = ((shared_fbm2(px * 0.00045 + 6.4, pz * 0.00045 - 3.8, 3) - 0.28) / 0.46)
+            .clamp(0.0, 1.0);
+        let h_ridge = ((shared_soft_ridged2(px * 0.0012 - 2.2, pz * 0.0012 + 5.1, 3) - 0.28)
+            / 0.50)
+            .clamp(0.0, 1.0);
+        (h_broad * 52.0 + h_ridge.powf(1.4) * 32.0) * land_mask
+    } else {
+        0.0
+    };
+
+    // 2. Tektonik Çarpışma / Dalma-Batma Sıradağları (s.mountain_uplift > 0 -> 1.800..3.300 m keskin Alp zirveleri!)
+    let alpine_h = if s.mountain_uplift > 0.01 && land_mask > 0.001 {
+        let mw_x = (shared_fbm2(px * 0.00022 + 1.1, pz * 0.00022 - 2.4, 2) - 0.5) * 1300.0;
+        let mw_z = (shared_fbm2(px * 0.00022 - 3.7, pz * 0.00022 + 4.2, 2) - 0.5) * 1300.0;
+        let massif = ((shared_fbm2((px + mw_x) * 0.00034 + 1.7, (pz + mw_z) * 0.00034 - 2.3, 4)
+            - 0.25)
+            / 0.50)
+            .clamp(0.0, 1.0);
+        let ridge =
+            ((shared_soft_ridged2((px + mw_x) * 0.00078 + 4.1, (pz + mw_z) * 0.00078 - 2.7, 4)
+                - 0.22)
+                / 0.56)
+                .clamp(0.0, 1.0);
+        let spur = ((shared_soft_ridged2(px * 0.0020 - 1.9, pz * 0.0020 + 3.4, 3) - 0.25) / 0.52)
+            .clamp(0.0, 1.0);
+        (massif.powf(1.2) * 1150.0 + ridge.powf(1.35) * 1550.0 + spur.powf(1.3) * 280.0)
+            * s.mountain_uplift
+            * land_mask
+    } else {
+        0.0
+    };
+
+    // 3. Tektonik Rift / Ayrılma Kanyonları (s.rift_canyon > 0 -> basamaklı Grand Canyon yarığı!)
+    let canyon_h = if s.rift_canyon > 0.02 && land_mask > 0.001 {
+        let cw2_x = (shared_fbm2(px * 0.00020 + 5.1, pz * 0.00020 - 3.3, 2) - 0.5) * 1100.0;
+        let cw2_z = (shared_fbm2(px * 0.00020 - 7.4, pz * 0.00020 + 2.8, 2) - 0.5) * 1100.0;
+        let pv_f = shared_fbm2((px + cw2_x) * 0.00022 + 3.1, (pz + cw2_z) * 0.00022 - 6.7, 3);
+        let gorge_carve = (1.0 - ((pv_f - 0.50).abs() / 0.068).clamp(0.0, 1.0)).powf(1.4);
+        let raw_mesa = 230.0 * (1.0 - gorge_carve * 0.88);
+        let strata = (raw_mesa / 46.0).floor() * 46.0
+            + smoothstep_f32(0.18, 0.82, (raw_mesa / 46.0).fract()) * 46.0;
+        (raw_mesa * 0.45 + strata * 0.55) * s.rift_canyon * land_mask
+    } else {
+        0.0
+    };
+
+    // 4. Yerel mikro detay ve geniş ~6 km aralıklı büyük ova nehirleri (spagetti su ağı tamamen biter!)
+    let rolling = fbm2(wx * 0.0038, wz * 0.0038, seed ^ 0x2222, 3);
+    let micro = fbm2(wx * 0.036, wz * 0.036, seed ^ 0x3333, 2);
+    let mut h = base_e
+        + hills
+        + alpine_h
+        + canyon_h
+        + (rolling - 0.5) * 18.0 * land_mask
+        + (micro - 0.5) * 1.6 * land_mask;
+
+    if land_mask > 0.10 && h < 145.0 && s.mountain_uplift < 0.25 {
+        // ~6 km dalga boylu, geniş kıvrımlı büyük nehirler (her 500m'de bir su birikintisi olmaz!)
+        let rw_x = (fbm2(wx * 0.00022 + 11.4, wz * 0.00022 - 4.2, seed ^ 0x6611, 2) - 0.5) * 680.0;
+        let rw_z = (fbm2(wx * 0.00022 - 6.8, wz * 0.00022 + 9.5, seed ^ 0x6622, 2) - 0.5) * 680.0;
+        let river_f = fbm2((wx + rw_x) * 0.00017, (wz + rw_z) * 0.00017, seed ^ 0x7711, 3);
+        let river_carve = (1.0 - ((river_f - 0.5).abs() / 0.016).clamp(0.0, 1.0)).powf(1.85);
+        let river_allow = (1.0 - ((h - 86.0) / 58.0).clamp(0.0, 1.0)).powf(1.4);
+        let eff_carve = river_carve * river_allow;
+        if eff_carve > 0.001 {
+            let river_bed = 55.0 + (rolling - 0.5) * 3.0;
+            h = h * (1.0 - eff_carve) + river_bed * eff_carve;
+        }
+    }
+
+    h.clamp(4.0, 3450.0)
+}
+
+#[inline]
+fn hash3_seed(ix: i32, iy: i32, iz: i32, seed: u64) -> f32 {
+    let mut h = (ix as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (iy as i64 as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+        ^ (iz as i64 as u64).wrapping_mul(0x94D0_49BB_1331_11EB)
+        ^ seed;
+    h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    (((h ^ (h >> 31)) >> 40) as f32) / ((1u32 << 24) as f32)
+}
+
+#[inline]
+fn vnoise3(x: f32, y: f32, z: f32, seed: u64) -> f32 {
+    let fx = x.floor();
+    let fy = y.floor();
+    let fz = z.floor();
+    let ix = fx as i32;
+    let iy = fy as i32;
+    let iz = fz as i32;
+    let ux = smooth2(x - fx);
+    let uy = smooth2(y - fy);
+    let uz = smooth2(z - fz);
+
+    let c000 = hash3_seed(ix, iy, iz, seed);
+    let c100 = hash3_seed(ix + 1, iy, iz, seed);
+    let c010 = hash3_seed(ix, iy + 1, iz, seed);
+    let c110 = hash3_seed(ix + 1, iy + 1, iz, seed);
+    let c001 = hash3_seed(ix, iy, iz + 1, seed);
+    let c101 = hash3_seed(ix + 1, iy, iz + 1, seed);
+    let c011 = hash3_seed(ix, iy + 1, iz + 1, seed);
+    let c111 = hash3_seed(ix + 1, iy + 1, iz + 1, seed);
+
+    let x00 = c000 + (c100 - c000) * ux;
+    let x10 = c010 + (c110 - c010) * ux;
+    let x01 = c001 + (c101 - c001) * ux;
+    let x11 = c011 + (c111 - c011) * ux;
+
+    let y0 = x00 + (x10 - x00) * uy;
+    let y1 = x01 + (x11 - x01) * uy;
+    y0 + (y1 - y0) * uz
+}
+
+/// Ham 3B mağara boşluk skoru (> 0.0 ise mağara boşluğu).
+#[inline]
+fn raw_cave_field(wx: f32, wy: f32, wz: f32, seed: u64) -> f32 {
+    let chamber = vnoise3(wx * 0.022, wy * 0.036, wz * 0.022, seed ^ 0xCA02);
+    let t1 = (vnoise3(wx * 0.034, wy * 0.048, wz * 0.034, seed ^ 0xCA03) - 0.5).abs();
+    let t2 = (vnoise3(
+        wx * 0.034 + 19.3,
+        wy * 0.048 - 7.1,
+        wz * 0.034 + 11.7,
+        seed ^ 0xCA04,
+    ) - 0.5)
+        .abs();
+    let tunnel_score = 0.28 - (t1 + t2);
+    (chamber - 0.72).max(tunnel_score * 1.15)
+}
+
+/// Verilen dünya koordinatında mağara, çıkıntı (overhang) veya kristal mağarası (grotto)
+/// malzemesini döndürür; `None` ise normal arazi katmanı korunur.
+#[inline]
+pub(crate) fn sample_cave_override(
+    wx: f32,
+    wy: f32,
+    wz: f32,
+    surf_h: f32,
+    slope: f32,
+    seed: u64,
+) -> Option<u8> {
+    if wy < 10.0 || surf_h <= LANDSCAPE_WATER_Y_M + 5.0 {
+        return None;
+    }
+    // Su seviyesinin altında yalnızca kalın kaya tavanı varsa oy (su sızmasını önle)
+    if wy < LANDSCAPE_WATER_Y_M + 2.0 && surf_h <= LANDSCAPE_WATER_Y_M + 10.0 {
+        return None;
+    }
+    // Doğuş alanı (0, 0) çevresinde yüzeye yakın çöküntü açma
+    let r2 = wx * wx + wz * wz;
+    if r2 < 24.0 * 24.0 && wy > surf_h - 14.0 {
+        return None;
+    }
+
+    let depth = surf_h - wy;
+    let floor_fade = ((wy - 10.0) / 5.0).clamp(0.0, 1.0);
+
+    // 1. Dik yamaçlarda ve sırtlarda dramatik 3B uçurum çıkıntıları / oyukları (overhang)
+    if slope > 0.62 && depth > 0.5 && depth < 13.5 && surf_h > LANDSCAPE_WATER_Y_M + 7.0 {
+        let ov = vnoise3(wx * 0.045, wy * 0.065, wz * 0.045, seed ^ 0xCA01);
+        let cliff_mask = ((slope - 0.62) / 0.55).clamp(0.0, 1.0);
+        if ov * cliff_mask > 0.56 {
+            return Some(material::AIR);
+        }
+    }
+
+    if depth < 3.8 {
+        return None;
+    }
+
+    let depth_fade = ((depth - 3.8) / 4.2).clamp(0.0, 1.0);
+    let field = raw_cave_field(wx, wy, wz, seed) * floor_fade * depth_fade;
+    let is_grotto = vnoise3(wx * 0.014, wy * 0.020, wz * 0.014, seed ^ 0xC715) > 0.57;
+
+    if field > 0.0 {
+        // Mağara içi: sarkıtlar, dikitler ve parlayan kristal kümeleri
+        let col = vnoise2(wx * 0.42, wz * 0.42, seed ^ 0x57A1);
+        if col > 0.74 {
+            let near_ceil = raw_cave_field(wx, wy + 1.8, wz, seed) <= 0.0;
+            let near_floor = raw_cave_field(wx, wy - 1.8, wz, seed) <= 0.0;
+            if near_ceil || near_floor {
+                let tip_crystal = is_grotto && col > 0.81;
+                return Some(if tip_crystal {
+                    material::CRYSTAL
+                } else {
+                    material::STONE
+                });
+            }
+        }
+
+        if is_grotto {
+            let near_wall = raw_cave_field(wx, wy - 1.3, wz, seed) <= 0.0
+                || raw_cave_field(wx, wy + 1.3, wz, seed) <= 0.0;
+            if near_wall {
+                let c_noise = vnoise3(wx * 0.28, wy * 0.28, wz * 0.28, seed ^ 0xE317);
+                if c_noise > 0.73 {
+                    return Some(material::CRYSTAL);
+                }
+            }
+        }
+
+        return Some(material::AIR);
+    }
+
+    // Mağara kabuğu: kristal grottoların duvar/zeminlerinde bazalt & yosunlu taş dokusu
+    if is_grotto && field > -0.09 {
+        let wall_tex = vnoise3(wx * 0.16, wy * 0.16, wz * 0.16, seed ^ 0xBA5A);
+        if wall_tex > 0.64 {
+            return Some(material::MOSS_STONE);
+        } else if wall_tex < 0.38 {
+            return Some(material::BASALT);
+        }
+    }
+
+    None
+}
+
+/// Chunk tamamen yeraltında olsa bile içinde mağara/grotto bulunup bulunmadığını hızlıca kontrol eder.
+#[inline]
+pub(crate) fn chunk_has_potential_cave(
+    base_x: f32,
+    base_y: f32,
+    base_z: f32,
+    chunk_m: f32,
+    max_h: f32,
+    seed: u64,
+) -> bool {
+    if base_y + chunk_m < 10.0 || max_h <= LANDSCAPE_WATER_Y_M + 5.0 || base_y > max_h - 3.5 {
+        return false;
+    }
+    for iz in 0..3 {
+        let wz = base_z + (iz as f32 * 0.5) * chunk_m;
+        for iy in 0..3 {
+            let wy = base_y + (iy as f32 * 0.5) * chunk_m;
+            if wy < 10.0 {
+                continue;
+            }
+            for ix in 0..3 {
+                let wx = base_x + (ix as f32 * 0.5) * chunk_m;
+                if raw_cave_field(wx, wy, wz, seed) > -0.14 {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}

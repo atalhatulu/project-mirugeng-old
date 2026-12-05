@@ -1,0 +1,177 @@
+//! Sonsuz chunk akışı (`pump_infinite_streaming`) ve seed bazlı dünya yeniden inşası.
+
+use std::time::Instant;
+
+use glam::Vec3;
+use mirugeng_render::{DynamicChunkUpload, VoxelMeshPipeline};
+use mirugeng_voxel::{
+    get_or_build_atlas, sample_landscape_height_m, ChunkKey, EditableMicroWorld, GreedyChunkMesh,
+    InfiniteChunkStreamer, VoxelVertex, GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M, MICRO_VOXEL_M,
+};
+
+use crate::spawn::{ensure_safe_spawn_above_world, find_scenic_spawn};
+use crate::world_gen::build_landscape_parallel;
+use crate::MirugengApp;
+
+impl MirugengApp {
+    pub(crate) fn pump_infinite_streaming(&mut self) {
+        let (forward, _, _) = self.player.basis();
+        let feet_p = self.player.feet_position_f32();
+        let surf_here =
+            sample_landscape_height_m(feet_p.x, feet_p.z, self.seed).max(LANDSCAPE_WATER_Y_M);
+        let zoom_focus = if self.player.zoom_factor() > 1.6 {
+            let eye_f = self.player.eye_position_f64().as_vec3();
+            let mut hit_p = None;
+            for step in 2..=30 {
+                let t = step as f32 * 16.0;
+                let p = eye_f + forward * t;
+                let gh = sample_landscape_height_m(p.x, p.z, self.seed).max(LANDSCAPE_WATER_Y_M);
+                if p.y <= gh + 2.0 {
+                    hit_p = Some(Vec3::new(p.x, gh, p.z));
+                    break;
+                }
+            }
+            Some(hit_p.unwrap_or_else(|| eye_f + forward * 320.0))
+        } else if feet_p.y < surf_here - 10.0 {
+            Some(Vec3::new(feet_p.x, surf_here, feet_p.z))
+        } else {
+            None
+        };
+        let tick = self.streamer.update(feet_p, forward, zoom_focus, 160);
+        self.covered_parents = tick.covered_parents;
+        self.stream_loaded = tick.loaded_count;
+        self.stream_pending = tick.pending_count;
+
+        if !tick.evicted.is_empty() {
+            let mut gpu_evict = Vec::with_capacity(tick.evicted.len());
+            for &(lod, cx, cy, cz) in &tick.evicted {
+                if lod == 0 {
+                    if self.world.is_edited((cx, cy, cz)) {
+                        let dx = (cx as f32 * 4.0 - feet_p.x).abs();
+                        let dz = (cz as f32 * 4.0 - feet_p.z).abs();
+                        if dx < 160.0 && dz < 160.0 {
+                            continue;
+                        }
+                    }
+                    self.world.evict_unedited_lod0((cx, cy, cz));
+                }
+                gpu_evict.push((lod, cx, cy, cz));
+            }
+            if !gpu_evict.is_empty() {
+                if let Some(state) = self.render.as_mut() {
+                    state.pipeline.evict_chunks(&state.ctx, &gpu_evict);
+                }
+            }
+        }
+
+        if tick.added.is_empty() {
+            return;
+        }
+
+        let mut meshes_to_upload: Vec<(ChunkKey, [f32; 3], f32, GreedyChunkMesh)> =
+            Vec::with_capacity(tick.added.len());
+        for res in tick.added {
+            let (lod, cx, cy, cz) = res.key;
+            if lod == 0 && self.world.is_edited((cx, cy, cz)) {
+                if let Some((orig, edited_mesh)) = self.world.remesh_edited_chunk((cx, cy, cz)) {
+                    meshes_to_upload.push((res.key, orig, MICRO_VOXEL_M, edited_mesh));
+                }
+            } else if !res.mesh.is_empty() {
+                if let Some(padded) = res.padded_lod0 {
+                    self.world.insert_streamed_lod0((cx, cy, cz), padded);
+                }
+                meshes_to_upload.push((res.key, res.origin, res.voxel_m, res.mesh));
+            }
+        }
+
+        if meshes_to_upload.is_empty() {
+            return;
+        }
+        let uploads: Vec<DynamicChunkUpload<'_>> = meshes_to_upload
+            .iter()
+            .map(|(key, origin, vox_m, mesh)| DynamicChunkUpload {
+                key: *key,
+                origin: *origin,
+                voxel_m: *vox_m,
+                span_m: GREEDY_CHUNK_SIZE as f32 * *vox_m,
+                vertex_bytes: bytemuck::cast_slice(&mesh.vertices),
+                index_bytes: bytemuck::cast_slice(&mesh.indices),
+                index_count: mesh.indices.len() as u32,
+                water_vertex_bytes: bytemuck::cast_slice(&mesh.water_vertices),
+                water_index_bytes: bytemuck::cast_slice(&mesh.water_indices),
+                water_index_count: mesh.water_indices.len() as u32,
+                voxel_count: mesh.naive_quad_count / 6,
+            })
+            .collect();
+        if let Some(state) = self.render.as_mut() {
+            if let Err(e) = state.pipeline.update_dynamic_chunks(&state.ctx, &uploads) {
+                eprintln!("[Mirugeng] Akis chunk GPU hatasi: {e}");
+            }
+        }
+    }
+
+    pub(crate) fn rebuild_world_for_seed(&mut self, new_seed: u64) {
+        self.seed = new_seed;
+        self.pending_world_rebuild = false;
+        let t0 = Instant::now();
+
+        if !self.player.fly_mode && !self.player.glide_mode {
+            let (scenic_feet, scenic_target) = find_scenic_spawn(new_seed);
+            let dir = (scenic_target - (scenic_feet + Vec3::Y * 1.75)).normalize_or_zero();
+            self.player.feet_pos = scenic_feet.as_dvec3();
+            self.player.pitch = dir.y.clamp(-0.99, 0.99).asin();
+            self.player.yaw = dir.z.atan2(dir.x);
+            self.player.vel_y = 0.0;
+        } else {
+            let cur = self.player.feet_position_f32();
+            let surf_y = sample_landscape_height_m(cur.x, cur.z, new_seed);
+            if cur.y < surf_y + 2.0 {
+                self.player.feet_pos.y = (surf_y + 4.0) as f64;
+            }
+        }
+        let center = self.player.feet_position_f32();
+
+        let built = build_landscape_parallel(new_seed, center);
+        let init_len = built.initial_keys.len();
+        self.world = EditableMicroWorld::new_from_chunks(new_seed, built.near_chunks);
+        if !self.player.fly_mode && !self.player.glide_mode {
+            let safe = ensure_safe_spawn_above_world(&self.world, self.player.feet_position_f32());
+            self.player.feet_pos = safe.as_dvec3();
+        }
+        self.streamer = InfiniteChunkStreamer::new(new_seed, built.initial_keys);
+        self.streamer.set_lod_quality(self.lod_quality);
+        self.covered_parents.clear();
+        self.stream_loaded = init_len;
+        self.stream_pending = 0;
+        self.total_naive_quads = built.total_naive_quads;
+        self.total_greedy_quads = built.total_greedy_quads;
+        let vram_bytes = built.vertices.len() * std::mem::size_of::<VoxelVertex>()
+            + built.indices.len() * std::mem::size_of::<u32>();
+        self.vram_mb = vram_bytes as f32 / (1024.0 * 1024.0);
+        self.greedy_ratio =
+            built.total_naive_quads as f32 / built.total_greedy_quads.max(1) as f32;
+
+        if let Some(state) = self.render.as_mut() {
+            unsafe {
+                let _ = state.ctx.device.device_wait_idle();
+            }
+            state.pipeline.destroy(&state.ctx);
+            state.pipeline = VoxelMeshPipeline::new(
+                &state.ctx,
+                bytemuck::cast_slice(&built.vertices),
+                bytemuck::cast_slice(&built.indices),
+                built.chunks,
+            )
+            .expect("Yeni seed icin VoxelMeshPipeline olusturulamadi");
+            let atlas = get_or_build_atlas(new_seed);
+            state.pipeline.update_planet_atlas(&atlas.to_gpu_rgba32f());
+        }
+        self.menu_dirty = true;
+        self.map_dirty = true;
+        println!(
+            "[Mirugeng] Yeni dunya olusturuldu (SEED: {}, {:.0} ms).",
+            new_seed,
+            t0.elapsed().as_secs_f32() * 1000.0
+        );
+    }
+}

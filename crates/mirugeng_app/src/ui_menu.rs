@@ -1,7 +1,6 @@
 //! `Esc` Ayarlar Menüsü ve Debug HUD çizim modülü.
 
 use glam::Vec3;
-use mirugeng_render::hud::HUD_SHADOW;
 use mirugeng_render::{
     DebugHudCanvas, MeshFrameStats, HUD_BG, HUD_BORDER, HUD_GOLD, HUD_GREEN, HUD_HEIGHT, HUD_RED,
     HUD_WHITE, HUD_WIDTH, MAP_DEEP_OCEAN, MAP_DESERT, MAP_FAULT_ORANGE, MAP_FAULT_RED, MAP_GRID,

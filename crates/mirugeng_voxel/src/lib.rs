@@ -12,6 +12,8 @@ pub mod flora_gen;
 pub mod greedy_mesher;
 pub mod planet_sim;
 pub mod procedural_trees;
+pub mod smooth_mesher;
+pub mod terrain_noise;
 
 pub use editable_world::{
     lod_aligned_xz_range, lod_aligned_xz_range_q, lod_cy_range, ChunkKey, EditableMicroWorld,

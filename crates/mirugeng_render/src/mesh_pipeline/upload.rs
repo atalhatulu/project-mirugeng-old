@@ -1,0 +1,493 @@
+//! Dinamik chunk/flora/UBO/HUD GPU yükleme ve bellek yönetimi.
+
+use ash::vk;
+use bytemuck;
+use glam::DVec3;
+use gpu_allocator::MemoryLocation;
+
+use crate::context::{VulkanContext, FRAMES_IN_FLIGHT};
+use crate::flora::{FloraInstance, FLORA_SPECIES_COUNT};
+use crate::hud::HUD_BYTES;
+
+use super::arena::{ArenaDynamicChunk, ArenaSlice, PendingDmaBlob};
+use super::culling::{ChunkDrawRecord, DynamicChunkUpload};
+use super::gpu_resources::{GpuBuf, RenderTargetImage};
+use super::{MeshSceneUniforms, VoxelMeshPipeline, MAX_FLORA_INSTANCES, PLANET_ATLAS_BYTES};
+
+impl VoxelMeshPipeline {
+    pub fn move_dynamic_chunk_origin(
+        &mut self,
+        key: (u8, i32, i32, i32),
+        new_origin: [f32; 3],
+        span_m: f32,
+    ) {
+        if let Some(dch) = self.dynamic_chunks.get_mut(&key) {
+            dch.origin = new_origin;
+            dch.aabb_min = new_origin;
+            dch.aabb_max = [
+                new_origin[0] + span_m,
+                new_origin[1] + span_m,
+                new_origin[2] + span_m,
+            ];
+        }
+    }
+
+    /// 8 biyom bitki/ağaç/çimen türünün GPU-Instanced tamponunu günceller (< 0.1 ms, zero-stall).
+    pub fn update_flora_instances(
+        &mut self,
+        anchor: DVec3,
+        species_lists: &[Vec<FloraInstance>; FLORA_SPECIES_COUNT],
+    ) {
+        self.flora_anchor = anchor;
+        let mut packed: Vec<FloraInstance> = Vec::with_capacity(MAX_FLORA_INSTANCES);
+        for sp in 0..FLORA_SPECIES_COUNT {
+            let start = packed.len() as u32;
+            let avail = MAX_FLORA_INSTANCES.saturating_sub(packed.len());
+            let take = species_lists[sp].len().min(avail);
+            packed.extend_from_slice(&species_lists[sp][..take]);
+            self.flora_offsets[sp] = start;
+            self.flora_counts[sp] = take as u32;
+        }
+        if !packed.is_empty() {
+            let bytes = bytemuck::cast_slice(&packed);
+            if let Some(alloc) = self.flora_instance_buffer.allocation.as_mut() {
+                if let Some(mapped) = alloc.mapped_slice_mut() {
+                    mapped[..bytes.len()].copy_from_slice(bytes);
+                }
+            }
+        }
+    }
+
+    /// Sıfır-beklemeli (zero-stall) Arena + Ring Staging chunk ekleme/güncelleme:
+    /// Ayrı `vk::Buffer` açmaz, `queue_wait_idle` çağırmaz; yeni köşe/indeksler Ring Staging Buffer'a yazılır
+    /// ve kare başında tek `cmd_copy_buffer` ile saf `GpuOnly` Mega-Buffer Arena'ya aktarılır!
+    pub fn update_dynamic_chunks(
+        &mut self,
+        ctx: &VulkanContext,
+        uploads: &[DynamicChunkUpload<'_>],
+    ) -> Result<(), String> {
+        if uploads.is_empty() {
+            return Ok(());
+        }
+        let slot = ctx.current_frame % FRAMES_IN_FLIGHT;
+        let retire_chunk = |old: ArenaDynamicChunk,
+                            rv: &mut Vec<ArenaSlice>,
+                            ri: &mut Vec<ArenaSlice>| {
+            if let Some(s) = old.solid_vb {
+                rv.push(s);
+            }
+            if let Some(s) = old.solid_ib {
+                ri.push(s);
+            }
+            if let Some(s) = old.water_vb {
+                rv.push(s);
+            }
+            if let Some(s) = old.water_ib {
+                ri.push(s);
+            }
+        };
+
+        for up in uploads {
+            if let Some(&idx) = self.static_index_by_key.get(&up.key) {
+                let ch = &mut self.chunks[idx];
+                if !ch.disabled {
+                    ch.disabled = true;
+                    if ch.vertex_count > 0 {
+                        self.retired_vb_slices[slot].push(ArenaSlice {
+                            offset: ch.vertex_offset as u32,
+                            len: ch.vertex_count,
+                        });
+                    }
+                    if ch.index_count > 0 {
+                        self.retired_ib_slices[slot].push(ArenaSlice {
+                            offset: ch.index_offset,
+                            len: ch.index_count,
+                        });
+                    }
+                    if ch.water_vertex_count > 0 {
+                        self.retired_vb_slices[slot].push(ArenaSlice {
+                            offset: ch.water_vertex_offset as u32,
+                            len: ch.water_vertex_count,
+                        });
+                    }
+                    if ch.water_index_count > 0 {
+                        self.retired_ib_slices[slot].push(ArenaSlice {
+                            offset: ch.water_index_offset,
+                            len: ch.water_index_count,
+                        });
+                    }
+                }
+            }
+            if let Some(old) = self.dynamic_chunks.remove(&up.key) {
+                retire_chunk(
+                    old,
+                    &mut self.retired_vb_slices[slot],
+                    &mut self.retired_ib_slices[slot],
+                );
+            }
+            if up.index_count == 0 && up.water_index_count == 0 {
+                continue;
+            }
+
+            let queue_dma = |key: (u8, i32, i32, i32),
+                             bytes: &[u8],
+                             dst_is_index: bool,
+                             dst_elem_off: u32,
+                             elem_size: u64,
+                             pending: &mut Vec<PendingDmaBlob>| {
+                if bytes.is_empty() {
+                    return;
+                }
+                pending.push(PendingDmaBlob {
+                    key,
+                    dst_is_index,
+                    dst_offset: dst_elem_off as u64 * elem_size,
+                    bytes: bytes.to_vec(),
+                });
+            };
+
+            let (solid_vb, solid_ib) = if up.index_count > 0 {
+                let v_cnt = (up.vertex_bytes.len() / 8) as u32;
+                let i_cnt = (up.index_bytes.len() / 4) as u32;
+                match (self.vb_arena.alloc(v_cnt), self.ib_arena.alloc(i_cnt)) {
+                    (Some(vs), Some(is)) => {
+                        queue_dma(up.key, up.vertex_bytes, false, vs.offset, 8, &mut self.pending_dma);
+                        queue_dma(up.key, up.index_bytes, true, is.offset, 4, &mut self.pending_dma);
+                        (Some(vs), Some(is))
+                    }
+                    (Some(vs), None) => {
+                        eprintln!("[Mirugeng] UYARI: ib_arena doldu (used={})!", self.ib_arena.used_elements());
+                        self.vb_arena.free(vs);
+                        (None, None)
+                    }
+                    (None, Some(is)) => {
+                        eprintln!("[Mirugeng] UYARI: vb_arena doldu (used={})!", self.vb_arena.used_elements());
+                        self.ib_arena.free(is);
+                        (None, None)
+                    }
+                    (None, None) => {
+                        eprintln!("[Mirugeng] UYARI: vb_arena & ib_arena doldu!");
+                        (None, None)
+                    }
+                }
+            } else {
+                (None, None)
+            };
+
+            let (water_vb, water_ib) = if up.water_index_count > 0 {
+                let v_cnt = (up.water_vertex_bytes.len() / 8) as u32;
+                let i_cnt = (up.water_index_bytes.len() / 4) as u32;
+                match (self.vb_arena.alloc(v_cnt), self.ib_arena.alloc(i_cnt)) {
+                    (Some(vs), Some(is)) => {
+                        queue_dma(
+                            up.key,
+                            up.water_vertex_bytes,
+                            false,
+                            vs.offset,
+                            8,
+                            &mut self.pending_dma,
+                        );
+                        queue_dma(
+                            up.key,
+                            up.water_index_bytes,
+                            true,
+                            is.offset,
+                            4,
+                            &mut self.pending_dma,
+                        );
+                        (Some(vs), Some(is))
+                    }
+                    (Some(vs), None) => {
+                        eprintln!("[Mirugeng] UYARI: ib_arena doldu (used={})!", self.ib_arena.used_elements());
+                        self.vb_arena.free(vs);
+                        (None, None)
+                    }
+                    (None, Some(is)) => {
+                        eprintln!("[Mirugeng] UYARI: vb_arena doldu (used={})!", self.vb_arena.used_elements());
+                        self.ib_arena.free(is);
+                        (None, None)
+                    }
+                    (None, None) => {
+                        eprintln!("[Mirugeng] UYARI: vb_arena & ib_arena doldu!");
+                        (None, None)
+                    }
+                }
+            } else {
+                (None, None)
+            };
+
+            let solid_ic = if solid_vb.is_some() && solid_ib.is_some() {
+                up.index_count
+            } else {
+                0
+            };
+            let water_ic = if water_vb.is_some() && water_ib.is_some() {
+                up.water_index_count
+            } else {
+                0
+            };
+            if solid_ic == 0 && water_ic == 0 {
+                continue;
+            }
+
+            self.dynamic_chunks.insert(
+                up.key,
+                ArenaDynamicChunk {
+                    key: up.key,
+                    origin: up.origin,
+                    voxel_m: up.voxel_m,
+                    aabb_min: up.origin,
+                    aabb_max: [
+                        up.origin[0] + up.span_m,
+                        up.origin[1] + up.span_m,
+                        up.origin[2] + up.span_m,
+                    ],
+                    solid_vb,
+                    solid_ib,
+                    solid_index_count: solid_ic,
+                    water_vb,
+                    water_ib,
+                    water_index_count: water_ic,
+                    voxel_count: up.voxel_count,
+                    gpu_ready: false,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    /// Menzil dışına çıkan chunk'ların Arena dilimlerini 2-kare ertelenmiş serbest bırakma kuyruğuna alır.
+    pub fn evict_chunks(&mut self, ctx: &VulkanContext, keys: &[(u8, i32, i32, i32)]) {
+        if keys.is_empty() {
+            return;
+        }
+        let slot = ctx.current_frame % FRAMES_IN_FLIGHT;
+        for key in keys {
+            self.prev_visible_chunks.remove(key);
+            self.lod_fades.remove(key);
+            if let Some(&idx) = self.static_index_by_key.get(key) {
+                let ch = &mut self.chunks[idx];
+                if !ch.disabled {
+                    ch.disabled = true;
+                    if ch.vertex_count > 0 {
+                        self.retired_vb_slices[slot].push(ArenaSlice {
+                            offset: ch.vertex_offset as u32,
+                            len: ch.vertex_count,
+                        });
+                    }
+                    if ch.index_count > 0 {
+                        self.retired_ib_slices[slot].push(ArenaSlice {
+                            offset: ch.index_offset,
+                            len: ch.index_count,
+                        });
+                    }
+                    if ch.water_vertex_count > 0 {
+                        self.retired_vb_slices[slot].push(ArenaSlice {
+                            offset: ch.water_vertex_offset as u32,
+                            len: ch.water_vertex_count,
+                        });
+                    }
+                    if ch.water_index_count > 0 {
+                        self.retired_ib_slices[slot].push(ArenaSlice {
+                            offset: ch.water_index_offset,
+                            len: ch.water_index_count,
+                        });
+                    }
+                }
+            }
+            if let Some(old) = self.dynamic_chunks.remove(key) {
+                if let Some(s) = old.solid_vb {
+                    self.retired_vb_slices[slot].push(s);
+                }
+                if let Some(s) = old.solid_ib {
+                    self.retired_ib_slices[slot].push(s);
+                }
+                if let Some(s) = old.water_vb {
+                    self.retired_vb_slices[slot].push(s);
+                }
+                if let Some(s) = old.water_ib {
+                    self.retired_ib_slices[slot].push(s);
+                }
+            }
+        }
+    }
+
+    /// `begin_frame` ilgili frame fence'ini bekledikten hemen sonra eski Arena dilimlerini güvenle serbest bırakır.
+    pub fn flush_retired(&mut self, ctx: &VulkanContext) {
+        let slot = ctx.current_frame % FRAMES_IN_FLIGHT;
+        for s in self.retired_vb_slices[slot].drain(..) {
+            self.vb_arena.free(s);
+        }
+        for s in self.retired_ib_slices[slot].drain(..) {
+            self.ib_arena.free(s);
+        }
+    }
+
+    /// Yeni dünya seed'inde (`R`) mevcut `GpuOnly` Mega-Buffer Arena'yı sıfırlayıp başlangıç chunk'larını yükler.
+    pub fn replace_world_buffers(
+        &mut self,
+        ctx: &VulkanContext,
+        vertex_bytes: &[u8],
+        index_bytes: &[u8],
+        chunks: Vec<ChunkDrawRecord>,
+    ) -> Result<(), String> {
+        unsafe {
+            let _ = ctx.device.device_wait_idle();
+        }
+        self.vb_arena.reset();
+        self.ib_arena.reset();
+        self.dynamic_chunks.clear();
+        self.pending_dma.clear();
+        for fi in 0..FRAMES_IN_FLIGHT {
+            self.retired_vb_slices[fi].clear();
+            self.retired_ib_slices[fi].clear();
+        }
+        self.prev_visible_chunks.clear();
+        self.lod_fades.clear();
+        self.chunk_flash.clear();
+        self.lod_fade_initialized = false;
+
+        let init_v_count = (vertex_bytes.len() / 8) as u32;
+        let init_i_count = (index_bytes.len() / 4) as u32;
+        if init_v_count > 0 {
+            let _ = self.vb_arena.alloc(init_v_count);
+            let mut stg = GpuBuf::create(
+                ctx,
+                vertex_bytes.len() as u64,
+                vk::BufferUsageFlags::TRANSFER_SRC,
+                MemoryLocation::CpuToGpu,
+                "rebuild_vb_stg",
+            )?;
+            if let Some(a) = stg.allocation.as_mut() {
+                if let Some(m) = a.mapped_slice_mut() {
+                    m[..vertex_bytes.len()].copy_from_slice(vertex_bytes);
+                }
+            }
+            let copy = vk::BufferCopy {
+                src_offset: 0,
+                dst_offset: 0,
+                size: vertex_bytes.len() as u64,
+            };
+            ctx.execute_immediate(|cmd| unsafe {
+                ctx.device
+                    .cmd_copy_buffer(cmd, stg.buffer, self.arena_vb.buffer, &[copy]);
+            })?;
+            stg.destroy(ctx);
+        }
+        if init_i_count > 0 {
+            let _ = self.ib_arena.alloc(init_i_count);
+            let mut stg = GpuBuf::create(
+                ctx,
+                index_bytes.len() as u64,
+                vk::BufferUsageFlags::TRANSFER_SRC,
+                MemoryLocation::CpuToGpu,
+                "rebuild_ib_stg",
+            )?;
+            if let Some(a) = stg.allocation.as_mut() {
+                if let Some(m) = a.mapped_slice_mut() {
+                    m[..index_bytes.len()].copy_from_slice(index_bytes);
+                }
+            }
+            let copy = vk::BufferCopy {
+                src_offset: 0,
+                dst_offset: 0,
+                size: index_bytes.len() as u64,
+            };
+            ctx.execute_immediate(|cmd| unsafe {
+                ctx.device
+                    .cmd_copy_buffer(cmd, stg.buffer, self.arena_ib.buffer, &[copy]);
+            })?;
+            stg.destroy(ctx);
+        }
+        self.static_index_by_key = chunks
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.key, i))
+            .collect();
+        self.chunks = chunks;
+        Ok(())
+    }
+
+    pub fn update_scene(&mut self, ctx: &VulkanContext, ubo: &MeshSceneUniforms) {
+        self.last_cam_y = ubo.cam_pos_time[1];
+        self.last_weather_params = ubo.weather_params;
+        let slot = ctx.current_frame % FRAMES_IN_FLIGHT;
+        if let Some(alloc) = self.scene_ubos[slot].allocation.as_mut() {
+            if let Some(mapped) = alloc.mapped_slice_mut() {
+                let bytes = bytemuck::bytes_of(ubo);
+                mapped[..bytes.len()].copy_from_slice(bytes);
+            }
+        }
+    }
+
+    pub fn update_hud(&mut self, bytes: &[u8]) {
+        if let Some(alloc) = self.hud_buffer.allocation.as_mut() {
+            if let Some(mapped) = alloc.mapped_slice_mut() {
+                let len = bytes.len().min(HUD_BYTES);
+                mapped[..len].copy_from_slice(&bytes[..len]);
+            }
+        }
+    }
+
+    /// 512×256 4-aşamalı tektonik `PlanetAtlas` verisini GPU'ya anında (< 0.2 ms) yükler.
+    pub fn update_planet_atlas(&mut self, rgba32f: &[[f32; 4]]) {
+        let bytes = bytemuck::cast_slice(rgba32f);
+        if let Some(alloc) = self.planet_atlas_buffer.allocation.as_mut() {
+            if let Some(mapped) = alloc.mapped_slice_mut() {
+                let len = bytes.len().min(PLANET_ATLAS_BYTES);
+                mapped[..len].copy_from_slice(&bytes[..len]);
+            }
+        }
+    }
+
+    pub fn ensure_extent(&mut self, ctx: &VulkanContext) -> Result<(), String> {
+        let target = ctx.swapchain.extent;
+        if target.width == 0 || target.height == 0 || self.color_target.extent == target {
+            return Ok(());
+        }
+        unsafe {
+            ctx.device
+                .device_wait_idle()
+                .map_err(|e| format!("Mesh resize wait hatasi: {e}"))?;
+        }
+        self.color_target.destroy(ctx);
+        self.depth_target.destroy(ctx);
+        self.color_target = RenderTargetImage::create(
+            ctx,
+            target,
+            vk::Format::R8G8B8A8_UNORM,
+            vk::ImageUsageFlags::COLOR_ATTACHMENT
+                | vk::ImageUsageFlags::TRANSFER_SRC
+                | vk::ImageUsageFlags::STORAGE
+                | vk::ImageUsageFlags::SAMPLED,
+            vk::ImageAspectFlags::COLOR,
+            "mesh_color_target",
+        )?;
+        self.depth_target = RenderTargetImage::create(
+            ctx,
+            target,
+            vk::Format::D32_SFLOAT,
+            vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+            vk::ImageAspectFlags::DEPTH,
+            "mesh_depth_target",
+        )?;
+        let depth_img_info = vk::DescriptorImageInfo::default()
+            .sampler(self.depth_sampler)
+            .image_view(self.depth_target.view)
+            .image_layout(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+        for fi in 0..FRAMES_IN_FLIGHT {
+            let depth_write = vk::WriteDescriptorSet::default()
+                .dst_set(self.descriptor_sets[fi])
+                .dst_binding(3)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(std::slice::from_ref(&depth_img_info));
+            unsafe {
+                ctx.device
+                    .update_descriptor_sets(std::slice::from_ref(&depth_write), &[]);
+            }
+        }
+        self.hiz_cull.resize(ctx, target, self.depth_target.view)?;
+        Ok(())
+    }
+
+}

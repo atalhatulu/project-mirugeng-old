@@ -5,7 +5,10 @@
 //! - [`ui_menu`]: `Esc` ayarlar menüsü ve Debug HUD çizimi
 //! - [`world_gen`]: paralel başlangıç arazi üretimi ve texel-hizalı 2-kademeli CSM matrisleri
 
+mod app_ui;
+mod app_world;
 mod player;
+mod spawn;
 mod ui_menu;
 mod weather;
 mod world_gen;
@@ -17,204 +20,38 @@ use std::time::{Duration, Instant};
 
 use glam::{DVec3, Mat4, Vec3};
 use mirugeng_render::{
-    DebugHudCanvas, DynamicChunkUpload, MeshFrameStats, MeshSceneUniforms, VoxelMeshPipeline,
-    VulkanContext, SHADOW_MAP_RES,
+    DebugHudCanvas, MeshFrameStats, MeshSceneUniforms, VoxelMeshPipeline, VulkanContext,
+    SHADOW_MAP_RES,
 };
-use mirugeng_voxel::biome_gen::{classify_biome, BiomeId};
-use mirugeng_voxel::greedy_mesher::sample_planet_climate;
 use mirugeng_voxel::{
     get_or_build_atlas, parse_world_seed, sample_landscape_height_m, seed_planet_offset,
-    ChunkKey, EditableMicroWorld, GreedyChunkMesh, InfiniteChunkStreamer, VoxelVertex,
-    DEFAULT_WORLD_SEED, GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M, MICRO_VOXEL_M,
+    ChunkKey, EditableMicroWorld, InfiniteChunkStreamer, VoxelVertex, DEFAULT_WORLD_SEED,
+    LANDSCAPE_WATER_Y_M,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
-use winit::event::{
-    DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent,
-};
+use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
 use player::PlayerController;
-use ui_menu::{
-    draw_debug_hud, draw_pause_menu, draw_world_map_2d, menu_hit_test, HudViewState, MenuViewState,
+use spawn::{
+    ensure_safe_spawn_above_world, find_biome_teleport_target, find_scenic_spawn,
+    next_random_seed, DISCOVERY_TARGETS,
 };
+use ui_menu::menu_hit_test;
 use weather::WeatherSystem;
 use world_gen::{build_landscape_parallel, compute_csm_matrices, BuiltLandscape};
 
 const DOUBLE_TAP_WINDOW_SECS: f32 = 0.30;
-const EDIT_REACH_M: f32 = 14.0;
-
-const DISCOVERY_TARGETS: [(BiomeId, &str); 6] = [
-    (BiomeId::TemperateForest, "FOREST / ARCH"),
-    (BiomeId::Taiga, "TAIGA / WATCHTOWER"),
-    (BiomeId::Jungle, "JUNGLE / MUSHROOM"),
-    (BiomeId::Savanna, "SAVANNA / CAMPFIRE"),
-    (BiomeId::Desert, "DESERT / OASIS"),
-    (BiomeId::Tundra, "TUNDRA / ICE SPIRE"),
-];
-
-/// Verilen başlangıç noktasından dışa doğru çok-ölçekli spiral taramayla hedef biyomda
-/// su üstünde güvenli bir kara noktası bulur (`F9` hızlı keşif ışınlanması).
-fn find_biome_teleport_target(origin: Vec3, seed: u64, target: BiomeId) -> Option<Vec3> {
-    let check_candidate = |wx: f32, wz: f32| -> Option<Vec3> {
-        let h_m = sample_landscape_height_m(wx, wz, seed);
-        if h_m < LANDSCAPE_WATER_Y_M + 2.0 {
-            return None;
-        }
-        let (abs_lat, temp, moisture, _) = sample_planet_climate(wx, wz, h_m, seed);
-        if classify_biome(abs_lat, temp, moisture) == target {
-            Some(Vec3::new(wx, h_m + 1.5, wz))
-        } else {
-            None
-        }
-    };
-
-    let dirs: [(f32, f32); 8] = [
-        (1.0, 0.0),
-        (-1.0, 0.0),
-        (0.0, 1.0),
-        (0.0, -1.0),
-        (0.707, 0.707),
-        (0.707, -0.707),
-        (-0.707, 0.707),
-        (-0.707, -0.707),
-    ];
-
-    // 1. Önce oyuncunun yakın ve bölgesel çevresinde spiral tara (128 m .. 260 km)
-    for &step in &[128.0f32, 512.0, 2_048.0, 8_192.0, 32_768.0] {
-        for ring in 1..=8 {
-            let r = step * ring as f32;
-            for &(dx, dz) in &dirs {
-                if let Some(pos) = check_candidate(origin.x + dx * r, origin.z + dz * r) {
-                    return Some(pos);
-                }
-            }
-        }
-    }
-
-    // 2. Kutup/ekvator biyomları için gezegen enlemleri boyunca tara (kuzey/güney ekseni)
-    for ring in 1..=48 {
-        let dist = ring as f32 * 45_000.0;
-        for &(dx, dz) in &dirs {
-            if let Some(pos) = check_candidate(dx * dist, dz * dist) {
-                return Some(pos);
-            }
-        }
-    }
-
-    None
-}
-
-/// Başlangıçta su kenarına/biyom manzarasına bakan yüksek, düz ve güvenli bir seyir noktası seçer.
-fn find_scenic_spawn(seed: u64) -> (Vec3, Vec3) {
-    let mut best_score = f32::NEG_INFINITY;
-    let mut best_pos = Vec3::new(-8.0, LANDSCAPE_WATER_Y_M + 4.0, 8.0);
-    let mut best_dir = Vec3::new(0.7, 0.0, -0.7).normalize();
-
-    let dirs: [(f32, f32); 8] = [
-        (1.0, 0.0),
-        (-1.0, 0.0),
-        (0.0, 1.0),
-        (0.0, -1.0),
-        (0.707, 0.707),
-        (0.707, -0.707),
-        (-0.707, 0.707),
-        (-0.707, -0.707),
-    ];
-
-    for gz in -16..=16 {
-        for gx in -16..=16 {
-            let cx = gx as f32 * 16.0;
-            let cz = gz as f32 * 16.0;
-            let h = sample_landscape_height_m(cx, cz, seed);
-            if h < LANDSCAPE_WATER_Y_M + 3.0 || h > LANDSCAPE_WATER_Y_M + 32.0 {
-                continue;
-            }
-
-            // Yerel eğim: oyuncunun kaymayacağı kadar düz bir seyir terası tercih et
-            let hx1 = sample_landscape_height_m(cx + 2.5, cz, seed);
-            let hx0 = sample_landscape_height_m(cx - 2.5, cz, seed);
-            let hz1 = sample_landscape_height_m(cx, cz + 2.5, seed);
-            let hz0 = sample_landscape_height_m(cx, cz - 2.5, seed);
-            let max_diff = (h - hx1)
-                .abs()
-                .max((h - hx0).abs())
-                .max((h - hz1).abs())
-                .max((h - hz0).abs());
-            if max_diff > 3.2 {
-                continue;
-            }
-
-            // İdeal yükseklik: su seviyesinden 7..20 m yukarıda
-            let elev_above = h - LANDSCAPE_WATER_Y_M;
-            let elev_score = 18.0 - (elev_above - 12.0).abs() * 0.9;
-            let flat_score = (3.2 - max_diff) * 4.0;
-
-            // Yakın çevrede su / kıyı manzarası ara
-            let mut water_bonus = 0.0f32;
-            let mut look_dir = Vec3::new(0.7, 0.0, -0.7).normalize();
-            let mut lowest_h = h;
-            for &(dx, dz) in &dirs {
-                for &dist in &[24.0f32, 48.0, 72.0] {
-                    let nh = sample_landscape_height_m(cx + dx * dist, cz + dz * dist, seed);
-                    if nh < LANDSCAPE_WATER_Y_M - 0.5 {
-                        let w_score = if dist < 55.0 { 26.0 } else { 18.0 };
-                        if w_score > water_bonus {
-                            water_bonus = w_score;
-                            look_dir = Vec3::new(dx, 0.0, dz);
-                        }
-                    }
-                    if nh < lowest_h {
-                        lowest_h = nh;
-                        if water_bonus <= 0.0 {
-                            look_dir = Vec3::new(dx, 0.0, dz);
-                        }
-                    }
-                }
-            }
-
-            let dist_pen = (cx * cx + cz * cz).sqrt() * 0.015;
-            let score = elev_score + flat_score + water_bonus - dist_pen;
-            if score > best_score {
-                best_score = score;
-                best_pos = Vec3::new(cx, h + 0.65, cz);
-                best_dir = look_dir;
-            }
-        }
-    }
-
-    if best_score == f32::NEG_INFINITY {
-        let h = sample_landscape_height_m(-8.0, 8.0, seed).max(LANDSCAPE_WATER_Y_M + 2.0);
-        best_pos = Vec3::new(-8.0, h + 0.65, 8.0);
-    }
-    let look_target = Vec3::new(
-        best_pos.x + best_dir.x * 64.0,
-        (LANDSCAPE_WATER_Y_M + 2.0).max(best_pos.y - 3.5),
-        best_pos.z + best_dir.z * 64.0,
-    );
-    (best_pos, look_target)
-}
-
-/// Oyuncunun ayak ve baş konumunun asla katı voksel içine gömülmemesini garanti eder.
-fn ensure_safe_spawn_above_world(world: &EditableMicroWorld, mut feet: Vec3) -> Vec3 {
-    for _ in 0..32 {
-        let low_solid = world.is_solid_at(feet + Vec3::Y * 0.35);
-        let head_solid = world.is_solid_at(feet + Vec3::Y * 1.55);
-        if !low_solid && !head_solid {
-            break;
-        }
-        feet.y += 0.5;
-    }
-    feet
-}
+pub(crate) const EDIT_REACH_M: f32 = 14.0;
 
 // KRİTİK: `ctx`, `window` yok edilmeden önce düşmelidir (Wayland/X11).
-struct RenderState {
-    pipeline: VoxelMeshPipeline,
-    ctx: VulkanContext,
-    window: Arc<Window>,
+pub(crate) struct RenderState {
+    pub(crate) pipeline: VoxelMeshPipeline,
+    pub(crate) ctx: VulkanContext,
+    pub(crate) window: Arc<Window>,
 }
 
 impl Drop for RenderState {
@@ -223,66 +60,66 @@ impl Drop for RenderState {
     }
 }
 
-struct MirugengApp {
-    seed: u64,
-    world: EditableMicroWorld,
-    streamer: InfiniteChunkStreamer,
-    covered_parents: HashSet<ChunkKey>,
-    stream_loaded: usize,
-    stream_pending: usize,
-    initial_landscape: Option<BuiltLandscape>,
-    vram_mb: f32,
-    greedy_ratio: f32,
-    total_naive_quads: u64,
-    total_greedy_quads: u64,
-    last_stats: MeshFrameStats,
-    render: Option<RenderState>,
-    hud_canvas: DebugHudCanvas,
-    show_hud: bool,
-    wireframe: bool,
-    debug_lod_colors: bool,
-    view_mode: u8,
-    shadows_enabled: bool,
-    cloud_mode: u32,
-    lod_quality: u8,
-    fps_cap: u32,
-    frozen_cull_vp: Option<(Mat4, DVec3)>,
-    last_vp: Mat4,
-    menu_open: bool,
-    menu_page: u8,
-    menu_dirty: bool,
-    map_open: bool,
-    map_dirty: bool,
-    map_layer: u8,
-    genesis_active: bool,
-    genesis_timer: Instant,
-    pending_world_rebuild: bool,
-    last_flora_key: Option<(i32, i32, u64)>,
-    cursor_pos: (f32, f32),
-    hovered_menu_idx: Option<usize>,
-    weather: WeatherSystem,
-    discovery_idx: usize,
-    discovery_notice: Option<(String, Instant)>,
-    player: PlayerController,
-    pressed_keys: HashSet<KeyCode>,
-    last_space_press: Option<Instant>,
-    right_mouse_looking: bool,
-    cursor_locked: bool,
-    saw_raw_motion: bool,
-    ignore_next_warp: bool,
-    sun_angle: f32,
-    auto_sun: bool,
-    world_time: f32,
-    start_time: Instant,
-    last_frame_time: Instant,
-    fps_timer: Instant,
-    fps_frames: u32,
-    current_fps: f32,
-    current_frame_ms: f32,
-    hud_timer: Instant,
-    total_frames: u64,
-    max_frames: Option<u64>,
-    screenshot_path: Option<String>,
+pub(crate) struct MirugengApp {
+    pub(crate) seed: u64,
+    pub(crate) world: EditableMicroWorld,
+    pub(crate) streamer: InfiniteChunkStreamer,
+    pub(crate) covered_parents: HashSet<ChunkKey>,
+    pub(crate) stream_loaded: usize,
+    pub(crate) stream_pending: usize,
+    pub(crate) initial_landscape: Option<BuiltLandscape>,
+    pub(crate) vram_mb: f32,
+    pub(crate) greedy_ratio: f32,
+    pub(crate) total_naive_quads: u64,
+    pub(crate) total_greedy_quads: u64,
+    pub(crate) last_stats: MeshFrameStats,
+    pub(crate) render: Option<RenderState>,
+    pub(crate) hud_canvas: DebugHudCanvas,
+    pub(crate) show_hud: bool,
+    pub(crate) wireframe: bool,
+    pub(crate) debug_lod_colors: bool,
+    pub(crate) view_mode: u8,
+    pub(crate) shadows_enabled: bool,
+    pub(crate) cloud_mode: u32,
+    pub(crate) lod_quality: u8,
+    pub(crate) fps_cap: u32,
+    pub(crate) frozen_cull_vp: Option<(Mat4, DVec3)>,
+    pub(crate) last_vp: Mat4,
+    pub(crate) menu_open: bool,
+    pub(crate) menu_page: u8,
+    pub(crate) menu_dirty: bool,
+    pub(crate) map_open: bool,
+    pub(crate) map_dirty: bool,
+    pub(crate) map_layer: u8,
+    pub(crate) genesis_active: bool,
+    pub(crate) genesis_timer: Instant,
+    pub(crate) pending_world_rebuild: bool,
+    pub(crate) last_flora_key: Option<(i32, i32, u64)>,
+    pub(crate) cursor_pos: (f32, f32),
+    pub(crate) hovered_menu_idx: Option<usize>,
+    pub(crate) weather: WeatherSystem,
+    pub(crate) discovery_idx: usize,
+    pub(crate) discovery_notice: Option<(String, Instant)>,
+    pub(crate) player: PlayerController,
+    pub(crate) pressed_keys: HashSet<KeyCode>,
+    pub(crate) last_space_press: Option<Instant>,
+    pub(crate) right_mouse_looking: bool,
+    pub(crate) cursor_locked: bool,
+    pub(crate) saw_raw_motion: bool,
+    pub(crate) ignore_next_warp: bool,
+    pub(crate) sun_angle: f32,
+    pub(crate) auto_sun: bool,
+    pub(crate) world_time: f32,
+    pub(crate) start_time: Instant,
+    pub(crate) last_frame_time: Instant,
+    pub(crate) fps_timer: Instant,
+    pub(crate) fps_frames: u32,
+    pub(crate) current_fps: f32,
+    pub(crate) current_frame_ms: f32,
+    pub(crate) hud_timer: Instant,
+    pub(crate) total_frames: u64,
+    pub(crate) max_frames: Option<u64>,
+    pub(crate) screenshot_path: Option<String>,
 }
 
 impl MirugengApp {
@@ -442,7 +279,7 @@ impl MirugengApp {
         }
     }
 
-    fn set_cursor_lock(&mut self, lock: bool) {
+    pub(crate) fn set_cursor_lock(&mut self, lock: bool) {
         let Some(state) = self.render.as_ref() else {
             return;
         };
@@ -471,13 +308,13 @@ impl MirugengApp {
         }
     }
 
-    fn sun_direction(&self) -> Vec3 {
+    pub(crate) fn sun_direction(&self) -> Vec3 {
         let elev = self.sun_angle.sin();
         let horiz = self.sun_angle.cos();
         Vec3::new(horiz * 0.86, elev * 0.84, -horiz * 0.51).normalize()
     }
 
-    fn sun_phase_label(&self) -> &'static str {
+    pub(crate) fn sun_phase_label(&self) -> &'static str {
         let sy = self.sun_direction().y;
         if sy > 0.45 {
             "OGLE"
@@ -490,358 +327,8 @@ impl MirugengApp {
         }
     }
 
-    fn pump_infinite_streaming(&mut self) {
-        let (forward, _, _) = self.player.basis();
-        let feet_p = self.player.feet_position_f32();
-        let surf_here = sample_landscape_height_m(feet_p.x, feet_p.z, self.seed).max(LANDSCAPE_WATER_Y_M);
-        let zoom_focus = if self.player.zoom_factor() > 1.6 {
-            let eye_f = self.player.eye_position_f64().as_vec3();
-            let mut hit_p = None;
-            for step in 2..=30 {
-                let t = step as f32 * 16.0;
-                let p = eye_f + forward * t;
-                let gh = sample_landscape_height_m(p.x, p.z, self.seed).max(LANDSCAPE_WATER_Y_M);
-                if p.y <= gh + 2.0 {
-                    hit_p = Some(Vec3::new(p.x, gh, p.z));
-                    break;
-                }
-            }
-            Some(hit_p.unwrap_or_else(|| eye_f + forward * 320.0))
-        } else if feet_p.y < surf_here - 10.0 {
-            // Yeraltındayken üstteki yüzey / mağara girişi LOD 0'dan silinmesin!
-            Some(Vec3::new(feet_p.x, surf_here, feet_p.z))
-        } else {
-            None
-        };
-        let tick = self
-            .streamer
-            .update(feet_p, forward, zoom_focus, 160);
-        self.covered_parents = tick.covered_parents;
-        self.stream_loaded = tick.loaded_count;
-        self.stream_pending = tick.pending_count;
-
-        if !tick.evicted.is_empty() {
-            let mut gpu_evict = Vec::with_capacity(tick.evicted.len());
-            for &(lod, cx, cy, cz) in &tick.evicted {
-                if lod == 0 {
-                    if self.world.is_edited((cx, cy, cz)) {
-                        let dx = (cx as f32 * 4.0 - feet_p.x).abs();
-                        let dz = (cz as f32 * 4.0 - feet_p.z).abs();
-                        if dx < 160.0 && dz < 160.0 {
-                            continue;
-                        }
-                    }
-                    self.world.evict_unedited_lod0((cx, cy, cz));
-                }
-                gpu_evict.push((lod, cx, cy, cz));
-            }
-            if !gpu_evict.is_empty() {
-                if let Some(state) = self.render.as_mut() {
-                    state.pipeline.evict_chunks(&state.ctx, &gpu_evict);
-                }
-            }
-        }
-
-        if tick.added.is_empty() {
-            return;
-        }
-
-        let mut meshes_to_upload: Vec<(ChunkKey, [f32; 3], f32, GreedyChunkMesh)> =
-            Vec::with_capacity(tick.added.len());
-        for res in tick.added {
-            let (lod, cx, cy, cz) = res.key;
-            if lod == 0 && self.world.is_edited((cx, cy, cz)) {
-                if let Some((orig, edited_mesh)) = self.world.remesh_edited_chunk((cx, cy, cz)) {
-                    meshes_to_upload.push((res.key, orig, MICRO_VOXEL_M, edited_mesh));
-                }
-            } else {
-                if !res.mesh.is_empty() {
-                    if let Some(padded) = res.padded_lod0 {
-                        self.world.insert_streamed_lod0((cx, cy, cz), padded);
-                    }
-                    meshes_to_upload.push((res.key, res.origin, res.voxel_m, res.mesh));
-                }
-            }
-        }
-
-        if meshes_to_upload.is_empty() {
-            return;
-        }
-        let uploads: Vec<DynamicChunkUpload<'_>> = meshes_to_upload
-            .iter()
-            .map(|(key, origin, vox_m, mesh)| DynamicChunkUpload {
-                key: *key,
-                origin: *origin,
-                voxel_m: *vox_m,
-                span_m: GREEDY_CHUNK_SIZE as f32 * *vox_m,
-                vertex_bytes: bytemuck::cast_slice(&mesh.vertices),
-                index_bytes: bytemuck::cast_slice(&mesh.indices),
-                index_count: mesh.indices.len() as u32,
-                water_vertex_bytes: bytemuck::cast_slice(&mesh.water_vertices),
-                water_index_bytes: bytemuck::cast_slice(&mesh.water_indices),
-                water_index_count: mesh.water_indices.len() as u32,
-                voxel_count: mesh.naive_quad_count / 6,
-            })
-            .collect();
-        if let Some(state) = self.render.as_mut() {
-            if let Err(e) = state.pipeline.update_dynamic_chunks(&state.ctx, &uploads) {
-                eprintln!("[Mirugeng] Akis chunk GPU hatasi: {e}");
-            }
-        }
-    }
-
-    fn refresh_menu(&mut self) {
-        let phase = self.sun_phase_label();
-        let view = MenuViewState {
-            page: self.menu_page,
-            lod_quality: self.lod_quality,
-            cloud_mode: self.cloud_mode,
-            shadows_enabled: self.shadows_enabled,
-            fps_cap: self.fps_cap,
-            auto_sun: self.auto_sun,
-            sun_phase: phase,
-            wireframe: self.wireframe,
-            frustum_frozen: self.frozen_cull_vp.is_some(),
-            show_hud: self.show_hud,
-            debug_lod_colors: self.debug_lod_colors,
-            view_mode: self.view_mode,
-            fly_mode: self.player.fly_mode,
-            hovered_idx: self.hovered_menu_idx,
-        };
-        draw_pause_menu(&mut self.hud_canvas, &view);
-        if let Some(state) = self.render.as_mut() {
-            state.pipeline.update_hud(self.hud_canvas.as_bytes());
-        }
-        self.menu_dirty = false;
-    }
-
-    fn activate_menu_item(&mut self, idx: usize, event_loop: &ActiveEventLoop) {
-        if self.menu_page == 0 {
-            match idx {
-                0 => {
-                    self.menu_open = false;
-                    self.set_cursor_lock(true);
-                }
-                1 => {
-                    self.lod_quality = (self.lod_quality + 1) % 4;
-                    self.streamer.set_lod_quality(self.lod_quality);
-                }
-                2 => {
-                    self.cloud_mode = match self.cloud_mode {
-                        1 => 2,
-                        2 => 0,
-                        _ => 1,
-                    };
-                }
-                3 => self.shadows_enabled = !self.shadows_enabled,
-                4 => {
-                    self.fps_cap = match self.fps_cap {
-                        60 => 120,
-                        120 => 0,
-                        _ => 60,
-                    };
-                }
-                5 => self.auto_sun = !self.auto_sun,
-                6 => {
-                    let sy = self.sun_direction().y;
-                    self.sun_angle = if sy > 0.45 {
-                        0.26
-                    } else if sy > 0.05 {
-                        -1.25
-                    } else {
-                        1.15
-                    };
-                }
-                7 => {
-                    self.menu_page = 1;
-                    self.hovered_menu_idx = None;
-                }
-                8 => self.show_hud = !self.show_hud,
-                9 => event_loop.exit(),
-                _ => {}
-            }
-        } else {
-            match idx {
-                0 => {
-                    self.menu_page = 0;
-                    self.hovered_menu_idx = None;
-                }
-                1 => self.debug_lod_colors = !self.debug_lod_colors,
-                2 => self.view_mode = (self.view_mode + 1) % 5,
-                3 => self.wireframe = !self.wireframe,
-                4 => {
-                    if self.frozen_cull_vp.is_some() {
-                        self.frozen_cull_vp = None;
-                    } else {
-                        self.frozen_cull_vp = Some((self.last_vp, self.player.eye_position_f64()));
-                    }
-                }
-                5 => self.player.fly_mode = !self.player.fly_mode,
-                6 => {
-                    self.menu_open = false;
-                    self.map_open = true;
-                    self.map_dirty = true;
-                }
-                7 => {
-                    self.menu_open = false;
-                    self.set_cursor_lock(true);
-                }
-                _ => {}
-            }
-        }
-        self.menu_dirty = true;
-    }
-
-    fn refresh_hud(&mut self, extent_w: u32, extent_h: u32) {
-        let eye = self.player.eye_position();
-        let (forward, _, _) = self.player.basis();
-        let hit = self.world.raycast(eye, forward, EDIT_REACH_M);
-        let mode_label = if self.player.glide_mode {
-            format!("GLIDE {:.0}M/S", self.player.glide_vel.length())
-        } else if self.player.fly_mode {
-            let spd = self.player.last_fly_speed_mps;
-            if spd >= 1000.0 {
-                format!("FLY {:.1}KM/S", spd / 1000.0)
-            } else {
-                format!("FLY {:.0}M/S", spd)
-            }
-        } else if self.player.crouching {
-            "CROUCH".to_string()
-        } else {
-            "WALK".to_string()
-        };
-        let discovery_label = self
-            .discovery_notice
-            .as_ref()
-            .filter(|(_, t)| t.elapsed().as_secs_f32() < 4.5)
-            .map(|(lbl, _)| lbl.as_str());
-        let view = HudViewState {
-            seed: self.seed,
-            fps: self.current_fps,
-            fps_cap: self.fps_cap,
-            frame_ms: self.current_frame_ms,
-            extent_w,
-            extent_h,
-            pos: self.player.feet_position_f32(),
-            mode_label: &mode_label,
-            stats: self.last_stats,
-            stream_loaded: self.stream_loaded,
-            stream_pending: self.stream_pending,
-            frustum_frozen: self.frozen_cull_vp.is_some(),
-            cloud_mode: self.cloud_mode,
-            shadows_enabled: self.shadows_enabled,
-            wireframe: self.wireframe,
-            cursor_locked: self.cursor_locked,
-            greedy_ratio: self.greedy_ratio,
-            total_naive_quads: self.total_naive_quads,
-            total_greedy_quads: self.total_greedy_quads,
-            vram_mb: self.vram_mb,
-            hit,
-            weather_label: self.weather.mode.label(),
-            biome_label: weather::biome_label(self.weather.active_biome),
-            discovery_label,
-        };
-        draw_debug_hud(&mut self.hud_canvas, &view);
-        if let Some(state) = self.render.as_mut() {
-            state.pipeline.update_hud(self.hud_canvas.as_bytes());
-        }
-    }
-
     fn next_random_seed(&self) -> u64 {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(0x9E37_79B9_7F4A_7C15);
-        let mut x = self.seed ^ nanos.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        x ^= x >> 31;
-        let s = (x % 899_999) + 100_000;
-        if s == self.seed { s + 1 } else { s }
-    }
-
-    fn rebuild_world_for_seed(&mut self, new_seed: u64) {
-        self.seed = new_seed;
-        self.pending_world_rebuild = false;
-        let t0 = Instant::now();
-
-        // Oyuncu yerdeyse yeni dünyanın güvenli yüzeyine yerleştir; uçuş/yörüngedeyse irtifasını koru
-        if !self.player.fly_mode && !self.player.glide_mode {
-            let (scenic_feet, scenic_target) = find_scenic_spawn(new_seed);
-            let dir = (scenic_target - (scenic_feet + Vec3::Y * 1.75)).normalize_or_zero();
-            self.player.feet_pos = scenic_feet.as_dvec3();
-            self.player.pitch = dir.y.clamp(-0.99, 0.99).asin();
-            self.player.yaw = dir.z.atan2(dir.x);
-            self.player.vel_y = 0.0;
-        } else {
-            let cur = self.player.feet_position_f32();
-            let surf_y = sample_landscape_height_m(cur.x, cur.z, new_seed);
-            if !self.player.fly_mode && !self.player.glide_mode {
-                self.player.feet_pos.y = (surf_y.max(LANDSCAPE_WATER_Y_M) + 0.65) as f64;
-                self.player.vel_y = 0.0;
-            } else if cur.y < surf_y + 2.0 {
-                self.player.feet_pos.y = (surf_y + 4.0) as f64;
-            }
-        }
-        let center = self.player.feet_position_f32();
-
-        let built = build_landscape_parallel(new_seed, center);
-        let init_len = built.initial_keys.len();
-        self.world = EditableMicroWorld::new_from_chunks(new_seed, built.near_chunks);
-        if !self.player.fly_mode && !self.player.glide_mode {
-            let safe = ensure_safe_spawn_above_world(&self.world, self.player.feet_position_f32());
-            self.player.feet_pos = safe.as_dvec3();
-        }
-        self.streamer = InfiniteChunkStreamer::new(new_seed, built.initial_keys);
-        self.streamer.set_lod_quality(self.lod_quality);
-        self.covered_parents.clear();
-        self.stream_loaded = init_len;
-        self.stream_pending = 0;
-        self.total_naive_quads = built.total_naive_quads;
-        self.total_greedy_quads = built.total_greedy_quads;
-        let vram_bytes = built.vertices.len() * std::mem::size_of::<VoxelVertex>()
-            + built.indices.len() * std::mem::size_of::<u32>();
-        self.vram_mb = vram_bytes as f32 / (1024.0 * 1024.0);
-        self.greedy_ratio =
-            built.total_naive_quads as f32 / built.total_greedy_quads.max(1) as f32;
-
-        if let Some(state) = self.render.as_mut() {
-            unsafe {
-                let _ = state.ctx.device.device_wait_idle();
-            }
-            state.pipeline.destroy(&state.ctx);
-            state.pipeline = VoxelMeshPipeline::new(
-                &state.ctx,
-                bytemuck::cast_slice(&built.vertices),
-                bytemuck::cast_slice(&built.indices),
-                built.chunks,
-            )
-            .expect("Yeni seed icin VoxelMeshPipeline olusturulamadi");
-            let atlas = get_or_build_atlas(new_seed);
-            state.pipeline.update_planet_atlas(&atlas.to_gpu_rgba32f());
-        }
-        self.menu_dirty = true;
-        self.map_dirty = true;
-        println!(
-            "[Mirugeng] Yeni dunya olusturuldu (SEED: {}, {:.0} ms).",
-            new_seed,
-            t0.elapsed().as_secs_f32() * 1000.0
-        );
-    }
-
-    fn refresh_map(&mut self) {
-        draw_world_map_2d(
-            &mut self.hud_canvas,
-            self.seed,
-            self.player.feet_position_f32(),
-            self.map_layer,
-            self.genesis_active,
-            self.pending_world_rebuild,
-        );
-        if let Some(state) = self.render.as_mut() {
-            state.pipeline.update_hud(self.hud_canvas.as_bytes());
-        }
-        self.map_dirty = false;
+        next_random_seed(self.seed)
     }
 
     fn render_frame(&mut self, event_loop: &ActiveEventLoop) {
@@ -1547,45 +1034,4 @@ fn main() {
     event_loop
         .run_app(&mut app)
         .expect("Uygulama dongusu hatayla sonlandi");
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_find_scenic_spawn_is_above_water_and_surface() {
-        for seed in [DEFAULT_WORLD_SEED, 123_456_789, 987_654_321] {
-            let (feet, target) = find_scenic_spawn(seed);
-            let surf = sample_landscape_height_m(feet.x, feet.z, seed);
-            assert!(
-                feet.y >= LANDSCAPE_WATER_Y_M + 2.0,
-                "spawn below water for seed {seed}: {}",
-                feet.y
-            );
-            assert!(
-                feet.y >= surf + 0.4,
-                "spawn buried under surface for seed {seed}: {} < {}",
-                feet.y,
-                surf
-            );
-            assert!((target - feet).length() > 10.0);
-        }
-    }
-
-    #[test]
-    fn test_find_biome_teleport_target_finds_all_biomes_above_water() {
-        let origin = Vec3::new(0.0, LANDSCAPE_WATER_Y_M + 10.0, 0.0);
-        for &(biome, label) in &DISCOVERY_TARGETS {
-            let pos = find_biome_teleport_target(origin, DEFAULT_WORLD_SEED, biome)
-                .unwrap_or_else(|| panic!("failed to find biome {label}"));
-            let surf = sample_landscape_height_m(pos.x, pos.z, DEFAULT_WORLD_SEED);
-            assert!(
-                pos.y >= LANDSCAPE_WATER_Y_M + 2.0,
-                "{label} underwater: {}",
-                pos.y
-            );
-            assert!(pos.y >= surf + 0.5, "{label} buried: {} < {}", pos.y, surf);
-        }
-    }
 }
