@@ -403,6 +403,7 @@ impl HizCullResources {
         let cull_sets = [cull_alloc[0], cull_alloc[1]];
 
         for fi in 0..FRAMES_IN_FLIGHT {
+            let prev_slot = (fi + FRAMES_IN_FLIGHT - 1) % FRAMES_IN_FLIGHT;
             let ubo_info = vk::DescriptorBufferInfo::default()
                 .buffer(scene_ubos[fi].buffer)
                 .offset(0)
@@ -417,7 +418,7 @@ impl HizCullResources {
                 .range(indirect_buffers[fi].size);
             let hiz_info = vk::DescriptorImageInfo::default()
                 .sampler(hiz_sampler)
-                .image_view(pyramids[fi].full_view)
+                .image_view(pyramids[prev_slot].full_view)
                 .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
             let writes = [
                 vk::WriteDescriptorSet::default()
@@ -548,9 +549,10 @@ impl HizCullResources {
 
         self.rebuild_hiz_sets(ctx, depth_view)?;
         for fi in 0..FRAMES_IN_FLIGHT {
+            let prev_slot = (fi + FRAMES_IN_FLIGHT - 1) % FRAMES_IN_FLIGHT;
             let hiz_info = vk::DescriptorImageInfo::default()
                 .sampler(self.hiz_sampler)
-                .image_view(self.pyramids[fi].full_view)
+                .image_view(self.pyramids[prev_slot].full_view)
                 .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
             let wset = vk::WriteDescriptorSet::default()
                 .dst_set(self.cull_sets[fi])
@@ -579,7 +581,8 @@ impl HizCullResources {
         if total == 0 {
             return;
         }
-        let pyr = &mut self.pyramids[frame_slot];
+        let prev_slot = (frame_slot + FRAMES_IN_FLIGHT - 1) % FRAMES_IN_FLIGHT;
+        let pyr = &mut self.pyramids[prev_slot];
         if !pyr.layout_initialized {
             let sub = vk::ImageSubresourceRange::default()
                 .aspect_mask(vk::ImageAspectFlags::COLOR)

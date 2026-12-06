@@ -40,7 +40,7 @@ pub use culling::{ChunkDrawRecord, DynamicChunkUpload, MeshFrameStats};
 use gpu_resources::{GpuBuf, RenderTargetImage, ShadowMapArray};
 use pipelines::{
     build_flora_pipeline, build_flora_shadow_pipeline, build_graphics_pipeline,
-    build_shadow_pipeline, build_weather_pipeline, create_shader_module,
+    build_graphics_pipeline_ext, build_shadow_pipeline, build_weather_pipeline, create_shader_module,
 };
 use post_process::PostProcessResources;
 
@@ -139,6 +139,7 @@ pub struct VoxelMeshPipeline {
     flora_shadow_pipeline: vk::Pipeline,
     sky_pipeline: vk::Pipeline,
     solid_pipeline: vk::Pipeline,
+    depth_prepass_pipeline: vk::Pipeline,
     flora_pipeline: vk::Pipeline,
     weather_pipeline: vk::Pipeline,
     wireframe_pipeline: vk::Pipeline,
@@ -640,7 +641,23 @@ impl VoxelMeshPipeline {
             true,
             false,
         )?;
-        let wireframe_pipeline = build_graphics_pipeline(
+        let depth_prepass_pipeline = build_graphics_pipeline_ext(
+            ctx,
+            pipeline_layout,
+            mesh_vs,
+            mesh_fs,
+            color_format,
+            depth_format,
+            true,
+            vk::PolygonMode::FILL,
+            vk::CullModeFlags::BACK,
+            true,
+            true,
+            false,
+            false,
+            None,
+        )?;
+        let wireframe_pipeline = build_graphics_pipeline_ext(
             ctx,
             pipeline_layout,
             mesh_vs,
@@ -649,10 +666,12 @@ impl VoxelMeshPipeline {
             depth_format,
             true,
             vk::PolygonMode::LINE,
-            vk::CullModeFlags::NONE,
-            true,
+            vk::CullModeFlags::BACK,
             true,
             false,
+            false,
+            true,
+            Some((-1.5, -1.5)),
         )?;
         let water_pipeline = build_graphics_pipeline(
             ctx,
@@ -791,6 +810,7 @@ impl VoxelMeshPipeline {
             flora_shadow_pipeline,
             sky_pipeline,
             solid_pipeline,
+            depth_prepass_pipeline,
             flora_pipeline,
             weather_pipeline,
             wireframe_pipeline,
@@ -868,6 +888,7 @@ impl VoxelMeshPipeline {
             ctx.device.destroy_pipeline(self.flora_shadow_pipeline, None);
             ctx.device.destroy_pipeline(self.sky_pipeline, None);
             ctx.device.destroy_pipeline(self.solid_pipeline, None);
+            ctx.device.destroy_pipeline(self.depth_prepass_pipeline, None);
             ctx.device.destroy_pipeline(self.flora_pipeline, None);
             ctx.device.destroy_pipeline(self.weather_pipeline, None);
             ctx.device.destroy_pipeline(self.wireframe_pipeline, None);

@@ -22,10 +22,10 @@ pub use editable_world::{
     InfiniteChunkStreamer, StreamTick, StreamedChunkResult, LOD_COUNT, LOD_VOXEL_M,
 };
 pub use greedy_mesher::{
-    generate_landscape_chunk, greedy_mesh_chunk, sample_landscape_height_m, sample_planet_climate,
-    seed_planet_offset, smooth_mesh_chunk, smooth_terrain_enabled, use_smooth_for_lod,
-    GreedyChunkMesh, PaddedChunk, VoxelVertex, GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M,
-    MICRO_VOXEL_M,
+    generate_landscape_chunk, generate_landscape_chunk_ex, greedy_mesh_chunk,
+    sample_landscape_height_m, sample_planet_climate, seed_planet_offset, smooth_mesh_chunk,
+    smooth_terrain_enabled, use_smooth_for_lod, GreedyChunkMesh, PaddedChunk, VoxelVertex,
+    GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M, MICRO_VOXEL_M,
 };
 pub use planet_sim::{
     atlas_uv_to_world_xz, get_or_build_atlas, get_or_build_planet_atlas, world_xz_to_atlas_uv,

@@ -7,7 +7,7 @@ use glam::{DMat4, DVec3, Mat4, Vec3};
 use mirugeng_render::{ChunkDrawRecord, SHADOW_MAP_RES};
 use mirugeng_voxel::chunk_streamer::MIN_WORLD_Y_M;
 use mirugeng_voxel::{
-    generate_landscape_chunk, greedy_mesh_chunk, lod_aligned_xz_range_q, lod_cy_range,
+    generate_landscape_chunk_ex, greedy_mesh_chunk, lod_aligned_xz_range_q, lod_cy_range,
     sample_landscape_height_m, smooth_mesh_chunk, use_smooth_for_lod, ChunkKey, GreedyChunkMesh,
     PaddedChunk, VoxelVertex, GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M, LOD_COUNT, LOD_VOXEL_M,
 };
@@ -38,8 +38,9 @@ pub fn build_landscape_parallel_with_quality(
     let init_q = quality.min(1);
     let ground_y =
         sample_landscape_height_m(center.x, center.z, seed).max(LANDSCAPE_WATER_Y_M);
+    let player_underground = center.y < ground_y - 2.5;
     let anchor_y = center.y.min(ground_y + 18.0).max(MIN_WORLD_Y_M);
-    let mut jobs: Vec<ChunkKey> = Vec::new();
+    let mut jobs: Vec<(ChunkKey, bool)> = Vec::new();
     for lod in 0..=0usize.min(LOD_COUNT - 1) {
         let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
         let min_cy = (MIN_WORLD_Y_M / span).floor() as i32;
@@ -50,13 +51,39 @@ pub fn build_landscape_parallel_with_quality(
         let (z_min, z_max) = lod_aligned_xz_range_q(lod, ccz, init_q);
         let (cy_min, cy_max) = lod_cy_range(lod, ccy);
         for cz in z_min..=z_max {
-            let wz_mid = (cz as f32 + 0.5) * span;
+            let wz0 = cz as f32 * span;
             for cx in x_min..=x_max {
-                let wx_mid = (cx as f32 + 0.5) * span;
-                let col_max_h = sample_landscape_height_m(wx_mid, wz_mid, seed).max(LANDSCAPE_WATER_Y_M);
-                let col_cy_max = (((col_max_h + 48.0) / span).floor() as i32).min(cy_max);
-                for cy in cy_min..=col_cy_max {
-                    jobs.push((lod as u8, cx, cy, cz));
+                let wx0 = cx as f32 * span;
+                let (col_min_h, col_max_h) = {
+                    let mut mn = f32::MAX;
+                    let mut mx = LANDSCAPE_WATER_Y_M;
+                    for &(ox, oz) in &[
+                        (0.0f32, 0.0f32),
+                        (1.0, 0.0),
+                        (0.0, 1.0),
+                        (1.0, 1.0),
+                        (0.5, 0.5),
+                    ] {
+                        let h = sample_landscape_height_m(wx0 + ox * span, wz0 + oz * span, seed);
+                        if h < mn {
+                            mn = h;
+                        }
+                        if h > mx {
+                            mx = h;
+                        }
+                    }
+                    (mn, mx)
+                };
+                let col_cy_max = (((col_max_h + 28.0) / span).floor() as i32).min(cy_max);
+                let col_cy_min = if !player_underground {
+                    (((col_min_h - 1.5) / span).floor() as i32)
+                        .max(cy_min)
+                        .min(col_cy_max)
+                } else {
+                    cy_min
+                };
+                for cy in col_cy_min..=col_cy_max {
+                    jobs.push(((lod as u8, cx, cy, cz), player_underground));
                 }
             }
         }
@@ -65,7 +92,7 @@ pub fn build_landscape_parallel_with_quality(
     let workers = thread::available_parallelism()
         .map(|n| n.get().clamp(2, 16))
         .unwrap_or(4);
-    let chunk_size = jobs.len().div_ceil(workers);
+    let chunk_size = jobs.len().div_ceil(workers).max(1);
 
     type WorkerOut = Vec<(ChunkKey, [f32; 3], f32, GreedyChunkMesh, Option<PaddedChunk>)>;
     let mut per_worker_results: Vec<WorkerOut> = Vec::with_capacity(workers);
@@ -75,7 +102,7 @@ pub fn build_landscape_parallel_with_quality(
         for slice in jobs.chunks(chunk_size) {
             handles.push(s.spawn(move || {
                 let mut local = Vec::new();
-                for &(lod, cx, cy, cz) in slice {
+                for &((lod, cx, cy, cz), caves_enabled) in slice {
                     let vox_m = LOD_VOXEL_M[lod as usize];
                     let span = GREEDY_CHUNK_SIZE as f32 * vox_m;
                     let mut origin = [cx as f32 * span, cy as f32 * span, cz as f32 * span];
@@ -85,7 +112,16 @@ pub fn build_landscape_parallel_with_quality(
                         (m, None)
                     } else {
                         let flora = lod == 0;
-                        let padded = generate_landscape_chunk(cx, cy, cz, vox_m, seed, flora);
+                        let padded = generate_landscape_chunk_ex(
+                            cx,
+                            cy,
+                            cz,
+                            vox_m,
+                            seed,
+                            flora,
+                            false,
+                            caves_enabled,
+                        );
                         let mesh = greedy_mesh_chunk(&padded, origin[1], vox_m);
                         let keep = if flora && !mesh.is_empty() {
                             Some(padded)
@@ -124,7 +160,6 @@ pub fn build_landscape_parallel_with_quality(
             total_naive_quads += mesh.naive_quad_count as u64;
             total_greedy_quads += mesh.greedy_quad_count as u64;
 
-            let span = GREEDY_CHUNK_SIZE as f32 * vox_m;
             let vertex_offset = vertices.len() as i32;
             let vertex_count = mesh.vertices.len() as u32;
             let index_offset = indices.len() as u32;
@@ -139,11 +174,16 @@ pub fn build_landscape_parallel_with_quality(
             vertices.extend_from_slice(&mesh.water_vertices);
             indices.extend_from_slice(&mesh.water_indices);
 
-            let (aabb_min, aabb_max) = if use_smooth_for_lod(key.0) {
-                ([origin[0], 0.0, origin[2]], [origin[0] + span, 3800.0, origin[2] + span])
-            } else {
-                (origin, [origin[0] + span, origin[1] + span, origin[2] + span])
-            };
+            let aabb_min = [
+                origin[0] + mesh.local_aabb_min[0],
+                origin[1] + mesh.local_aabb_min[1],
+                origin[2] + mesh.local_aabb_min[2],
+            ];
+            let aabb_max = [
+                origin[0] + mesh.local_aabb_max[0],
+                origin[1] + mesh.local_aabb_max[1],
+                origin[2] + mesh.local_aabb_max[2],
+            ];
             chunks.push(ChunkDrawRecord {
                 key,
                 disabled: false,
@@ -155,6 +195,7 @@ pub fn build_landscape_parallel_with_quality(
                 vertex_count,
                 index_offset,
                 index_count,
+                dir_index_counts: mesh.dir_index_counts,
                 water_vertex_offset,
                 water_vertex_count,
                 water_index_offset,

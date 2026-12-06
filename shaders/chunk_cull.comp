@@ -105,15 +105,20 @@ void main() {
 
         float px_w = (uv_max.x - uv_min.x) * pc.hiz_params.x;
         float px_h = (uv_max.y - uv_min.y) * pc.hiz_params.y;
-        float mip = clamp(ceil(log2(max(max(px_w, px_h), 1.0))), 0.0, pc.hiz_params.z);
+        float mip = clamp(ceil(log2(max(max(px_w, px_h) * 0.5, 1.0))), 0.0, pc.hiz_params.z);
 
-        float z0 = textureLod(hiz_tex, vec2(uv_min.x, uv_min.y), mip).r;
-        float z1 = textureLod(hiz_tex, vec2(uv_max.x, uv_min.y), mip).r;
-        float z2 = textureLod(hiz_tex, vec2(uv_min.x, uv_max.y), mip).r;
-        float z3 = textureLod(hiz_tex, vec2(uv_max.x, uv_max.y), mip).r;
-        float hiz_max = max(max(z0, z1), max(z2, z3));
+        vec2 uv_mid = 0.5 * (uv_min + uv_max);
+        float u_coords[3] = float[3](uv_min.x, uv_mid.x, uv_max.x);
+        float v_coords[3] = float[3](uv_min.y, uv_mid.y, uv_max.y);
+        float hiz_max = 0.0;
+        for (int iy = 0; iy < 3; ++iy) {
+            for (int ix = 0; ix < 3; ++ix) {
+                hiz_max = max(hiz_max, textureLod(hiz_tex, vec2(u_coords[ix], v_coords[iy]), mip).r);
+            }
+        }
 
-        if (min_z > hiz_max + 0.0008) {
+        float tol = max((1.0 - hiz_max) * 0.015, 1e-6);
+        if (min_z > hiz_max + tol) {
             cmds[cmd_idx].instanceCount = 0u;
             return;
         }

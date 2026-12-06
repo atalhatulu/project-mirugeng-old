@@ -10,7 +10,11 @@ use glam::{DVec3, Mat4};
 use crate::context::{VulkanContext, FRAMES_IN_FLIGHT};
 
 use super::arena::{GpuChunkMeta, MAX_MDI_DRAWS, STAGING_RING_BYTES};
-use super::culling::{aabb_in_frustum, extract_frustum_planes, MeshFrameStats};
+use super::culling::{
+    aabb_in_frustum, chunk_sort_keys, coalesce_dir_index_ranges, curved_cull_aabb,
+    extract_frustum_planes, extract_shadow_ray_dir, shadow_aabb_can_reach_frustum,
+    shadow_face_dir_mask, visible_face_dir_mask, MeshFrameStats,
+};
 use super::VoxelMeshPipeline;
 
 impl VoxelMeshPipeline {
@@ -276,6 +280,8 @@ impl VoxelMeshPipeline {
         let mut chunk_metas: Vec<GpuChunkMeta> = Vec::with_capacity(4096);
         let mut sh_cmds: [Vec<vk::DrawIndexedIndirectCommand>; 2] =
             [Vec::with_capacity(1024), Vec::with_capacity(1536)];
+        let mut solid_sortable: Vec<(f32, f32, vk::DrawIndexedIndirectCommand)> =
+            Vec::with_capacity(2048);
         let mut solid_cmds: Vec<vk::DrawIndexedIndirectCommand> = Vec::with_capacity(2048);
         let mut water_cmds: Vec<vk::DrawIndexedIndirectCommand> = Vec::with_capacity(512);
 
@@ -284,6 +290,8 @@ impl VoxelMeshPipeline {
             if shadows_enabled && !wireframe {
                 for (ci, &lvp) in light_vps.iter().enumerate() {
                     let sh_planes = extract_frustum_planes(lvp);
+                    let ray_dir = extract_shadow_ray_dir(&sh_planes);
+                    let sh_dir_mask = shadow_face_dir_mask(ray_dir);
                     let shadow_lod_allowed = |lod: u8| -> bool {
                         if ci == 0 {
                             lod <= 2
@@ -302,7 +310,18 @@ impl VoxelMeshPipeline {
                             continue;
                         }
                         let (rmin, rmax) = rel_aabb(ch.aabb_min, ch.aabb_max, cam_pos);
-                        if !aabb_in_frustum(&sh_planes, rmin, rmax) {
+                        if !aabb_in_frustum(&sh_planes, rmin, rmax)
+                            || !shadow_aabb_can_reach_frustum(&planes, ray_dir, rmin, rmax)
+                        {
+                            continue;
+                        }
+                        let (ranges, range_cnt) = coalesce_dir_index_ranges(
+                            ch.index_offset,
+                            ch.index_count,
+                            ch.dir_index_counts,
+                            sh_dir_mask,
+                        );
+                        if range_cnt == 0 {
                             continue;
                         }
                         let ro = rel_origin(ch.origin);
@@ -313,13 +332,18 @@ impl VoxelMeshPipeline {
                             aabb_min: [0.0; 4],
                             aabb_max: [0.0; 4],
                         });
-                        sh_cmds[ci].push(vk::DrawIndexedIndirectCommand {
-                            index_count: ch.index_count,
-                            instance_count: 1,
-                            first_index: ch.index_offset,
-                            vertex_offset: ch.vertex_offset,
-                            first_instance: meta_idx,
-                        });
+                        for &(first_index, index_count) in &ranges[..range_cnt] {
+                            if sh_cmds[ci].len() >= MAX_MDI_DRAWS {
+                                break;
+                            }
+                            sh_cmds[ci].push(vk::DrawIndexedIndirectCommand {
+                                index_count,
+                                instance_count: 1,
+                                first_index,
+                                vertex_offset: ch.vertex_offset,
+                                first_instance: meta_idx,
+                            });
+                        }
                     }
                     for dch in self.dynamic_chunks.values() {
                         if dch.solid_index_count == 0
@@ -331,10 +355,21 @@ impl VoxelMeshPipeline {
                             continue;
                         }
                         let (rmin, rmax) = rel_aabb(dch.aabb_min, dch.aabb_max, cam_pos);
-                        if !aabb_in_frustum(&sh_planes, rmin, rmax) {
+                        if !aabb_in_frustum(&sh_planes, rmin, rmax)
+                            || !shadow_aabb_can_reach_frustum(&planes, ray_dir, rmin, rmax)
+                        {
                             continue;
                         }
                         if let (Some(vb), Some(ib)) = (dch.solid_vb, dch.solid_ib) {
+                            let (ranges, range_cnt) = coalesce_dir_index_ranges(
+                                ib.offset,
+                                dch.solid_index_count,
+                                dch.dir_index_counts,
+                                sh_dir_mask,
+                            );
+                            if range_cnt == 0 {
+                                continue;
+                            }
                             let ro = rel_origin(dch.origin);
                             let meta_idx = chunk_metas.len() as u32;
                             let is_phys = if dch.key.1 <= -900_000 { 1u32 } else { 0u32 };
@@ -344,31 +379,22 @@ impl VoxelMeshPipeline {
                                 aabb_min: [0.0; 4],
                                 aabb_max: [0.0; 4],
                             });
-                            sh_cmds[ci].push(vk::DrawIndexedIndirectCommand {
-                                index_count: dch.solid_index_count,
-                                instance_count: 1,
-                                first_index: ib.offset,
-                                vertex_offset: vb.offset as i32,
-                                first_instance: meta_idx,
-                            });
+                            for &(first_index, index_count) in &ranges[..range_cnt] {
+                                if sh_cmds[ci].len() >= MAX_MDI_DRAWS {
+                                    break;
+                                }
+                                sh_cmds[ci].push(vk::DrawIndexedIndirectCommand {
+                                    index_count,
+                                    instance_count: 1,
+                                    first_index,
+                                    vertex_offset: vb.offset as i32,
+                                    first_instance: meta_idx,
+                                });
+                            }
                         }
                     }
                 }
             }
-
-            let curved_cull_aabb =
-                |min_b: [f32; 3], max_b: [f32; 3]| -> ([f32; 3], [f32; 3]) {
-                    let dx = min_b[0].abs().max(max_b[0].abs());
-                    let dz = min_b[2].abs().max(max_b[2].abs());
-                    let d_sq = dx * dx + dz * dz;
-                    // voxel_mesh.vert eğrilik düşüşü: d^2 / (2 * 1_737_400) + h_scale yatay pay
-                    let drop_margin = d_sq / (2.0 * 1_737_400.0) * 1.15 + 4.0;
-                    let xz_pad = d_sq.sqrt() * 0.003;
-                    (
-                        [min_b[0] - xz_pad, min_b[1] - drop_margin, min_b[2] - xz_pad],
-                        [max_b[0] + xz_pad, max_b[1], max_b[2] + xz_pad],
-                    )
-                };
 
             for ch in &self.chunks {
                 let fade_u32 = lod_fade_packed(ch.key);
@@ -384,6 +410,18 @@ impl VoxelMeshPipeline {
                 if chunk_metas.len() >= max_metas {
                     continue;
                 }
+                let dir_mask = visible_face_dir_mask(cam_pos, ch.aabb_min, ch.aabb_max);
+                let (ranges, range_cnt) = coalesce_dir_index_ranges(
+                    ch.index_offset,
+                    ch.index_count,
+                    ch.dir_index_counts,
+                    dir_mask,
+                );
+                let has_water = ch.water_index_count > 0 && !wireframe;
+                if range_cnt == 0 && !has_water {
+                    stats.culled_chunks += 1;
+                    continue;
+                }
                 stats.rendered_chunks += 1;
                 stats.rendered_voxels += ch.voxel_count as u64;
                 stats.lod_voxels[(ch.key.0 as usize).min(9)] += ch.voxel_count as u64;
@@ -396,17 +434,24 @@ impl VoxelMeshPipeline {
                     aabb_min: [cmin[0], cmin[1], cmin[2], 0.0],
                     aabb_max: [cmax[0], cmax[1], cmax[2], 0.0],
                 });
-                if ch.index_count > 0 && solid_cmds.len() < MAX_MDI_DRAWS {
-                    solid_cmds.push(vk::DrawIndexedIndirectCommand {
-                        index_count: ch.index_count,
-                        instance_count: 1,
-                        first_index: ch.index_offset,
-                        vertex_offset: ch.vertex_offset,
-                        first_instance: meta_idx,
-                    });
-                    stats.rendered_triangles += (ch.index_count / 3) as u64;
+                if range_cnt > 0 {
+                    let (cam_rmin, cam_rmax) = rel_aabb(ch.aabb_min, ch.aabb_max, cam_pos);
+                    let (near_sq, center_sq) = chunk_sort_keys(cam_rmin, cam_rmax);
+                    for &(first_index, index_count) in &ranges[..range_cnt] {
+                        solid_sortable.push((
+                            near_sq,
+                            center_sq,
+                            vk::DrawIndexedIndirectCommand {
+                                index_count,
+                                instance_count: 1,
+                                first_index,
+                                vertex_offset: ch.vertex_offset,
+                                first_instance: meta_idx,
+                            },
+                        ));
+                    }
                 }
-                if ch.water_index_count > 0 && !wireframe && water_cmds.len() < MAX_MDI_DRAWS {
+                if has_water && water_cmds.len() < MAX_MDI_DRAWS {
                     water_cmds.push(vk::DrawIndexedIndirectCommand {
                         index_count: ch.water_index_count,
                         instance_count: 1,
@@ -432,6 +477,31 @@ impl VoxelMeshPipeline {
                 if chunk_metas.len() >= max_metas {
                     continue;
                 }
+                let dir_mask = visible_face_dir_mask(cam_pos, dch.aabb_min, dch.aabb_max);
+                let solid_slices = if let (Some(vb), Some(ib)) = (dch.solid_vb, dch.solid_ib) {
+                    if dch.solid_index_count > 0 {
+                        let (ranges, range_cnt) = coalesce_dir_index_ranges(
+                            ib.offset,
+                            dch.solid_index_count,
+                            dch.dir_index_counts,
+                            dir_mask,
+                        );
+                        Some((vb.offset as i32, ranges, range_cnt))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                let has_solid = solid_slices.as_ref().is_some_and(|(_, _, cnt)| *cnt > 0);
+                let has_water = dch.water_index_count > 0
+                    && !wireframe
+                    && dch.water_vb.is_some()
+                    && dch.water_ib.is_some();
+                if !has_solid && !has_water {
+                    stats.culled_chunks += 1;
+                    continue;
+                }
                 stats.rendered_chunks += 1;
                 stats.rendered_voxels += dch.voxel_count as u64;
                 stats.lod_voxels[(dch.key.0 as usize).min(9)] += dch.voxel_count as u64;
@@ -445,19 +515,26 @@ impl VoxelMeshPipeline {
                     aabb_min: [cmin[0], cmin[1], cmin[2], 0.0],
                     aabb_max: [cmax[0], cmax[1], cmax[2], 0.0],
                 });
-                if dch.solid_index_count > 0 && solid_cmds.len() < MAX_MDI_DRAWS {
-                    if let (Some(vb), Some(ib)) = (dch.solid_vb, dch.solid_ib) {
-                        solid_cmds.push(vk::DrawIndexedIndirectCommand {
-                            index_count: dch.solid_index_count,
-                            instance_count: 1,
-                            first_index: ib.offset,
-                            vertex_offset: vb.offset as i32,
-                            first_instance: meta_idx,
-                        });
-                        stats.rendered_triangles += (dch.solid_index_count / 3) as u64;
+                if let Some((v_off, ranges, range_cnt)) = solid_slices {
+                    if range_cnt > 0 {
+                        let (cam_rmin, cam_rmax) = rel_aabb(dch.aabb_min, dch.aabb_max, cam_pos);
+                        let (near_sq, center_sq) = chunk_sort_keys(cam_rmin, cam_rmax);
+                        for &(first_index, index_count) in &ranges[..range_cnt] {
+                            solid_sortable.push((
+                                near_sq,
+                                center_sq,
+                                vk::DrawIndexedIndirectCommand {
+                                    index_count,
+                                    instance_count: 1,
+                                    first_index,
+                                    vertex_offset: v_off,
+                                    first_instance: meta_idx,
+                                },
+                            ));
+                        }
                     }
                 }
-                if dch.water_index_count > 0 && !wireframe && water_cmds.len() < MAX_MDI_DRAWS {
+                if has_water && water_cmds.len() < MAX_MDI_DRAWS {
                     if let (Some(vb), Some(ib)) = (dch.water_vb, dch.water_ib) {
                         water_cmds.push(vk::DrawIndexedIndirectCommand {
                             index_count: dch.water_index_count,
@@ -469,6 +546,15 @@ impl VoxelMeshPipeline {
                         stats.rendered_triangles += (dch.water_index_count / 3) as u64;
                     }
                 }
+            }
+
+            // Donanımsal Early-Z ve Hi-Z verimliliği için opak çizimleri önden arkaya sırala ve MAX_MDI_DRAWS sınırında tut
+            solid_sortable.sort_unstable_by(|a, b| {
+                a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1))
+            });
+            for (_, _, cmd_entry) in solid_sortable.into_iter().take(MAX_MDI_DRAWS) {
+                stats.rendered_triangles += (cmd_entry.index_count / 3) as u64;
+                solid_cmds.push(cmd_entry);
             }
         }
 

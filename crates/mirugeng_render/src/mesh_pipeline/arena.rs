@@ -56,6 +56,7 @@ pub(super) struct ArenaDynamicChunk {
     pub(super) solid_vb: Option<ArenaSlice>,
     pub(super) solid_ib: Option<ArenaSlice>,
     pub(super) solid_index_count: u32,
+    pub(super) dir_index_counts: [u32; 6],
     pub(super) water_vb: Option<ArenaSlice>,
     pub(super) water_ib: Option<ArenaSlice>,
     pub(super) water_index_count: u32,

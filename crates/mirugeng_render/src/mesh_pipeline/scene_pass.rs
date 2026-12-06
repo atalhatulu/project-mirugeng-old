@@ -120,17 +120,8 @@ impl VoxelMeshPipeline {
                 &[],
             );
 
-            // A) Opak (veya F2 Tel Kafes) Tüm Statik + Dinamik Chunk'lar — TEK VB/IB + TEK Multi-Draw Indirect!
+            // A) Opak (veya F2 Tel Kafes + Solid Depth Pre-Pass) Tüm Statik + Dinamik Chunk'lar — TEK VB/IB + Multi-Draw Indirect!
             if solid_count > 0 {
-                ctx.device.cmd_bind_pipeline(
-                    cmd,
-                    vk::PipelineBindPoint::GRAPHICS,
-                    if wireframe {
-                        self.wireframe_pipeline
-                    } else {
-                        self.solid_pipeline
-                    },
-                );
                 ctx.device
                     .cmd_bind_vertex_buffers(cmd, 0, &[self.arena_vb.buffer], &[0]);
                 ctx.device.cmd_bind_index_buffer(
@@ -139,13 +130,45 @@ impl VoxelMeshPipeline {
                     0,
                     vk::IndexType::UINT32,
                 );
-                ctx.device.cmd_draw_indexed_indirect(
-                    cmd,
-                    indirect_buf,
-                    ind_offsets[2],
-                    solid_count as u32,
-                    cmd_stride as u32,
-                );
+                if wireframe {
+                    ctx.device.cmd_bind_pipeline(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        self.depth_prepass_pipeline,
+                    );
+                    ctx.device.cmd_draw_indexed_indirect(
+                        cmd,
+                        indirect_buf,
+                        ind_offsets[2],
+                        solid_count as u32,
+                        cmd_stride as u32,
+                    );
+                    ctx.device.cmd_bind_pipeline(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        self.wireframe_pipeline,
+                    );
+                    ctx.device.cmd_draw_indexed_indirect(
+                        cmd,
+                        indirect_buf,
+                        ind_offsets[2],
+                        solid_count as u32,
+                        cmd_stride as u32,
+                    );
+                } else {
+                    ctx.device.cmd_bind_pipeline(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        self.solid_pipeline,
+                    );
+                    ctx.device.cmd_draw_indexed_indirect(
+                        cmd,
+                        indirect_buf,
+                        ind_offsets[2],
+                        solid_count as u32,
+                        cmd_stride as u32,
+                    );
+                }
             }
 
             // A.5) GPU-Instanced Mikro-Voksel Çimen, Çiçek & Çakıl (0-50m tam, 50-160m seyreltme)
@@ -315,7 +338,10 @@ impl VoxelMeshPipeline {
                             | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS,
                     )
                     .src_access_mask(vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE)
-                    .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                    .dst_stage_mask(
+                        vk::PipelineStageFlags2::FRAGMENT_SHADER
+                            | vk::PipelineStageFlags2::COMPUTE_SHADER,
+                    )
                     .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
                     .old_layout(vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL)
                     .new_layout(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL)

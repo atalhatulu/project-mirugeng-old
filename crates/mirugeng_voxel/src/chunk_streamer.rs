@@ -9,7 +9,7 @@ use std::thread::{self, JoinHandle};
 use glam::Vec3;
 
 use crate::greedy_mesher::{
-    generate_landscape_chunk, greedy_mesh_chunk, sample_landscape_height_m, smooth_mesh_chunk,
+    generate_landscape_chunk_ex, greedy_mesh_chunk, sample_landscape_height_m, smooth_mesh_chunk,
     use_smooth_for_lod, GreedyChunkMesh, PaddedChunk, VoxelVertex, GREEDY_CHUNK_SIZE,
     LANDSCAPE_WATER_Y_M, MICRO_VOXEL_M,
 };
@@ -136,6 +136,7 @@ struct StreamJob {
     tier: u8,
     behind: u8,
     underground: u8,
+    caves_allowed: bool,
     dist_sq: f32,
 }
 
@@ -283,6 +284,7 @@ fn has_visible_ancestor(
 fn make_stream_job(
     key: ChunkKey,
     underground: u8,
+    caves_allowed: bool,
     player_pos: Vec3,
     fwd_xz: Vec3,
     zoom_focus: Option<Vec3>,
@@ -370,6 +372,7 @@ fn make_stream_job(
         tier,
         behind,
         underground,
+        caves_allowed,
         dist_sq: eff_d2,
     }
 }
@@ -441,7 +444,16 @@ impl InfiniteChunkStreamer {
                     (m, None)
                 } else {
                     let detail_flora = lod == 0;
-                    let padded = generate_landscape_chunk(cx, cy, cz, vox_m, seed, detail_flora);
+                    let padded = generate_landscape_chunk_ex(
+                        cx,
+                        cy,
+                        cz,
+                        vox_m,
+                        seed,
+                        detail_flora,
+                        false,
+                        job.caves_allowed,
+                    );
                     let mesh = greedy_mesh_chunk(&padded, origin[1], vox_m);
                     let padded_lod0 = if lod == 0 && !mesh.is_empty() {
                         Some(padded)
@@ -564,7 +576,7 @@ impl InfiniteChunkStreamer {
                 let (lod, cx, cy, cz) = key;
                 if !player_underground && lod <= 3 {
                     if let Some(&(cmin, _)) = col_bounds_map.get(&(lod, cx, cz)) {
-                        if cy < cmin - 1 {
+                        if cy < cmin {
                             return false;
                         }
                     }
@@ -591,19 +603,6 @@ impl InfiniteChunkStreamer {
         let centers_changed =
             quality_changed || underground_changed || centers != self.last_centers || zoom_changed;
         let turned = fwd_xz.dot(self.last_fwd_xz) < 0.90;
-
-        let (x0_min, x0_max) = lod_aligned_xz_range_q(0, centers[0].0, quality.min(1));
-        let (z0_min, z0_max) = lod_aligned_xz_range_q(0, centers[0].2, quality.min(1));
-        let (cy0_min, cy0_max) = lod_cy_range(0, centers[0].1);
-        let lod0_span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[0];
-        let lod0_bounds = [
-            x0_min as f32 * lod0_span,
-            (x0_max + 1) as f32 * lod0_span,
-            z0_min as f32 * lod0_span,
-            (z0_max + 1) as f32 * lod0_span,
-            cy0_min as f32 * lod0_span,
-            (cy0_max + 1) as f32 * lod0_span,
-        ];
 
         // Merkez, LOD kalitesi, Z zoom odağı veya bakış yönü (~25°) değiştiyse kuyruk önceliklerini tazele!
         // Önemli: sütun yükseklik örneklemesi (sample_landscape_height_m) mutex KILIDINI ALMADAN önce yapılır!
@@ -682,8 +681,21 @@ impl InfiniteChunkStreamer {
                                     (mn, mx)
                                 };
 
+                                let vox_m = LOD_VOXEL_M[lod];
                                 if lod == 0 {
-                                    let top = (((col_max_h + 48.0) / span).floor() as i32)
+                                    let top = (((col_max_h + 28.0) / span).floor() as i32)
+                                        .min(cy_max);
+                                    let bot = if !player_underground {
+                                        (((col_min_h - 1.5) / span).floor() as i32)
+                                            .max(cy_min)
+                                            .min(top)
+                                    } else {
+                                        cy_min
+                                    };
+                                    (bot, top, col_min_h)
+                                } else if lod == 1 {
+                                    // Oyuncu yüzeydeyken derin görünmeyen mağara katmanlarını yükleme; yeraltına inince tam derinlik açılır
+                                    let top = (((col_max_h + 20.0) / span).floor() as i32)
                                         .min(cy_max);
                                     let bot = if !player_underground {
                                         (((col_min_h - 4.0) / span).floor() as i32)
@@ -694,12 +706,11 @@ impl InfiniteChunkStreamer {
                                     };
                                     (bot, top, col_min_h)
                                 } else if lod <= 3 {
-                                    // Oyuncu yüzeydeyken derin görünmeyen mağara katmanlarını yükleme; yeraltına inince tam derinlik açılır
+                                    // LOD 2..3: mağarasız; yüzeyde col_min_h - voxel_m * 2.0 altına sıkıştırılır
                                     let top = (((col_max_h + 20.0) / span).floor() as i32)
                                         .min(cy_max);
                                     let bot = if !player_underground {
-                                        let depth_margin = if lod == 1 { 8.0 } else { 14.0 };
-                                        (((col_min_h - depth_margin) / span).floor() as i32)
+                                        (((col_min_h - vox_m * 2.0) / span).floor() as i32)
                                             .max(cy_min)
                                             .min(top)
                                     } else {
@@ -707,20 +718,23 @@ impl InfiniteChunkStreamer {
                                     };
                                     (bot, top, col_min_h)
                                 } else if lod <= 8 {
-                                    // LOD 4..8: mağarasız katı yeraltı alt tabanı + üst gökyüzü tavanı kırpılır
-                                    let bot_margin = span.max(64.0);
-                                    let bot = (((col_min_h - bot_margin) / span).floor() as i32)
-                                        .max(cy_min)
-                                        .min(cy_max);
+                                    // LOD 4..8: mağarasız; col_min_h - voxel_m * 2.0 alt sınırı + üst gökyüzü tavanı kırpılır
                                     let top = (((col_max_h + span.max(128.0)) / span).floor()
                                         as i32)
                                         .min(cy_max);
+                                    let bot = (((col_min_h - vox_m * 2.0) / span).floor() as i32)
+                                        .max(cy_min)
+                                        .min(top);
                                     (bot, top, col_min_h)
                                 } else {
+                                    // LOD 9: mağarasız; ham cy_min=0 yerine col_min_h - voxel_m * 2.0 altına sıkıştırılır
                                     let top = (((col_max_h + 256.0) / span).floor() as i32)
                                         .max(cy_min)
                                         .min(cy_max);
-                                    (cy_min, top, col_min_h)
+                                    let bot = (((col_min_h - vox_m * 2.0) / span).floor() as i32)
+                                        .max(cy_min)
+                                        .min(top);
+                                    (bot, top, col_min_h)
                                 }
                             };
                             col_bounds.insert((lod as u8, cx, cz), (col_cy_min, col_cy_max));
@@ -769,7 +783,7 @@ impl InfiniteChunkStreamer {
                             lod <= 3
                                 && col_bounds_ref
                                     .get(&(lod, cx, cz))
-                                    .is_some_and(|&(cmin, _)| cy < cmin - 1)
+                                    .is_some_and(|&(cmin, _)| cy < cmin)
                         })
                         .collect();
                     for key in deep_evict {
@@ -786,7 +800,7 @@ impl InfiniteChunkStreamer {
                         lod > 3
                             || col_bounds_ref
                                 .get(&(lod, cx, cz))
-                                .is_none_or(|&(cmin, _)| cy >= cmin - 1)
+                                .is_none_or(|&(cmin, _)| cy >= cmin)
                     });
                 }
 
@@ -798,12 +812,45 @@ impl InfiniteChunkStreamer {
                 self.last_zoom_centers = zoom_centers;
             }
 
+            let (x0_min, x0_max) = lod_aligned_xz_range_q(0, centers[0].0, quality.min(1));
+            let (z0_min, z0_max) = lod_aligned_xz_range_q(0, centers[0].2, quality.min(1));
+            let (cy0_min, cy0_max) = lod_cy_range(0, centers[0].1);
+            let lod0_span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[0];
+            let (lod0_cy_min, lod0_cy_max) = if !player_underground {
+                let mut mn = i32::MAX;
+                let mut mx = i32::MIN;
+                for cz in z0_min..=z0_max {
+                    for cx in x0_min..=x0_max {
+                        if let Some(&(cmin, cmax)) = self.col_bounds.get(&(0, cx, cz)) {
+                            mn = mn.min(cmin);
+                            mx = mx.max(cmax);
+                        }
+                    }
+                }
+                if mn <= mx {
+                    (mn, mx)
+                } else {
+                    (cy0_min, cy0_max)
+                }
+            } else {
+                (cy0_min, cy0_max)
+            };
+            let lod0_bounds = [
+                x0_min as f32 * lod0_span,
+                (x0_max + 1) as f32 * lod0_span,
+                z0_min as f32 * lod0_span,
+                (z0_max + 1) as f32 * lod0_span,
+                lod0_cy_min as f32 * lod0_span,
+                (lod0_cy_max + 1) as f32 * lod0_span,
+            ];
+
             let new_jobs: Vec<StreamJob> = candidate_jobs
                 .into_iter()
                 .map(|(key, underground)| {
                     make_stream_job(
                         key,
                         underground,
+                        player_underground,
                         player_pos,
                         fwd_xz,
                         zoom_focus,
@@ -825,6 +872,7 @@ impl InfiniteChunkStreamer {
                     make_stream_job(
                         j.key,
                         j.underground,
+                        player_underground,
                         player_pos,
                         fwd_xz,
                         zoom_focus,
@@ -1084,6 +1132,7 @@ mod tests {
             tier: 0,
             behind: 0,
             underground: 0,
+            caves_allowed: false,
             dist_sq: 100.0,
         };
         let j_lod1_cone = StreamJob {
@@ -1091,6 +1140,7 @@ mod tests {
             tier: 1,
             behind: 0,
             underground: 0,
+            caves_allowed: false,
             dist_sq: 900.0,
         };
         let j_lod4_cone = StreamJob {
@@ -1098,6 +1148,7 @@ mod tests {
             tier: 4,
             behind: 0,
             underground: 0,
+            caves_allowed: false,
             dist_sq: 50_000.0,
         };
         let j_far_lod0 = StreamJob {
@@ -1105,6 +1156,7 @@ mod tests {
             tier: 10,
             behind: 0,
             underground: 0,
+            caves_allowed: false,
             dist_sq: 1600.0,
         };
         let j_side = StreamJob {
@@ -1112,6 +1164,7 @@ mod tests {
             tier: 14,
             behind: 0,
             underground: 0,
+            caves_allowed: false,
             dist_sq: 400.0,
         };
         let j_underground = StreamJob {
@@ -1119,6 +1172,7 @@ mod tests {
             tier: 41,
             behind: 0,
             underground: 1,
+            caves_allowed: true,
             dist_sq: 50.0,
         };
         let mut heap = BinaryHeap::from(vec![
@@ -1135,5 +1189,41 @@ mod tests {
         assert_eq!(heap.pop().unwrap().key, (0, 5, 0, 5));
         assert_eq!(heap.pop().unwrap().key, (2, -1, 0, 1));
         assert_eq!(heap.pop().unwrap().key, (1, 0, -2, 0));
+    }
+
+    #[test]
+    fn test_lod4_to_9_does_not_enqueue_buried_chunks_below_col_min_h() {
+        let seed = 421337u64;
+        let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
+        let pos = Vec3::new(120.0, 120.0, -80.0);
+        let _ = streamer.update(pos, Vec3::NEG_Z, None, 0);
+
+        let mut checked_cols = 0usize;
+        for lod in 4..LOD_COUNT {
+            let vox_m = LOD_VOXEL_M[lod];
+            let span = GREEDY_CHUNK_SIZE as f32 * vox_m;
+            for &(_, cx, cy, cz) in streamer.pending.iter().filter(|k| k.0 as usize == lod) {
+                let wx0 = cx as f32 * span;
+                let wz0 = cz as f32 * span;
+                let mut col_min_h = f32::MAX;
+                for &(ox, oz) in &[
+                    (0.0f32, 0.0f32),
+                    (1.0, 0.0),
+                    (0.0, 1.0),
+                    (1.0, 1.0),
+                    (0.5, 0.5),
+                ] {
+                    let h = sample_landscape_height_m(wx0 + ox * span, wz0 + oz * span, seed);
+                    col_min_h = col_min_h.min(h);
+                }
+                let expected_min_cy = (((col_min_h - vox_m * 2.0) / span).floor() as i32).max(0);
+                assert!(
+                    cy >= expected_min_cy,
+                    "LOD {lod} gomulu chunk kuyruga alinmamali: cy={cy} < expected_min_cy={expected_min_cy} (col_min_h={col_min_h})"
+                );
+                checked_cols += 1;
+            }
+        }
+        assert!(checked_cols > 0, "LOD 4..9 sutunlari kontrol edilmeli");
     }
 }

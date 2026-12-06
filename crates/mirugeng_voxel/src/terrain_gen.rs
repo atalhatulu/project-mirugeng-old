@@ -238,7 +238,7 @@ pub fn generate_landscape_chunk(
     seed: u64,
     detail_flora: bool,
 ) -> PaddedChunk {
-    generate_landscape_chunk_ex(cx, cy, cz, voxel_m, seed, detail_flora, false)
+    generate_landscape_chunk_ex(cx, cy, cz, voxel_m, seed, detail_flora, false, true)
 }
 
 pub fn generate_landscape_chunk_ex(
@@ -249,6 +249,7 @@ pub fn generate_landscape_chunk_ex(
     seed: u64,
     detail_flora: bool,
     fill_underground_stone: bool,
+    caves_allowed: bool,
 ) -> PaddedChunk {
     let mut chunk = PaddedChunk::new_empty();
     let chunk_m = GREEDY_CHUNK_SIZE as f32 * voxel_m;
@@ -262,6 +263,7 @@ pub fn generate_landscape_chunk_ex(
     let mut water_ys = [LANDSCAPE_WATER_Y_M; PADDED_SIZE * PADDED_SIZE];
     let mut max_h = LANDSCAPE_WATER_Y_M;
     let mut max_water_y = LANDSCAPE_WATER_Y_M;
+    let mut min_water_y = f32::MAX;
     let mut min_h = f32::MAX;
     for lz in 0..PADDED_SIZE {
         let wz = base_z + (lz as f32 - 0.5) * voxel_m;
@@ -276,6 +278,9 @@ pub fn generate_landscape_chunk_ex(
             }
             if wy_local > max_water_y {
                 max_water_y = wy_local;
+            }
+            if wy_local < min_water_y {
+                min_water_y = wy_local;
             }
             if h < min_h {
                 min_h = h;
@@ -292,9 +297,16 @@ pub fn generate_landscape_chunk_ex(
     if base_y > max_h.max(max_water_y) + sky_margin {
         return chunk;
     }
-    let caves_enabled = voxel_m <= 0.30;
+    let caves_enabled = if caves_allowed {
+        voxel_m <= 0.30
+    } else {
+        // Yüzey modunda LOD 1+ mağaralar kapalı; LOD 0'da yalnızca yüzey yakını eğimli girişler
+        voxel_m <= 0.15
+    };
     if base_y + chunk_m < min_h - voxel_m * 2.5
-        && (!caves_enabled || !chunk_has_potential_cave(base_x, base_y, base_z, chunk_m, max_h, seed))
+        && (!caves_enabled
+            || !caves_allowed
+            || !chunk_has_potential_cave(base_x, base_y, base_z, chunk_m, max_h, min_water_y, seed))
     {
         return if fill_underground_stone {
             PaddedChunk::new_filled(material::STONE)
@@ -361,6 +373,7 @@ pub fn generate_landscape_chunk_ex(
                                 local_water_y,
                                 slope,
                                 seed,
+                                caves_allowed,
                             ) {
                                 if cave_mat != material::AIR {
                                     chunk.set(lx, ly, lz, cave_mat);

@@ -3,8 +3,8 @@
 use std::sync::OnceLock;
 
 use crate::greedy_mesher::{
-    material_color_rgba, smooth_y_step, GreedyChunkMesh, VoxelVertex, GREEDY_CHUNK_SIZE,
-    LANDSCAPE_WATER_Y_M,
+    compute_local_aabb, material_color_rgba, smooth_y_step, GreedyChunkMesh, VoxelVertex,
+    GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M,
 };
 use crate::material;
 use crate::terrain_noise::{biome_surface_rgba, sample_landscape_height_m};
@@ -234,5 +234,8 @@ pub fn smooth_mesh_chunk(
 
     out.naive_quad_count = (GREEDY_CHUNK_SIZE * GREEDY_CHUNK_SIZE) as u32;
     out.greedy_quad_count = (GREEDY_CHUNK_SIZE * GREEDY_CHUNK_SIZE) as u32;
+    let (bmin, bmax) = compute_local_aabb(&out.vertices, &out.water_vertices, voxel_m);
+    out.local_aabb_min = bmin;
+    out.local_aabb_max = bmax;
     out
 }

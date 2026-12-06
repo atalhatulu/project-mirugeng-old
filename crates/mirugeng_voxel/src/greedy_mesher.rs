@@ -128,12 +128,54 @@ pub struct GreedyChunkMesh {
     pub naive_quad_count: u32,
     /// Pürüzsüz uzak LOD chunk'ları için taban dünya Y yüksekliği (m) — 3000 m+ dağlar için.
     pub smooth_base_y: f32,
+    /// Sıkı yerel AABB alt köşesi (`origin`'e göre metre).
+    pub local_aabb_min: [f32; 3],
+    /// Sıkı yerel AABB üst köşesi (`origin`'e göre metre).
+    pub local_aabb_max: [f32; 3],
+    /// 6 eksen yönü (`0:+X, 1:-X, 2:+Y, 3:-Y, 4:+Z, 5:-Z`) için `indices` dilim uzunlukları.
+    pub dir_index_counts: [u32; 6],
 }
 
 impl GreedyChunkMesh {
     pub fn is_empty(&self) -> bool {
         self.indices.is_empty() && self.water_indices.is_empty()
     }
+}
+
+/// Üretilen köşe ve su köşelerinden `origin`-bağıl sıkı yerel AABB sınırlarını hesaplar.
+#[inline]
+pub(crate) fn compute_local_aabb(
+    vertices: &[VoxelVertex],
+    water_vertices: &[VoxelVertex],
+    voxel_m: f32,
+) -> ([f32; 3], [f32; 3]) {
+    if vertices.is_empty() && water_vertices.is_empty() {
+        return ([0.0; 3], [0.0; 3]);
+    }
+    let y_step = smooth_y_step(voxel_m);
+    let mut bmin = [f32::MAX; 3];
+    let mut bmax = [f32::MIN; 3];
+    for v in vertices.iter().chain(water_vertices.iter()) {
+        let p = v.packed0;
+        let (x, y, z) = if (p & 0x8000_0000) != 0 {
+            let lx = (p & 0x3F) as f32 * voxel_m;
+            let lz = ((p >> 6) & 0x3F) as f32 * voxel_m;
+            let ly = ((p >> 12) & 0x7FF) as f32 * y_step;
+            (lx, ly, lz)
+        } else {
+            let lx = (p & 0x3F) as f32 * voxel_m;
+            let ly = ((p >> 6) & 0x3F) as f32 * voxel_m;
+            let lz = ((p >> 12) & 0x3F) as f32 * voxel_m;
+            (lx, ly, lz)
+        };
+        bmin[0] = bmin[0].min(x);
+        bmin[1] = bmin[1].min(y);
+        bmin[2] = bmin[2].min(z);
+        bmax[0] = bmax[0].max(x);
+        bmax[1] = bmax[1].max(y);
+        bmax[2] = bmax[2].max(z);
+    }
+    (bmin, bmax)
 }
 
 /// 1 voksel kenarlıklı (`34x34x34`) chunk voksel verisi.
@@ -353,15 +395,19 @@ pub fn greedy_mesh_chunk(
     let mut mask = [0u32; GREEDY_CHUNK_SIZE * GREEDY_CHUNK_SIZE];
     let mut strata_colors = [[0u8; 4]; GREEDY_CHUNK_SIZE * GREEDY_CHUNK_SIZE];
 
+    let allow_skirts = voxel_m > 0.15 && voxel_m <= 16.0;
+    let skirt_depth: usize = if voxel_m >= 4.0 { 1 } else { 2 };
+
     // 6 yön: 0:+X, 1:-X, 2:+Y, 3:-Y, 4:+Z, 5:-Z
     for face_dir in 0..6u32 {
+        let dir_start = out.indices.len();
         let axis = (face_dir / 2) as usize; // 0=X, 1=Y, 2=Z
         let is_pos = (face_dir & 1) == 0;
 
         // Her sütunun görünür yüz bitmask'ını yön başına 1 kez hesapla ve boş dilimleri tamamen atla
         let mut vis_cols = [0u64; GREEDY_CHUNK_SIZE * GREEDY_CHUNK_SIZE];
         let mut slice_active_mask = 0u64;
-        let skirt_axis = axis == 0 || axis == 2;
+        let skirt_axis = allow_skirts && (axis == 0 || axis == 2);
         let skirt_bit = if is_pos {
             1u64 << GREEDY_CHUNK_SIZE
         } else {
@@ -410,8 +456,8 @@ pub fn greedy_mesh_chunk(
                     let pu = u + 1;
                     let is_visible = (vis_cols[u + v * GREEDY_CHUNK_SIZE] & slice_bit) != 0;
 
-                    // LOD sınır dikişi eteği (skirt): dış ±X / ±Z chunk kenarlarında yüzeye yakın
-                    // ilk 3 vokselin yan yüzünü koru ki farklı LOD kademeleri arasında gökyüzü sızmasın!
+                    // LOD sınır dikişi eteği (skirt): yalnızca ara kademe (0.15 < voxel_m <= 16.0) dış ±X / ±Z
+                    // kenarlarında yüzeye açık voksellerin en fazla 1-2 voksel altında etek üret.
                     let is_lod_skirt = !is_visible
                         && is_skirt_slice
                         && {
@@ -427,9 +473,16 @@ pub fn greedy_mesh_chunk(
                             } else {
                                 (pu, pv, p_slice)
                             };
-                            // Üstteki 3 vokselden en az biri boşsa yüzey kenarındayız -> eteği kapat!
-                            let above_mask = 0b1110u64 << by;
-                            (cols_y[bx][bz] & above_mask) != above_mask
+                            // Bitmask yalnızca geçerli 0..=33 (`PADDED_SIZE - 1`) bitleri içinde kontrol edilir;
+                            // by == 31 / 32 iken bit 34+ her zaman 0 olduğundan sahte tavan duvarları üretilmez.
+                            let max_above = (PADDED_SIZE - 1).saturating_sub(by);
+                            let check_bits = max_above.min(skirt_depth);
+                            if check_bits == 0 {
+                                false
+                            } else {
+                                let above_mask = ((1u64 << check_bits) - 1) << (by + 1);
+                                (cols_y[bx][bz] & above_mask) != above_mask
+                            }
                         };
 
                     if !is_visible && !is_lod_skirt {
@@ -604,6 +657,7 @@ pub fn greedy_mesh_chunk(
                 }
             }
         }
+        out.dir_index_counts[face_dir as usize] = (out.indices.len() - dir_start) as u32;
     }
 
     // 3. Yansımalı sakin su yüzeyi (+Y üst yüzleri, 2B greedy birleştirilmiş!)
@@ -723,6 +777,9 @@ pub fn greedy_mesh_chunk(
         }
     }
 
+    let (bmin, bmax) = compute_local_aabb(&out.vertices, &out.water_vertices, voxel_m);
+    out.local_aabb_min = bmin;
+    out.local_aabb_max = bmax;
     out
 }
 
@@ -751,6 +808,13 @@ mod tests {
         assert_eq!(mesh.naive_quad_count, 16 * 4 * 16 * 6);
         assert_eq!(mesh.greedy_quad_count, 6, "Duz dikdortgen prizma tam 6 greedy dortgene inmeli!");
         assert_eq!(mesh.indices.len(), 6 * 6);
+        assert_eq!(mesh.dir_index_counts.iter().sum::<u32>(), mesh.indices.len() as u32);
+        assert_eq!(mesh.dir_index_counts, [6, 6, 6, 6, 6, 6]);
+        assert_eq!(mesh.local_aabb_min, [0.0, 0.0, 0.0]);
+        assert_eq!(
+            mesh.local_aabb_max,
+            [16.0 * MICRO_VOXEL_M, 4.0 * MICRO_VOXEL_M, 16.0 * MICRO_VOXEL_M]
+        );
     }
 
     #[test]
@@ -767,6 +831,94 @@ mod tests {
             "Greedy ({}) face-culled ({}) sayisindan kucuk olmali",
             mesh.greedy_quad_count,
             mesh.culled_quad_count
+        );
+        assert_eq!(mesh.dir_index_counts.iter().sum::<u32>(), mesh.indices.len() as u32);
+        for axis in 0..3 {
+            assert!(mesh.local_aabb_min[axis] <= mesh.local_aabb_max[axis]);
+            assert!(mesh.local_aabb_min[axis] >= 0.0);
+            assert!(mesh.local_aabb_max[axis] <= chunk_m + 1e-4);
+        }
+    }
+
+    #[test]
+    fn test_lod_skirt_no_fake_top_edge_walls_on_solid_chunk() {
+        // ly = 0..=33 tamamen katı chunk: üstte (34+) bitler 0 olsa bile sahte is_lod_skirt duvarı üretmemeli
+        let solid = PaddedChunk::new_filled(material::STONE);
+        for &vox_m in &[0.25f32, 0.5, 2.0, 8.0, 16.0, 64.0] {
+            let mesh = greedy_mesh_chunk(&solid, 0.0, vox_m);
+            assert!(
+                mesh.is_empty(),
+                "Tamamen kati chunk (voxel_m={vox_m}) sahte ust kenar duvari uretmemeli, indices={}",
+                mesh.indices.len()
+            );
+        }
+
+        // Yüzeyi ly = 20'de biten yatay düzlemde:
+        // - voxel_m = 0.5 (LOD 2) yalnızca en fazla 2 katman (ly=19..=20) etek üretmeli
+        // - voxel_m = 64.0 (LOD 9) hiç etek üretmemeli (yalnızca +Y üst yüzü)
+        let mut flat = PaddedChunk::new_empty();
+        for z in 0..PADDED_SIZE {
+            for y in 0..=20 {
+                for x in 0..PADDED_SIZE {
+                    flat.set(x, y, z, material::STONE);
+                }
+            }
+        }
+        let mesh_lod2 = greedy_mesh_chunk(&flat, 0.0, 0.5);
+        assert_eq!(mesh_lod2.dir_index_counts[2], 6); // +Y üst yüzü
+        assert_eq!(mesh_lod2.dir_index_counts[3], 0); // -Y alt yüzü yok
+        assert!(mesh_lod2.local_aabb_min[1] >= 18.0 * 0.5 - 1e-4); // en fazla 2 voksel aşağı (y=18..20)
+        assert_eq!(mesh_lod2.local_aabb_max[1], 20.0 * 0.5);
+
+        let mesh_lod9 = greedy_mesh_chunk(&flat, 0.0, 64.0);
+        assert_eq!(mesh_lod9.dir_index_counts, [0, 0, 6, 0, 0, 0]);
+        assert_eq!(mesh_lod9.local_aabb_min[1], 20.0 * 64.0);
+        assert_eq!(mesh_lod9.local_aabb_max[1], 20.0 * 64.0);
+    }
+
+    #[test]
+    fn test_tight_local_aabb_greedy_and_smooth() {
+        let mut chunk = PaddedChunk::new_empty();
+        for z in 8..=14 {
+            for y in 3..=6 {
+                for x in 4..=10 {
+                    chunk.set(x, y, z, material::DIRT);
+                }
+            }
+        }
+        let vox_m = 0.25f32;
+        let mesh = greedy_mesh_chunk(&chunk, 0.0, vox_m);
+        assert_eq!(mesh.dir_index_counts.iter().sum::<u32>(), mesh.indices.len() as u32);
+        assert_eq!(mesh.local_aabb_min, [3.0 * vox_m, 2.0 * vox_m, 7.0 * vox_m]);
+        assert_eq!(mesh.local_aabb_max, [10.0 * vox_m, 6.0 * vox_m, 14.0 * vox_m]);
+
+        let smooth = smooth_mesh_chunk(0, 0, 0, 2.0, 421337);
+        assert!(!smooth.is_empty());
+        assert_eq!(smooth.dir_index_counts, [0; 6]);
+        assert_eq!(smooth.local_aabb_min[0], 0.0);
+        assert_eq!(smooth.local_aabb_min[2], 0.0);
+        assert_eq!(smooth.local_aabb_max[0], 32.0 * 2.0);
+        assert_eq!(smooth.local_aabb_max[2], 32.0 * 2.0);
+        assert!(smooth.local_aabb_max[1] >= smooth.local_aabb_min[1]);
+        assert!(smooth.local_aabb_max[1] < 500.0);
+    }
+
+    #[test]
+    fn test_surface_mode_suppresses_buried_caves() {
+        let seed = 421337u64;
+        // Yüksek arazi altında gömülü LOD 1 (0.25 m) ve LOD 0 (0.125 m) chunk'ları caves_allowed=false iken boş (gömülü) dönmeli
+        let wx = 400.0f32;
+        let wz = 400.0f32;
+        let h = sample_landscape_height_m(wx, wz, seed);
+        let span1 = GREEDY_CHUNK_SIZE as f32 * 0.25;
+        let cx1 = (wx / span1).floor() as i32;
+        let cz1 = (wz / span1).floor() as i32;
+        let cy1 = ((h - 32.0) / span1).floor() as i32;
+        let buried_lod1 = generate_landscape_chunk_ex(cx1, cy1, cz1, 0.25, seed, false, false, false);
+        let mesh1 = greedy_mesh_chunk(&buried_lod1, cy1 as f32 * span1, 0.25);
+        assert!(
+            mesh1.is_empty(),
+            "Yuzey modunda (caves_allowed=false) gomulu LOD 1 magara boslugu oyulmamali"
         );
     }
 

@@ -6,7 +6,7 @@ use glam::Vec3;
 use mirugeng_render::{DynamicChunkUpload, VoxelMeshPipeline};
 use mirugeng_voxel::{
     get_or_build_atlas, sample_landscape_height_m, ChunkKey, EditableMicroWorld, GreedyChunkMesh,
-    InfiniteChunkStreamer, VoxelVertex, GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M,
+    InfiniteChunkStreamer, VoxelVertex, LANDSCAPE_WATER_Y_M,
 };
 
 use crate::spawn::{ensure_safe_spawn_above_world, find_scenic_spawn};
@@ -211,10 +211,20 @@ impl MirugengApp {
                 key: *key,
                 origin: *origin,
                 voxel_m: *vox_m,
-                span_m: GREEDY_CHUNK_SIZE as f32 * *vox_m,
+                aabb_min: [
+                    origin[0] + mesh.local_aabb_min[0],
+                    origin[1] + mesh.local_aabb_min[1],
+                    origin[2] + mesh.local_aabb_min[2],
+                ],
+                aabb_max: [
+                    origin[0] + mesh.local_aabb_max[0],
+                    origin[1] + mesh.local_aabb_max[1],
+                    origin[2] + mesh.local_aabb_max[2],
+                ],
                 vertex_bytes: bytemuck::cast_slice(&mesh.vertices),
                 index_bytes: bytemuck::cast_slice(&mesh.indices),
                 index_count: mesh.indices.len() as u32,
+                dir_index_counts: mesh.dir_index_counts,
                 water_vertex_bytes: bytemuck::cast_slice(&mesh.water_vertices),
                 water_index_bytes: bytemuck::cast_slice(&mesh.water_indices),
                 water_index_count: mesh.water_indices.len() as u32,

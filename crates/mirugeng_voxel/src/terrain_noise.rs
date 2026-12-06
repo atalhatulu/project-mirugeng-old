@@ -575,15 +575,33 @@ fn raw_cave_field(wx: f32, wy: f32, wz: f32, seed: u64) -> f32 {
 
 /// `floor_fade * depth_fade` ile ağırlıklandırılmış mağara boşluk skoru (tavan/taban sarkıt tutarlılığı için).
 #[inline]
-fn faded_cave_field(wx: f32, wy: f32, wz: f32, surf_h: f32, slope: f32, seed: u64) -> f32 {
+fn faded_cave_field(
+    wx: f32,
+    wy: f32,
+    wz: f32,
+    surf_h: f32,
+    slope: f32,
+    seed: u64,
+    allow_sealed: bool,
+) -> f32 {
     if wy < 10.0 || wy >= surf_h {
         return -1.0;
     }
     let depth = surf_h - wy;
     let floor_fade = ((wy - 10.0) / 5.0).clamp(0.0, 1.0);
-    let deep_fade = ((depth - 3.8) / 4.2).clamp(0.0, 1.0);
+    let deep_fade = if allow_sealed {
+        ((depth - 3.8) / 4.2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let entrance_depth_fade = if allow_sealed {
+        1.0
+    } else {
+        ((14.0 - depth) / 4.0).clamp(0.0, 1.0)
+    };
     let slope_entrance = ((slope - 0.35) / 0.45).clamp(0.0, 1.0)
         * ((depth - 0.5) / 2.2).clamp(0.0, 1.0)
+        * entrance_depth_fade
         * if surf_h > LANDSCAPE_WATER_Y_M + 8.0 {
             1.0
         } else {
@@ -608,7 +626,7 @@ pub(crate) fn sample_cave_override(
     slope: f32,
     seed: u64,
 ) -> Option<u8> {
-    sample_cave_override_with_water(wx, wy, wz, surf_h, LANDSCAPE_WATER_Y_M, slope, seed)
+    sample_cave_override_with_water(wx, wy, wz, surf_h, LANDSCAPE_WATER_Y_M, slope, seed, true)
 }
 
 #[inline]
@@ -620,6 +638,7 @@ pub(crate) fn sample_cave_override_with_water(
     local_water_y: f32,
     slope: f32,
     seed: u64,
+    allow_sealed_caves: bool,
 ) -> Option<u8> {
     if wy < 10.0 || surf_h <= local_water_y + 5.0 {
         return None;
@@ -645,8 +664,8 @@ pub(crate) fn sample_cave_override_with_water(
         }
     }
 
-    let field = faded_cave_field(wx, wy, wz, surf_h, slope, seed);
-    if field <= -0.09 {
+    let field = faded_cave_field(wx, wy, wz, surf_h, slope, seed, allow_sealed_caves);
+    if field <= -0.09 || (!allow_sealed_caves && field <= 0.0) {
         return None;
     }
     let is_grotto = vnoise3(wx * 0.014, wy * 0.020, wz * 0.014, seed ^ 0xC715) > 0.57;
@@ -655,8 +674,10 @@ pub(crate) fn sample_cave_override_with_water(
         // Mağara içi: sarkıtlar, dikitler ve parlayan kristal kümeleri (tavan/taban tutarlı `faded_cave_field` ile!)
         let col = vnoise2(wx * 0.42, wz * 0.42, seed ^ 0x57A1);
         if col > 0.74 && depth > 2.8 {
-            let near_ceil = faded_cave_field(wx, wy + 1.8, wz, surf_h, slope, seed) <= 0.0;
-            let near_floor = faded_cave_field(wx, wy - 1.8, wz, surf_h, slope, seed) <= 0.0;
+            let near_ceil =
+                faded_cave_field(wx, wy + 1.8, wz, surf_h, slope, seed, allow_sealed_caves) <= 0.0;
+            let near_floor =
+                faded_cave_field(wx, wy - 1.8, wz, surf_h, slope, seed, allow_sealed_caves) <= 0.0;
             if near_ceil || near_floor {
                 let tip_crystal = is_grotto && col > 0.81;
                 return Some(if tip_crystal {
@@ -668,8 +689,10 @@ pub(crate) fn sample_cave_override_with_water(
         }
 
         if is_grotto {
-            let near_wall = faded_cave_field(wx, wy - 1.3, wz, surf_h, slope, seed) <= 0.0
-                || faded_cave_field(wx, wy + 1.3, wz, surf_h, slope, seed) <= 0.0;
+            let near_wall =
+                faded_cave_field(wx, wy - 1.3, wz, surf_h, slope, seed, allow_sealed_caves) <= 0.0
+                    || faded_cave_field(wx, wy + 1.3, wz, surf_h, slope, seed, allow_sealed_caves)
+                        <= 0.0;
             if near_wall {
                 let c_noise = vnoise3(wx * 0.28, wy * 0.28, wz * 0.28, seed ^ 0xE317);
                 if c_noise > 0.73 {
@@ -702,9 +725,18 @@ pub(crate) fn chunk_has_potential_cave(
     base_z: f32,
     chunk_m: f32,
     max_h: f32,
+    min_water_y: f32,
     seed: u64,
 ) -> bool {
-    if base_y + chunk_m < 10.0 || max_h <= LANDSCAPE_WATER_Y_M + 5.0 || base_y > max_h - 3.5 {
+    if base_y + chunk_m < 10.0 || max_h <= min_water_y + 5.0 || base_y > max_h - 3.5 {
+        return false;
+    }
+    if base_y + chunk_m < min_water_y + 3.0 && max_h <= min_water_y + 10.0 {
+        return false;
+    }
+    let max_cx = base_x.abs().max((base_x + chunk_m).abs());
+    let max_cz = base_z.abs().max((base_z + chunk_m).abs());
+    if max_cx * max_cx + max_cz * max_cz < 24.0 * 24.0 && base_y > max_h - 14.0 {
         return false;
     }
     let thresh = if chunk_m >= 16.0 { -0.18 } else { -0.14 };
@@ -712,7 +744,20 @@ pub(crate) fn chunk_has_potential_cave(
         let wz = base_z + (iz as f32 * 0.5) * chunk_m;
         for iy in 0..3 {
             let wy = base_y + (iy as f32 * 0.5) * chunk_m;
-            if wy < 10.0 {
+            let wy_hi = wy + chunk_m * 0.25;
+            if wy_hi < 10.0 || wy - chunk_m * 0.25 >= max_h {
+                continue;
+            }
+            let floor_fade = ((wy_hi - 10.0) / 5.0).clamp(0.0, 1.0);
+            let depth_hi = (max_h - (wy - chunk_m * 0.25)).max(0.0);
+            let deep_fade = ((depth_hi - 3.8) / 4.2).clamp(0.0, 1.0);
+            let slope_fade = if max_h > LANDSCAPE_WATER_Y_M + 8.0 {
+                ((depth_hi - 0.5) / 2.2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let depth_fade = deep_fade.max(slope_fade);
+            if floor_fade <= 0.001 || depth_fade <= 0.001 {
                 continue;
             }
             for ix in 0..3 {

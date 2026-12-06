@@ -118,6 +118,41 @@ pub(super) fn build_graphics_pipeline(
     depth_write: bool,
     alpha_blend: bool,
 ) -> Result<vk::Pipeline, String> {
+    build_graphics_pipeline_ext(
+        ctx,
+        layout,
+        vs,
+        fs,
+        color_format,
+        depth_format,
+        has_vertex_input,
+        polygon_mode,
+        cull_mode,
+        depth_test,
+        depth_write,
+        alpha_blend,
+        true,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_graphics_pipeline_ext(
+    ctx: &VulkanContext,
+    layout: vk::PipelineLayout,
+    vs: vk::ShaderModule,
+    fs: vk::ShaderModule,
+    color_format: vk::Format,
+    depth_format: vk::Format,
+    has_vertex_input: bool,
+    polygon_mode: vk::PolygonMode,
+    cull_mode: vk::CullModeFlags,
+    depth_test: bool,
+    depth_write: bool,
+    alpha_blend: bool,
+    color_write: bool,
+    depth_bias: Option<(f32, f32)>,
+) -> Result<vk::Pipeline, String> {
     let stages = [
         vk::PipelineShaderStageCreateInfo::default()
             .stage(vk::ShaderStageFlags::VERTEX)
@@ -158,11 +193,17 @@ pub(super) fn build_graphics_pipeline(
     let viewport_state = vk::PipelineViewportStateCreateInfo::default()
         .viewport_count(1)
         .scissor_count(1);
-    let rasterizer = vk::PipelineRasterizationStateCreateInfo::default()
+    let mut rasterizer = vk::PipelineRasterizationStateCreateInfo::default()
         .polygon_mode(polygon_mode)
         .cull_mode(cull_mode)
         .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
         .line_width(1.0);
+    if let Some((const_factor, slope_factor)) = depth_bias {
+        rasterizer = rasterizer
+            .depth_bias_enable(true)
+            .depth_bias_constant_factor(const_factor)
+            .depth_bias_slope_factor(slope_factor);
+    }
     let multisampling = vk::PipelineMultisampleStateCreateInfo::default()
         .rasterization_samples(vk::SampleCountFlags::TYPE_1);
     let depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default()
@@ -170,9 +211,14 @@ pub(super) fn build_graphics_pipeline(
         .depth_write_enable(depth_write)
         .depth_compare_op(vk::CompareOp::LESS_OR_EQUAL);
 
-    let blend_att = if alpha_blend {
+    let color_mask = if color_write {
+        vk::ColorComponentFlags::RGBA
+    } else {
+        vk::ColorComponentFlags::empty()
+    };
+    let blend_att = if alpha_blend && color_write {
         vk::PipelineColorBlendAttachmentState::default()
-            .color_write_mask(vk::ColorComponentFlags::RGBA)
+            .color_write_mask(color_mask)
             .blend_enable(true)
             .src_color_blend_factor(vk::BlendFactor::SRC_ALPHA)
             .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
@@ -182,7 +228,7 @@ pub(super) fn build_graphics_pipeline(
             .alpha_blend_op(vk::BlendOp::ADD)
     } else {
         vk::PipelineColorBlendAttachmentState::default()
-            .color_write_mask(vk::ColorComponentFlags::RGBA)
+            .color_write_mask(color_mask)
             .blend_enable(false)
     };
     let color_blending = vk::PipelineColorBlendStateCreateInfo::default()
