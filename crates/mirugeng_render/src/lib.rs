@@ -3,6 +3,7 @@
 //! 12.5 cm hibrit micro-voxel mesh işlem hattını (`mesh_pipeline`), GPU-Instanced bitki örtüsünü (`flora`),
 //! Vulkan 1.3 RHI altyapısını (`context`), bitmap Debug HUD katmanını (`hud`) ve 3B kamera/ışık yapılarını (`camera_3d`) içerir.
 
+pub mod block_textures;
 pub mod camera_3d;
 pub mod context;
 pub mod flora;

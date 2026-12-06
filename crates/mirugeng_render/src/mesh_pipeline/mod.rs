@@ -24,6 +24,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::DVec3;
 use gpu_allocator::MemoryLocation;
 
+use crate::block_textures::BlockTextureArray;
 use crate::context::{VulkanContext, FRAMES_IN_FLIGHT};
 use crate::flora::{
     build_flora_mesh_atlas, FloraInstance, FloraMeshRange, FLORA_SPECIES_COUNT,
@@ -88,6 +89,7 @@ pub struct VoxelMeshPipeline {
     depth_target: RenderTargetImage,
     depth_sampler: vk::Sampler,
     shadow_map: ShadowMapArray,
+    block_textures: BlockTextureArray,
     scene_ubos: [GpuBuf; FRAMES_IN_FLIGHT],
     hud_buffer: GpuBuf,
     planet_atlas_buffer: GpuBuf,
@@ -194,6 +196,7 @@ impl VoxelMeshPipeline {
                 .map_err(|e| format!("Depth sampler hatasi: {e}"))?
         };
         let shadow_map = ShadowMapArray::create(ctx, SHADOW_MAP_RES)?;
+        let block_textures = BlockTextureArray::create(ctx)?;
 
         let scene_ubos = [
             GpuBuf::create(
@@ -361,7 +364,7 @@ impl VoxelMeshPipeline {
             )?,
         ];
 
-        // Descriptor Set Layout (0: SceneUBO, 1: HudOverlay SSBO, 2: ShadowMap, 3: DepthTex, 4: PlanetAtlas SSBO, 5: ChunkMeta SSBO)
+        // Descriptor Set Layout (0: SceneUBO, 1: HudOverlay SSBO, 2: ShadowMap, 3: DepthTex, 4: PlanetAtlas SSBO, 5: ChunkMeta SSBO, 6: BlockTextures 2DArray)
         let bindings = [
             vk::DescriptorSetLayoutBinding::default()
                 .binding(0)
@@ -393,6 +396,11 @@ impl VoxelMeshPipeline {
                 .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
                 .descriptor_count(1)
                 .stage_flags(vk::ShaderStageFlags::VERTEX),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(6)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
         ];
         let dsl_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
         let descriptor_set_layout = unsafe {
@@ -410,7 +418,7 @@ impl VoxelMeshPipeline {
                 .descriptor_count(3 * FRAMES_IN_FLIGHT as u32),
             vk::DescriptorPoolSize::default()
                 .ty(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                .descriptor_count(2 * FRAMES_IN_FLIGHT as u32),
+                .descriptor_count(3 * FRAMES_IN_FLIGHT as u32),
         ];
         let pool_info = vk::DescriptorPoolCreateInfo::default()
             .max_sets(FRAMES_IN_FLIGHT as u32)
@@ -449,6 +457,10 @@ impl VoxelMeshPipeline {
             .sampler(depth_sampler)
             .image_view(depth_target.view)
             .image_layout(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+        let block_tex_img_info = vk::DescriptorImageInfo::default()
+            .sampler(block_textures.sampler)
+            .image_view(block_textures.view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
         for fi in 0..FRAMES_IN_FLIGHT {
             let ubo_info = vk::DescriptorBufferInfo::default()
                 .buffer(scene_ubos[fi].buffer)
@@ -489,6 +501,11 @@ impl VoxelMeshPipeline {
                     .dst_binding(5)
                     .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
                     .buffer_info(std::slice::from_ref(&meta_info)),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(descriptor_sets[fi])
+                    .dst_binding(6)
+                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                    .image_info(std::slice::from_ref(&block_tex_img_info)),
             ];
             unsafe {
                 ctx.device.update_descriptor_sets(&writes, &[]);
@@ -729,6 +746,7 @@ impl VoxelMeshPipeline {
             depth_target,
             depth_sampler,
             shadow_map,
+            block_textures,
             scene_ubos,
             hud_buffer,
             planet_atlas_buffer,
@@ -869,6 +887,7 @@ impl VoxelMeshPipeline {
         self.post_process.destroy(ctx);
         self.hiz_cull.destroy(ctx);
         self.shadow_map.destroy(ctx);
+        self.block_textures.destroy(ctx);
         for ubo in &mut self.scene_ubos {
             ubo.destroy(ctx);
         }

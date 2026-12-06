@@ -386,6 +386,7 @@ pub struct InfiniteChunkStreamer {
     last_effective_quality: u8,
     quality_dirty: bool,
     initialized: bool,
+    last_player_underground: bool,
     true_covered_parents: HashSet<ChunkKey>,
     cached_hidden: HashSet<ChunkKey>,
     col_bounds: HashMap<(u8, i32, i32), (i32, i32)>,
@@ -474,6 +475,7 @@ impl InfiniteChunkStreamer {
             last_effective_quality: 1,
             quality_dirty: false,
             initialized: false,
+            last_player_underground: false,
             true_covered_parents,
             cached_hidden: HashSet::new(),
             col_bounds: HashMap::with_capacity(2048),
@@ -556,26 +558,38 @@ impl InfiniteChunkStreamer {
                 && cy <= cy_max + 1
         };
 
-        let in_keep_range = |key: ChunkKey| -> bool {
-            if in_box(key, centers[key.0 as usize], quality) {
-                return true;
-            }
-            if key.0 < 3 {
-                if let Some(zc) = zoom_centers {
-                    return in_box(key, zc[key.0 as usize], quality.min(1));
+        let player_underground = player_pos.y < ground_y - 2.5;
+        let in_keep_range =
+            |col_bounds_map: &HashMap<(u8, i32, i32), (i32, i32)>, key: ChunkKey| -> bool {
+                let (lod, cx, cy, cz) = key;
+                if !player_underground && lod <= 3 {
+                    if let Some(&(cmin, _)) = col_bounds_map.get(&(lod, cx, cz)) {
+                        if cy < cmin - 1 {
+                            return false;
+                        }
+                    }
                 }
-            }
-            false
-        };
+                if in_box(key, centers[lod as usize], quality) {
+                    return true;
+                }
+                if lod < 3 {
+                    if let Some(zc) = zoom_centers {
+                        return in_box(key, zc[lod as usize], quality.min(1));
+                    }
+                }
+                false
+            };
 
         let mut evicted = Vec::new();
         let mut force_hidden_recompute = false;
         let mut cached_hidden_changed = false;
+        let underground_changed = player_underground != self.last_player_underground;
         let fwd_xz = Vec3::new(cam_forward.x, 0.0, cam_forward.z).normalize_or_zero();
         let quality_changed =
             !self.initialized || self.quality_dirty || quality != self.last_effective_quality;
         let zoom_changed = zoom_centers != self.last_zoom_centers;
-        let centers_changed = quality_changed || centers != self.last_centers || zoom_changed;
+        let centers_changed =
+            quality_changed || underground_changed || centers != self.last_centers || zoom_changed;
         let turned = fwd_xz.dot(self.last_fwd_xz) < 0.90;
 
         let (x0_min, x0_max) = lod_aligned_xz_range_q(0, centers[0].0, quality.min(1));
@@ -603,7 +617,7 @@ impl InfiniteChunkStreamer {
                     .loaded
                     .iter()
                     .copied()
-                    .filter(|&k| !in_keep_range(k))
+                    .filter(|&k| !in_keep_range(&self.col_bounds, k))
                     .collect();
                 for key in to_evict {
                     self.loaded.remove(&key);
@@ -616,7 +630,8 @@ impl InfiniteChunkStreamer {
                     evicted.push(key);
                 }
 
-                self.pending.retain(|&k| in_keep_range(k));
+                let col_bounds_ro = &self.col_bounds;
+                self.pending.retain(|&k| in_keep_range(col_bounds_ro, k));
 
                 // 2. Yeni işleri ve LOD 0..9 sütun yükseklik sınırlarını mutex dışında hesapla.
                 // Önce tüm sütun sınırları (col_bounds) doldurulur ki make_stream_job içinde all_lod0_children_loaded doğru çalışsın!
@@ -642,14 +657,7 @@ impl InfiniteChunkStreamer {
                             let (col_cy_min, col_cy_max, col_surf_min_h) = if smooth {
                                 (cy_min, cy_max, 0.0f32)
                             } else {
-                                let (col_min_h, col_max_h) = if lod <= 2 {
-                                    let h = sample_landscape_height_m(
-                                        wx0 + 0.5 * span,
-                                        wz0 + 0.5 * span,
-                                        seed,
-                                    );
-                                    (h, h.max(LANDSCAPE_WATER_Y_M))
-                                } else {
+                                let (col_min_h, col_max_h) = {
                                     let mut mn = f32::MAX;
                                     let mut mx = LANDSCAPE_WATER_Y_M;
                                     for &(ox, oz) in &[
@@ -677,17 +685,33 @@ impl InfiniteChunkStreamer {
                                 if lod == 0 {
                                     let top = (((col_max_h + 48.0) / span).floor() as i32)
                                         .min(cy_max);
-                                    (cy_min, top, col_min_h)
+                                    let bot = if !player_underground {
+                                        (((col_min_h - 4.0) / span).floor() as i32)
+                                            .max(cy_min)
+                                            .min(top)
+                                    } else {
+                                        cy_min
+                                    };
+                                    (bot, top, col_min_h)
                                 } else if lod <= 3 {
-                                    // LOD 1..3: mağara üretimi için yeraltı cy_min korunur, üst boş gökyüzü kırpılır
+                                    // Oyuncu yüzeydeyken derin görünmeyen mağara katmanlarını yükleme; yeraltına inince tam derinlik açılır
                                     let top = (((col_max_h + 20.0) / span).floor() as i32)
                                         .min(cy_max);
-                                    (cy_min, top, col_min_h)
+                                    let bot = if !player_underground {
+                                        let depth_margin = if lod == 1 { 8.0 } else { 14.0 };
+                                        (((col_min_h - depth_margin) / span).floor() as i32)
+                                            .max(cy_min)
+                                            .min(top)
+                                    } else {
+                                        cy_min
+                                    };
+                                    (bot, top, col_min_h)
                                 } else if lod <= 8 {
                                     // LOD 4..8: mağarasız katı yeraltı alt tabanı + üst gökyüzü tavanı kırpılır
                                     let bot_margin = span.max(64.0);
                                     let bot = (((col_min_h - bot_margin) / span).floor() as i32)
-                                        .max(cy_min);
+                                        .max(cy_min)
+                                        .min(cy_max);
                                     let top = (((col_max_h + span.max(128.0)) / span).floor()
                                         as i32)
                                         .min(cy_max);
@@ -721,21 +745,54 @@ impl InfiniteChunkStreamer {
                 };
 
                 for lod in 0..LOD_COUNT {
-                    if quality_changed || centers[lod] != self.last_centers[lod] {
+                    if quality_changed || underground_changed || centers[lod] != self.last_centers[lod] {
                         enqueue_box(lod, centers[lod], quality, true);
                     }
                 }
                 if let Some(zc) = zoom_centers {
                     let prev_zc = self.last_zoom_centers;
                     for lod in 0..3 {
-                        if quality_changed || prev_zc.map_or(true, |p| p[lod] != zc[lod]) {
+                        if quality_changed || underground_changed || prev_zc.map_or(true, |p| p[lod] != zc[lod]) {
                             enqueue_box(lod, zc[lod], quality.min(1), false);
                         }
                     }
                 }
 
+                // Oyuncu yüzeye çıktığında artık gereksiz olan derin yeraltı LOD 0..3 chunk'larını boşalt
+                if !player_underground {
+                    let col_bounds_ref = &self.col_bounds;
+                    let deep_evict: Vec<ChunkKey> = self
+                        .loaded
+                        .iter()
+                        .copied()
+                        .filter(|&(lod, cx, cy, cz)| {
+                            lod <= 3
+                                && col_bounds_ref
+                                    .get(&(lod, cx, cz))
+                                    .is_some_and(|&(cmin, _)| cy < cmin - 1)
+                        })
+                        .collect();
+                    for key in deep_evict {
+                        self.loaded.remove(&key);
+                        self.true_covered_parents.remove(&key);
+                        if let Some(p) = parent_key(key) {
+                            self.true_covered_parents.remove(&p);
+                        }
+                        self.hidden_dirty = true;
+                        force_hidden_recompute = true;
+                        evicted.push(key);
+                    }
+                    self.pending.retain(|&(lod, cx, cy, cz)| {
+                        lod > 3
+                            || col_bounds_ref
+                                .get(&(lod, cx, cz))
+                                .is_none_or(|&(cmin, _)| cy >= cmin - 1)
+                    });
+                }
+
                 self.initialized = true;
                 self.quality_dirty = false;
+                self.last_player_underground = player_underground;
                 self.last_effective_quality = quality;
                 self.last_centers = centers;
                 self.last_zoom_centers = zoom_centers;
@@ -796,7 +853,7 @@ impl InfiniteChunkStreamer {
                 Ok(res) => {
                     total_popped += 1;
                     self.pending.remove(&res.key);
-                    if in_keep_range(res.key) {
+                    if in_keep_range(&self.col_bounds, res.key) {
                         if self.loaded.insert(res.key) {
                             self.hidden_dirty = true;
                             if !smooth_mode {
@@ -972,10 +1029,8 @@ mod tests {
         // Başlangıçta üst ve alt boş
         let t0 = streamer.update(Vec3::new(120.0, 70.0, -80.0), Vec3::NEG_Z, None, 32);
         assert!(t0.pending_count > 0);
-        // İşçilerin ilk partiyi üretmesini bekle ve birkaç kare drain et
-        std::thread::sleep(std::time::Duration::from_millis(120));
         let mut drained = 0usize;
-        for _ in 0..8 {
+        for _ in 0..120 {
             let t = streamer.update(Vec3::new(120.0, 70.0, -80.0), Vec3::NEG_Z, None, 32);
             for r in &t.added {
                 if r.key.0 == 0 && r.mesh.is_empty() {
@@ -986,8 +1041,40 @@ mod tests {
                 }
             }
             drained += t.added.len();
+            if drained > 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
         }
         assert!(drained > 0);
+    }
+
+    #[test]
+    fn test_surface_culls_deep_underground_but_loads_in_cave() {
+        let seed = 123456789u64;
+        let wx = 120.0f32;
+        let wz = -80.0f32;
+        let ground_y = sample_landscape_height_m(wx, wz, seed).max(LANDSCAPE_WATER_Y_M);
+
+        let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
+        // Oyuncu yüzeyde yürürken derin mağara chunk'ları kuyruğa alınmamalı
+        let _ = streamer.update(Vec3::new(wx, ground_y + 2.0, wz), Vec3::NEG_Z, None, 0);
+        let span0 = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[0];
+        let cx0 = (wx / span0).floor() as i32;
+        let cz0 = (wz / span0).floor() as i32;
+        let deep_cy0 = ((ground_y - 24.0) / span0).floor() as i32;
+        assert!(
+            !streamer.pending.contains(&(0, cx0, deep_cy0, cz0)),
+            "Yüzeydeyken derin yeraltı LOD 0 chunk kuyruğa alınmamalı"
+        );
+
+        // Oyuncu yeraltına indiğinde derin mağara chunk'ları açılmalı
+        let _ = streamer.update(Vec3::new(wx, ground_y - 12.0, wz), Vec3::NEG_Z, None, 0);
+        assert!(
+            streamer.pending.contains(&(0, cx0, deep_cy0, cz0))
+                || streamer.loaded.contains(&(0, cx0, deep_cy0, cz0)),
+            "Yeraltına inildiğinde derin LOD 0 mağara chunk'ı kuyruğa alınmalı"
+        );
     }
 
     #[test]
