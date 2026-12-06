@@ -11,6 +11,8 @@ mod culling;
 mod gpu_resources;
 mod pipelines;
 mod render_pass;
+mod scene_pass;
+mod shadow_pass;
 mod upload;
 
 use std::collections::{HashMap, HashSet};

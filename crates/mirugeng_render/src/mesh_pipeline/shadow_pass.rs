@@ -1,0 +1,213 @@
+//! 2-Kademeli Donanımsal CSM Gölge Haritası Geçişi.
+
+use ash::vk;
+use bytemuck;
+use glam::DVec3;
+
+use crate::context::VulkanContext;
+use crate::flora::{FLORA_SPECIES_COUNT, SPECIES_BUSH};
+
+use super::{MeshPushConstants, VoxelMeshPipeline, SHADOW_MAP_RES};
+
+impl VoxelMeshPipeline {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn record_shadow_pass(
+        &self,
+        ctx: &VulkanContext,
+        cmd: vk::CommandBuffer,
+        frame_desc_set: vk::DescriptorSet,
+        indirect_buf: vk::Buffer,
+        ind_offsets: [u64; 4],
+        cmd_stride: u64,
+        sh_counts: [usize; 2],
+        shadow_sub: vk::ImageSubresourceRange,
+        shadows_enabled: bool,
+        wireframe: bool,
+        cam_pos: DVec3,
+    ) {
+        // 0. 2-Kademeli Donanımsal Gölge Haritası Geçişi (Depth-Only, 2048x2048 x 2 — TEK MDI çağrısı!)
+        unsafe {
+            let shadow_to_att = vk::ImageMemoryBarrier2::default()
+                .src_stage_mask(vk::PipelineStageFlags2::TOP_OF_PIPE)
+                .src_access_mask(vk::AccessFlags2::empty())
+                .dst_stage_mask(
+                    vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS
+                        | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS,
+                )
+                .dst_access_mask(vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE)
+                .old_layout(vk::ImageLayout::UNDEFINED)
+                .new_layout(vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL)
+                .image(self.shadow_map.image)
+                .subresource_range(shadow_sub);
+            ctx.device.cmd_pipeline_barrier2(
+                cmd,
+                &vk::DependencyInfo::default()
+                    .image_memory_barriers(std::slice::from_ref(&shadow_to_att)),
+            );
+
+            if shadows_enabled && !wireframe && self.last_cam_y <= 140_500.0 {
+                let sh_vp = vk::Viewport {
+                    x: 0.0,
+                    y: 0.0,
+                    width: SHADOW_MAP_RES as f32,
+                    height: SHADOW_MAP_RES as f32,
+                    min_depth: 0.0,
+                    max_depth: 1.0,
+                };
+                let sh_sc = vk::Rect2D {
+                    offset: vk::Offset2D { x: 0, y: 0 },
+                    extent: vk::Extent2D {
+                        width: SHADOW_MAP_RES,
+                        height: SHADOW_MAP_RES,
+                    },
+                };
+
+                for ci in 0..2 {
+                    let sh_depth_att = vk::RenderingAttachmentInfo::default()
+                        .image_view(self.shadow_map.layer_views[ci])
+                        .image_layout(vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL)
+                        .load_op(vk::AttachmentLoadOp::CLEAR)
+                        .store_op(vk::AttachmentStoreOp::STORE)
+                        .clear_value(vk::ClearValue {
+                            depth_stencil: vk::ClearDepthStencilValue {
+                                depth: 1.0,
+                                stencil: 0,
+                            },
+                        });
+                    let sh_ri = vk::RenderingInfo::default()
+                        .render_area(sh_sc)
+                        .layer_count(1)
+                        .depth_attachment(&sh_depth_att);
+
+                    ctx.device.cmd_begin_rendering(cmd, &sh_ri);
+                    ctx.device.cmd_set_viewport(cmd, 0, &[sh_vp]);
+                    ctx.device.cmd_set_scissor(cmd, 0, &[sh_sc]);
+                    ctx.device.cmd_bind_descriptor_sets(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        self.pipeline_layout,
+                        0,
+                        &[frame_desc_set],
+                        &[],
+                    );
+                    if sh_counts[ci] > 0 {
+                        ctx.device.cmd_bind_pipeline(
+                            cmd,
+                            vk::PipelineBindPoint::GRAPHICS,
+                            self.shadow_pipeline,
+                        );
+                        ctx.device.cmd_bind_vertex_buffers(
+                            cmd,
+                            0,
+                            &[self.arena_vb.buffer],
+                            &[0],
+                        );
+                        ctx.device.cmd_bind_index_buffer(
+                            cmd,
+                            self.arena_ib.buffer,
+                            0,
+                            vk::IndexType::UINT32,
+                        );
+                        let push = MeshPushConstants {
+                            origin_scale: [0.0; 4],
+                            cascade_pad: [ci as u32, 0, 0, 0],
+                        };
+                        ctx.device.cmd_push_constants(
+                            cmd,
+                            self.pipeline_layout,
+                            vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                            0,
+                            bytemuck::bytes_of(&push),
+                        );
+                        ctx.device.cmd_draw_indexed_indirect(
+                            cmd,
+                            indirect_buf,
+                            ind_offsets[ci],
+                            sh_counts[ci] as u32,
+                            cmd_stride as u32,
+                        );
+                    }
+                    // Mikro-voksel çimen/çiçek/çakıl CSM gölgesi (SPECIES_BOULDER)
+                    if cam_pos.y <= 1650.0 {
+                        const FLORA_FADE: [f32; FLORA_SPECIES_COUNT] = [
+                            160.0, 160.0, 160.0, 160.0, 160.0, 160.0, 160.0, 160.0, 280.0, 120.0,
+                            120.0,
+                        ];
+                        ctx.device.cmd_bind_pipeline(
+                            cmd,
+                            vk::PipelineBindPoint::GRAPHICS,
+                            self.flora_shadow_pipeline,
+                        );
+                        ctx.device.cmd_bind_vertex_buffers(
+                            cmd,
+                            0,
+                            &[
+                                self.flora_vertex_buffer.buffer,
+                                self.flora_instance_buffer.buffer,
+                            ],
+                            &[0, 0],
+                        );
+                        ctx.device.cmd_bind_index_buffer(
+                            cmd,
+                            self.flora_index_buffer.buffer,
+                            0,
+                            vk::IndexType::UINT32,
+                        );
+                        let rel_anc = self.flora_anchor - cam_pos;
+                        for sp in SPECIES_BUSH..FLORA_SPECIES_COUNT {
+                            let cnt = self.flora_counts[sp];
+                            if cnt == 0 {
+                                continue;
+                            }
+                            let rng = self.flora_ranges[sp];
+                            let push = MeshPushConstants {
+                                origin_scale: [
+                                    rel_anc.x as f32,
+                                    rel_anc.y as f32,
+                                    rel_anc.z as f32,
+                                    FLORA_FADE[sp],
+                                ],
+                                cascade_pad: [ci as u32, 0, 0, 0],
+                            };
+                            ctx.device.cmd_push_constants(
+                                cmd,
+                                self.pipeline_layout,
+                                vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                                0,
+                                bytemuck::bytes_of(&push),
+                            );
+                            ctx.device.cmd_draw_indexed(
+                                cmd,
+                                rng.index_count,
+                                cnt,
+                                rng.index_offset,
+                                rng.vertex_offset,
+                                self.flora_offsets[sp],
+                            );
+                        }
+                    }
+                    ctx.device.cmd_end_rendering(cmd);
+                }
+            }
+
+            // ShadowMap -> DEPTH_STENCIL_READ_ONLY_OPTIMAL (fragment shader okusun)
+            let shadow_to_read = vk::ImageMemoryBarrier2::default()
+                .src_stage_mask(
+                    vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS
+                        | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS,
+                )
+                .src_access_mask(vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE)
+                .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
+                .old_layout(vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL)
+                .new_layout(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL)
+                .image(self.shadow_map.image)
+                .subresource_range(shadow_sub);
+            ctx.device.cmd_pipeline_barrier2(
+                cmd,
+                &vk::DependencyInfo::default()
+                    .image_memory_barriers(std::slice::from_ref(&shadow_to_read)),
+            );
+        }
+    }
+}

@@ -1,0 +1,490 @@
+//! Ana Sahne (Gökyüzü, Solid, Flora, Hava, Su), Hacimsel Bulutlar, HUD ve Swapchain Blit Geçişi.
+
+use ash::vk;
+use bytemuck;
+use glam::DVec3;
+
+use crate::context::VulkanContext;
+use crate::flora::FLORA_SPECIES_COUNT;
+
+use super::culling::MeshFrameStats;
+use super::{MeshPushConstants, VoxelMeshPipeline};
+
+impl VoxelMeshPipeline {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn record_scene_pass(
+        &mut self,
+        ctx: &VulkanContext,
+        cmd: vk::CommandBuffer,
+        swapchain_image: vk::Image,
+        frame_desc_set: vk::DescriptorSet,
+        indirect_buf: vk::Buffer,
+        ind_offsets: [u64; 4],
+        cmd_stride: u64,
+        solid_count: usize,
+        water_count: usize,
+        ext: vk::Extent2D,
+        color_sub: vk::ImageSubresourceRange,
+        depth_sub: vk::ImageSubresourceRange,
+        wireframe: bool,
+        cloud_mode: u32,
+        menu_open: bool,
+        cam_pos: DVec3,
+        stats: &mut MeshFrameStats,
+    ) {
+        // 1. Color & Depth -> ATTACHMENT_OPTIMAL
+        let init_barriers = [
+            vk::ImageMemoryBarrier2::default()
+                .src_stage_mask(vk::PipelineStageFlags2::TOP_OF_PIPE)
+                .src_access_mask(vk::AccessFlags2::empty())
+                .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                .old_layout(vk::ImageLayout::UNDEFINED)
+                .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                .image(self.color_target.image)
+                .subresource_range(color_sub),
+            vk::ImageMemoryBarrier2::default()
+                .src_stage_mask(vk::PipelineStageFlags2::TOP_OF_PIPE)
+                .src_access_mask(vk::AccessFlags2::empty())
+                .dst_stage_mask(vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS)
+                .dst_access_mask(vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE)
+                .old_layout(vk::ImageLayout::UNDEFINED)
+                .new_layout(vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL)
+                .image(self.depth_target.image)
+                .subresource_range(depth_sub),
+        ];
+
+        let color_att = vk::RenderingAttachmentInfo::default()
+            .image_view(self.color_target.view)
+            .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+            .load_op(vk::AttachmentLoadOp::CLEAR)
+            .store_op(vk::AttachmentStoreOp::STORE)
+            .clear_value(vk::ClearValue {
+                color: vk::ClearColorValue {
+                    float32: if wireframe {
+                        [0.05, 0.06, 0.08, 1.0]
+                    } else {
+                        [0.52, 0.66, 0.80, 1.0]
+                    },
+                },
+            });
+        let depth_att = vk::RenderingAttachmentInfo::default()
+            .image_view(self.depth_target.view)
+            .image_layout(vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL)
+            .load_op(vk::AttachmentLoadOp::CLEAR)
+            .store_op(vk::AttachmentStoreOp::STORE)
+            .clear_value(vk::ClearValue {
+                depth_stencil: vk::ClearDepthStencilValue {
+                    depth: 1.0,
+                    stencil: 0,
+                },
+            });
+
+        let render_info = vk::RenderingInfo::default()
+            .render_area(vk::Rect2D {
+                offset: vk::Offset2D { x: 0, y: 0 },
+                extent: ext,
+            })
+            .layer_count(1)
+            .color_attachments(std::slice::from_ref(&color_att))
+            .depth_attachment(&depth_att);
+
+        let viewport = vk::Viewport {
+            x: 0.0,
+            y: 0.0,
+            width: ext.width as f32,
+            height: ext.height as f32,
+            min_depth: 0.0,
+            max_depth: 1.0,
+        };
+        let scissor = vk::Rect2D {
+            offset: vk::Offset2D { x: 0, y: 0 },
+            extent: ext,
+        };
+
+        unsafe {
+            ctx.device.cmd_pipeline_barrier2(
+                cmd,
+                &vk::DependencyInfo::default().image_memory_barriers(&init_barriers),
+            );
+            ctx.device.cmd_begin_rendering(cmd, &render_info);
+            ctx.device.cmd_set_viewport(cmd, 0, &[viewport]);
+            ctx.device.cmd_set_scissor(cmd, 0, &[scissor]);
+            ctx.device.cmd_bind_descriptor_sets(
+                cmd,
+                vk::PipelineBindPoint::GRAPHICS,
+                self.pipeline_layout,
+                0,
+                &[frame_desc_set],
+                &[],
+            );
+
+            // A) Gökyüzü + bulutlar (tel kafes modunda koyu zemin net kalsın diye atlanır)
+            if !wireframe {
+                ctx.device.cmd_bind_pipeline(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.sky_pipeline,
+                );
+                let sky_push = MeshPushConstants::default();
+                ctx.device.cmd_push_constants(
+                    cmd,
+                    self.pipeline_layout,
+                    vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                    0,
+                    bytemuck::bytes_of(&sky_push),
+                );
+                ctx.device.cmd_draw(cmd, 3, 1, 0, 0);
+            }
+
+            // B) Opak (veya F2 Tel Kafes) Tüm Statik + Dinamik Chunk'lar — TEK VB/IB + TEK Multi-Draw Indirect!
+            if solid_count > 0 {
+                ctx.device.cmd_bind_pipeline(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    if wireframe {
+                        self.wireframe_pipeline
+                    } else {
+                        self.solid_pipeline
+                    },
+                );
+                ctx.device
+                    .cmd_bind_vertex_buffers(cmd, 0, &[self.arena_vb.buffer], &[0]);
+                ctx.device.cmd_bind_index_buffer(
+                    cmd,
+                    self.arena_ib.buffer,
+                    0,
+                    vk::IndexType::UINT32,
+                );
+                ctx.device.cmd_draw_indexed_indirect(
+                    cmd,
+                    indirect_buf,
+                    ind_offsets[2],
+                    solid_count as u32,
+                    cmd_stride as u32,
+                );
+            }
+
+            // B.5) GPU-Instanced Mikro-Voksel Çimen, Çiçek & Çakıl (0-50m tam, 50-160m seyreltme)
+            if cam_pos.y <= 1650.0 && !wireframe {
+                const FLORA_FADE: [f32; FLORA_SPECIES_COUNT] = [
+                    160.0, 160.0, 160.0, 160.0, 160.0, 160.0, 160.0, 160.0, 280.0, 120.0, 120.0,
+                ];
+                ctx.device.cmd_bind_pipeline(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.flora_pipeline,
+                );
+                ctx.device.cmd_bind_vertex_buffers(
+                    cmd,
+                    0,
+                    &[
+                        self.flora_vertex_buffer.buffer,
+                        self.flora_instance_buffer.buffer,
+                    ],
+                    &[0, 0],
+                );
+                ctx.device.cmd_bind_index_buffer(
+                    cmd,
+                    self.flora_index_buffer.buffer,
+                    0,
+                    vk::IndexType::UINT32,
+                );
+                let rel_anc = self.flora_anchor - cam_pos;
+                for sp in 0..FLORA_SPECIES_COUNT {
+                    let cnt = self.flora_counts[sp];
+                    if cnt == 0 {
+                        continue;
+                    }
+                    let rng = self.flora_ranges[sp];
+                    let push = MeshPushConstants {
+                        origin_scale: [
+                            rel_anc.x as f32,
+                            rel_anc.y as f32,
+                            rel_anc.z as f32,
+                            FLORA_FADE[sp],
+                        ],
+                        cascade_pad: [0, 0, 0, 0],
+                    };
+                    ctx.device.cmd_push_constants(
+                        cmd,
+                        self.pipeline_layout,
+                        vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                        0,
+                        bytemuck::bytes_of(&push),
+                    );
+                    ctx.device.cmd_draw_indexed(
+                        cmd,
+                        rng.index_count,
+                        cnt,
+                        rng.index_offset,
+                        rng.vertex_offset,
+                        self.flora_offsets[sp],
+                    );
+                    stats.rendered_triangles += ((rng.index_count / 3) as u64) * (cnt as u64);
+                }
+            }
+
+            // C) Yansımalı sakin su yüzeyi geçişi — TEK Multi-Draw Indirect çağrısı!
+            if water_count > 0 && !wireframe {
+                ctx.device.cmd_bind_pipeline(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.water_pipeline,
+                );
+                ctx.device
+                    .cmd_bind_vertex_buffers(cmd, 0, &[self.arena_vb.buffer], &[0]);
+                ctx.device.cmd_bind_index_buffer(
+                    cmd,
+                    self.arena_ib.buffer,
+                    0,
+                    vk::IndexType::UINT32,
+                );
+                ctx.device.cmd_draw_indexed_indirect(
+                    cmd,
+                    indirect_buf,
+                    ind_offsets[3],
+                    water_count as u32,
+                    cmd_stride as u32,
+                );
+            }
+
+            // D) GPU Yağmur & Kar Parçacıkları (depth-test açık, depth-write kapalı)
+            if !wireframe
+                && (self.last_weather_params[0] > 0.02 || self.last_weather_params[1] > 0.02)
+            {
+                ctx.device.cmd_bind_pipeline(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.weather_pipeline,
+                );
+                if self.last_weather_params[0] > 0.02 {
+                    let rain_push = MeshPushConstants {
+                        origin_scale: [0.0; 4],
+                        cascade_pad: [0, 0, 0, 0],
+                    };
+                    ctx.device.cmd_push_constants(
+                        cmd,
+                        self.pipeline_layout,
+                        vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                        0,
+                        bytemuck::bytes_of(&rain_push),
+                    );
+                    ctx.device.cmd_draw(cmd, 6, 4096, 0, 0);
+                }
+                if self.last_weather_params[1] > 0.02 {
+                    let snow_push = MeshPushConstants {
+                        origin_scale: [0.0; 4],
+                        cascade_pad: [1, 0, 0, 0],
+                    };
+                    ctx.device.cmd_push_constants(
+                        cmd,
+                        self.pipeline_layout,
+                        vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                        0,
+                        bytemuck::bytes_of(&snow_push),
+                    );
+                    ctx.device.cmd_draw(cmd, 6, 3072, 0, 0);
+                }
+            }
+
+            ctx.device.cmd_end_rendering(cmd);
+
+            // 1.5 DepthTarget -> DEPTH_STENCIL_READ_ONLY_OPTIMAL (hacimsel bulutlar derinliği okusun)
+            let post_barriers = [
+                vk::ImageMemoryBarrier2::default()
+                    .src_stage_mask(
+                        vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS
+                            | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS,
+                    )
+                    .src_access_mask(vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE)
+                    .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                    .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
+                    .old_layout(vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL)
+                    .new_layout(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL)
+                    .image(self.depth_target.image)
+                    .subresource_range(depth_sub),
+                vk::ImageMemoryBarrier2::default()
+                    .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                    .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                    .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                    .dst_access_mask(
+                        vk::AccessFlags2::COLOR_ATTACHMENT_READ
+                            | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+                    )
+                    .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .image(self.color_target.image)
+                    .subresource_range(color_sub),
+            ];
+            ctx.device.cmd_pipeline_barrier2(
+                cmd,
+                &vk::DependencyInfo::default().image_memory_barriers(&post_barriers),
+            );
+
+            // 1.6 Sonraki kare için Hi-Z Max-Depth Mip Piramidi üret (COMPUTE)
+            self.hiz_cull.dispatch_build_hiz(ctx, cmd);
+
+            // Pass 2 (Yalnızca Renk, LOAD_OP_LOAD): Derinlik-duyarlı 3B Hacimsel Bulut Denizi + HUD
+            let color_att_post = vk::RenderingAttachmentInfo::default()
+                .image_view(self.color_target.view)
+                .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                .load_op(vk::AttachmentLoadOp::LOAD)
+                .store_op(vk::AttachmentStoreOp::STORE);
+            let post_ri = vk::RenderingInfo::default()
+                .render_area(vk::Rect2D {
+                    offset: vk::Offset2D { x: 0, y: 0 },
+                    extent: ext,
+                })
+                .layer_count(1)
+                .color_attachments(std::slice::from_ref(&color_att_post));
+            ctx.device.cmd_begin_rendering(cmd, &post_ri);
+            ctx.device.cmd_set_viewport(cmd, 0, &[viewport]);
+            ctx.device.cmd_set_scissor(cmd, 0, &[scissor]);
+            ctx.device.cmd_bind_descriptor_sets(
+                cmd,
+                vk::PipelineBindPoint::GRAPHICS,
+                self.pipeline_layout,
+                0,
+                &[frame_desc_set],
+                &[],
+            );
+
+            // D) 3B Hacimsel Bulut Denizi (dağ zirveleri bulut katmanını gerçek derinlikle deler!)
+            if cloud_mode > 0 && !wireframe {
+                ctx.device.cmd_bind_pipeline(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.cloud_pipeline,
+                );
+                let cloud_push = MeshPushConstants {
+                    origin_scale: [cloud_mode as f32, 1450.0, 3050.0, 0.62],
+                    cascade_pad: [0; 4],
+                };
+                ctx.device.cmd_push_constants(
+                    cmd,
+                    self.pipeline_layout,
+                    vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                    0,
+                    bytemuck::bytes_of(&cloud_push),
+                );
+                ctx.device.cmd_draw(cmd, 3, 1, 0, 0);
+            }
+
+            ctx.device.cmd_end_rendering(cmd);
+
+            // Pass 2B: Debug HUD + Nişangah (veya ESC Ayarlar Menüsü)
+            ctx.device.cmd_begin_rendering(cmd, &post_ri);
+            ctx.device.cmd_set_viewport(cmd, 0, &[viewport]);
+            ctx.device.cmd_set_scissor(cmd, 0, &[scissor]);
+            ctx.device.cmd_bind_descriptor_sets(
+                cmd,
+                vk::PipelineBindPoint::GRAPHICS,
+                self.pipeline_layout,
+                0,
+                &[frame_desc_set],
+                &[],
+            );
+
+            // E) Debug HUD + Nişangah (veya ESC Ayarlar Menüsü)
+            ctx.device
+                .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.hud_pipeline);
+            let hud_push = MeshPushConstants {
+                origin_scale: [1.0, if menu_open { 1.0 } else { 0.0 }, 0.0, 0.0],
+                cascade_pad: [0; 4],
+            };
+            ctx.device.cmd_push_constants(
+                cmd,
+                self.pipeline_layout,
+                vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                0,
+                bytemuck::bytes_of(&hud_push),
+            );
+            ctx.device.cmd_draw(cmd, 3, 1, 0, 0);
+
+            ctx.device.cmd_end_rendering(cmd);
+
+            // 2. ColorTarget -> TRANSFER_SRC, Swapchain -> TRANSFER_DST
+            let blit_barriers = [
+                vk::ImageMemoryBarrier2::default()
+                    .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                    .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                    .dst_stage_mask(vk::PipelineStageFlags2::TRANSFER)
+                    .dst_access_mask(vk::AccessFlags2::TRANSFER_READ)
+                    .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .new_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+                    .image(self.color_target.image)
+                    .subresource_range(color_sub),
+                vk::ImageMemoryBarrier2::default()
+                    .src_stage_mask(vk::PipelineStageFlags2::TOP_OF_PIPE)
+                    .src_access_mask(vk::AccessFlags2::empty())
+                    .dst_stage_mask(vk::PipelineStageFlags2::TRANSFER)
+                    .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+                    .old_layout(vk::ImageLayout::UNDEFINED)
+                    .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+                    .image(swapchain_image)
+                    .subresource_range(color_sub),
+            ];
+            ctx.device.cmd_pipeline_barrier2(
+                cmd,
+                &vk::DependencyInfo::default().image_memory_barriers(&blit_barriers),
+            );
+
+            let sw_ext = ctx.swapchain.extent;
+            let blit = vk::ImageBlit::default()
+                .src_subresource(vk::ImageSubresourceLayers {
+                    aspect_mask: vk::ImageAspectFlags::COLOR,
+                    mip_level: 0,
+                    base_array_layer: 0,
+                    layer_count: 1,
+                })
+                .src_offsets([
+                    vk::Offset3D { x: 0, y: 0, z: 0 },
+                    vk::Offset3D {
+                        x: ext.width as i32,
+                        y: ext.height as i32,
+                        z: 1,
+                    },
+                ])
+                .dst_subresource(vk::ImageSubresourceLayers {
+                    aspect_mask: vk::ImageAspectFlags::COLOR,
+                    mip_level: 0,
+                    base_array_layer: 0,
+                    layer_count: 1,
+                })
+                .dst_offsets([
+                    vk::Offset3D { x: 0, y: 0, z: 0 },
+                    vk::Offset3D {
+                        x: sw_ext.width as i32,
+                        y: sw_ext.height as i32,
+                        z: 1,
+                    },
+                ]);
+            ctx.device.cmd_blit_image(
+                cmd,
+                self.color_target.image,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                swapchain_image,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                &[blit],
+                vk::Filter::LINEAR,
+            );
+
+            // 3. Swapchain -> PRESENT_SRC_KHR
+            let to_present = vk::ImageMemoryBarrier2::default()
+                .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)
+                .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+                .dst_stage_mask(vk::PipelineStageFlags2::BOTTOM_OF_PIPE)
+                .dst_access_mask(vk::AccessFlags2::empty())
+                .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+                .new_layout(vk::ImageLayout::PRESENT_SRC_KHR)
+                .image(swapchain_image)
+                .subresource_range(color_sub);
+            ctx.device.cmd_pipeline_barrier2(
+                cmd,
+                &vk::DependencyInfo::default()
+                    .image_memory_barriers(std::slice::from_ref(&to_present)),
+            );
+        }
+    }
+}
