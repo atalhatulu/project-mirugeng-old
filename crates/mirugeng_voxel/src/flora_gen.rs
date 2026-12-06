@@ -16,6 +16,8 @@ fn exact_voxel_top_12_5cm(surf_h: f32) -> f32 {
 }
 
 pub const FLORA_SPECIES_COUNT: usize = 13;
+/// Çevresel canlıları (kuş, balık, kelebek, yusufçuk, ateşböceği) geçici olarak aç/kapat.
+pub const ENABLE_LIVING_CREATURES: bool = false;
 
 pub const SPECIES_GRASS: usize = 0;
 pub const SPECIES_FLOWER: usize = 1;
@@ -164,7 +166,7 @@ pub fn generate_flora_around(
                         });
                     }
 
-                    if surf_h < LANDSCAPE_WATER_Y_M - 1.5 {
+                    if ENABLE_LIVING_CREATURES && surf_h < LANDSCAPE_WATER_Y_M - 1.5 {
                         let fish_prob = rand_u64(&mut h_rng);
                         if fish_prob < 0.045 && (rx * rx + rz * rz) < 95.0 * 95.0 {
                             let depth_span = (LANDSCAPE_WATER_Y_M - 0.5 - (surf_h + 0.5)).max(0.4);
@@ -323,55 +325,57 @@ pub fn generate_flora_around(
                 }
 
                 let roll = rand_u64(&mut h_rng);
-                // Ateş böcekleri (`SPECIES_FIREFLY`): orman, yağmur ormanı ve su kıyılarında parlayan böcekler
-                if matches!(
-                    biome,
-                    crate::biome_gen::BiomeId::TemperateForest
-                        | crate::biome_gen::BiomeId::Jungle
-                        | crate::biome_gen::BiomeId::Taiga
-                ) && (grove > 0.44 || near_water)
-                    && roll > 0.915
-                    && (rx * rx + rz * rz) < 95.0 * 95.0
-                {
-                    let ff_y = ground_y + 0.65 + rand_u64(&mut h_rng) * 1.85;
-                    let ff_scale = 0.85 + rand_u64(&mut h_rng) * 0.55;
-                    lists[SPECIES_FIREFLY].push(FloraInstanceRaw {
-                        pos_scale: [rx, ff_y, rz, ff_scale],
-                        rot_color: [yaw, 0.92, 1.00, 0.36],
-                    });
-                }
+                if ENABLE_LIVING_CREATURES {
+                    // Ateş böcekleri (`SPECIES_FIREFLY`): orman, yağmur ormanı ve su kıyılarında parlayan böcekler
+                    if matches!(
+                        biome,
+                        crate::biome_gen::BiomeId::TemperateForest
+                            | crate::biome_gen::BiomeId::Jungle
+                            | crate::biome_gen::BiomeId::Taiga
+                    ) && (grove > 0.44 || near_water)
+                        && roll > 0.915
+                        && (rx * rx + rz * rz) < 95.0 * 95.0
+                    {
+                        let ff_y = ground_y + 0.65 + rand_u64(&mut h_rng) * 1.85;
+                        let ff_scale = 0.85 + rand_u64(&mut h_rng) * 0.55;
+                        lists[SPECIES_FIREFLY].push(FloraInstanceRaw {
+                            pos_scale: [rx, ff_y, rz, ff_scale],
+                            rot_color: [yaw, 0.92, 1.00, 0.36],
+                        });
+                    }
 
-                // Su kıyısı yusufçukları (`SPECIES_CACTUS`) ve kelebekler (`SPECIES_JUNGLE`) — doğal ~0.18..0.26 m boyut!
-                if temp > 0.24 && surf_h < LANDSCAPE_WATER_Y_M + 4.8 && roll > 0.942 {
-                    let fly_y = ground_y + 0.55 + rand_u64(&mut h_rng) * 0.9;
-                    let d_scale = 0.47 + rand_u64(&mut h_rng) * 0.21;
-                    lists[SPECIES_CACTUS].push(FloraInstanceRaw {
-                        pos_scale: [rx, fly_y, rz, d_scale],
-                        rot_color: [yaw, 0.28, 0.86, 0.74],
-                    });
-                } else if matches!(
-                    biome,
-                    crate::biome_gen::BiomeId::TemperateForest
-                        | crate::biome_gen::BiomeId::Jungle
-                        | crate::biome_gen::BiomeId::Savanna
-                ) && (roll > 0.935 || (patch > 0.60 && roll > 0.86))
-                {
-                    let bp = rand_u64(&mut h_rng);
-                    let b_col = if bp < 0.25 {
-                        [0.24, 0.72, 1.00]
-                    } else if bp < 0.50 {
-                        [1.00, 0.56, 0.14]
-                    } else if bp < 0.75 {
-                        [1.00, 0.92, 0.28]
-                    } else {
-                        [0.98, 0.55, 0.82]
-                    };
-                    let fly_y = ground_y + 0.85 + rand_u64(&mut h_rng) * 1.45;
-                    let b_scale = 0.39 + rand_u64(&mut h_rng) * 0.175;
-                    lists[SPECIES_JUNGLE].push(FloraInstanceRaw {
-                        pos_scale: [rx, fly_y, rz, b_scale],
-                        rot_color: [yaw, b_col[0], b_col[1], b_col[2]],
-                    });
+                    // Su kıyısı yusufçukları (`SPECIES_CACTUS`) ve kelebekler (`SPECIES_JUNGLE`) — doğal ~0.18..0.26 m boyut!
+                    if temp > 0.24 && surf_h < LANDSCAPE_WATER_Y_M + 4.8 && roll > 0.942 {
+                        let fly_y = ground_y + 0.55 + rand_u64(&mut h_rng) * 0.9;
+                        let d_scale = 0.47 + rand_u64(&mut h_rng) * 0.21;
+                        lists[SPECIES_CACTUS].push(FloraInstanceRaw {
+                            pos_scale: [rx, fly_y, rz, d_scale],
+                            rot_color: [yaw, 0.28, 0.86, 0.74],
+                        });
+                    } else if matches!(
+                        biome,
+                        crate::biome_gen::BiomeId::TemperateForest
+                            | crate::biome_gen::BiomeId::Jungle
+                            | crate::biome_gen::BiomeId::Savanna
+                    ) && (roll > 0.935 || (patch > 0.60 && roll > 0.86))
+                    {
+                        let bp = rand_u64(&mut h_rng);
+                        let b_col = if bp < 0.25 {
+                            [0.24, 0.72, 1.00]
+                        } else if bp < 0.50 {
+                            [1.00, 0.56, 0.14]
+                        } else if bp < 0.75 {
+                            [1.00, 0.92, 0.28]
+                        } else {
+                            [0.98, 0.55, 0.82]
+                        };
+                        let fly_y = ground_y + 0.85 + rand_u64(&mut h_rng) * 1.45;
+                        let b_scale = 0.39 + rand_u64(&mut h_rng) * 0.175;
+                        lists[SPECIES_JUNGLE].push(FloraInstanceRaw {
+                            pos_scale: [rx, fly_y, rz, b_scale],
+                            rot_color: [yaw, b_col[0], b_col[1], b_col[2]],
+                        });
+                    }
                 }
 
                 // Eğrelti & Çalı öbekleri (`SPECIES_BUSH`): orman ve yağmur ormanı gölgeliklerinde kümelenir
@@ -466,7 +470,7 @@ pub fn generate_flora_around(
     }
 
     // 2. GÖKYÜZÜ KUŞ SÜRÜLERİ (`SPECIES_BIRD`, 25..95 m yükseklikte deterministik süzülen sürüler)
-    {
+    if ENABLE_LIVING_CREATURES {
         let bird_cell = 28.0f64;
         let bird_rad = 9i32;
         let bx0 = (anchor_x / bird_cell).floor() as i32;
@@ -527,12 +531,20 @@ mod tests {
     #[test]
     fn test_flora_gen_produces_plants_and_living_creatures() {
         let seed = 421337u64;
-        // (0, 0) çevresinde gökyüzü kuşları ve su varsa balık sürüleri üretilir
+        // (0, 0) çevresinde canlılar ENABLE_LIVING_CREATURES ayarına göre üretilir veya askıda kalır
         let ocean_lists = generate_flora_around(0.0, 0.0, seed);
-        assert!(
-            !ocean_lists[SPECIES_BIRD].is_empty(),
-            "Gokyuzunde kus suruleri uretilmeli"
-        );
+        if ENABLE_LIVING_CREATURES {
+            assert!(
+                !ocean_lists[SPECIES_BIRD].is_empty(),
+                "Gokyuzunde kus suruleri uretilmeli"
+            );
+        } else {
+            assert!(ocean_lists[SPECIES_BIRD].is_empty());
+            assert!(ocean_lists[SPECIES_FISH].is_empty());
+            assert!(ocean_lists[SPECIES_FIREFLY].is_empty());
+            assert!(ocean_lists[SPECIES_JUNGLE].is_empty());
+            assert!(ocean_lists[SPECIES_CACTUS].is_empty());
+        }
 
         // Kara üzerinde çimen ve bitki örtüsü üretildiğini doğrula
         let mut land_pos = None;
@@ -556,9 +568,13 @@ mod tests {
             !land_lists[SPECIES_GRASS].is_empty(),
             "Kara uzerinde cimen ornekleri uretilmeli"
         );
-        assert!(
-            !land_lists[SPECIES_BIRD].is_empty(),
-            "Kara uzerinde de kus suruleri uretilmeli"
-        );
+        if ENABLE_LIVING_CREATURES {
+            assert!(
+                !land_lists[SPECIES_BIRD].is_empty(),
+                "Kara uzerinde de kus suruleri uretilmeli"
+            );
+        } else {
+            assert!(land_lists[SPECIES_BIRD].is_empty());
+        }
     }
 }
