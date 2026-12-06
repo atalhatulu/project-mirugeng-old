@@ -34,6 +34,25 @@ pub fn classify_biome(abs_lat: f32, temp: f32, moisture: f32) -> BiomeId {
     }
 }
 
+/// Biyom sınırlarında sert çizgiler yerine yumuşak geçişli (dithered) biyom seçimi.
+#[inline]
+pub fn classify_biome_dithered(
+    abs_lat: f32,
+    temp: f32,
+    moisture: f32,
+    wx: f32,
+    wz: f32,
+    seed: u64,
+) -> BiomeId {
+    let dt = (crate::terrain_noise::vnoise2(wx * 0.032, wz * 0.032, seed ^ 0xB10E) - 0.5) * 0.075;
+    let dm = (crate::terrain_noise::vnoise2(wx * 0.028, wz * 0.028, seed ^ 0xB10F) - 0.5) * 0.095;
+    classify_biome(
+        abs_lat,
+        (temp + dt).clamp(0.0, 1.0),
+        (moisture + dm).clamp(0.0, 1.0),
+    )
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ForestFeature {
     Oak,
@@ -62,8 +81,8 @@ pub fn pick_temperate_feature(h_feat: f32) -> ForestFeature {
     }
 }
 
-/// 1. Biyom için yeni özellikleri (`Birch`, `AutumnOak`, `FallenLog`, `MossyBoulder`) chunk'a işler.
-/// `Oak` mevcut ana prefab yolunu kullanabilir veya buradan ortak işlenir.
+/// 1. Biyom için yeni özellikleri (`FallenLog`, `MossyBoulder`) chunk'a işler.
+/// Ağaç türleri (`Oak`, `Birch`, `AutumnOak`, `WeepingWillow`) `procedural_trees` üzerinden işlenir.
 #[allow(clippy::too_many_arguments)]
 pub fn stamp_temperate_feature(
     chunk: &mut PaddedChunk,
@@ -85,6 +104,7 @@ pub fn stamp_temperate_feature(
     lz0: usize,
     lz1: usize,
 ) {
+    let _ = trunk_r;
     let (cy, sy) = (yaw.cos(), yaw.sin());
     for lz in lz0..=lz1 {
         let wz = base_z + (lz as f32 - 0.5) * voxel_m;
@@ -92,7 +112,6 @@ pub fn stamp_temperate_feature(
         for lx in lx0..=lx1 {
             let wx = base_x + (lx as f32 - 0.5) * voxel_m;
             let dx = wx - tx;
-            let r_xz = (dx * dx + dz * dz).sqrt();
             // Kütük için yerel eksen
             let along = dx * cy + dz * sy;
             let perp = -dx * sy + dz * cy;
@@ -104,65 +123,6 @@ pub fn stamp_temperate_feature(
                     continue;
                 }
                 let mat = match feature {
-                    ForestFeature::Birch => {
-                        let b_trunk_r = (0.19f32).max(voxel_m * 0.52);
-                        if dy <= tree_h * 0.72 && r_xz <= b_trunk_r {
-                            material::BIRCH_WOOD
-                        } else if dy >= tree_h * 0.42 {
-                            let c_y = tree_h * 0.70;
-                            let cr = 1.85f32;
-                            let d0 = ((dx * dx + dz * dz) / (cr * cr))
-                                + ((dy - c_y) * (dy - c_y) / (cr * cr * 0.90));
-                            let d1 = (((dx - 0.75 * cy) * (dx - 0.75 * cy)
-                                + (dz - 0.75 * sy) * (dz - 0.75 * sy))
-                                / (cr * cr * 0.52))
-                                + ((dy - (c_y + 0.85)) * (dy - (c_y + 0.85)) / (cr * cr * 0.50));
-                            if d0 <= 1.0 || d1 <= 1.0 {
-                                material::BIRCH_LEAVES
-                            } else {
-                                material::AIR
-                            }
-                        } else {
-                            material::AIR
-                        }
-                    }
-                    ForestFeature::AutumnOak => {
-                        if dy <= tree_h * 0.62 && r_xz <= trunk_r {
-                            material::WOOD
-                        } else if dy >= tree_h * 0.44 {
-                            let c_y = tree_h * 0.72;
-                            let cr = 2.25f32;
-                            let d0 = ((dx * dx + dz * dz) / (cr * cr))
-                                + ((dy - c_y) * (dy - c_y) / (cr * cr * 0.72));
-                            if d0 <= 1.0 {
-                                material::AUTUMN_LEAVES
-                            } else {
-                                material::AIR
-                            }
-                        } else {
-                            material::AIR
-                        }
-                    }
-                    ForestFeature::WeepingWillow => {
-                        if dy <= tree_h * 0.66 && r_xz <= trunk_r * 1.1 {
-                            material::WOOD
-                        } else if dy >= tree_h * 0.25 {
-                            let c_y = tree_h * 0.72;
-                            let cr = 2.65f32;
-                            let in_crown = ((dx * dx + dz * dz) / (cr * cr))
-                                + ((dy - c_y) * (dy - c_y) / (cr * cr * 0.48))
-                                <= 1.0;
-                            let hang_ring = r_xz >= cr * 0.62 && r_xz <= cr * 0.98 && dy <= c_y;
-                            let hang_strands = ((wx * 2.7).sin() * (wz * 2.7).cos()) > 0.15;
-                            if in_crown || (hang_ring && hang_strands) {
-                                material::LEAVES
-                            } else {
-                                material::AIR
-                            }
-                        } else {
-                            material::AIR
-                        }
-                    }
                     ForestFeature::FallenLog => {
                         let log_r = (0.34f32).max(voxel_m * 0.58);
                         if along.abs() <= 2.3 && (perp * perp + (dy - log_r * 0.7).powi(2)) <= log_r * log_r {
@@ -189,7 +149,10 @@ pub fn stamp_temperate_feature(
                             material::AIR
                         }
                     }
-                    ForestFeature::Oak => material::AIR,
+                    ForestFeature::Oak
+                    | ForestFeature::Birch
+                    | ForestFeature::AutumnOak
+                    | ForestFeature::WeepingWillow => material::AIR,
                 };
 
                 if mat != material::AIR && lx < PADDED_SIZE && ly < PADDED_SIZE && lz < PADDED_SIZE {

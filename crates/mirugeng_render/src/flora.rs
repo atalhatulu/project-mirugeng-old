@@ -2,7 +2,7 @@
 
 use bytemuck::{Pod, Zeroable};
 
-pub const FLORA_SPECIES_COUNT: usize = 11;
+pub const FLORA_SPECIES_COUNT: usize = 13;
 
 pub const SPECIES_GRASS: usize = 0;
 pub const SPECIES_FLOWER: usize = 1;
@@ -15,6 +15,8 @@ pub const SPECIES_BOULDER: usize = 7;
 pub const SPECIES_BIRD: usize = 8;
 pub const SPECIES_FISH: usize = 9;
 pub const SPECIES_FIREFLY: usize = 10;
+pub const SPECIES_KELP: usize = 11;
+pub const SPECIES_CORAL: usize = 12;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
@@ -123,148 +125,6 @@ fn add_voxel_box(
     push_quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], w0, w0, w1, w1, ao0, ao0, ao1, ao1);
     push_quad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], w1, w1, w1, w1, ao1, ao1, ao1, ao1);
     push_quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], w0, w0, w0, w0, ao0, ao0, ao0, ao0);
-}
-
-/// Dikey eksende koni veya kesik koni (gövde, çam katmanı, kaktüs kolu) ekler.
-#[allow(clippy::too_many_arguments)]
-fn add_frustum(
-    verts: &mut Vec<FloraVertex>,
-    idxs: &mut Vec<u32>,
-    base_v: u32,
-    cx: f32,
-    cz: f32,
-    y0: f32,
-    y1: f32,
-    r0: f32,
-    r1: f32,
-    segs: usize,
-    w0: f32,
-    w1: f32,
-    ao0: f32,
-    ao1: f32,
-    col: [f32; 3],
-    tint_mask: f32,
-) {
-    for s in 0..segs {
-        let a0 = (s as f32 / segs as f32) * std::f32::consts::TAU;
-        let a1 = ((s + 1) as f32 / segs as f32) * std::f32::consts::TAU;
-        let (c0, s0) = (a0.cos(), a0.sin());
-        let (c1, s1) = (a1.cos(), a1.sin());
-        let p00 = [cx + c0 * r0, y0, cz + s0 * r0];
-        let p10 = [cx + c1 * r0, y0, cz + s1 * r0];
-        let p01 = [cx + c0 * r1, y1, cz + s0 * r1];
-        let p11 = [cx + c1 * r1, y1, cz + s1 * r1];
-        push_tri(
-            verts, idxs, base_v, p00, p10, p11, w0, w0, w1, ao0, ao0, ao1, col, tint_mask,
-        );
-        if r1 > 0.002 {
-            push_tri(
-                verts, idxs, base_v, p00, p11, p01, w0, w1, w1, ao0, ao1, ao1, col, tint_mask,
-            );
-        }
-    }
-}
-
-/// Organik düşük-poligon yaprak tacı / çalı / kaya topağı (oktahedron-küre varyasyonu).
-#[allow(clippy::too_many_arguments)]
-fn add_blob(
-    verts: &mut Vec<FloraVertex>,
-    idxs: &mut Vec<u32>,
-    base_v: u32,
-    center: [f32; 3],
-    rx: f32,
-    ry: f32,
-    rz: f32,
-    wind_w: f32,
-    col: [f32; 3],
-    tint_mask: f32,
-    irregular: f32,
-) {
-    let rings = 3usize;
-    let segs = 7usize;
-    let mut ring_pts: Vec<Vec<[f32; 3]>> = Vec::with_capacity(rings + 2);
-    let top = [center[0], center[1] + ry, center[2]];
-    let bot = [center[0], center[1] - ry * 0.82, center[2]];
-    ring_pts.push(vec![bot]);
-    for r in 1..=rings {
-        let phi = (r as f32 / (rings + 1) as f32) * std::f32::consts::PI - std::f32::consts::FRAC_PI_2;
-        let cp = phi.cos();
-        let sp = phi.sin();
-        let mut row = Vec::with_capacity(segs);
-        for s in 0..segs {
-            let th = (s as f32 / segs as f32) * std::f32::consts::TAU + (r as f32) * 0.45;
-            let jitter = 1.0 + irregular * ((th * 3.0 + phi * 2.0).sin() * 0.16);
-            row.push([
-                center[0] + th.cos() * cp * rx * jitter,
-                center[1] + sp * ry * jitter,
-                center[2] + th.sin() * cp * rz * jitter,
-            ]);
-        }
-        ring_pts.push(row);
-    }
-    ring_pts.push(vec![top]);
-
-    // Alt kapak
-    for s in 0..segs {
-        let sn = (s + 1) % segs;
-        push_tri(
-            verts,
-            idxs,
-            base_v,
-            bot,
-            ring_pts[1][sn],
-            ring_pts[1][s],
-            wind_w * 0.7,
-            wind_w * 0.85,
-            wind_w * 0.85,
-            0.52,
-            0.68,
-            0.68,
-            col,
-            tint_mask,
-        );
-    }
-    // Orta kuşaklar
-    for r in 1..rings {
-        let ao_lo = 0.65 + (r as f32) * 0.10;
-        let ao_hi = (ao_lo + 0.12).min(1.0);
-        for s in 0..segs {
-            let sn = (s + 1) % segs;
-            let a = ring_pts[r][s];
-            let b = ring_pts[r][sn];
-            let c = ring_pts[r + 1][sn];
-            let d = ring_pts[r + 1][s];
-            push_tri(
-                verts, idxs, base_v, a, b, c, wind_w, wind_w, wind_w, ao_lo, ao_lo, ao_hi, col,
-                tint_mask,
-            );
-            push_tri(
-                verts, idxs, base_v, a, c, d, wind_w, wind_w, wind_w, ao_lo, ao_hi, ao_hi, col,
-                tint_mask,
-            );
-        }
-    }
-    // Üst kapak
-    let last = rings;
-    for s in 0..segs {
-        let sn = (s + 1) % segs;
-        push_tri(
-            verts,
-            idxs,
-            base_v,
-            ring_pts[last][s],
-            ring_pts[last][sn],
-            top,
-            wind_w,
-            wind_w,
-            wind_w * 1.1,
-            0.88,
-            0.88,
-            1.0,
-            col,
-            tint_mask,
-        );
-    }
 }
 
 /// 8 biyom bitki/ağaç/kaya türünü tek statik GPU Vertex+Index atlasında üretir.
@@ -516,6 +376,33 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_FIREFLY, vs, is, &idxs);
     }
 
-    let _ = (add_frustum, add_blob, add_voxel_box);
+    // 11: SU ALTI YOSUN ŞERİDİ (`SPECIES_KELP`, rüzgar/akıntıyla dalgalanan çok boğumlu sap)
+    {
+        let vs = verts.len();
+        let is = idxs.len();
+        let base_v = vs as u32;
+        let col_lo = [0.16, 0.48, 0.24];
+        let col_hi = [0.24, 0.66, 0.34];
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.048, 0.048, 0.0, 0.36, 0.0, 0.22, 0.55, 0.72, col_lo, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.03, 0.02, 0.056, 0.036, 0.34, 0.74, 0.22, 0.52, 0.72, 0.86, col_hi, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.03, -0.02, 0.054, 0.034, 0.72, 1.14, 0.52, 0.86, 0.84, 0.96, col_hi, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.02, -0.03, 0.042, 0.028, 1.12, 1.46, 0.86, 1.12, 0.92, 1.0, col_hi, 1.0);
+        finish_species(SPECIES_KELP, vs, is, &idxs);
+    }
+
+    // 12: SU ALTI DALLANAN MERCAN KÜMESİ (`SPECIES_CORAL`, sabit deniz tabanı mercanı)
+    {
+        let vs = verts.len();
+        let is = idxs.len();
+        let base_v = vs as u32;
+        let base_col = [0.76, 0.44, 0.52];
+        let tip_col = [0.96, 0.58, 0.48];
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.075, 0.075, 0.0, 0.14, 0.0, 0.0, 0.56, 0.80, base_col, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.08, 0.05, 0.045, 0.045, 0.10, 0.30, 0.0, 0.0, 0.78, 0.96, tip_col, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.08, 0.04, 0.045, 0.045, 0.09, 0.26, 0.0, 0.0, 0.76, 0.95, tip_col, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.01, -0.09, 0.042, 0.042, 0.11, 0.33, 0.0, 0.0, 0.80, 1.0, tip_col, 1.0);
+        finish_species(SPECIES_CORAL, vs, is, &idxs);
+    }
+
     (verts, idxs, ranges)
 }

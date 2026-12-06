@@ -49,6 +49,8 @@ pub struct PlanetAtlas {
     pub moisture: Vec<f32>,
     /// Deniz seviyesi taban sıcaklığı (`0.0` = kutup buzu, `1.0` = ekvator sıcağı).
     pub temperature: Vec<f32>,
+    /// D8 yokuş aşağı hidroloji simülasyonu sonrası nehir akış birikimi (`0.0..1.0`).
+    pub river_flux: Vec<f32>,
     /// GPU `R32G32B32A32_SFLOAT` (`512x256`) doku verisi: `[elevation_m, uplift, temperature, moisture]`.
     pub gpu_rgba32f: Vec<[f32; 4]>,
 }
@@ -61,6 +63,7 @@ pub struct PlanetSample {
     pub fault_stress: f32,
     pub temp_base: f32,
     pub rift_canyon: f32,
+    pub river_flux: f32,
 }
 
 #[inline]
@@ -731,6 +734,11 @@ impl PlanetAtlas {
         }
 
         // =========================================================================
+        // AŞAMA 3.5: D8 YOKUŞ AŞAĞI HİDROLOJİ / NEHİR AKIŞ BİRİKİMİ
+        // =========================================================================
+        let river_flux = crate::hydrology::compute_river_flux(&base_elev_m, &moisture, 64.0);
+
+        // =========================================================================
         // AŞAMA 4: GPU R32G32B32A32_SFLOAT DOKU PAKETİ (512x256 = 2.0 MB)
         // =========================================================================
         let mut gpu_rgba32f = Vec::with_capacity(n_cells);
@@ -754,6 +762,7 @@ impl PlanetAtlas {
             canyon: rift_canyon,
             moisture,
             temperature: temp_base,
+            river_flux,
             gpu_rgba32f,
         }
     }
@@ -797,6 +806,7 @@ impl PlanetAtlas {
             fault_stress: bilerp(&self.fault_stress),
             temp_base: bilerp(&self.temperature),
             rift_canyon: bilerp(&self.canyon),
+            river_flux: bilerp(&self.river_flux),
         }
     }
 }

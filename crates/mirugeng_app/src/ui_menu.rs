@@ -141,8 +141,8 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     };
 
     let l0 = format!(
-        "MIRUGENG 0.4  S:{}  {:.0}/{} ({:.1}MS)",
-        h.seed, h.fps, cap_str, h.frame_ms
+        "FPS:{:.0} [KILIT:{}] ({:.1}MS) S:{}",
+        h.fps, cap_str, h.frame_ms, h.seed
     );
     let l1 = format!(
         "POS:{:+.0} {:+.0} {:+.0} {} {}",
@@ -189,6 +189,33 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
         )
     };
 
+    let fmt_cubes = |n: u64| -> String {
+        if n >= 1_000_000 {
+            format!("{:.1}M", n as f64 / 1_000_000.0)
+        } else if n >= 1_000 {
+            format!("{:.1}K", n as f64 / 1_000.0)
+        } else {
+            format!("{}", n)
+        }
+    };
+    let lv = &h.stats.lod_voxels;
+    let lod_row0 = format!(
+        "KUP L0:{} L1:{} L2:{} L3:{} L4:{}",
+        fmt_cubes(lv[0]),
+        fmt_cubes(lv[1]),
+        fmt_cubes(lv[2]),
+        fmt_cubes(lv[3]),
+        fmt_cubes(lv[4]),
+    );
+    let lod_row1 = format!(
+        "    L5:{} L6:{} L7:{} L8:{} L9:{}",
+        fmt_cubes(lv[5]),
+        fmt_cubes(lv[6]),
+        fmt_cubes(lv[7]),
+        fmt_cubes(lv[8]),
+        fmt_cubes(lv[9]),
+    );
+
     canvas.clear();
     canvas.draw_line(0, &l0, HUD_GOLD);
     canvas.draw_line(1, &l1, HUD_GREEN);
@@ -203,6 +230,11 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
             HUD_WHITE
         },
     );
+
+    canvas.fill_rect(6, 106, 500, 14, HUD_BG);
+    canvas.draw_text_at(10, 110, &lod_row0, HUD_CYAN, 1);
+    canvas.fill_rect(6, 122, 500, 14, HUD_BG);
+    canvas.draw_text_at(10, 126, &lod_row1, HUD_CYAN, 1);
 
     // Alt kontrol ipucu seridi (y = 161..174, sky_hud.frag 512x176 siniri icinde)
     canvas.fill_rect(6, 161, 500, 13, HUD_BG);

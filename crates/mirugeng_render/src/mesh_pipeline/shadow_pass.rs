@@ -131,7 +131,7 @@ impl VoxelMeshPipeline {
                     if cam_pos.y <= 1650.0 {
                         const FLORA_FADE: [f32; FLORA_SPECIES_COUNT] = [
                             160.0, 160.0, 160.0, 160.0, 160.0, 160.0, 160.0, 160.0, 280.0, 120.0,
-                            120.0,
+                            120.0, 120.0, 120.0,
                         ];
                         ctx.device.cmd_bind_pipeline(
                             cmd,

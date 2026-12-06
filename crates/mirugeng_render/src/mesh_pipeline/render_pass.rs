@@ -357,6 +357,7 @@ impl VoxelMeshPipeline {
                 }
                 stats.rendered_chunks += 1;
                 stats.rendered_voxels += ch.voxel_count as u64;
+                stats.lod_voxels[(ch.key.0 as usize).min(9)] += ch.voxel_count as u64;
                 if chunk_metas.len() >= max_metas {
                     continue;
                 }
@@ -403,6 +404,7 @@ impl VoxelMeshPipeline {
                 }
                 stats.rendered_chunks += 1;
                 stats.rendered_voxels += dch.voxel_count as u64;
+                stats.lod_voxels[(dch.key.0 as usize).min(9)] += dch.voxel_count as u64;
                 if chunk_metas.len() >= max_metas {
                     continue;
                 }

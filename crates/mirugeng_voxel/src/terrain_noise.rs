@@ -14,7 +14,7 @@ pub(crate) fn hash2_seed(ix: i32, iz: i32, seed: u64) -> f32 {
     hash3_f32(ix.wrapping_add(s), 137, iz.wrapping_sub(s))
 }
 
-fn vnoise2(x: f32, z: f32, seed: u64) -> f32 {
+pub(crate) fn vnoise2(x: f32, z: f32, seed: u64) -> f32 {
     let ix = x.floor() as i32;
     let iz = z.floor() as i32;
     let fx = smooth2(x - ix as f32);
@@ -278,14 +278,17 @@ pub fn sample_landscape_height_m(wx: f32, wz: f32, seed: u64) -> f32 {
         + (rolling - 0.5) * 18.0 * land_mask
         + (micro - 0.5) * 1.6 * land_mask;
 
-    if land_mask > 0.10 && h < 145.0 && s.mountain_uplift < 0.25 {
-        // ~6 km dalga boylu, geniş kıvrımlı büyük nehirler (her 500m'de bir su birikintisi olmaz!)
+    if land_mask > 0.10 && h < 145.0 && s.mountain_uplift < 0.25 && s.moisture > 0.22 {
+        // Nem + D8 nehir akış birikimi (`s.river_flux`) güdümlü kıvrımlı akarsular
         let rw_x = (fbm2(wx * 0.00022 + 11.4, wz * 0.00022 - 4.2, seed ^ 0x6611, 2) - 0.5) * 680.0;
         let rw_z = (fbm2(wx * 0.00022 - 6.8, wz * 0.00022 + 9.5, seed ^ 0x6622, 2) - 0.5) * 680.0;
         let river_f = fbm2((wx + rw_x) * 0.00017, (wz + rw_z) * 0.00017, seed ^ 0x7711, 3);
-        let river_carve = (1.0 - ((river_f - 0.5).abs() / 0.016).clamp(0.0, 1.0)).powf(1.85);
+        let flux_gain = (0.35 + s.river_flux * 1.45).clamp(0.35, 1.35);
+        let river_half_w = (0.014 + s.river_flux * 0.012).clamp(0.012, 0.026);
+        let river_carve =
+            (1.0 - ((river_f - 0.5).abs() / river_half_w).clamp(0.0, 1.0)).powf(1.85);
         let river_allow = (1.0 - ((h - 86.0) / 58.0).clamp(0.0, 1.0)).powf(1.4);
-        let eff_carve = river_carve * river_allow;
+        let eff_carve = (river_carve * river_allow * flux_gain).clamp(0.0, 1.0);
         if eff_carve > 0.001 {
             let river_bed = 55.0 + (rolling - 0.5) * 3.0;
             h = h * (1.0 - eff_carve) + river_bed * eff_carve;
@@ -389,11 +392,19 @@ pub(crate) fn sample_cave_override(
         }
     }
 
-    if depth < 3.8 {
+    let deep_fade = ((depth - 3.8) / 4.2).clamp(0.0, 1.0);
+    let slope_entrance = ((slope - 0.35) / 0.45).clamp(0.0, 1.0)
+        * ((depth - 0.5) / 2.2).clamp(0.0, 1.0)
+        * if surf_h > LANDSCAPE_WATER_Y_M + 8.0 {
+            1.0
+        } else {
+            0.0
+        };
+    let depth_fade = deep_fade.max(slope_entrance);
+    if depth_fade <= 0.001 {
         return None;
     }
 
-    let depth_fade = ((depth - 3.8) / 4.2).clamp(0.0, 1.0);
     let field = raw_cave_field(wx, wy, wz, seed) * floor_fade * depth_fade;
     let is_grotto = vnoise3(wx * 0.014, wy * 0.020, wz * 0.014, seed ^ 0xC715) > 0.57;
 
@@ -453,6 +464,7 @@ pub(crate) fn chunk_has_potential_cave(
     if base_y + chunk_m < 10.0 || max_h <= LANDSCAPE_WATER_Y_M + 5.0 || base_y > max_h - 3.5 {
         return false;
     }
+    let thresh = if chunk_m >= 16.0 { -0.18 } else { -0.14 };
     for iz in 0..3 {
         let wz = base_z + (iz as f32 * 0.5) * chunk_m;
         for iy in 0..3 {
@@ -462,7 +474,7 @@ pub(crate) fn chunk_has_potential_cave(
             }
             for ix in 0..3 {
                 let wx = base_x + (ix as f32 * 0.5) * chunk_m;
-                if raw_cave_field(wx, wy, wz, seed) > -0.14 {
+                if raw_cave_field(wx, wy, wz, seed) > thresh {
                     return true;
                 }
             }

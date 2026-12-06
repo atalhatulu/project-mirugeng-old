@@ -10,6 +10,7 @@ pub mod chunk_streamer;
 pub mod editable_world;
 pub mod flora_gen;
 pub mod greedy_mesher;
+pub mod hydrology;
 pub mod planet_sim;
 pub mod procedural_trees;
 pub mod smooth_mesher;

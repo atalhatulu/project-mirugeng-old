@@ -111,14 +111,21 @@ pub fn generate_landscape_chunk_ex(
                     let depth = surf_h - wy;
                     let mat = if temp_c < 0.09 && slope < 1.85 && depth < 3.5 {
                         material::SNOW
-                    } else if (is_desert_c || surf_h < LANDSCAPE_WATER_Y_M + 2.8)
+                    } else if (is_desert_c || (surf_h < LANDSCAPE_WATER_Y_M + 2.8 && abs_lat_c < 0.88))
                         && slope < 1.35
                         && depth < 2.4
                     {
-                        // Subtropikal çöller ve sıcak kıyı kumsalları
+                        // Subtropikal çöller ve kutup dışı sıcak kıyı kumsalları
                         material::SAND
                     } else if slope > 1.35 || surf_h > 460.0 || depth > 2.2 {
-                        material::STONE
+                        let strata = (wy * 0.18 + (wx + wz) * 0.012).sin();
+                        if wy < 46.0 || slope > 2.25 || (surf_h > 400.0 && strata > 0.25) {
+                            material::BASALT
+                        } else if moist_c > 0.56 && depth < 1.6 && surf_h < 220.0 {
+                            material::MOSS_STONE
+                        } else {
+                            material::STONE
+                        }
                     } else if depth < voxel_m * 1.4 {
                         material::GRASS
                     } else {
@@ -177,7 +184,8 @@ pub fn generate_landscape_chunk_ex(
                 let thz = sample_landscape_height_m(tx, tz + 1.5, seed);
                 let t_slope = ((thx - ty).abs() + (thz - ty).abs()) / 1.5;
                 let (lat_t, temp_t, moist_t, _) = sample_planet_climate(tx, tz, ty, seed);
-                let biome = crate::biome_gen::classify_biome(lat_t, temp_t, moist_t);
+                let biome =
+                    crate::biome_gen::classify_biome_dithered(lat_t, temp_t, moist_t, tx, tz, seed);
 
                 // Hücrelerin ~%20'sinde biyom dekorasyon objesi (mantar, kamp ateşi, harabe, çöl anıtı, buz dikiti)
                 if h0 < 0.56 {
@@ -239,6 +247,7 @@ pub fn generate_landscape_chunk_ex(
                                 base_z,
                                 voxel_m,
                                 tcx.wrapping_mul(17) ^ tcz.wrapping_mul(31),
+                                false,
                             );
                         }
                         continue;
@@ -305,6 +314,8 @@ pub fn generate_landscape_chunk_ex(
                     let skel =
                         crate::procedural_trees::build_tree_skeleton(pk, tree_seed, voxel_m);
                     if base_y <= ty + skel.total_height + 1.0 && base_y + chunk_m >= ty - 0.5 {
+                        let snow_pine = pk == crate::procedural_trees::ProcTreeKind::Pine
+                            && (temp_t < 0.26 || ty > 380.0);
                         crate::procedural_trees::stamp_procedural_tree(
                             &mut chunk,
                             &skel,
@@ -316,6 +327,7 @@ pub fn generate_landscape_chunk_ex(
                             base_z,
                             voxel_m,
                             tcx.wrapping_mul(23) ^ tcz.wrapping_mul(37),
+                            snow_pine,
                         );
                     }
                     continue;
@@ -359,6 +371,7 @@ pub fn generate_landscape_chunk_ex(
                                 base_z,
                                 voxel_m,
                                 tcx.wrapping_mul(17) ^ tcz.wrapping_mul(31),
+                                false,
                             );
                         }
                         continue;
@@ -370,6 +383,7 @@ pub fn generate_landscape_chunk_ex(
                             voxel_m,
                         );
                         if base_y <= ty + skel.total_height + 1.0 && base_y + chunk_m >= ty - 0.5 {
+                            let snow_pine = temp_t < 0.26 || ty > 380.0;
                             crate::procedural_trees::stamp_procedural_tree(
                                 &mut chunk,
                                 &skel,
@@ -381,6 +395,7 @@ pub fn generate_landscape_chunk_ex(
                                 base_z,
                                 voxel_m,
                                 tcx.wrapping_mul(19) ^ tcz.wrapping_mul(29),
+                                snow_pine,
                             );
                         }
                         continue;

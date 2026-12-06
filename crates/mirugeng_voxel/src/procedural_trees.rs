@@ -626,6 +626,7 @@ pub fn stamp_procedural_tree(
     base_z: f32,
     voxel_m: f32,
     seed_hash: i32,
+    snow_dusted: bool,
 ) {
     let lx0 = (((tx - skel.max_radius - base_x) / voxel_m).floor() as i32 + 1)
         .clamp(0, PADDED_SIZE as i32 - 1) as usize;
@@ -678,6 +679,7 @@ pub fn stamp_procedural_tree(
                 }
 
                 let mut min_d = 9.0f32;
+                let mut best_upper = false;
                 let mut canopy_noise_cached: Option<(f32, f32)> = None;
 
                 for shelf in &skel.leaf_shelves {
@@ -729,6 +731,7 @@ pub fn stamp_procedural_tree(
 
                     if d < min_d {
                         min_d = d;
+                        best_upper = nv > 0.22;
                     }
                 }
 
@@ -774,7 +777,12 @@ pub fn stamp_procedural_tree(
                         let edge_rnd =
                             hash3_f32(lx as i32 + seed_hash, ly as i32, lz as i32 - seed_hash);
                         if willow_hang || min_d < 0.72 || edge_rnd > 0.24 {
-                            chunk.set(lx, ly, lz, skel.leaf_mat);
+                            let mat = if snow_dusted && best_upper && !willow_hang && min_d > 0.52 {
+                                material::SNOW
+                            } else {
+                                skel.leaf_mat
+                            };
+                            chunk.set(lx, ly, lz, mat);
                         }
                     }
                 }

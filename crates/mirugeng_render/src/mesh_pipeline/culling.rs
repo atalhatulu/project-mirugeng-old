@@ -45,6 +45,7 @@ pub struct MeshFrameStats {
     pub culled_chunks: u32,
     pub rendered_triangles: u64,
     pub rendered_voxels: u64,
+    pub lod_voxels: [u64; 10],
 }
 
 /// 6 düzlemli görüş kesik-piramidi (Gribb-Hartmann frustum çıkarımı).
