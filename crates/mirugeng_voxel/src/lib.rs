@@ -18,8 +18,7 @@ pub mod terrain_noise;
 
 pub use editable_world::{
     lod_aligned_xz_range, lod_aligned_xz_range_q, lod_cy_range, ChunkKey, EditableMicroWorld,
-    InfiniteChunkStreamer, StreamTick, StreamedChunkResult, LOD_COUNT, LOD_MAX_CY, LOD_RADIUS,
-    LOD_VOXEL_M, LOD_Y_RADIUS, NEAR_MAX_CX, NEAR_MAX_CY, NEAR_MIN_CX, NEAR_MIN_CY,
+    InfiniteChunkStreamer, StreamTick, StreamedChunkResult, LOD_COUNT, LOD_VOXEL_M,
 };
 pub use greedy_mesher::{
     generate_landscape_chunk, greedy_mesh_chunk, sample_landscape_height_m, sample_planet_climate,

@@ -11,13 +11,8 @@ use crate::material;
 
 pub use crate::chunk_streamer::{
     lod_aligned_xz_range, lod_aligned_xz_range_q, lod_cy_range, ChunkKey, InfiniteChunkStreamer,
-    StreamTick, StreamedChunkResult, LOD_COUNT, LOD_MAX_CY, LOD_RADIUS, LOD_VOXEL_M, LOD_Y_RADIUS,
+    StreamTick, StreamedChunkResult, LOD_COUNT, LOD_VOXEL_M,
 };
-
-pub const NEAR_MIN_CX: i32 = -6;
-pub const NEAR_MAX_CX: i32 = 5;
-pub const NEAR_MIN_CY: i32 = 0;
-pub const NEAR_MAX_CY: i32 = 7;
 
 pub struct EditableMicroWorld {
     seed: u64,

@@ -32,10 +32,6 @@ pub const LOD_VOXEL_M: [f32; LOD_COUNT] = [
     32.0,
     64.0,
 ];
-pub const LOD_RADIUS: [i32; LOD_COUNT] = [4, 6, 6, 6, 6, 6, 6, 6, 6, 18];
-/// Dikey (Y) kayan LOD yarıçapı.
-pub const LOD_Y_RADIUS: [i32; LOD_COUNT] = [4, 4, 4, 4, 3, 2, 1, 1, 1, 1];
-pub const LOD_MAX_CY: [i32; LOD_COUNT] = [7, 15, 19, 11, 7, 3, 1, 1, 1, 1];
 
 /// Kalite profiline göre (`0=DUSUK, 1=ORTA, 2=YUKSEK, 3=ULTRA`) üst kademeye tam `2x` hizalı X/Z aralığı.
 #[inline]
