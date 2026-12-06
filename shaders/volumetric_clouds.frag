@@ -351,7 +351,7 @@ void main() {
         if (do_mid) {
             if (!hit_mid) continue;
             float march_len = min(t1_mid - t0_mid, 7200.0);
-            int steps = (mode >= 2) ? 16 : 10;
+            int steps = (mode >= 2) ? 12 : 8;
             float base_dt = march_len / float(steps);
             for (int i = 0; i < steps; ++i) {
                 if (transmittance < 0.02) break;
@@ -388,7 +388,7 @@ void main() {
         } else {
             if (!hit_lo) continue;
             float march_len = min(t1_lo - t0_lo, 7600.0);
-            int steps = (mode >= 2) ? 44 : 28;
+            int steps = (mode >= 2) ? 32 : 20;
             float base_dt = march_len / float(steps);
             for (int i = 0; i < steps; ++i) {
                 if (transmittance < 0.02) break;
@@ -405,9 +405,8 @@ void main() {
                 float dens = sample_cloud_density(pos, min_y, max_y, time, coverage);
                 if (dens > 0.004) {
                     float sun_occ = 0.0;
-                    sun_occ += sample_cloud_density(pos + light_dir * 95.0, min_y, max_y, time, coverage) * 0.55;
-                    sun_occ += sample_cloud_density(pos + light_dir * 260.0, min_y, max_y, time, coverage) * 0.85;
-                    sun_occ += sample_cloud_density(pos + light_dir * 520.0, min_y, max_y, time, coverage) * 0.70;
+                    sun_occ += sample_cloud_density(pos + light_dir * 110.0, min_y, max_y, time, coverage) * 0.95;
+                    sun_occ += sample_cloud_density(pos + light_dir * 340.0, min_y, max_y, time, coverage) * 1.15;
 
                     float beer = max(exp(-sun_occ * 1.55), exp(-sun_occ * 0.42) * 0.28);
                     float powder = 1.0 - 0.52 * exp(-dens * 2.8);
@@ -477,7 +476,7 @@ void main() {
         float shaft_end = min(t_scene, 2400.0);
         float sun_cone = smoothstep(0.18, 0.94, cos_th);
         if (shaft_end > 8.0 && light_dir.y > 0.04 && sun_cone > 0.005) {
-            int ray_steps = (mode >= 2) ? 20 : 12;
+            int ray_steps = (mode >= 2) ? 14 : 9;
             float r_dt = (shaft_end - 6.0) / float(ray_steps);
             float shaft_phase = sun_cone * (0.18 + hg_phase(cos_th, 0.72) * 1.65);
             float shaft_accum = 0.0;

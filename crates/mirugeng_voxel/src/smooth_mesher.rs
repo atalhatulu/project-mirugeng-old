@@ -1,5 +1,7 @@
 //! Pürüzsüz (smooth) sürekli yükseklik ağı mesher'ı (`MIRUGENG_SMOOTH=1`).
 
+use std::sync::OnceLock;
+
 use crate::greedy_mesher::{
     material_color_rgba, smooth_y_step, GreedyChunkMesh, VoxelVertex, GREEDY_CHUNK_SIZE,
     LANDSCAPE_WATER_Y_M,
@@ -7,15 +9,17 @@ use crate::greedy_mesher::{
 use crate::material;
 use crate::terrain_noise::{biome_surface_rgba, sample_landscape_height_m};
 
+static SMOOTH_ENABLED: OnceLock<bool> = OnceLock::new();
+
 #[inline]
 pub fn use_smooth_for_lod(_lod: u8) -> bool {
-    std::env::var("MIRUGENG_SMOOTH").is_ok()
+    *SMOOTH_ENABLED.get_or_init(|| std::env::var("MIRUGENG_SMOOTH").is_ok())
 }
 
 /// Geriye dönük uyumluluk yardımcısı (`MIRUGENG_SMOOTH=1`).
 #[inline]
 pub fn smooth_terrain_enabled() -> bool {
-    std::env::var("MIRUGENG_SMOOTH").is_ok()
+    *SMOOTH_ENABLED.get_or_init(|| std::env::var("MIRUGENG_SMOOTH").is_ok())
 }
 
 /// Kare bloklar yerine tam pürüzsüz sürekli yükseklik ağı + yumuşak normalli dağ/vadi/su üretir.

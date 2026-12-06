@@ -111,7 +111,7 @@ pub fn generate_flora_around(
     // 1. MİKRO-VOKSEL ÇİMEN, ÇİÇEK, EĞRELTİ, SAZLIK & BİYOM KAYALARI
     {
         let cell = 1.80f64;
-        let rad_cells = 86i32;
+        let rad_cells = 68i32;
         let cx0 = (anchor_x / cell).floor() as i32;
         let cz0 = (anchor_z / cell).floor() as i32;
         for dz in -rad_cells..=rad_cells {

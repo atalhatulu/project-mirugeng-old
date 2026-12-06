@@ -122,9 +122,8 @@ pub struct StreamedChunkResult {
 pub struct StreamTick {
     pub added: Vec<StreamedChunkResult>,
     pub evicted: Vec<ChunkKey>,
-    /// Tüm alt çocukları (2x2x2 = 8 çocuk) GPU'ya hazır olan üst kademe chunk'ları.
-    /// Bir kaba chunk yalnızca TÜM çocukları hazır olunca gizlenir -> ilerlerken SIFIR anlık boşluk!
-    pub covered_parents: HashSet<ChunkKey>,
+    /// Tüm alt çocukları (2x2x2 = 8 çocuk) GPU'ya hazır olan üst kademe chunk'ları (yalnızca değiştiğinde dolu döner).
+    pub covered_parents: Option<HashSet<ChunkKey>>,
     pub loaded_count: usize,
     pub pending_count: usize,
 }
@@ -183,6 +182,8 @@ pub struct InfiniteChunkStreamer {
     lod_quality: u8,
     quality_dirty: bool,
     initialized: bool,
+    cached_hidden: HashSet<ChunkKey>,
+    hidden_dirty: bool,
     job_queue: Arc<(Mutex<SharedStreamQueue>, Condvar)>,
     res_rx: Receiver<StreamedChunkResult>,
     workers: Vec<JoinHandle<()>>,
@@ -259,6 +260,8 @@ impl InfiniteChunkStreamer {
             lod_quality: 1, // Varsayılan ORTA (~6.1 km ufuk)
             quality_dirty: false,
             initialized: false,
+            cached_hidden: HashSet::new(),
+            hidden_dirty: true,
             job_queue,
             res_rx,
             workers,
@@ -413,6 +416,7 @@ impl InfiniteChunkStreamer {
                     .collect();
                 for key in to_evict {
                     self.loaded.remove(&key);
+                    self.hidden_dirty = true;
                     evicted.push(key);
                 }
 
@@ -430,15 +434,44 @@ impl InfiniteChunkStreamer {
                     }
                 }
                 if centers_changed {
+                    let seed = self.seed;
                     let mut enqueue_box = |lod: usize, center: (i32, i32, i32), q_use: u8| {
                         let (ccx, ccy, ccz) = center;
                         let (x_min, x_max) = lod_aligned_xz_range_q(lod, ccx, q_use);
                         let (z_min, z_max) = lod_aligned_xz_range_q(lod, ccz, q_use);
                         let (cy_min, cy_max) = lod_cy_range(lod, ccy);
+                        let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
+                        let smooth = use_smooth_for_lod(lod as u8);
 
                         for cz in z_min..=z_max {
+                            let wz0 = cz as f32 * span;
                             for cx in x_min..=x_max {
-                                for cy in cy_min..=cy_max {
+                                let wx0 = cx as f32 * span;
+                                let col_cy_max = if lod >= 4 && !smooth {
+                                    let mut col_max_h = LANDSCAPE_WATER_Y_M;
+                                    for &(ox, oz) in &[
+                                        (0.0f32, 0.0f32),
+                                        (1.0, 0.0),
+                                        (0.0, 1.0),
+                                        (1.0, 1.0),
+                                        (0.5, 0.5),
+                                    ] {
+                                        let h = sample_landscape_height_m(
+                                            wx0 + ox * span,
+                                            wz0 + oz * span,
+                                            seed,
+                                        );
+                                        if h > col_max_h {
+                                            col_max_h = h;
+                                        }
+                                    }
+                                    (((col_max_h + span.max(256.0)) / span).ceil() as i32)
+                                        .max(cy_min)
+                                        .min(cy_max)
+                                } else {
+                                    cy_max
+                                };
+                                for cy in cy_min..=col_cy_max {
                                     let key = (lod as u8, cx, cy, cz);
                                     if !self.loaded.contains(&key) && !self.pending.contains(&key) {
                                         self.pending.insert(key);
@@ -472,7 +505,9 @@ impl InfiniteChunkStreamer {
                     total_popped += 1;
                     self.pending.remove(&res.key);
                     if in_keep_range(res.key) {
-                        self.loaded.insert(res.key);
+                        if self.loaded.insert(res.key) {
+                            self.hidden_dirty = true;
+                        }
                         if !res.mesh.is_empty() {
                             drained_non_empty += 1;
                         }
@@ -483,91 +518,103 @@ impl InfiniteChunkStreamer {
             }
         }
 
-        // Atomik ebeveyn-çocuk kapsama + çakışma (Z-fighting) önleme:
-        // - Smooth -> Smooth (2x2 yatay, cy=0)
-        // - Smooth -> Voxel (2x2 yatay sütunların tüm `cy_min..=cy_max` aralığı hazır olmalı!)
-        // - Voxel -> Voxel (2x2x2 = 8 çocuk)
-        let mut covered_parents = HashSet::new();
-        for &(lod, cx, cy, cz) in &self.loaded {
-            if lod >= 1 {
-                let child_lod = lod - 1;
-                let parent_smooth = use_smooth_for_lod(lod);
-                let child_smooth = use_smooth_for_lod(child_lod);
-                let mut all_ready = true;
-                if parent_smooth && child_smooth {
-                    's2s: for dz in 0..2 {
-                        for dx in 0..2 {
-                            if !self.loaded.contains(&(child_lod, cx * 2 + dx, 0, cz * 2 + dz)) {
-                                all_ready = false;
-                                break 's2s;
-                            }
-                        }
-                    }
-                } else if parent_smooth && !child_smooth {
-                    let (cy_min, cy_max) = lod_cy_range(child_lod as usize, centers[child_lod as usize].1);
-                    's2v: for dz in 0..2 {
-                        for dx in 0..2 {
-                            for ccy in cy_min..=cy_max {
-                                if !self.loaded.contains(&(child_lod, cx * 2 + dx, ccy, cz * 2 + dz)) {
-                                    all_ready = false;
-                                    break 's2v;
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    'v2v: for dz in 0..2 {
-                        for dy in 0..2 {
+        let out_covered_parents = if self.hidden_dirty {
+            let mut covered_parents = HashSet::new();
+            for &(lod, cx, cy, cz) in &self.loaded {
+                if lod >= 1 {
+                    let child_lod = lod - 1;
+                    let parent_smooth = use_smooth_for_lod(lod);
+                    let child_smooth = use_smooth_for_lod(child_lod);
+                    let mut all_ready = true;
+                    if parent_smooth && child_smooth {
+                        's2s: for dz in 0..2 {
                             for dx in 0..2 {
-                                if !self.loaded.contains(&(
-                                    child_lod,
-                                    cx * 2 + dx,
-                                    cy * 2 + dy,
-                                    cz * 2 + dz,
-                                )) {
+                                if !self
+                                    .loaded
+                                    .contains(&(child_lod, cx * 2 + dx, 0, cz * 2 + dz))
+                                {
                                     all_ready = false;
-                                    break 'v2v;
+                                    break 's2s;
+                                }
+                            }
+                        }
+                    } else if parent_smooth && !child_smooth {
+                        let (cy_min, cy_max) =
+                            lod_cy_range(child_lod as usize, centers[child_lod as usize].1);
+                        's2v: for dz in 0..2 {
+                            for dx in 0..2 {
+                                for ccy in cy_min..=cy_max {
+                                    if !self.loaded.contains(&(
+                                        child_lod,
+                                        cx * 2 + dx,
+                                        ccy,
+                                        cz * 2 + dz,
+                                    )) {
+                                        all_ready = false;
+                                        break 's2v;
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        'v2v: for dz in 0..2 {
+                            for dy in 0..2 {
+                                for dx in 0..2 {
+                                    if !self.loaded.contains(&(
+                                        child_lod,
+                                        cx * 2 + dx,
+                                        cy * 2 + dy,
+                                        cz * 2 + dz,
+                                    )) {
+                                        all_ready = false;
+                                        break 'v2v;
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                if all_ready {
-                    covered_parents.insert((lod, cx, cy, cz));
+                    if all_ready {
+                        covered_parents.insert((lod, cx, cy, cz));
+                    }
                 }
             }
-        }
 
-        // Eksik kalan yarım çocuk gruplarını herhangi bir atası (LOD+1..9) hâlâ görünürken gizle (0 Z-fighting!)
-        let mut hidden_chunks = covered_parents.clone();
-        for &(lod, cx, cy, cz) in &self.loaded {
-            let mut ax = cx;
-            let mut ay = cy;
-            let mut az = cz;
-            let mut has_visible_ancestor = false;
-            for p_lod in (lod + 1)..(LOD_COUNT as u8) {
-                ax = ax.div_euclid(2);
-                ay = if use_smooth_for_lod(p_lod) {
-                    0
-                } else {
-                    ay.div_euclid(2)
-                };
-                az = az.div_euclid(2);
-                let anc = (p_lod, ax, ay, az);
-                if self.loaded.contains(&anc) && !covered_parents.contains(&anc) {
-                    has_visible_ancestor = true;
-                    break;
+            // Eksik kalan yarım çocuk gruplarını herhangi bir atası (LOD+1..9) hâlâ görünürken gizle (0 Z-fighting!)
+            let mut hidden_chunks = covered_parents.clone();
+            for &(lod, cx, cy, cz) in &self.loaded {
+                let mut ax = cx;
+                let mut ay = cy;
+                let mut az = cz;
+                let mut has_visible_ancestor = false;
+                for p_lod in (lod + 1)..(LOD_COUNT as u8) {
+                    ax = ax.div_euclid(2);
+                    ay = if use_smooth_for_lod(p_lod) {
+                        0
+                    } else {
+                        ay.div_euclid(2)
+                    };
+                    az = az.div_euclid(2);
+                    let anc = (p_lod, ax, ay, az);
+                    if self.loaded.contains(&anc) && !covered_parents.contains(&anc) {
+                        has_visible_ancestor = true;
+                        break;
+                    }
+                }
+                if has_visible_ancestor {
+                    hidden_chunks.insert((lod, cx, cy, cz));
                 }
             }
-            if has_visible_ancestor {
-                hidden_chunks.insert((lod, cx, cy, cz));
-            }
-        }
+            self.cached_hidden = hidden_chunks;
+            self.hidden_dirty = false;
+            Some(self.cached_hidden.clone())
+        } else {
+            None
+        };
 
         StreamTick {
             added,
             evicted,
-            covered_parents: hidden_chunks,
+            covered_parents: out_covered_parents,
             loaded_count: self.loaded.len(),
             pending_count: self.pending.len(),
         }

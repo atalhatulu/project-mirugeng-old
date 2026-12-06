@@ -156,7 +156,9 @@ impl MirugengApp {
             None
         };
         let tick = self.streamer.update(feet_p, forward, zoom_focus, 160);
-        self.covered_parents = tick.covered_parents;
+        if let Some(cp) = tick.covered_parents {
+            self.covered_parents = cp;
+        }
         self.stream_loaded = tick.loaded_count;
         self.stream_pending = tick.pending_count;
 

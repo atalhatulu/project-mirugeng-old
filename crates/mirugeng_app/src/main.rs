@@ -274,7 +274,7 @@ impl MirugengApp {
             debug_lod_colors: true,
             view_mode: 0,
             shadows_enabled: true,
-            cloud_mode: 2,  // Varsayilan ULTRA
+            cloud_mode: 1,  // Varsayilan ORTA (ESC menusunden ULTRA acilabilir)
             lod_quality: 1, // Varsayilan ORTA (6.1 km sis ufku)
             fps_cap: 60,    // Varsayilan 60 FPS kilit
             frozen_cull_vp: None,
