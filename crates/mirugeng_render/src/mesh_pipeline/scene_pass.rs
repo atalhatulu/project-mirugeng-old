@@ -16,6 +16,7 @@ impl VoxelMeshPipeline {
         &mut self,
         ctx: &VulkanContext,
         cmd: vk::CommandBuffer,
+        frame_slot: usize,
         swapchain_image: vk::Image,
         frame_desc_set: vk::DescriptorSet,
         indirect_buf: vk::Buffer,
@@ -119,25 +120,7 @@ impl VoxelMeshPipeline {
                 &[],
             );
 
-            // A) Gökyüzü + bulutlar (tel kafes modunda koyu zemin net kalsın diye atlanır)
-            if !wireframe {
-                ctx.device.cmd_bind_pipeline(
-                    cmd,
-                    vk::PipelineBindPoint::GRAPHICS,
-                    self.sky_pipeline,
-                );
-                let sky_push = MeshPushConstants::default();
-                ctx.device.cmd_push_constants(
-                    cmd,
-                    self.pipeline_layout,
-                    vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
-                    0,
-                    bytemuck::bytes_of(&sky_push),
-                );
-                ctx.device.cmd_draw(cmd, 3, 1, 0, 0);
-            }
-
-            // B) Opak (veya F2 Tel Kafes) Tüm Statik + Dinamik Chunk'lar — TEK VB/IB + TEK Multi-Draw Indirect!
+            // A) Opak (veya F2 Tel Kafes) Tüm Statik + Dinamik Chunk'lar — TEK VB/IB + TEK Multi-Draw Indirect!
             if solid_count > 0 {
                 ctx.device.cmd_bind_pipeline(
                     cmd,
@@ -165,7 +148,7 @@ impl VoxelMeshPipeline {
                 );
             }
 
-            // B.5) GPU-Instanced Mikro-Voksel Çimen, Çiçek & Çakıl (0-50m tam, 50-160m seyreltme)
+            // A.5) GPU-Instanced Mikro-Voksel Çimen, Çiçek & Çakıl (0-50m tam, 50-160m seyreltme)
             if cam_pos.y <= 1650.0 && !wireframe {
                 const FLORA_FADE: [f32; FLORA_SPECIES_COUNT] = [
                     160.0, 160.0, 160.0, 160.0, 160.0, 160.0, 160.0, 160.0, 280.0, 120.0, 120.0,
@@ -181,7 +164,7 @@ impl VoxelMeshPipeline {
                     0,
                     &[
                         self.flora_vertex_buffer.buffer,
-                        self.flora_instance_buffer.buffer,
+                        self.flora_instance_buffers[frame_slot].buffer,
                     ],
                     &[0, 0],
                 );
@@ -224,6 +207,24 @@ impl VoxelMeshPipeline {
                     );
                     stats.rendered_triangles += ((rng.index_count / 3) as u64) * (cnt as u64);
                 }
+            }
+
+            // B) Gökyüzü + Yörünge Gezegeni (opak arazi ve floradan SONRA, depth_test=LESS_OR_EQUAL z=1.0 -> Early-Z ile sıfır overdraw!)
+            if !wireframe {
+                ctx.device.cmd_bind_pipeline(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.sky_pipeline,
+                );
+                let sky_push = MeshPushConstants::default();
+                ctx.device.cmd_push_constants(
+                    cmd,
+                    self.pipeline_layout,
+                    vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                    0,
+                    bytemuck::bytes_of(&sky_push),
+                );
+                ctx.device.cmd_draw(cmd, 3, 1, 0, 0);
             }
 
             // C) Yansımalı sakin su yüzeyi geçişi — TEK Multi-Draw Indirect çağrısı!
@@ -323,8 +324,8 @@ impl VoxelMeshPipeline {
                 &vk::DependencyInfo::default().image_memory_barriers(&post_barriers),
             );
 
-            // 1.6 Sonraki kare için Hi-Z Max-Depth Mip Piramidi üret (COMPUTE)
-            self.hiz_cull.dispatch_build_hiz(ctx, cmd);
+            // 1.6 Sonraki kare için Hi-Z Max-Depth Mip Piramidi üret (COMPUTE, frame_slot yalıtımlı)
+            self.hiz_cull.dispatch_build_hiz(ctx, cmd, frame_slot);
 
             // Pass 2 (Yalnızca Renk, LOAD_OP_LOAD): Derinlik-duyarlı 3B Hacimsel Bulut Denizi + HUD
             let color_att_post = vk::RenderingAttachmentInfo::default()
@@ -375,22 +376,7 @@ impl VoxelMeshPipeline {
                 ctx.device.cmd_draw(cmd, 3, 1, 0, 0);
             }
 
-            ctx.device.cmd_end_rendering(cmd);
-
-            // Pass 2B: Debug HUD + Nişangah (veya ESC Ayarlar Menüsü)
-            ctx.device.cmd_begin_rendering(cmd, &post_ri);
-            ctx.device.cmd_set_viewport(cmd, 0, &[viewport]);
-            ctx.device.cmd_set_scissor(cmd, 0, &[scissor]);
-            ctx.device.cmd_bind_descriptor_sets(
-                cmd,
-                vk::PipelineBindPoint::GRAPHICS,
-                self.pipeline_layout,
-                0,
-                &[frame_desc_set],
-                &[],
-            );
-
-            // E) Debug HUD + Nişangah (veya ESC Ayarlar Menüsü)
+            // E) Debug HUD + Nişangah (veya ESC Ayarlar Menüsü) — aynı render pass içinde
             ctx.device
                 .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.hud_pipeline);
             let hud_push = MeshPushConstants {

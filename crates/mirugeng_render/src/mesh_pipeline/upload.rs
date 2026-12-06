@@ -32,30 +32,24 @@ impl VoxelMeshPipeline {
         }
     }
 
-    /// 8 biyom bitki/ağaç/çimen türünün GPU-Instanced tamponunu günceller (< 0.1 ms, zero-stall).
+    /// 8 biyom bitki/ağaç/çimen türünün GPU-Instanced tamponunu günceller (< 0.1 ms, zero-stall, FRAMES_IN_FLIGHT güvenli).
     pub fn update_flora_instances(
         &mut self,
         anchor: DVec3,
         species_lists: &[Vec<FloraInstance>; FLORA_SPECIES_COUNT],
     ) {
         self.flora_anchor = anchor;
-        let mut packed: Vec<FloraInstance> = Vec::with_capacity(MAX_FLORA_INSTANCES);
+        self.flora_packed_cpu.clear();
         for sp in 0..FLORA_SPECIES_COUNT {
-            let start = packed.len() as u32;
-            let avail = MAX_FLORA_INSTANCES.saturating_sub(packed.len());
+            let start = self.flora_packed_cpu.len() as u32;
+            let avail = MAX_FLORA_INSTANCES.saturating_sub(self.flora_packed_cpu.len());
             let take = species_lists[sp].len().min(avail);
-            packed.extend_from_slice(&species_lists[sp][..take]);
+            self.flora_packed_cpu
+                .extend_from_slice(&species_lists[sp][..take]);
             self.flora_offsets[sp] = start;
             self.flora_counts[sp] = take as u32;
         }
-        if !packed.is_empty() {
-            let bytes = bytemuck::cast_slice(&packed);
-            if let Some(alloc) = self.flora_instance_buffer.allocation.as_mut() {
-                if let Some(mapped) = alloc.mapped_slice_mut() {
-                    mapped[..bytes.len()].copy_from_slice(bytes);
-                }
-            }
-        }
+        self.flora_slot_dirty = [true; FRAMES_IN_FLIGHT];
     }
 
     /// Sıfır-beklemeli (zero-stall) Arena + Ring Staging chunk ekleme/güncelleme:

@@ -259,6 +259,7 @@ pub fn greedy_mesh_chunk(
     let mut cols_y = [[0u64; PADDED_SIZE]; PADDED_SIZE];
     let mut cols_z = [[0u64; PADDED_SIZE]; PADDED_SIZE];
     let mut water_y = [[0u64; PADDED_SIZE]; PADDED_SIZE];
+    let mut has_water = false;
 
     for z in 0..PADDED_SIZE {
         for y in 0..PADDED_SIZE {
@@ -280,12 +281,13 @@ pub fn greedy_mesh_chunk(
                     }
                 } else if m == material::WATER {
                     water_y[x][z] |= 1u64 << y;
+                    has_water = true;
                 }
             }
         }
     }
     out.naive_quad_count = naive_solid_voxels * 6;
-    if naive_solid_voxels == 0 && water_y.iter().all(|row| row.iter().all(|&b| b == 0)) {
+    if naive_solid_voxels == 0 && !has_water {
         return out;
     }
 
@@ -302,9 +304,49 @@ pub fn greedy_mesh_chunk(
         let axis = (face_dir / 2) as usize; // 0=X, 1=Y, 2=Z
         let is_pos = (face_dir & 1) == 0;
 
+        // Her sütunun görünür yüz bitmask'ını yön başına 1 kez hesapla ve boş dilimleri tamamen atla
+        let mut vis_cols = [0u64; GREEDY_CHUNK_SIZE * GREEDY_CHUNK_SIZE];
+        let mut slice_active_mask = 0u64;
+        let skirt_axis = axis == 0 || axis == 2;
+        let skirt_bit = if is_pos {
+            1u64 << GREEDY_CHUNK_SIZE
+        } else {
+            1u64 << 1
+        };
+        for v in 0..GREEDY_CHUNK_SIZE {
+            let pv = v + 1;
+            for u in 0..GREEDY_CHUNK_SIZE {
+                let pu = u + 1;
+                let col = match axis {
+                    0 => cols_x[pu][pv],
+                    1 => cols_y[pu][pv],
+                    _ => cols_z[pu][pv],
+                };
+                let vis_bits = if is_pos {
+                    col & !(col >> 1)
+                } else {
+                    col & !(col << 1)
+                } & INNER_MASK;
+                vis_cols[u + v * GREEDY_CHUNK_SIZE] = vis_bits;
+                slice_active_mask |= vis_bits;
+                if skirt_axis && (col & skirt_bit) != 0 {
+                    slice_active_mask |= skirt_bit;
+                }
+            }
+        }
+        if slice_active_mask == 0 {
+            continue;
+        }
+
         // Her dilim (slice = 0..32) için görünür yüzleri bitmask'tan çıkar ve 2B greedy birleştir
         for slice in 0..GREEDY_CHUNK_SIZE {
             let p_slice = slice + 1;
+            let slice_bit = 1u64 << p_slice;
+            if (slice_active_mask & slice_bit) == 0 {
+                continue;
+            }
+            let is_skirt_slice = skirt_axis
+                && ((is_pos && slice == GREEDY_CHUNK_SIZE - 1) || (!is_pos && slice == 0));
             let mut any_in_slice = false;
             mask.fill(0);
 
@@ -312,28 +354,19 @@ pub fn greedy_mesh_chunk(
                 let pv = v + 1;
                 for u in 0..GREEDY_CHUNK_SIZE {
                     let pu = u + 1;
-
-                    let col = match axis {
-                        0 => cols_x[pu][pv], // u=y, v=z
-                        1 => cols_y[pu][pv], // u=x, v=z
-                        _ => cols_z[pu][pv], // u=x, v=y
-                    };
-
-                    // Binary face culling: 1 bit kaydırma ile görünür yüz testi!
-                    let vis_bits = if is_pos {
-                        col & !(col >> 1)
-                    } else {
-                        col & !(col << 1)
-                    } & INNER_MASK;
-
-                    let is_visible = (vis_bits & (1u64 << p_slice)) != 0;
+                    let is_visible = (vis_cols[u + v * GREEDY_CHUNK_SIZE] & slice_bit) != 0;
 
                     // LOD sınır dikişi eteği (skirt): dış ±X / ±Z chunk kenarlarında yüzeye yakın
                     // ilk 3 vokselin yan yüzünü koru ki farklı LOD kademeleri arasında gökyüzü sızmasın!
                     let is_lod_skirt = !is_visible
-                        && (axis == 0 || axis == 2)
-                        && ((is_pos && slice == GREEDY_CHUNK_SIZE - 1) || (!is_pos && slice == 0))
-                        && (col & (1u64 << p_slice)) != 0
+                        && is_skirt_slice
+                        && {
+                            let col = match axis {
+                                0 => cols_x[pu][pv],
+                                _ => cols_z[pu][pv],
+                            };
+                            (col & slice_bit) != 0
+                        }
                         && {
                             let (bx, by, bz) = if axis == 0 {
                                 (p_slice, pu, pv)
@@ -520,103 +553,118 @@ pub fn greedy_mesh_chunk(
     }
 
     // 3. Yansımalı sakin su yüzeyi (+Y üst yüzleri, 2B greedy birleştirilmiş!)
-    let mut wmask = [false; GREEDY_CHUNK_SIZE * GREEDY_CHUNK_SIZE];
-    for slice in 0..GREEDY_CHUNK_SIZE {
-        let p_slice = slice + 1;
-        let mut any_w = false;
-        wmask.fill(false);
-
+    if has_water {
+        let mut water_active_mask = 0u64;
         for z in 0..GREEDY_CHUNK_SIZE {
             for x in 0..GREEDY_CHUNK_SIZE {
                 let col_w = water_y[x + 1][z + 1];
-                let col_o = cols_y[x + 1][z + 1];
-                let above_empty = ((col_w | col_o) & (1u64 << (p_slice + 1))) == 0;
-                if (col_w & (1u64 << p_slice)) != 0 && above_empty {
-                    wmask[x + z * GREEDY_CHUNK_SIZE] = true;
-                    any_w = true;
-                    out.culled_quad_count += 1;
+                if col_w != 0 {
+                    let col_o = cols_y[x + 1][z + 1];
+                    water_active_mask |= (col_w & !((col_w | col_o) >> 1)) & INNER_MASK;
                 }
             }
         }
-        if !any_w {
-            continue;
-        }
+        let mut wmask = [false; GREEDY_CHUNK_SIZE * GREEDY_CHUNK_SIZE];
         let rgba = material_color_rgba(material::WATER, LANDSCAPE_WATER_Y_M, 2);
-        let sy = (slice + 1) as u32;
-        for z in 0..GREEDY_CHUNK_SIZE {
-            let mut x = 0;
-            while x < GREEDY_CHUNK_SIZE {
-                if !wmask[x + z * GREEDY_CHUNK_SIZE] {
-                    x += 1;
-                    continue;
+        for slice in 0..GREEDY_CHUNK_SIZE {
+            let p_slice = slice + 1;
+            if (water_active_mask & (1u64 << p_slice)) == 0 {
+                continue;
+            }
+            let mut any_w = false;
+            wmask.fill(false);
+
+            for z in 0..GREEDY_CHUNK_SIZE {
+                for x in 0..GREEDY_CHUNK_SIZE {
+                    let col_w = water_y[x + 1][z + 1];
+                    let col_o = cols_y[x + 1][z + 1];
+                    let above_empty = ((col_w | col_o) & (1u64 << (p_slice + 1))) == 0;
+                    if (col_w & (1u64 << p_slice)) != 0 && above_empty {
+                        wmask[x + z * GREEDY_CHUNK_SIZE] = true;
+                        any_w = true;
+                        out.culled_quad_count += 1;
+                    }
                 }
-                let mut w = 1;
-                while x + w < GREEDY_CHUNK_SIZE && wmask[(x + w) + z * GREEDY_CHUNK_SIZE] {
-                    w += 1;
-                }
-                let mut h = 1;
-                'grow_wh: while z + h < GREEDY_CHUNK_SIZE {
-                    for k in 0..w {
-                        if !wmask[(x + k) + (z + h) * GREEDY_CHUNK_SIZE] {
-                            break 'grow_wh;
+            }
+            if !any_w {
+                continue;
+            }
+            let sy = (slice + 1) as u32;
+            for z in 0..GREEDY_CHUNK_SIZE {
+                let mut x = 0;
+                while x < GREEDY_CHUNK_SIZE {
+                    if !wmask[x + z * GREEDY_CHUNK_SIZE] {
+                        x += 1;
+                        continue;
+                    }
+                    let mut w = 1;
+                    while x + w < GREEDY_CHUNK_SIZE && wmask[(x + w) + z * GREEDY_CHUNK_SIZE] {
+                        w += 1;
+                    }
+                    let mut h = 1;
+                    'grow_wh: while z + h < GREEDY_CHUNK_SIZE {
+                        for k in 0..w {
+                            if !wmask[(x + k) + (z + h) * GREEDY_CHUNK_SIZE] {
+                                break 'grow_wh;
+                            }
+                        }
+                        h += 1;
+                    }
+                    for dz in 0..h {
+                        for dx in 0..w {
+                            wmask[(x + dx) + (z + dz) * GREEDY_CHUNK_SIZE] = false;
                         }
                     }
-                    h += 1;
+                    let base = out.water_vertices.len() as u32;
+                    let (x0, x1) = (x as u32, (x + w) as u32);
+                    let (z0, z1) = (z as u32, (z + h) as u32);
+                    out.water_vertices.push(VoxelVertex::pack(
+                        x0,
+                        sy,
+                        z0,
+                        2,
+                        3,
+                        material::WATER as u32,
+                        rgba,
+                    ));
+                    out.water_vertices.push(VoxelVertex::pack(
+                        x1,
+                        sy,
+                        z0,
+                        2,
+                        3,
+                        material::WATER as u32,
+                        rgba,
+                    ));
+                    out.water_vertices.push(VoxelVertex::pack(
+                        x1,
+                        sy,
+                        z1,
+                        2,
+                        3,
+                        material::WATER as u32,
+                        rgba,
+                    ));
+                    out.water_vertices.push(VoxelVertex::pack(
+                        x0,
+                        sy,
+                        z1,
+                        2,
+                        3,
+                        material::WATER as u32,
+                        rgba,
+                    ));
+                    out.water_indices.extend_from_slice(&[
+                        base,
+                        base + 2,
+                        base + 1,
+                        base,
+                        base + 3,
+                        base + 2,
+                    ]);
+                    out.greedy_quad_count += 1;
+                    x += w;
                 }
-                for dz in 0..h {
-                    for dx in 0..w {
-                        wmask[(x + dx) + (z + dz) * GREEDY_CHUNK_SIZE] = false;
-                    }
-                }
-                let base = out.water_vertices.len() as u32;
-                let (x0, x1) = (x as u32, (x + w) as u32);
-                let (z0, z1) = (z as u32, (z + h) as u32);
-                out.water_vertices.push(VoxelVertex::pack(
-                    x0,
-                    sy,
-                    z0,
-                    2,
-                    3,
-                    material::WATER as u32,
-                    rgba,
-                ));
-                out.water_vertices.push(VoxelVertex::pack(
-                    x1,
-                    sy,
-                    z0,
-                    2,
-                    3,
-                    material::WATER as u32,
-                    rgba,
-                ));
-                out.water_vertices.push(VoxelVertex::pack(
-                    x1,
-                    sy,
-                    z1,
-                    2,
-                    3,
-                    material::WATER as u32,
-                    rgba,
-                ));
-                out.water_vertices.push(VoxelVertex::pack(
-                    x0,
-                    sy,
-                    z1,
-                    2,
-                    3,
-                    material::WATER as u32,
-                    rgba,
-                ));
-                out.water_indices.extend_from_slice(&[
-                    base,
-                    base + 2,
-                    base + 1,
-                    base,
-                    base + 3,
-                    base + 2,
-                ]);
-                out.greedy_quad_count += 1;
-                x += w;
             }
         }
     }

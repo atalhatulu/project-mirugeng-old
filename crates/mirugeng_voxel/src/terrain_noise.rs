@@ -406,6 +406,9 @@ pub(crate) fn sample_cave_override(
     }
 
     let field = raw_cave_field(wx, wy, wz, seed) * floor_fade * depth_fade;
+    if field <= -0.09 {
+        return None;
+    }
     let is_grotto = vnoise3(wx * 0.014, wy * 0.020, wz * 0.014, seed ^ 0xC715) > 0.57;
 
     if field > 0.0 {

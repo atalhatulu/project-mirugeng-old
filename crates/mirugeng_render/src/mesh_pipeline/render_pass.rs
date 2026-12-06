@@ -116,6 +116,18 @@ impl VoxelMeshPipeline {
         }
 
         let frame_slot = ctx.current_frame % FRAMES_IN_FLIGHT;
+        // Fence sonrası bu slot GPU tarafından serbest: bekleyen flora instance verisini güvenle yaz
+        if self.flora_slot_dirty[frame_slot] {
+            if !self.flora_packed_cpu.is_empty() {
+                let bytes = bytemuck::cast_slice(&self.flora_packed_cpu);
+                if let Some(alloc) = self.flora_instance_buffers[frame_slot].allocation.as_mut() {
+                    if let Some(mapped) = alloc.mapped_slice_mut() {
+                        mapped[..bytes.len()].copy_from_slice(bytes);
+                    }
+                }
+            }
+            self.flora_slot_dirty[frame_slot] = false;
+        }
         let frame_desc_set = self.descriptor_sets[frame_slot];
         let swapchain_image = ctx.swapchain.images[image_index as usize];
         let ext = self.color_target.extent;
@@ -344,31 +356,45 @@ impl VoxelMeshPipeline {
                 }
             }
 
-            let is_frozen_cull = frustum_frozen;
+            let curved_cull_aabb =
+                |min_b: [f32; 3], max_b: [f32; 3]| -> ([f32; 3], [f32; 3]) {
+                    let dx = min_b[0].abs().max(max_b[0].abs());
+                    let dz = min_b[2].abs().max(max_b[2].abs());
+                    let d_sq = dx * dx + dz * dz;
+                    // voxel_mesh.vert eğrilik düşüşü: d^2 / (2 * 1_737_400) + h_scale yatay pay
+                    let drop_margin = d_sq / (2.0 * 1_737_400.0) * 1.15 + 4.0;
+                    let xz_pad = d_sq.sqrt() * 0.003;
+                    (
+                        [min_b[0] - xz_pad, min_b[1] - drop_margin, min_b[2] - xz_pad],
+                        [max_b[0] + xz_pad, max_b[1], max_b[2] + xz_pad],
+                    )
+                };
+
             for ch in &self.chunks {
                 let fade_u32 = lod_fade_packed(ch.key);
                 if ch.disabled || (is_covered(ch.key) && fade_u32 == 0) {
                     continue;
                 }
                 let (rmin, rmax) = rel_aabb(ch.aabb_min, ch.aabb_max, cull_cam_pos);
-                if is_frozen_cull && !aabb_in_frustum(&planes, rmin, rmax) {
+                let (cmin, cmax) = curved_cull_aabb(rmin, rmax);
+                if !aabb_in_frustum(&planes, cmin, cmax) {
                     stats.culled_chunks += 1;
+                    continue;
+                }
+                if chunk_metas.len() >= max_metas {
                     continue;
                 }
                 stats.rendered_chunks += 1;
                 stats.rendered_voxels += ch.voxel_count as u64;
                 stats.lod_voxels[(ch.key.0 as usize).min(9)] += ch.voxel_count as u64;
-                if chunk_metas.len() >= max_metas {
-                    continue;
-                }
                 let ro = rel_origin(ch.origin);
                 let flash_u32 = (self.chunk_flash.get(&ch.key).copied().unwrap_or(0.0).clamp(0.0, 1.0) * 65535.0).round() as u32;
                 let meta_idx = chunk_metas.len() as u32;
                 chunk_metas.push(GpuChunkMeta {
                     origin_scale: [ro[0], ro[1], ro[2], ch.voxel_m],
                     flags: [fade_u32, flash_u32, 0, 0],
-                    aabb_min: [rmin[0], rmin[1], rmin[2], 0.0],
-                    aabb_max: [rmax[0], rmax[1], rmax[2], 0.0],
+                    aabb_min: [cmin[0], cmin[1], cmin[2], 0.0],
+                    aabb_max: [cmax[0], cmax[1], cmax[2], 0.0],
                 });
                 if ch.index_count > 0 && solid_cmds.len() < MAX_MDI_DRAWS {
                     solid_cmds.push(vk::DrawIndexedIndirectCommand {
@@ -398,16 +424,17 @@ impl VoxelMeshPipeline {
                     continue;
                 }
                 let (rmin, rmax) = rel_aabb(dch.aabb_min, dch.aabb_max, cull_cam_pos);
-                if is_frozen_cull && !aabb_in_frustum(&planes, rmin, rmax) {
+                let (cmin, cmax) = curved_cull_aabb(rmin, rmax);
+                if !aabb_in_frustum(&planes, cmin, cmax) {
                     stats.culled_chunks += 1;
+                    continue;
+                }
+                if chunk_metas.len() >= max_metas {
                     continue;
                 }
                 stats.rendered_chunks += 1;
                 stats.rendered_voxels += dch.voxel_count as u64;
                 stats.lod_voxels[(dch.key.0 as usize).min(9)] += dch.voxel_count as u64;
-                if chunk_metas.len() >= max_metas {
-                    continue;
-                }
                 let ro = rel_origin(dch.origin);
                 let flash_u32 = (self.chunk_flash.get(&dch.key).copied().unwrap_or(0.0).clamp(0.0, 1.0) * 65535.0).round() as u32;
                 let meta_idx = chunk_metas.len() as u32;
@@ -415,8 +442,8 @@ impl VoxelMeshPipeline {
                 chunk_metas.push(GpuChunkMeta {
                     origin_scale: [ro[0], ro[1], ro[2], dch.voxel_m],
                     flags: [fade_u32, flash_u32, is_phys, 0],
-                    aabb_min: [rmin[0], rmin[1], rmin[2], 0.0],
-                    aabb_max: [rmax[0], rmax[1], rmax[2], 0.0],
+                    aabb_min: [cmin[0], cmin[1], cmin[2], 0.0],
+                    aabb_max: [cmax[0], cmax[1], cmax[2], 0.0],
                 });
                 if dch.solid_index_count > 0 && solid_cmds.len() < MAX_MDI_DRAWS {
                     if let (Some(vb), Some(ib)) = (dch.solid_vb, dch.solid_ib) {
@@ -480,6 +507,7 @@ impl VoxelMeshPipeline {
         self.record_shadow_pass(
             ctx,
             cmd,
+            frame_slot,
             frame_desc_set,
             indirect_buf,
             ind_offsets,
@@ -508,6 +536,7 @@ impl VoxelMeshPipeline {
         self.record_scene_pass(
             ctx,
             cmd,
+            frame_slot,
             swapchain_image,
             frame_desc_set,
             indirect_buf,

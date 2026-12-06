@@ -351,7 +351,7 @@ void main() {
         if (do_mid) {
             if (!hit_mid) continue;
             float march_len = min(t1_mid - t0_mid, 7200.0);
-            int steps = (mode >= 2) ? 12 : 8;
+            int steps = (mode >= 2) ? 10 : 6;
             float base_dt = march_len / float(steps);
             for (int i = 0; i < steps; ++i) {
                 if (transmittance < 0.02) break;
@@ -388,7 +388,7 @@ void main() {
         } else {
             if (!hit_lo) continue;
             float march_len = min(t1_lo - t0_lo, 7600.0);
-            int steps = (mode >= 2) ? 32 : 20;
+            int steps = (mode >= 2) ? 26 : 16;
             float base_dt = march_len / float(steps);
             for (int i = 0; i < steps; ++i) {
                 if (transmittance < 0.02) break;
@@ -476,7 +476,7 @@ void main() {
         float shaft_end = min(t_scene, 2400.0);
         float sun_cone = smoothstep(0.18, 0.94, cos_th);
         if (shaft_end > 8.0 && light_dir.y > 0.04 && sun_cone > 0.005) {
-            int ray_steps = (mode >= 2) ? 14 : 9;
+            int ray_steps = (mode >= 2) ? 10 : 7;
             float r_dt = (shaft_end - 6.0) / float(ray_steps);
             float shaft_phase = sun_cone * (0.18 + hg_phase(cos_th, 0.72) * 1.65);
             float shaft_accum = 0.0;

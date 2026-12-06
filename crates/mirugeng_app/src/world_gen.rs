@@ -5,10 +5,11 @@ use std::thread;
 
 use glam::{DMat4, DVec3, Mat4, Vec3};
 use mirugeng_render::{ChunkDrawRecord, SHADOW_MAP_RES};
+use mirugeng_voxel::chunk_streamer::MIN_WORLD_Y_M;
 use mirugeng_voxel::{
-    generate_landscape_chunk, greedy_mesh_chunk, lod_aligned_xz_range, lod_cy_range,
-    smooth_mesh_chunk, use_smooth_for_lod, ChunkKey, GreedyChunkMesh, PaddedChunk, VoxelVertex,
-    GREEDY_CHUNK_SIZE, LOD_COUNT, LOD_VOXEL_M,
+    generate_landscape_chunk, greedy_mesh_chunk, lod_aligned_xz_range_q, lod_cy_range,
+    sample_landscape_height_m, smooth_mesh_chunk, use_smooth_for_lod, ChunkKey, GreedyChunkMesh,
+    PaddedChunk, VoxelVertex, GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M, LOD_COUNT, LOD_VOXEL_M,
 };
 
 pub struct BuiltLandscape {
@@ -24,18 +25,37 @@ pub struct BuiltLandscape {
 /// Pencere anında (< 0.5 sn) açılsın diye başlangıçta yalnızca oyuncunun altındaki `LOD 0` (12.5 cm) senkron üretilir;
 /// `LOD 1..=9` halkaları pencere açıldığı anda (ve harita açılış animasyonu oynarken) `InfiniteChunkStreamer` ile arka planda akar.
 pub fn build_landscape_parallel(seed: u64, center: Vec3) -> BuiltLandscape {
+    build_landscape_parallel_with_quality(seed, center, 1)
+}
+
+pub fn build_landscape_parallel_with_quality(
+    seed: u64,
+    center: Vec3,
+    quality: u8,
+) -> BuiltLandscape {
+    // Başlangıç senkron yükünü seçili kaliteye hizala ama YUKSEK/ULTRA'da açılış < 0.5s kalsın diye 1'de tut
+    // (dış halkalar arka planda asenkron akar).
+    let init_q = quality.min(1);
+    let ground_y =
+        sample_landscape_height_m(center.x, center.z, seed).max(LANDSCAPE_WATER_Y_M);
+    let anchor_y = center.y.min(ground_y + 18.0).max(MIN_WORLD_Y_M);
     let mut jobs: Vec<ChunkKey> = Vec::new();
     for lod in 0..=0usize.min(LOD_COUNT - 1) {
         let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
+        let min_cy = (MIN_WORLD_Y_M / span).floor() as i32;
         let ccx = (center.x / span).floor() as i32;
-        let ccy = (center.y / span).floor().max(0.0) as i32;
+        let ccy = ((anchor_y / span).floor() as i32).max(min_cy);
         let ccz = (center.z / span).floor() as i32;
-        let (x_min, x_max) = lod_aligned_xz_range(lod, ccx);
-        let (z_min, z_max) = lod_aligned_xz_range(lod, ccz);
+        let (x_min, x_max) = lod_aligned_xz_range_q(lod, ccx, init_q);
+        let (z_min, z_max) = lod_aligned_xz_range_q(lod, ccz, init_q);
         let (cy_min, cy_max) = lod_cy_range(lod, ccy);
         for cz in z_min..=z_max {
+            let wz_mid = (cz as f32 + 0.5) * span;
             for cx in x_min..=x_max {
-                for cy in cy_min..=cy_max {
+                let wx_mid = (cx as f32 + 0.5) * span;
+                let col_max_h = sample_landscape_height_m(wx_mid, wz_mid, seed).max(LANDSCAPE_WATER_Y_M);
+                let col_cy_max = (((col_max_h + 48.0) / span).floor() as i32).min(cy_max);
+                for cy in cy_min..=col_cy_max {
                     jobs.push((lod as u8, cx, cy, cz));
                 }
             }

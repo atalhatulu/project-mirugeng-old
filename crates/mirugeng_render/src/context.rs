@@ -396,18 +396,25 @@ impl VulkanContext {
         }
 
         // Present Mode Seçimi:
-        // Varsayılan FIFO (VSync -> sessiz fan, sıfır yırtılma). Benchmark için RUGENG_PRESENT_MODE=MAILBOX|IMMEDIATE.
+        // Varsayılan MAILBOX (mevcutsa 60 FPS altında 30 FPS VSync kilitlenmesini önler), yoksa FIFO.
+        // Ortam değişkeni ile (MIRUGENG_PRESENT_MODE veya RUGENG_PRESENT_MODE) IMMEDIATE/MAILBOX/FIFO seçilebilir.
         let present_modes = unsafe {
             surface_loader
                 .get_physical_device_surface_present_modes(physical_device, surface)
                 .unwrap_or_default()
         };
-        let target_mode_env = std::env::var("RUGENG_PRESENT_MODE").unwrap_or_default();
+        let target_mode_env = std::env::var("MIRUGENG_PRESENT_MODE")
+            .or_else(|_| std::env::var("RUGENG_PRESENT_MODE"))
+            .unwrap_or_default();
         let chosen_present_mode = match target_mode_env.to_uppercase().as_str() {
             "IMMEDIATE" if present_modes.contains(&vk::PresentModeKHR::IMMEDIATE) => {
                 vk::PresentModeKHR::IMMEDIATE
             }
+            "FIFO" => vk::PresentModeKHR::FIFO,
             "MAILBOX" if present_modes.contains(&vk::PresentModeKHR::MAILBOX) => {
+                vk::PresentModeKHR::MAILBOX
+            }
+            _ if present_modes.contains(&vk::PresentModeKHR::MAILBOX) => {
                 vk::PresentModeKHR::MAILBOX
             }
             _ => vk::PresentModeKHR::FIFO,

@@ -104,7 +104,9 @@ pub struct VoxelMeshPipeline {
     indirect_buffers: [GpuBuf; FRAMES_IN_FLIGHT],
     flora_vertex_buffer: GpuBuf,
     flora_index_buffer: GpuBuf,
-    flora_instance_buffer: GpuBuf,
+    flora_instance_buffers: [GpuBuf; FRAMES_IN_FLIGHT],
+    flora_packed_cpu: Vec<FloraInstance>,
+    flora_slot_dirty: [bool; FRAMES_IN_FLIGHT],
     flora_ranges: [FloraMeshRange; FLORA_SPECIES_COUNT],
     flora_offsets: [u32; FLORA_SPECIES_COUNT],
     flora_counts: [u32; FLORA_SPECIES_COUNT],
@@ -581,13 +583,23 @@ impl VoxelMeshPipeline {
             vk::BufferUsageFlags::INDEX_BUFFER,
             "flora_ib",
         )?;
-        let flora_instance_buffer = GpuBuf::create(
-            ctx,
-            (MAX_FLORA_INSTANCES * std::mem::size_of::<FloraInstance>()) as u64,
-            vk::BufferUsageFlags::VERTEX_BUFFER,
-            MemoryLocation::CpuToGpu,
-            "flora_inst",
-        )?;
+        let flora_inst_bytes = (MAX_FLORA_INSTANCES * std::mem::size_of::<FloraInstance>()) as u64;
+        let flora_instance_buffers = [
+            GpuBuf::create(
+                ctx,
+                flora_inst_bytes,
+                vk::BufferUsageFlags::VERTEX_BUFFER,
+                MemoryLocation::CpuToGpu,
+                "flora_inst_0",
+            )?,
+            GpuBuf::create(
+                ctx,
+                flora_inst_bytes,
+                vk::BufferUsageFlags::VERTEX_BUFFER,
+                MemoryLocation::CpuToGpu,
+                "flora_inst_1",
+            )?,
+        ];
 
         let solid_pipeline = build_graphics_pipeline(
             ctx,
@@ -598,7 +610,7 @@ impl VoxelMeshPipeline {
             depth_format,
             true,
             vk::PolygonMode::FILL,
-            vk::CullModeFlags::NONE,
+            vk::CullModeFlags::BACK,
             true,
             true,
             false,
@@ -641,7 +653,7 @@ impl VoxelMeshPipeline {
             false,
             vk::PolygonMode::FILL,
             vk::CullModeFlags::NONE,
-            false,
+            true,
             false,
             false,
         )?;
@@ -721,7 +733,9 @@ impl VoxelMeshPipeline {
             indirect_buffers,
             flora_vertex_buffer,
             flora_index_buffer,
-            flora_instance_buffer,
+            flora_instance_buffers,
+            flora_packed_cpu: Vec::with_capacity(MAX_FLORA_INSTANCES),
+            flora_slot_dirty: [false; FRAMES_IN_FLIGHT],
             flora_ranges,
             flora_offsets: [0; FLORA_SPECIES_COUNT],
             flora_counts: [0; FLORA_SPECIES_COUNT],
@@ -848,7 +862,9 @@ impl VoxelMeshPipeline {
         }
         self.flora_vertex_buffer.destroy(ctx);
         self.flora_index_buffer.destroy(ctx);
-        self.flora_instance_buffer.destroy(ctx);
+        for b in &mut self.flora_instance_buffers {
+            b.destroy(ctx);
+        }
         self.dynamic_chunks.clear();
         for q in &mut self.retired_vb_slices {
             q.clear();

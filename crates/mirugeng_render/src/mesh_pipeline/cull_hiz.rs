@@ -23,11 +23,41 @@ struct ChunkCullPush {
     hiz_params: [f32; 4], // x: hiz_w, y: hiz_h, z: max_mip, w: use_hiz
 }
 
+struct HizPyramid {
+    image: vk::Image,
+    alloc: Option<Allocation>,
+    full_view: vk::ImageView,
+    mip_views: Vec<vk::ImageView>,
+    hiz_sets: Vec<vk::DescriptorSet>,
+    hiz_valid: bool,
+    layout_initialized: bool,
+}
+
+impl HizPyramid {
+    fn destroy_images(&mut self, ctx: &VulkanContext) {
+        unsafe {
+            for v in self.mip_views.drain(..) {
+                ctx.device.destroy_image_view(v, None);
+            }
+            if self.full_view != vk::ImageView::null() {
+                ctx.device.destroy_image_view(self.full_view, None);
+                self.full_view = vk::ImageView::null();
+            }
+            if self.image != vk::Image::null() {
+                ctx.device.destroy_image(self.image, None);
+                self.image = vk::Image::null();
+            }
+        }
+        if let Some(alloc) = self.alloc.take() {
+            if let Ok(mut guard) = ctx.allocator.lock() {
+                let _ = guard.free(alloc);
+            }
+        }
+    }
+}
+
 pub(super) struct HizCullResources {
-    hiz_image: vk::Image,
-    hiz_alloc: Option<Allocation>,
-    hiz_full_view: vk::ImageView,
-    hiz_mip_views: Vec<vk::ImageView>,
+    pyramids: [HizPyramid; FRAMES_IN_FLIGHT],
     mip_levels: u32,
     width: u32,
     height: u32,
@@ -37,16 +67,12 @@ pub(super) struct HizCullResources {
     hiz_pipeline_layout: vk::PipelineLayout,
     hiz_pipeline: vk::Pipeline,
     hiz_pool: vk::DescriptorPool,
-    hiz_sets: Vec<vk::DescriptorSet>,
 
     cull_dsl: vk::DescriptorSetLayout,
     cull_pipeline_layout: vk::PipelineLayout,
     cull_pipeline: vk::Pipeline,
     cull_pool: vk::DescriptorPool,
     cull_sets: [vk::DescriptorSet; FRAMES_IN_FLIGHT],
-
-    pub(super) hiz_valid: bool,
-    hiz_layout_initialized: bool,
 }
 
 fn calc_mip_levels(w: u32, h: u32) -> u32 {
@@ -158,8 +184,28 @@ impl HizCullResources {
     ) -> Result<Self, String> {
         let w = extent.width.max(1);
         let h = extent.height.max(1);
-        let (hiz_image, hiz_alloc, hiz_full_view, hiz_mip_views, mip_levels) =
-            create_hiz_image_and_views(ctx, w, h)?;
+        let (img0, alloc0, fv0, mips0, mip_levels) = create_hiz_image_and_views(ctx, w, h)?;
+        let (img1, alloc1, fv1, mips1, _) = create_hiz_image_and_views(ctx, w, h)?;
+        let pyramids = [
+            HizPyramid {
+                image: img0,
+                alloc: Some(alloc0),
+                full_view: fv0,
+                mip_views: mips0,
+                hiz_sets: Vec::new(),
+                hiz_valid: false,
+                layout_initialized: false,
+            },
+            HizPyramid {
+                image: img1,
+                alloc: Some(alloc1),
+                full_view: fv1,
+                mip_views: mips1,
+                hiz_sets: Vec::new(),
+                hiz_valid: false,
+                layout_initialized: false,
+            },
+        ];
 
         let hiz_sampler = unsafe {
             ctx.device
@@ -235,8 +281,8 @@ impl HizCullResources {
             res[0]
         };
 
-        // Maksimum 16 mip seviyesi destekleyecek pool
-        let max_mips_pool = 16u32;
+        // Maksimum 16 mip seviyesi × FRAMES_IN_FLIGHT destekleyecek pool
+        let max_mips_pool = 16u32 * FRAMES_IN_FLIGHT as u32;
         let hiz_pool_sizes = [
             vk::DescriptorPoolSize::default()
                 .ty(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
@@ -371,7 +417,7 @@ impl HizCullResources {
                 .range(indirect_buffers[fi].size);
             let hiz_info = vk::DescriptorImageInfo::default()
                 .sampler(hiz_sampler)
-                .image_view(hiz_full_view)
+                .image_view(pyramids[fi].full_view)
                 .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
             let writes = [
                 vk::WriteDescriptorSet::default()
@@ -401,10 +447,7 @@ impl HizCullResources {
         }
 
         let mut this = Self {
-            hiz_image,
-            hiz_alloc: Some(hiz_alloc),
-            hiz_full_view,
-            hiz_mip_views,
+            pyramids,
             mip_levels,
             width: w,
             height: h,
@@ -413,66 +456,65 @@ impl HizCullResources {
             hiz_pipeline_layout,
             hiz_pipeline,
             hiz_pool,
-            hiz_sets: Vec::new(),
             cull_dsl,
             cull_pipeline_layout,
             cull_pipeline,
             cull_pool,
             cull_sets,
-            hiz_valid: false,
-            hiz_layout_initialized: false,
         };
         this.rebuild_hiz_sets(ctx, depth_view)?;
         Ok(this)
     }
 
     fn rebuild_hiz_sets(&mut self, ctx: &VulkanContext, depth_view: vk::ImageView) -> Result<(), String> {
-        if !self.hiz_sets.is_empty() {
-            unsafe {
-                let _ = ctx.device.free_descriptor_sets(self.hiz_pool, &self.hiz_sets);
-            }
-            self.hiz_sets.clear();
-        }
         let layouts = vec![self.hiz_dsl; self.mip_levels as usize];
-        self.hiz_sets = unsafe {
-            ctx.device
-                .allocate_descriptor_sets(
-                    &vk::DescriptorSetAllocateInfo::default()
-                        .descriptor_pool(self.hiz_pool)
-                        .set_layouts(&layouts),
-                )
-                .map_err(|e| format!("Hi-Z set alloc hatasi: {e}"))?
-        };
-        for mip in 0..(self.mip_levels as usize) {
-            let (src_view, src_layout) = if mip == 0 {
-                (depth_view, vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL)
-            } else {
-                (
-                    self.hiz_mip_views[mip - 1],
-                    vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-                )
+        for pyr in &mut self.pyramids {
+            if !pyr.hiz_sets.is_empty() {
+                unsafe {
+                    let _ = ctx.device.free_descriptor_sets(self.hiz_pool, &pyr.hiz_sets);
+                }
+                pyr.hiz_sets.clear();
+            }
+            pyr.hiz_sets = unsafe {
+                ctx.device
+                    .allocate_descriptor_sets(
+                        &vk::DescriptorSetAllocateInfo::default()
+                            .descriptor_pool(self.hiz_pool)
+                            .set_layouts(&layouts),
+                    )
+                    .map_err(|e| format!("Hi-Z set alloc hatasi: {e}"))?
             };
-            let src_info = vk::DescriptorImageInfo::default()
-                .sampler(self.hiz_sampler)
-                .image_view(src_view)
-                .image_layout(src_layout);
-            let dst_info = vk::DescriptorImageInfo::default()
-                .image_view(self.hiz_mip_views[mip])
-                .image_layout(vk::ImageLayout::GENERAL);
-            let writes = [
-                vk::WriteDescriptorSet::default()
-                    .dst_set(self.hiz_sets[mip])
-                    .dst_binding(0)
-                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                    .image_info(std::slice::from_ref(&src_info)),
-                vk::WriteDescriptorSet::default()
-                    .dst_set(self.hiz_sets[mip])
-                    .dst_binding(1)
-                    .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
-                    .image_info(std::slice::from_ref(&dst_info)),
-            ];
-            unsafe {
-                ctx.device.update_descriptor_sets(&writes, &[]);
+            for mip in 0..(self.mip_levels as usize) {
+                let (src_view, src_layout) = if mip == 0 {
+                    (depth_view, vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL)
+                } else {
+                    (
+                        pyr.mip_views[mip - 1],
+                        vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                    )
+                };
+                let src_info = vk::DescriptorImageInfo::default()
+                    .sampler(self.hiz_sampler)
+                    .image_view(src_view)
+                    .image_layout(src_layout);
+                let dst_info = vk::DescriptorImageInfo::default()
+                    .image_view(pyr.mip_views[mip])
+                    .image_layout(vk::ImageLayout::GENERAL);
+                let writes = [
+                    vk::WriteDescriptorSet::default()
+                        .dst_set(pyr.hiz_sets[mip])
+                        .dst_binding(0)
+                        .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                        .image_info(std::slice::from_ref(&src_info)),
+                    vk::WriteDescriptorSet::default()
+                        .dst_set(pyr.hiz_sets[mip])
+                        .dst_binding(1)
+                        .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                        .image_info(std::slice::from_ref(&dst_info)),
+                ];
+                unsafe {
+                    ctx.device.update_descriptor_sets(&writes, &[]);
+                }
             }
         }
         Ok(())
@@ -486,24 +528,29 @@ impl HizCullResources {
     ) -> Result<(), String> {
         let w = extent.width.max(1);
         let h = extent.height.max(1);
-        self.destroy_hiz_images(ctx);
-        let (hiz_image, hiz_alloc, hiz_full_view, hiz_mip_views, mip_levels) =
-            create_hiz_image_and_views(ctx, w, h)?;
-        self.hiz_image = hiz_image;
-        self.hiz_alloc = Some(hiz_alloc);
-        self.hiz_full_view = hiz_full_view;
-        self.hiz_mip_views = hiz_mip_views;
+        for pyr in &mut self.pyramids {
+            pyr.destroy_images(ctx);
+        }
+        let mut mip_levels = 1;
+        for pyr in &mut self.pyramids {
+            let (img, alloc, fv, mips, ml) = create_hiz_image_and_views(ctx, w, h)?;
+            pyr.image = img;
+            pyr.alloc = Some(alloc);
+            pyr.full_view = fv;
+            pyr.mip_views = mips;
+            pyr.hiz_valid = false;
+            pyr.layout_initialized = false;
+            mip_levels = ml;
+        }
         self.mip_levels = mip_levels;
         self.width = w;
         self.height = h;
-        self.hiz_valid = false;
-        self.hiz_layout_initialized = false;
 
         self.rebuild_hiz_sets(ctx, depth_view)?;
         for fi in 0..FRAMES_IN_FLIGHT {
             let hiz_info = vk::DescriptorImageInfo::default()
                 .sampler(self.hiz_sampler)
-                .image_view(self.hiz_full_view)
+                .image_view(self.pyramids[fi].full_view)
                 .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
             let wset = vk::WriteDescriptorSet::default()
                 .dst_set(self.cull_sets[fi])
@@ -532,7 +579,8 @@ impl HizCullResources {
         if total == 0 {
             return;
         }
-        if !self.hiz_layout_initialized {
+        let pyr = &mut self.pyramids[frame_slot];
+        if !pyr.layout_initialized {
             let sub = vk::ImageSubresourceRange::default()
                 .aspect_mask(vk::ImageAspectFlags::COLOR)
                 .base_mip_level(0)
@@ -546,7 +594,7 @@ impl HizCullResources {
                 .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
                 .old_layout(vk::ImageLayout::UNDEFINED)
                 .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-                .image(self.hiz_image)
+                .image(pyr.image)
                 .subresource_range(sub);
             unsafe {
                 ctx.device.cmd_pipeline_barrier2(
@@ -554,7 +602,7 @@ impl HizCullResources {
                     &vk::DependencyInfo::default().image_memory_barriers(std::slice::from_ref(&bar)),
                 );
             }
-            self.hiz_layout_initialized = true;
+            pyr.layout_initialized = true;
         }
         let push = ChunkCullPush {
             cmd_params: [solid_offset_cmds, solid_count, water_offset_cmds, water_count],
@@ -562,7 +610,7 @@ impl HizCullResources {
                 self.width as f32,
                 self.height as f32,
                 self.mip_levels.saturating_sub(1) as f32,
-                if self.hiz_valid { 1.0 } else { 0.0 },
+                if pyr.hiz_valid { 1.0 } else { 0.0 },
             ],
         };
         unsafe {
@@ -600,13 +648,19 @@ impl HizCullResources {
         }
     }
 
-    pub(super) fn dispatch_build_hiz(&mut self, ctx: &VulkanContext, cmd: vk::CommandBuffer) {
+    pub(super) fn dispatch_build_hiz(
+        &mut self,
+        ctx: &VulkanContext,
+        cmd: vk::CommandBuffer,
+        frame_slot: usize,
+    ) {
         let all_mips_sub = vk::ImageSubresourceRange::default()
             .aspect_mask(vk::ImageAspectFlags::COLOR)
             .base_mip_level(0)
             .level_count(self.mip_levels)
             .base_array_layer(0)
             .layer_count(1);
+        let pyr = &mut self.pyramids[frame_slot];
         unsafe {
             let init_bar = vk::ImageMemoryBarrier2::default()
                 .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
@@ -615,7 +669,7 @@ impl HizCullResources {
                 .dst_access_mask(vk::AccessFlags2::SHADER_STORAGE_WRITE)
                 .old_layout(vk::ImageLayout::UNDEFINED)
                 .new_layout(vk::ImageLayout::GENERAL)
-                .image(self.hiz_image)
+                .image(pyr.image)
                 .subresource_range(all_mips_sub);
             ctx.device.cmd_pipeline_barrier2(
                 cmd,
@@ -642,7 +696,7 @@ impl HizCullResources {
                     vk::PipelineBindPoint::COMPUTE,
                     self.hiz_pipeline_layout,
                     0,
-                    std::slice::from_ref(&self.hiz_sets[mip as usize]),
+                    std::slice::from_ref(&pyr.hiz_sets[mip as usize]),
                     &[],
                 );
                 ctx.device.cmd_push_constants(
@@ -662,7 +716,7 @@ impl HizCullResources {
                     .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
                     .old_layout(vk::ImageLayout::GENERAL)
                     .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-                    .image(self.hiz_image)
+                    .image(pyr.image)
                     .subresource_range(
                         vk::ImageSubresourceRange::default()
                             .aspect_mask(vk::ImageAspectFlags::COLOR)
@@ -680,32 +734,14 @@ impl HizCullResources {
                 src_h = dst_h;
             }
         }
-        self.hiz_valid = true;
-    }
-
-    fn destroy_hiz_images(&mut self, ctx: &VulkanContext) {
-        unsafe {
-            for v in self.hiz_mip_views.drain(..) {
-                ctx.device.destroy_image_view(v, None);
-            }
-            if self.hiz_full_view != vk::ImageView::null() {
-                ctx.device.destroy_image_view(self.hiz_full_view, None);
-                self.hiz_full_view = vk::ImageView::null();
-            }
-            if self.hiz_image != vk::Image::null() {
-                ctx.device.destroy_image(self.hiz_image, None);
-                self.hiz_image = vk::Image::null();
-            }
-        }
-        if let Some(alloc) = self.hiz_alloc.take() {
-            if let Ok(mut guard) = ctx.allocator.lock() {
-                let _ = guard.free(alloc);
-            }
-        }
+        pyr.hiz_valid = true;
+        pyr.layout_initialized = true;
     }
 
     pub(super) fn destroy(&mut self, ctx: &VulkanContext) {
-        self.destroy_hiz_images(ctx);
+        for pyr in &mut self.pyramids {
+            pyr.destroy_images(ctx);
+        }
         unsafe {
             ctx.device.destroy_sampler(self.hiz_sampler, None);
             ctx.device.destroy_descriptor_pool(self.hiz_pool, None);

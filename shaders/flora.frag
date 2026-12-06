@@ -79,13 +79,21 @@ float sample_csm_flora(vec3 rel_pos, vec3 normal, vec3 light_dir, float dist) {
         return 1.0;
     }
     float texel = scene.shadow_params.w * 1.2;
+    if (dist > 48.0 || ci == 1) {
+        float s = texture(shadow_map, vec4(uv, float(ci), d));
+        return mix(1.0, s, smoothstep(0.06, 0.14, light_dir.y));
+    }
+    const vec2 ROT_OFF[4] = vec2[4](
+        vec2(-0.65, -0.30),
+        vec2( 0.65,  0.30),
+        vec2(-0.30,  0.65),
+        vec2( 0.30, -0.65)
+    );
     float s = 0.0;
-    s += texture(shadow_map, vec4(uv, float(ci), d));
-    s += texture(shadow_map, vec4(uv + vec2(texel, 0.0), float(ci), d));
-    s += texture(shadow_map, vec4(uv + vec2(-texel, 0.0), float(ci), d));
-    s += texture(shadow_map, vec4(uv + vec2(0.0, texel), float(ci), d));
-    s += texture(shadow_map, vec4(uv + vec2(0.0, -texel), float(ci), d));
-    return mix(1.0, s * 0.2, smoothstep(0.06, 0.14, light_dir.y));
+    for (int k = 0; k < 4; ++k) {
+        s += texture(shadow_map, vec4(uv + ROT_OFF[k] * texel, float(ci), d));
+    }
+    return mix(1.0, s * 0.25, smoothstep(0.06, 0.14, light_dir.y));
 }
 
 vec3 aces_tonemap(vec3 x) {
@@ -120,7 +128,9 @@ void main() {
     float back_lit = pow(clamp(dot(rd, light_dir), 0.0, 1.0), 3.0) * v_translucency * 0.42;
 
     float csm = sample_csm_flora(v_rel_pos, n, light_dir, dist);
-    float cld = compute_cloud_shadow(v_world_pos, light_dir, scene.cam_pos_time.w);
+    float cld = (ndotl > 0.001 || back_lit > 0.001)
+        ? compute_cloud_shadow(v_world_pos, light_dir, scene.cam_pos_time.w)
+        : 1.0;
     float vis = csm * cld;
 
     vec3 sun_col = mix(vec3(1.05, 0.96, 0.84), vec3(1.12, 0.58, 0.30), sunset_t);

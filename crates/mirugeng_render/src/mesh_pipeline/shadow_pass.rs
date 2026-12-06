@@ -5,7 +5,10 @@ use bytemuck;
 use glam::DVec3;
 
 use crate::context::VulkanContext;
-use crate::flora::{FLORA_SPECIES_COUNT, SPECIES_BUSH};
+use crate::flora::{
+    FLORA_SPECIES_COUNT, SPECIES_BIRD, SPECIES_BUSH, SPECIES_CACTUS, SPECIES_FIREFLY, SPECIES_FISH,
+    SPECIES_JUNGLE,
+};
 
 use super::{MeshPushConstants, VoxelMeshPipeline, SHADOW_MAP_RES};
 
@@ -15,6 +18,7 @@ impl VoxelMeshPipeline {
         &self,
         ctx: &VulkanContext,
         cmd: vk::CommandBuffer,
+        frame_slot: usize,
         frame_desc_set: vk::DescriptorSet,
         indirect_buf: vk::Buffer,
         ind_offsets: [u64; 4],
@@ -127,12 +131,9 @@ impl VoxelMeshPipeline {
                             cmd_stride as u32,
                         );
                     }
-                    // Mikro-voksel çimen/çiçek/çakıl CSM gölgesi (SPECIES_BOULDER)
+                    // Mikro-voksel çalı/ağaç/kaya CSM gölgesi (C0: 65 m, C1: 95 m; yaratıklar gölge atmaz)
                     if cam_pos.y <= 1650.0 {
-                        const FLORA_FADE: [f32; FLORA_SPECIES_COUNT] = [
-                            160.0, 160.0, 160.0, 160.0, 160.0, 160.0, 160.0, 160.0, 280.0, 120.0,
-                            120.0, 120.0, 120.0,
-                        ];
+                        let cascade_flora_max = if ci == 0 { 65.0f32 } else { 95.0f32 };
                         ctx.device.cmd_bind_pipeline(
                             cmd,
                             vk::PipelineBindPoint::GRAPHICS,
@@ -143,7 +144,7 @@ impl VoxelMeshPipeline {
                             0,
                             &[
                                 self.flora_vertex_buffer.buffer,
-                                self.flora_instance_buffer.buffer,
+                                self.flora_instance_buffers[frame_slot].buffer,
                             ],
                             &[0, 0],
                         );
@@ -155,6 +156,14 @@ impl VoxelMeshPipeline {
                         );
                         let rel_anc = self.flora_anchor - cam_pos;
                         for sp in SPECIES_BUSH..FLORA_SPECIES_COUNT {
+                            if sp == SPECIES_JUNGLE
+                                || sp == SPECIES_CACTUS
+                                || sp == SPECIES_BIRD
+                                || sp == SPECIES_FISH
+                                || sp == SPECIES_FIREFLY
+                            {
+                                continue;
+                            }
                             let cnt = self.flora_counts[sp];
                             if cnt == 0 {
                                 continue;
@@ -165,7 +174,7 @@ impl VoxelMeshPipeline {
                                     rel_anc.x as f32,
                                     rel_anc.y as f32,
                                     rel_anc.z as f32,
-                                    FLORA_FADE[sp],
+                                    cascade_flora_max,
                                 ],
                                 cascade_pad: [ci as u32, 0, 0, 0],
                             };

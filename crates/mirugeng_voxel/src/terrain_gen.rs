@@ -10,6 +10,162 @@ use crate::terrain_noise::{
 /// Gerçek 12.5 cm / 25 cm voksel çimen, çiçek, taş/kaya ve ağaç üretimi aktif.
 const ENABLE_FLORA_AND_TREES: bool = true;
 
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn stamp_coarse_tree(
+    chunk: &mut PaddedChunk,
+    kind: crate::procedural_trees::ProcTreeKind,
+    tree_seed: u64,
+    tx: f32,
+    ty: f32,
+    tz: f32,
+    base_x: f32,
+    base_y: f32,
+    base_z: f32,
+    voxel_m: f32,
+    chunk_m: f32,
+    snow_dusted: bool,
+) {
+    use crate::procedural_trees::ProcTreeKind;
+    let mut r = tree_seed ^ 0x9E37_79B9_7F4A_7C15;
+    r ^= r >> 30;
+    r = r.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    r ^= r >> 27;
+    let u0 = ((r >> 40) as f32) / ((1u32 << 24) as f32);
+    let (trunk_mat, leaf_mat, h_min, h_max, crown_r, trunk_frac): (u8, u8, f32, f32, f32, f32) =
+        match kind {
+        ProcTreeKind::Oak => (material::WOOD, material::LEAVES, 9.0, 14.2, 3.8, 0.56),
+        ProcTreeKind::Birch => (material::BIRCH_WOOD, material::BIRCH_LEAVES, 8.0, 12.4, 2.8, 0.62),
+        ProcTreeKind::AutumnOak => (material::WOOD, material::AUTUMN_LEAVES, 8.4, 13.4, 3.6, 0.56),
+        ProcTreeKind::WeepingWillow => (material::WOOD, material::LEAVES, 8.6, 12.6, 4.2, 0.48),
+        ProcTreeKind::Pine => (material::WOOD, material::LEAVES, 9.8, 15.6, 3.1, 0.32),
+        ProcTreeKind::Jungle => (material::WOOD, material::LEAVES, 12.4, 17.6, 4.8, 0.66),
+        ProcTreeKind::Acacia => (material::WOOD, material::LEAVES, 7.0, 10.6, 4.2, 0.72),
+    };
+    let h = h_min + u0 * (h_max - h_min);
+    if base_y > ty + h + 1.0 || base_y + chunk_m < ty - 0.5 {
+        return;
+    }
+
+    let trunk_r = (0.32f32).max(voxel_m * 0.55);
+    let trunk_top = h * (trunk_frac + 0.18).min(0.92);
+    let canopy_bot = h * trunk_frac;
+    let canopy_mid = (canopy_bot + h) * 0.5;
+    let canopy_half_y = ((h - canopy_bot) * 0.5).max(1.2);
+
+    let lx0 = (((tx - crown_r - base_x) / voxel_m).floor() as i32 + 1)
+        .clamp(0, PADDED_SIZE as i32 - 1) as usize;
+    let lx1 = (((tx + crown_r - base_x) / voxel_m).ceil() as i32 + 1)
+        .clamp(0, PADDED_SIZE as i32 - 1) as usize;
+    let lz0 = (((tz - crown_r - base_z) / voxel_m).floor() as i32 + 1)
+        .clamp(0, PADDED_SIZE as i32 - 1) as usize;
+    let lz1 = (((tz + crown_r - base_z) / voxel_m).ceil() as i32 + 1)
+        .clamp(0, PADDED_SIZE as i32 - 1) as usize;
+    let ly0 = (((ty - 0.2 - base_y) / voxel_m).floor() as i32 + 1)
+        .clamp(0, PADDED_SIZE as i32 - 1) as usize;
+    let ly1 = (((ty + h - base_y) / voxel_m).ceil() as i32 + 1)
+        .clamp(0, PADDED_SIZE as i32 - 1) as usize;
+
+    let trunk_r2 = trunk_r * trunk_r;
+    let is_pine = kind == ProcTreeKind::Pine;
+    for lz in lz0..=lz1 {
+        let dz = base_z + (lz as f32 - 0.5) * voxel_m - tz;
+        let dz2 = dz * dz;
+        for lx in lx0..=lx1 {
+            let dx = base_x + (lx as f32 - 0.5) * voxel_m - tx;
+            let d2_xz = dx * dx + dz2;
+            let in_trunk_xz = d2_xz <= trunk_r2;
+            for ly in ly0..=ly1 {
+                let rel_y = base_y + (ly as f32 - 0.5) * voxel_m - ty;
+                if rel_y < -0.2 || rel_y > h {
+                    continue;
+                }
+                if in_trunk_xz && rel_y <= trunk_top {
+                    chunk.set(lx, ly, lz, trunk_mat);
+                    continue;
+                }
+                if rel_y >= canopy_bot && chunk.get(lx, ly, lz) == material::AIR {
+                    let in_leaf = if is_pine {
+                        let t = ((rel_y - canopy_bot) / (h - canopy_bot)).clamp(0.0, 1.0);
+                        let r_cone = crown_r * (1.0 - t * 0.88);
+                        d2_xz <= r_cone * r_cone
+                    } else {
+                        let ny = (rel_y - canopy_mid) / canopy_half_y;
+                        let r_norm2 = d2_xz / (crown_r * crown_r) + ny * ny;
+                        let h_j = (((lx as u32).wrapping_mul(73856093)
+                            ^ (ly as u32).wrapping_mul(19349663)
+                            ^ (lz as u32).wrapping_mul(83492791))
+                            & 0xFF) as f32
+                            / 255.0;
+                        r_norm2 <= 0.78 + h_j * 0.30
+                    };
+                    if in_leaf {
+                        let mat = if snow_dusted && rel_y > canopy_mid {
+                            material::SNOW
+                        } else {
+                            leaf_mat
+                        };
+                        chunk.set(lx, ly, lz, mat);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn emit_tree(
+    chunk: &mut PaddedChunk,
+    kind: crate::procedural_trees::ProcTreeKind,
+    tree_seed: u64,
+    tx: f32,
+    ty: f32,
+    tz: f32,
+    base_x: f32,
+    base_y: f32,
+    base_z: f32,
+    voxel_m: f32,
+    chunk_m: f32,
+    seed_hash: i32,
+    snow_dusted: bool,
+    high_detail: bool,
+) {
+    if high_detail {
+        let skel = crate::procedural_trees::build_tree_skeleton(kind, tree_seed, voxel_m);
+        if base_y <= ty + skel.total_height + 1.0 && base_y + chunk_m >= ty - 0.5 {
+            crate::procedural_trees::stamp_procedural_tree(
+                chunk,
+                &skel,
+                tx,
+                ty,
+                tz,
+                base_x,
+                base_y,
+                base_z,
+                voxel_m,
+                seed_hash,
+                snow_dusted,
+            );
+        }
+    } else {
+        stamp_coarse_tree(
+            chunk,
+            kind,
+            tree_seed,
+            tx,
+            ty,
+            tz,
+            base_x,
+            base_y,
+            base_z,
+            voxel_m,
+            chunk_m,
+            snow_dusted,
+        );
+    }
+}
+
 /// Bir `(cx, cy, cz)` chunk'ını verilen `voxel_m` ölçeğinde üretir (yakın 12.5cm + orta 50cm + uzak 2m).
 pub fn generate_landscape_chunk(
     cx: i32,
@@ -56,7 +212,7 @@ pub fn generate_landscape_chunk_ex(
         }
     }
 
-    let sky_margin = if ENABLE_FLORA_AND_TREES && voxel_m <= 2.1 {
+    let sky_margin = if ENABLE_FLORA_AND_TREES && voxel_m <= 1.05 {
         20.0
     } else {
         voxel_m * 2.0
@@ -65,7 +221,7 @@ pub fn generate_landscape_chunk_ex(
     if base_y > max_h + sky_margin {
         return chunk;
     }
-    let caves_enabled = voxel_m <= 1.05;
+    let caves_enabled = voxel_m <= 0.30;
     if base_y + chunk_m < min_h - voxel_m * 2.5
         && (!caves_enabled || !chunk_has_potential_cave(base_x, base_y, base_z, chunk_m, max_h, seed))
     {
@@ -79,73 +235,82 @@ pub fn generate_landscape_chunk_ex(
     let flora_on = ENABLE_FLORA_AND_TREES && detail_flora;
 
     // 2. Saf arazi, kaya katmanları, sahil, su ve 3B mağaralar/kristal grottolar
-    for lz in 0..PADDED_SIZE {
-        let wz = base_z + (lz as f32 - 0.5) * voxel_m;
-        for lx in 0..PADDED_SIZE {
-            let wx = base_x + (lx as f32 - 0.5) * voxel_m;
-            let surf_h = heights[lx + lz * PADDED_SIZE];
+    if base_y - voxel_m <= max_h.max(LANDSCAPE_WATER_Y_M) {
+        for lz in 0..PADDED_SIZE {
+            let wz = base_z + (lz as f32 - 0.5) * voxel_m;
+            for lx in 0..PADDED_SIZE {
+                let wx = base_x + (lx as f32 - 0.5) * voxel_m;
+                let surf_h = heights[lx + lz * PADDED_SIZE];
+                let col_top = surf_h.max(LANDSCAPE_WATER_Y_M);
+                if base_y - voxel_m > col_top {
+                    continue;
+                }
 
-            // Yerel eğim (dik uçurumlarda çimen yerine katmanlı kaya çıkar!)
-            let hx = heights[lx.min(PADDED_SIZE - 2) + 1 + lz * PADDED_SIZE];
-            let hz = heights[lx + (lz.min(PADDED_SIZE - 2) + 1) * PADDED_SIZE];
-            let slope = ((hx - surf_h).abs() + (hz - surf_h).abs()) / voxel_m;
+                // Yerel eğim (dik uçurumlarda çimen yerine katmanlı kaya çıkar!)
+                let hx = heights[lx.min(PADDED_SIZE - 2) + 1 + lz * PADDED_SIZE];
+                let hz = heights[lx + (lz.min(PADDED_SIZE - 2) + 1) * PADDED_SIZE];
+                let slope = ((hx - surf_h).abs() + (hz - surf_h).abs()) / voxel_m;
 
-            let _ = flora_on;
-            let (abs_lat_c, temp_c, moist_c, _) = sample_planet_climate(wx, wz, surf_h, seed);
-            let is_desert_c = moist_c < 0.24 && temp_c > 0.56;
-            let is_polar_ice_c = abs_lat_c > 0.968;
+                let _ = flora_on;
+                let (abs_lat_c, temp_c, moist_c, _) = sample_planet_climate(wx, wz, surf_h, seed);
+                let is_desert_c = moist_c < 0.24 && temp_c > 0.56;
+                let is_polar_ice_c = abs_lat_c > 0.968;
 
-            for ly in 0..PADDED_SIZE {
-                let wy = base_y + (ly as f32 - 0.5) * voxel_m;
-                if wy <= surf_h {
-                    if caves_enabled {
-                        if let Some(cave_mat) =
-                            sample_cave_override(wx, wy, wz, surf_h, slope, seed)
-                        {
-                            if cave_mat != material::AIR {
-                                chunk.set(lx, ly, lz, cave_mat);
+                let max_ly = (((col_top - base_y) / voxel_m + 0.5).floor() as isize + 1)
+                    .clamp(0, PADDED_SIZE as isize - 1) as usize;
+                for ly in 0..=max_ly {
+                    let wy = base_y + (ly as f32 - 0.5) * voxel_m;
+                    if wy <= surf_h {
+                        if caves_enabled {
+                            if let Some(cave_mat) =
+                                sample_cave_override(wx, wy, wz, surf_h, slope, seed)
+                            {
+                                if cave_mat != material::AIR {
+                                    chunk.set(lx, ly, lz, cave_mat);
+                                }
+                                continue;
                             }
-                            continue;
                         }
-                    }
-                    let depth = surf_h - wy;
-                    let mat = if temp_c < 0.09 && slope < 1.85 && depth < 3.5 {
-                        material::SNOW
-                    } else if (is_desert_c || (surf_h < LANDSCAPE_WATER_Y_M + 2.8 && abs_lat_c < 0.88))
-                        && slope < 1.35
-                        && depth < 2.4
-                    {
-                        // Subtropikal çöller ve kutup dışı sıcak kıyı kumsalları
-                        material::SAND
-                    } else if slope > 1.35 || surf_h > 460.0 || depth > 2.2 {
-                        let strata = (wy * 0.18 + (wx + wz) * 0.012).sin();
-                        if wy < 46.0 || slope > 2.25 || (surf_h > 400.0 && strata > 0.25) {
-                            material::BASALT
-                        } else if moist_c > 0.56 && depth < 1.6 && surf_h < 220.0 {
-                            material::MOSS_STONE
+                        let depth = surf_h - wy;
+                        let mat = if temp_c < 0.09 && slope < 1.85 && depth < 3.5 {
+                            material::SNOW
+                        } else if (is_desert_c
+                            || (surf_h < LANDSCAPE_WATER_Y_M + 2.8 && abs_lat_c < 0.88))
+                            && slope < 1.35
+                            && depth < 2.4
+                        {
+                            // Subtropikal çöller ve kutup dışı sıcak kıyı kumsalları
+                            material::SAND
+                        } else if slope > 1.35 || surf_h > 460.0 || depth > 2.2 {
+                            let strata = (wy * 0.18 + (wx + wz) * 0.012).sin();
+                            if wy < 46.0 || slope > 2.25 || (surf_h > 400.0 && strata > 0.25) {
+                                material::BASALT
+                            } else if moist_c > 0.56 && depth < 1.6 && surf_h < 220.0 {
+                                material::MOSS_STONE
+                            } else {
+                                material::STONE
+                            }
+                        } else if depth < voxel_m * 1.4 {
+                            material::GRASS
                         } else {
-                            material::STONE
+                            material::DIRT
+                        };
+                        chunk.set(lx, ly, lz, mat);
+                    } else if wy <= LANDSCAPE_WATER_Y_M {
+                        if is_polar_ice_c && wy > LANDSCAPE_WATER_Y_M - 1.2 {
+                            // Kutup deniz buzu tabakası (Arktik / Antarktika buz kütlesi)
+                            chunk.set(lx, ly, lz, material::SNOW);
+                        } else {
+                            chunk.set(lx, ly, lz, material::WATER);
                         }
-                    } else if depth < voxel_m * 1.4 {
-                        material::GRASS
-                    } else {
-                        material::DIRT
-                    };
-                    chunk.set(lx, ly, lz, mat);
-                } else if wy <= LANDSCAPE_WATER_Y_M {
-                    if is_polar_ice_c && wy > LANDSCAPE_WATER_Y_M - 1.2 {
-                        // Kutup deniz buzu tabakası (Arktik / Antarktika buz kütlesi)
-                        chunk.set(lx, ly, lz, material::SNOW);
-                    } else {
-                        chunk.set(lx, ly, lz, material::WATER);
                     }
                 }
             }
         }
     }
 
-    // 3. VoxelPrefab Ağaçlar (Çam, Meşe, Kaktüs) ve Kaya Kütleleri (LOD 0..4'e kadar kesintisiz silüet!)
-    if ENABLE_FLORA_AND_TREES && voxel_m <= 2.1 {
+    // 3. VoxelPrefab Ağaçlar (Çam, Meşe, Kaktüs) ve Kaya Kütleleri (LOD 0..3'e kadar kesintisiz silüet!)
+    if ENABLE_FLORA_AND_TREES && voxel_m <= 1.05 {
         #[derive(Clone, Copy)]
         enum VoxelPrefab {
             Pine,
@@ -180,6 +345,9 @@ pub fn generate_landscape_chunk_ex(
                 if ty < LANDSCAPE_WATER_Y_M + 1.2 || ty > 1020.0 {
                     continue;
                 }
+                if base_y > ty + 28.0 || base_y + chunk_m < ty - 0.5 {
+                    continue;
+                }
                 let thx = sample_landscape_height_m(tx + 1.5, tz, seed);
                 let thz = sample_landscape_height_m(tx, tz + 1.5, seed);
                 let t_slope = ((thx - ty).abs() + (thz - ty).abs()) / 1.5;
@@ -187,9 +355,9 @@ pub fn generate_landscape_chunk_ex(
                 let biome =
                     crate::biome_gen::classify_biome_dithered(lat_t, temp_t, moist_t, tx, tz, seed);
 
-                // Hücrelerin ~%20'sinde biyom dekorasyon objesi (mantar, kamp ateşi, harabe, çöl anıtı, buz dikiti)
+                // Hücrelerin ~%20'sinde biyom dekorasyon objesi (mantar, kamp ateşi, harabe, çöl anıtı, buz dikiti) — yalnızca LOD 0
                 if h0 < 0.56 {
-                    if t_slope > 0.55 {
+                    if !flora_on || t_slope > 0.55 {
                         continue;
                     }
                     let h_prop = hash2_seed(tcx, tcz, seed ^ 0x3D91);
@@ -232,26 +400,27 @@ pub fn generate_landscape_chunk_ex(
                         _ => None,
                     };
                     if let Some(pk) = proc_kind {
-                        let skel =
-                            crate::procedural_trees::build_tree_skeleton(pk, tree_seed, voxel_m);
-                        if base_y <= ty + skel.total_height + 1.0 && base_y + chunk_m >= ty - 0.5
-                        {
-                            crate::procedural_trees::stamp_procedural_tree(
-                                &mut chunk,
-                                &skel,
-                                tx,
-                                ty,
-                                tz,
-                                base_x,
-                                base_y,
-                                base_z,
-                                voxel_m,
-                                tcx.wrapping_mul(17) ^ tcz.wrapping_mul(31),
-                                false,
-                            );
-                        }
+                        emit_tree(
+                            &mut chunk,
+                            pk,
+                            tree_seed,
+                            tx,
+                            ty,
+                            tz,
+                            base_x,
+                            base_y,
+                            base_z,
+                            voxel_m,
+                            chunk_m,
+                            tcx.wrapping_mul(17) ^ tcz.wrapping_mul(31),
+                            false,
+                            flora_on,
+                        );
                         continue;
                     } else {
+                        if !flora_on {
+                            continue;
+                        }
                         let feat_h = match feat {
                             crate::biome_gen::ForestFeature::FallenLog => 1.2,
                             _ => 1.3 + hash2_seed(tcx, tcz, seed ^ 0xAAAA) * 1.1,
@@ -311,25 +480,24 @@ pub fn generate_landscape_chunk_ex(
                         }
                         _ => unreachable!(),
                     };
-                    let skel =
-                        crate::procedural_trees::build_tree_skeleton(pk, tree_seed, voxel_m);
-                    if base_y <= ty + skel.total_height + 1.0 && base_y + chunk_m >= ty - 0.5 {
-                        let snow_pine = pk == crate::procedural_trees::ProcTreeKind::Pine
-                            && (temp_t < 0.26 || ty > 380.0);
-                        crate::procedural_trees::stamp_procedural_tree(
-                            &mut chunk,
-                            &skel,
-                            tx,
-                            ty,
-                            tz,
-                            base_x,
-                            base_y,
-                            base_z,
-                            voxel_m,
-                            tcx.wrapping_mul(23) ^ tcz.wrapping_mul(37),
-                            snow_pine,
-                        );
-                    }
+                    let snow_pine = pk == crate::procedural_trees::ProcTreeKind::Pine
+                        && (temp_t < 0.26 || ty > 380.0);
+                    emit_tree(
+                        &mut chunk,
+                        pk,
+                        tree_seed,
+                        tx,
+                        ty,
+                        tz,
+                        base_x,
+                        base_y,
+                        base_z,
+                        voxel_m,
+                        chunk_m,
+                        tcx.wrapping_mul(23) ^ tcz.wrapping_mul(37),
+                        snow_pine,
+                        flora_on,
+                    );
                     continue;
                 }
 
@@ -354,50 +522,42 @@ pub fn generate_landscape_chunk_ex(
                     VoxelPrefab::Boulder => 1.2 + hash2_seed(tcx, tcz, seed ^ 0xAAAA) * 1.4,
                     VoxelPrefab::Cactus => 2.8 + hash2_seed(tcx, tcz, seed ^ 0xAAAA) * 1.6,
                     VoxelPrefab::Oak => {
-                        let skel = crate::procedural_trees::build_tree_skeleton(
+                        emit_tree(
+                            &mut chunk,
                             crate::procedural_trees::ProcTreeKind::Oak,
                             tree_seed,
+                            tx,
+                            ty,
+                            tz,
+                            base_x,
+                            base_y,
+                            base_z,
                             voxel_m,
+                            chunk_m,
+                            tcx.wrapping_mul(17) ^ tcz.wrapping_mul(31),
+                            false,
+                            flora_on,
                         );
-                        if base_y <= ty + skel.total_height + 1.0 && base_y + chunk_m >= ty - 0.5 {
-                            crate::procedural_trees::stamp_procedural_tree(
-                                &mut chunk,
-                                &skel,
-                                tx,
-                                ty,
-                                tz,
-                                base_x,
-                                base_y,
-                                base_z,
-                                voxel_m,
-                                tcx.wrapping_mul(17) ^ tcz.wrapping_mul(31),
-                                false,
-                            );
-                        }
                         continue;
                     }
                     VoxelPrefab::Pine => {
-                        let skel = crate::procedural_trees::build_tree_skeleton(
+                        let snow_pine = temp_t < 0.26 || ty > 380.0;
+                        emit_tree(
+                            &mut chunk,
                             crate::procedural_trees::ProcTreeKind::Pine,
                             tree_seed,
+                            tx,
+                            ty,
+                            tz,
+                            base_x,
+                            base_y,
+                            base_z,
                             voxel_m,
+                            chunk_m,
+                            tcx.wrapping_mul(19) ^ tcz.wrapping_mul(29),
+                            snow_pine,
+                            flora_on,
                         );
-                        if base_y <= ty + skel.total_height + 1.0 && base_y + chunk_m >= ty - 0.5 {
-                            let snow_pine = temp_t < 0.26 || ty > 380.0;
-                            crate::procedural_trees::stamp_procedural_tree(
-                                &mut chunk,
-                                &skel,
-                                tx,
-                                ty,
-                                tz,
-                                base_x,
-                                base_y,
-                                base_z,
-                                voxel_m,
-                                tcx.wrapping_mul(19) ^ tcz.wrapping_mul(29),
-                                snow_pine,
-                            );
-                        }
                         continue;
                     }
                 };

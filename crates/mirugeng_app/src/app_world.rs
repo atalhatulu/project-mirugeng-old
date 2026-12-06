@@ -10,7 +10,7 @@ use mirugeng_voxel::{
 };
 
 use crate::spawn::{ensure_safe_spawn_above_world, find_scenic_spawn};
-use crate::world_gen::build_landscape_parallel;
+use crate::world_gen::build_landscape_parallel_with_quality;
 use crate::world_save::{sanitize_slug, save_world, SavedWorld};
 use crate::MirugengApp;
 
@@ -83,7 +83,7 @@ impl MirugengApp {
         self.pending_world_rebuild = false;
         let t0 = Instant::now();
         let center = self.player.feet_position_f32();
-        let built = build_landscape_parallel(new_seed, center);
+        let built = build_landscape_parallel_with_quality(new_seed, center, self.lod_quality);
         let init_len = built.initial_keys.len();
         self.world = EditableMicroWorld::new_from_chunks(new_seed, built.near_chunks);
         if !self.player.fly_mode && !self.player.glide_mode {
@@ -140,12 +140,21 @@ impl MirugengApp {
         let zoom_focus = if self.player.zoom_factor() > 1.6 {
             let eye_f = self.player.eye_position_f64().as_vec3();
             let mut hit_p = None;
-            for step in 2..=30 {
-                let t = step as f32 * 16.0;
+            for step in 1..=10 {
+                let t = step as f32 * 48.0;
                 let p = eye_f + forward * t;
                 let gh = sample_landscape_height_m(p.x, p.z, self.seed).max(LANDSCAPE_WATER_Y_M);
                 if p.y <= gh + 2.0 {
-                    hit_p = Some(Vec3::new(p.x, gh, p.z));
+                    // Kaba adımda isabet: orta noktada 1 ek hassaslaştırma
+                    let t_mid = (t - 24.0).max(16.0);
+                    let p_mid = eye_f + forward * t_mid;
+                    let gh_mid =
+                        sample_landscape_height_m(p_mid.x, p_mid.z, self.seed).max(LANDSCAPE_WATER_Y_M);
+                    if p_mid.y <= gh_mid + 2.0 {
+                        hit_p = Some(Vec3::new(p_mid.x, gh_mid, p_mid.z));
+                    } else {
+                        hit_p = Some(Vec3::new(p.x, gh, p.z));
+                    }
                     break;
                 }
             }
@@ -155,7 +164,7 @@ impl MirugengApp {
         } else {
             None
         };
-        let tick = self.streamer.update(feet_p, forward, zoom_focus, 160);
+        let tick = self.streamer.update(feet_p, forward, zoom_focus, 48);
         if let Some(cp) = tick.covered_parents {
             self.covered_parents = cp;
         }
@@ -240,7 +249,7 @@ impl MirugengApp {
         }
         let center = self.player.feet_position_f32();
 
-        let built = build_landscape_parallel(new_seed, center);
+        let built = build_landscape_parallel_with_quality(new_seed, center, self.lod_quality);
         let init_len = built.initial_keys.len();
         self.world = EditableMicroWorld::new_from_chunks(new_seed, built.near_chunks);
         if !self.player.fly_mode && !self.player.glide_mode {

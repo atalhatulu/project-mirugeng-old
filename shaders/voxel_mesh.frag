@@ -138,8 +138,8 @@ vec3 sky_gradient(vec3 rd, vec3 sun_dir) {
     return col;
 }
 
-// 9-ornekli donanim PCF yumusak golge orneklemesi (egim ve gunes acisina duyarli dinamik bias -> 0 shadow acne!)
-float sample_cascade_pcf(int ci, vec3 world_pos, vec3 normal, vec3 light_dir, float ndotl) {
+// 5-ornekli dondurulmus donanim PCF (su icin 1-tap hizli yol; egim ve gunes acisina duyarli bias)
+float sample_cascade_pcf(int ci, vec3 world_pos, vec3 normal, vec3 light_dir, float ndotl, bool fast_water) {
     float sun_slope = clamp(1.0 - max(dot(normal, light_dir), 0.0), 0.0, 1.0);
     float texel_world = (ci == 0) ? (104.0 / 2048.0) : (800.0 / 2048.0);
     float n_bias = max(texel_world * 1.15, v_voxel_m * 0.34) * (0.65 + 1.15 * sun_slope);
@@ -153,18 +153,25 @@ float sample_cascade_pcf(int ci, vec3 world_pos, vec3 normal, vec3 light_dir, fl
         return 1.0;
     }
 
-    float texel = scene.shadow_params.w * ((ci == 0) ? 1.15 : 1.35);
-    float sum = 0.0;
-    for (int dy = -1; dy <= 1; ++dy) {
-        for (int dx = -1; dx <= 1; ++dx) {
-            vec2 off = vec2(float(dx), float(dy)) * texel;
-            sum += texture(shadow_map, vec4(uv + off, float(ci), depth));
-        }
+    if (fast_water) {
+        return texture(shadow_map, vec4(uv, float(ci), depth));
     }
-    return sum / 9.0;
+
+    float texel = scene.shadow_params.w * ((ci == 0) ? 1.15 : 1.35);
+    const vec2 ROT_OFF[4] = vec2[4](
+        vec2(-0.70, -0.30),
+        vec2( 0.70,  0.30),
+        vec2(-0.30,  0.70),
+        vec2( 0.30, -0.70)
+    );
+    float sum = texture(shadow_map, vec4(uv, float(ci), depth));
+    for (int k = 0; k < 4; ++k) {
+        sum += texture(shadow_map, vec4(uv + ROT_OFF[k] * texel, float(ci), depth));
+    }
+    return sum * 0.2;
 }
 
-float compute_csm_shadow(vec3 world_pos, vec3 normal, vec3 light_dir, float ndotl, float dist) {
+float compute_csm_shadow(vec3 world_pos, vec3 normal, vec3 light_dir, float ndotl, float dist, bool is_water) {
     if (scene.shadow_params.z < 0.5 || light_dir.y < 0.06) {
         return 1.0;
     }
@@ -175,15 +182,22 @@ float compute_csm_shadow(vec3 world_pos, vec3 normal, vec3 light_dir, float ndot
     }
     float horizon_fade = smoothstep(0.06, 0.14, light_dir.y);
     float s;
-    if (dist < c0_end * 0.84) {
-        s = sample_cascade_pcf(0, world_pos, normal, light_dir, ndotl);
+    if (is_water) {
+        int ci = (dist < c0_end) ? 0 : 1;
+        s = sample_cascade_pcf(ci, world_pos, normal, light_dir, ndotl, true);
+        if (ci == 1) {
+            float far_fade = smoothstep(c1_end * 0.82, c1_end, dist);
+            s = mix(s, 1.0, far_fade);
+        }
+    } else if (dist < c0_end * 0.84) {
+        s = sample_cascade_pcf(0, world_pos, normal, light_dir, ndotl, false);
     } else if (dist < c0_end) {
-        float s0 = sample_cascade_pcf(0, world_pos, normal, light_dir, ndotl);
-        float s1 = sample_cascade_pcf(1, world_pos, normal, light_dir, ndotl);
+        float s0 = sample_cascade_pcf(0, world_pos, normal, light_dir, ndotl, false);
+        float s1 = sample_cascade_pcf(1, world_pos, normal, light_dir, ndotl, false);
         float t = smoothstep(c0_end * 0.84, c0_end, dist);
         s = mix(s0, s1, t);
     } else {
-        float s1 = sample_cascade_pcf(1, world_pos, normal, light_dir, ndotl);
+        float s1 = sample_cascade_pcf(1, world_pos, normal, light_dir, ndotl, false);
         float far_fade = smoothstep(c1_end * 0.82, c1_end, dist);
         s = mix(s1, 1.0, far_fade);
     }
@@ -280,23 +294,31 @@ void main() {
     vec3 sample_p = v_tex_pos - n * (v_voxel_m * 0.25);
     ivec3 vox_cell = ivec3(floor(sample_p / sub_vox));
     float cell_rnd = hash31(vox_cell);
-    // Uzak LOD yüzlerinde bile Z-zoom altında mikro-voksel kırılımı (kaba Minecraft bloğunu yok eder!)
-    ivec3 fine_cell = ivec3(floor((v_tex_pos - n * 0.04) / 0.25));
-    float fine_rnd = hash31(fine_cell);
-
-    // Mesafeye bağlı çok-ölçekli doku sönümlemesi (uzak 3000m+ alp zirvelerinde de zengin mikro-kaya/kar detayı!)
+    // Mesafeye bağlı çok-ölçekli doku sönümlemesi (detail_near <= 0.005 iken pahalı 7x vnoise3 atlanır!)
     float detail_near = exp(-dist * 0.016);
     float detail_mid = exp(-dist * 0.0018);
     float detail_far = exp(-dist * 0.00016);
+    bool do_detail_noise = (!is_water && !is_emissive && detail_near > 0.005);
 
-    float n_alpine = vnoise3(v_tex_pos * 0.042);
-    float n_macro = vnoise3(v_tex_pos * 0.18);
-    float n_med = vnoise3(v_tex_pos * 1.45);
-    float n_fine = vnoise3(v_tex_pos * 8.5);
-    float n_micro = vnoise3(v_tex_pos * 24.0);
-    // Uzak alp sırtlarında ince kar/kaya beneklenmesi (pürüzsüz plastik görünümü kırar!)
-    float n_ridge_detail = vnoise3(v_tex_pos * 0.42);
-    float n_ridge_crag = vnoise3(v_tex_pos * 0.11 + vec3(7.3, 1.9, -4.1));
+    float fine_rnd = 0.0;
+    float n_alpine = 0.5;
+    float n_macro = 0.5;
+    float n_med = 0.5;
+    float n_fine = 0.5;
+    float n_micro = 0.5;
+    float n_ridge_detail = 0.5;
+    float n_ridge_crag = 0.5;
+    if (do_detail_noise) {
+        ivec3 fine_cell = ivec3(floor((v_tex_pos - n * 0.04) / 0.25));
+        fine_rnd = hash31(fine_cell);
+        n_alpine = vnoise3(v_tex_pos * 0.042);
+        n_macro = vnoise3(v_tex_pos * 0.18);
+        n_med = vnoise3(v_tex_pos * 1.45);
+        n_fine = vnoise3(v_tex_pos * 8.5);
+        n_micro = vnoise3(v_tex_pos * 24.0);
+        n_ridge_detail = vnoise3(v_tex_pos * 0.42);
+        n_ridge_crag = vnoise3(v_tex_pos * 0.11 + vec3(7.3, 1.9, -4.1));
+    }
 
     bool is_grass_like = (v_color.g > v_color.r * 1.02 && v_color.g > v_color.b * 1.18);
     bool is_snow_like = (min(v_color.r, min(v_color.g, v_color.b)) > 0.72);
@@ -350,7 +372,9 @@ void main() {
             float tuft = (n_fine * 0.6 + n_micro * 0.4) - 0.5;
             float far_grass_t = smoothstep(50.0, 160.0, dist);
             float wind_wave = sin(v_world_pos.x * 0.09 + v_world_pos.z * 0.06 + time * 1.65 + n_macro * 1.8) * 0.5 + 0.5;
-            float horizon_blades = (vnoise3(vec3(v_world_pos.x * 0.85, 0.0, v_world_pos.z * 0.85)) - 0.5) * 0.18;
+            float horizon_blades = do_detail_noise
+                ? (vnoise3(vec3(v_world_pos.x * 0.85, 0.0, v_world_pos.z * 0.85)) - 0.5) * 0.18
+                : 0.0;
             vec3 clover_tint = mix(vec3(0.92, 1.04, 0.88), vec3(1.06, 0.98, 0.86), smoothstep(0.35, 0.75, n_med));
             tex_col *= clover_tint;
             tex_col *= (1.0 + (n_med - 0.5) * 0.14 * detail_mid + tuft * 0.26 * detail_near);
@@ -369,7 +393,7 @@ void main() {
             // İnce kar-kristal kabartması (hem yakında hem uzakta mikro-voksel taneli kar hissi)
             float grain_far = (n_ridge_detail - 0.5) * 0.16 * detail_far;
             tex_col *= (1.0 + grain_far);
-            float glint_n = vnoise3(v_world_pos * 38.0 + view_dir * 3.0);
+            float glint_n = do_detail_noise ? vnoise3(v_world_pos * 38.0 + view_dir * 3.0) : 0.0;
             sparkle = smoothstep(0.82, 0.95, glint_n) * detail_near * 1.15;
             bump_x = (drift - 0.5) * 0.14 * detail_near + (sastrugi - 0.5) * 0.08 * detail_near + (n_ridge_detail - 0.5) * 0.28 * detail_far;
             bump_z = (n_ridge_crag - 0.5) * 0.28 * detail_far;
@@ -381,19 +405,21 @@ void main() {
             tex_col *= (0.91 + 0.16 * mix(ripple, fine_ripple, 0.30) * detail_near) * (0.93 + 0.14 * n_micro * detail_near);
             tex_col *= mix(1.0, 0.66, wetness);
             wet_spec = wetness * 0.44;
-            float sand_glint = vnoise3(v_world_pos * 44.0 + view_dir * 2.2);
+            float sand_glint = do_detail_noise ? vnoise3(v_world_pos * 44.0 + view_dir * 2.2) : 0.0;
             sparkle = smoothstep(0.88, 0.98, sand_glint) * detail_near * 0.42 * (1.0 - wetness);
             bump_x = (ripple - 0.5) * 0.18 * detail_near + (fine_ripple - 0.5) * 0.07 * detail_near;
             bump_z = (n_micro - 0.5) * 0.10 * detail_near;
         } else if (is_wood_like) {
-            // Doğal ağaç kabuğu / işlenmiş ahşap damarı: dikey lifler + halka dokusu
-            float bark_streak = vnoise3(vec3(v_tex_pos.x * 10.5, v_tex_pos.y * 1.8, v_tex_pos.z * 10.5));
-            float fine_fiber = vnoise3(vec3(v_tex_pos.x * 26.0, v_tex_pos.y * 4.2, v_tex_pos.z * 26.0));
-            float ring_grain = sin(length(v_tex_pos.xz) * 14.0 + bark_streak * 4.5) * 0.5 + 0.5;
-            float grain = mix(bark_streak, ring_grain, abs(n.y) * 0.75);
-            tex_col *= (0.84 + 0.32 * grain * detail_near) * (0.92 + 0.16 * fine_fiber * detail_near);
-            bump_x = (bark_streak - 0.5) * 0.24 * detail_near;
-            bump_z = (fine_fiber - 0.5) * 0.20 * detail_near;
+            if (do_detail_noise) {
+                // Doğal ağaç kabuğu / işlenmiş ahşap damarı: dikey lifler + halka dokusu
+                float bark_streak = vnoise3(vec3(v_tex_pos.x * 10.5, v_tex_pos.y * 1.8, v_tex_pos.z * 10.5));
+                float fine_fiber = vnoise3(vec3(v_tex_pos.x * 26.0, v_tex_pos.y * 4.2, v_tex_pos.z * 26.0));
+                float ring_grain = sin(length(v_tex_pos.xz) * 14.0 + bark_streak * 4.5) * 0.5 + 0.5;
+                float grain = mix(bark_streak, ring_grain, abs(n.y) * 0.75);
+                tex_col *= (0.84 + 0.32 * grain * detail_near) * (0.92 + 0.16 * fine_fiber * detail_near);
+                bump_x = (bark_streak - 0.5) * 0.24 * detail_near;
+                bump_z = (fine_fiber - 0.5) * 0.20 * detail_near;
+            }
         } else {
             // Alp graniti & volkanik bazalt uçurumlar: uzak LOD'larda bile keskin katman + çatlak + mineral parıltısı!
             float basalt_col = sin(v_world_pos.x * 2.6 + v_world_pos.z * 2.1 + n_med * 2.4) * 0.5 + 0.5;
@@ -440,12 +466,16 @@ void main() {
         float dyn_snow = scene.weather_params.w;
         float snow_mask = 0.0;
         if (dyn_snow > 0.01 && n.y > 0.30) {
-            float sn_n = vnoise3(v_world_pos * 0.45) * 0.6 + vnoise3(v_world_pos * 1.9) * 0.4;
+            float sn_n = do_detail_noise
+                ? (vnoise3(v_world_pos * 0.45) * 0.6 + vnoise3(v_world_pos * 1.9) * 0.4)
+                : 0.5;
             float slope_ok = smoothstep(0.30, 0.68, n.y);
             snow_mask = smoothstep(1.0 - dyn_snow * 1.15, 1.12 - dyn_snow * 0.85, sn_n) * slope_ok * open_sky;
             tex_col = mix(tex_col, vec3(0.91, 0.94, 0.99), snow_mask * 0.92);
-            float glint_s = vnoise3(v_world_pos * 30.0 + view_dir * 2.0);
-            sparkle = max(sparkle, smoothstep(0.85, 0.96, glint_s) * detail_near * snow_mask * 0.85);
+            if (do_detail_noise) {
+                float glint_s = vnoise3(v_world_pos * 30.0 + view_dir * 2.0);
+                sparkle = max(sparkle, smoothstep(0.85, 0.96, glint_s) * detail_near * snow_mask * 0.85);
+            }
             bump_x = mix(bump_x, (n_fine - 0.5) * 0.08 * detail_near, snow_mask);
             bump_z = mix(bump_z, (n_micro - 0.5) * 0.08 * detail_near, snow_mask);
         }
@@ -525,11 +555,11 @@ void main() {
     float sunset_t = smoothstep(-0.14, 0.08, sun_dir.y) * (1.0 - smoothstep(0.14, 0.42, sun_dir.y));
 
     float ndotl = max(dot(n_lit, light_dir), 0.0);
-    // Gercek 2-kademeli donanim golge haritasi (kamera-merkezli RTE!) + hareketli bulut golgesi
+    // Gercek 2-kademeli donanim golge haritasi (5-tap/1-tap) + hareketli bulut golgesi (ndotl<=0.001 & !water iken atlanir)
     float csm_shadow = (ndotl > 0.001 || is_water)
-        ? compute_csm_shadow(v_rel_pos, n, light_dir, ndotl, dist)
+        ? compute_csm_shadow(v_rel_pos, n, light_dir, ndotl, dist, is_water)
         : 0.0;
-    float cloud_shadow = (scene.shadow_params.z > 0.5)
+    float cloud_shadow = (scene.shadow_params.z > 0.5 && (ndotl > 0.001 || is_water))
         ? compute_cloud_shadow(v_world_pos, light_dir, time)
         : 1.0;
     float shadow = is_underside ? 0.0 : (csm_shadow * cloud_shadow);

@@ -1,7 +1,7 @@
 //! 6-kademeli (`12.5 cm .. 4.0 m`) 3B (X, Y, Z) sonsuz asenkron Greedy-Mesh akış motoru.
 
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashSet};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
@@ -10,9 +10,10 @@ use glam::Vec3;
 
 use crate::greedy_mesher::{
     generate_landscape_chunk, greedy_mesh_chunk, sample_landscape_height_m, smooth_mesh_chunk,
-    use_smooth_for_lod, GreedyChunkMesh, PaddedChunk, GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M,
-    MICRO_VOXEL_M,
+    use_smooth_for_lod, GreedyChunkMesh, PaddedChunk, VoxelVertex, GREEDY_CHUNK_SIZE,
+    LANDSCAPE_WATER_Y_M, MICRO_VOXEL_M,
 };
+use crate::smooth_mesher::smooth_terrain_enabled;
 
 /// Evrensel chunk kimliği: `(lod, cx, cy, cz)`.
 pub type ChunkKey = (u8, i32, i32, i32);
@@ -131,9 +132,10 @@ pub struct StreamTick {
 #[derive(Clone, Copy, Debug)]
 struct StreamJob {
     key: ChunkKey,
-    /// Daha düşük skor = daha yüksek öncelik: `(lod_tier, behind_camera, dist_sq_bits)`
+    /// Daha düşük skor = daha yüksek öncelik: `(tier, behind, dist_sq)`
     tier: u8,
     behind: u8,
+    underground: u8,
     dist_sq: f32,
 }
 
@@ -171,6 +173,207 @@ struct SharedStreamQueue {
     shutdown: bool,
 }
 
+#[inline]
+fn parent_key(key: ChunkKey) -> Option<ChunkKey> {
+    let (lod, cx, cy, cz) = key;
+    if lod + 1 >= LOD_COUNT as u8 {
+        return None;
+    }
+    Some((
+        lod + 1,
+        cx.div_euclid(2),
+        if use_smooth_for_lod(lod + 1) {
+            0
+        } else {
+            cy.div_euclid(2)
+        },
+        cz.div_euclid(2),
+    ))
+}
+
+#[inline]
+fn all_v2v_children_loaded(
+    loaded: &HashSet<ChunkKey>,
+    col_bounds: &HashMap<(u8, i32, i32), (i32, i32)>,
+    key: ChunkKey,
+) -> bool {
+    let (lod, cx, cy, cz) = key;
+    if lod == 0 {
+        return false;
+    }
+    let child_lod = lod - 1;
+    for dz in 0..2 {
+        let chz = cz * 2 + dz;
+        for dx in 0..2 {
+            let chx = cx * 2 + dx;
+            let Some(&(c_min, c_max)) = col_bounds.get(&(child_lod, chx, chz)) else {
+                return false;
+            };
+            for dy in 0..2 {
+                let chy = cy * 2 + dy;
+                // Alt kademe sütun tavanı/tabanı tarafından boş gökyüzü veya katı yeraltı olarak kırpılmışsa çocuk tam sayılır.
+                // LOD 2 kontrolünde, LOD 1 çocuk yuvası zaten tüm LOD 0 torunlarıyla doluysa LOD 0 kalkanı yeterli sayılır.
+                if chy >= c_min && chy <= c_max {
+                    let child_key = (child_lod, chx, chy, chz);
+                    let ready = loaded.contains(&child_key)
+                        || (child_lod == 1
+                            && all_lod0_children_loaded(loaded, col_bounds, child_key));
+                    if !ready {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+#[inline]
+fn all_lod0_children_loaded(
+    loaded: &HashSet<ChunkKey>,
+    col_bounds: &HashMap<(u8, i32, i32), (i32, i32)>,
+    lod1_key: ChunkKey,
+) -> bool {
+    let (lod, cx, cy, cz) = lod1_key;
+    if lod != 1 {
+        return false;
+    }
+    for dz in 0..2 {
+        let chz = cz * 2 + dz;
+        for dx in 0..2 {
+            let chx = cx * 2 + dx;
+            let Some(&(c_min, c_max)) = col_bounds.get(&(0, chx, chz)) else {
+                return false;
+            };
+            for dy in 0..2 {
+                let chy = cy * 2 + dy;
+                if chy >= c_min && chy <= c_max && !loaded.contains(&(0, chx, chy, chz)) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+#[inline]
+fn has_visible_ancestor(
+    loaded: &HashSet<ChunkKey>,
+    hidden: &HashSet<ChunkKey>,
+    key: ChunkKey,
+) -> bool {
+    let (lod, mut ax, mut ay, mut az) = key;
+    for p_lod in (lod + 1)..(LOD_COUNT as u8) {
+        ax = ax.div_euclid(2);
+        ay = if use_smooth_for_lod(p_lod) {
+            0
+        } else {
+            ay.div_euclid(2)
+        };
+        az = az.div_euclid(2);
+        let anc = (p_lod, ax, ay, az);
+        if loaded.contains(&anc) && !hidden.contains(&anc) {
+            return true;
+        }
+    }
+    false
+}
+
+#[allow(clippy::too_many_arguments)]
+fn make_stream_job(
+    key: ChunkKey,
+    underground: u8,
+    player_pos: Vec3,
+    fwd_xz: Vec3,
+    zoom_focus: Option<Vec3>,
+    lod0_bounds: [f32; 6],
+    loaded: &HashSet<ChunkKey>,
+    col_bounds: &HashMap<(u8, i32, i32), (i32, i32)>,
+) -> StreamJob {
+    let (lod, cx, cy, cz) = key;
+    let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod as usize];
+    let wx = (cx as f32 + 0.5) * span;
+    let wy = (cy as f32 + 0.5) * span;
+    let wz = (cz as f32 + 0.5) * span;
+    let dx = wx - player_pos.x;
+    let dy = wy - player_pos.y;
+    let dz = wz - player_pos.z;
+    let mut d2 = dx * dx + dy * dy + dz * dz;
+    if lod < 3 {
+        if let Some(zp) = zoom_focus {
+            let zdx = wx - zp.x;
+            let zdy = wy - zp.y;
+            let zdz = wz - zp.z;
+            let zd2 = zdx * zdx + zdy * zdy + zdz * zdz;
+            d2 = d2.min(zd2);
+        }
+    }
+    let dir_xz = Vec3::new(dx, 0.0, dz).normalize_or_zero();
+    let dot_f = dir_xz.dot(fwd_xz);
+    let cone = if d2 < span * span * 2.5 || dot_f > 0.45 {
+        0u8
+    } else if dot_f > -0.10 {
+        1u8
+    } else {
+        2u8
+    };
+    let behind = if cone == 2 { 1u8 } else { 0u8 };
+
+    // LOD 0 koruma kalkanı: LOD 0 kutusunu örten LOD 1..8 ebeveyn/ata zinciri önce dolar ki LOD 9..3 LOD 0'ı ezmesin.
+    // Zaten tüm LOD 0 çocuklarıyla dolu olan LOD 1 yuvaları acil kalkana sokulmaz (LOD 2'yi doğrudan LOD 0 örter).
+    // Kalkan içindeki alt yeraltı katmanları da tutulur ki üst LOD 2/3/4 kapsanıp LOD 0'ı gizlemesin.
+    let is_shield = if (1..=8).contains(&lod) {
+        let p_span = span * 2.0;
+        let px0 = cx.div_euclid(2) as f32 * p_span;
+        let pz0 = cz.div_euclid(2) as f32 * p_span;
+        let py0 = cy.div_euclid(2) as f32 * p_span;
+        let in_box_p = px0 + p_span > lod0_bounds[0]
+            && px0 < lod0_bounds[1]
+            && pz0 + p_span > lod0_bounds[2]
+            && pz0 < lod0_bounds[3]
+            && py0 + p_span > lod0_bounds[4]
+            && py0 < lod0_bounds[5];
+        in_box_p && !(lod == 1 && all_lod0_children_loaded(loaded, col_bounds, key))
+    } else {
+        false
+    };
+
+    let tier = if underground != 0 && !is_shield {
+        40 + cone * 10 + lod
+    } else if lod == 0 && d2 < 24.0 * 24.0 {
+        0
+    } else if is_shield {
+        lod // 1..=8: LOD 0 kalkanı
+    } else if cone == 0 {
+        if lod >= 3 {
+            9 + (9 - lod) // 9..=15: kaba ufuk (LOD 9..3)
+        } else {
+            match lod {
+                2 => 16,
+                1 => 17,
+                _ => 18,
+            }
+        }
+    } else if cone == 1 {
+        20 + lod
+    } else {
+        30 + lod
+    };
+    let cone_w = if cone == 0 {
+        (1.15 - 0.55 * dot_f.max(0.0)).max(0.45)
+    } else {
+        1.0
+    };
+    let eff_d2 = d2 * cone_w + (lod as f32) * 4.0;
+    StreamJob {
+        key,
+        tier,
+        behind,
+        underground,
+        dist_sq: eff_d2,
+    }
+}
+
 /// 6 halkalı (`12.5 cm .. 4.0 m`, canlı kalite ayarlı) 3B (X, Y, Z) sonsuz asenkron Greedy-Mesh akış yöneticisi.
 pub struct InfiniteChunkStreamer {
     seed: u64,
@@ -180,10 +383,14 @@ pub struct InfiniteChunkStreamer {
     last_zoom_centers: Option<[(i32, i32, i32); 3]>,
     last_fwd_xz: Vec3,
     lod_quality: u8,
+    last_effective_quality: u8,
     quality_dirty: bool,
     initialized: bool,
+    true_covered_parents: HashSet<ChunkKey>,
     cached_hidden: HashSet<ChunkKey>,
+    col_bounds: HashMap<(u8, i32, i32), (i32, i32)>,
     hidden_dirty: bool,
+    update_tick: u32,
     job_queue: Arc<(Mutex<SharedStreamQueue>, Condvar)>,
     res_rx: Receiver<StreamedChunkResult>,
     workers: Vec<JoinHandle<()>>,
@@ -235,7 +442,12 @@ impl InfiniteChunkStreamer {
                     let detail_flora = lod == 0;
                     let padded = generate_landscape_chunk(cx, cy, cz, vox_m, seed, detail_flora);
                     let mesh = greedy_mesh_chunk(&padded, origin[1], vox_m);
-                    (mesh, if lod == 0 { Some(padded) } else { None })
+                    let padded_lod0 = if lod == 0 && !mesh.is_empty() {
+                        Some(padded)
+                    } else {
+                        None
+                    };
+                    (mesh, padded_lod0)
                 };
                 let res = StreamedChunkResult {
                     key: job.key,
@@ -250,6 +462,7 @@ impl InfiniteChunkStreamer {
             }));
         }
 
+        let true_covered_parents = HashSet::new();
         Self {
             seed,
             loaded,
@@ -258,10 +471,14 @@ impl InfiniteChunkStreamer {
             last_zoom_centers: None,
             last_fwd_xz: Vec3::Z,
             lod_quality: 1, // Varsayılan ORTA (~6.1 km ufuk)
+            last_effective_quality: 1,
             quality_dirty: false,
             initialized: false,
+            true_covered_parents,
             cached_hidden: HashSet::new(),
+            col_bounds: HashMap::with_capacity(2048),
             hidden_dirty: true,
+            update_tick: 0,
             job_queue,
             res_rx,
             workers,
@@ -283,6 +500,8 @@ impl InfiniteChunkStreamer {
         zoom_focus: Option<Vec3>,
         max_drain_per_frame: usize,
     ) -> StreamTick {
+        self.update_tick = self.update_tick.wrapping_add(1);
+        let smooth_mode = smooth_terrain_enabled();
         let quality = if player_pos.y > 1500.0 {
             self.lod_quality.max(2)
         } else {
@@ -350,63 +569,35 @@ impl InfiniteChunkStreamer {
         };
 
         let mut evicted = Vec::new();
+        let mut force_hidden_recompute = false;
+        let mut cached_hidden_changed = false;
         let fwd_xz = Vec3::new(cam_forward.x, 0.0, cam_forward.z).normalize_or_zero();
-        let centers_changed = !self.initialized
-            || self.quality_dirty
-            || centers != self.last_centers
-            || zoom_centers != self.last_zoom_centers;
+        let quality_changed =
+            !self.initialized || self.quality_dirty || quality != self.last_effective_quality;
+        let zoom_changed = zoom_centers != self.last_zoom_centers;
+        let centers_changed = quality_changed || centers != self.last_centers || zoom_changed;
         let turned = fwd_xz.dot(self.last_fwd_xz) < 0.90;
 
-        let make_job = |key: ChunkKey| -> StreamJob {
-            let (lod, cx, cy, cz) = key;
-            let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod as usize];
-            let wx = (cx as f32 + 0.5) * span;
-            let wy = (cy as f32 + 0.5) * span;
-            let wz = (cz as f32 + 0.5) * span;
-            let dx = wx - player_pos.x;
-            let dy = wy - player_pos.y;
-            let dz = wz - player_pos.z;
-            let mut d2 = dx * dx + dy * dy + dz * dz;
-            if lod < 3 {
-                if let Some(zp) = zoom_focus {
-                    let zdx = wx - zp.x;
-                    let zdy = wy - zp.y;
-                    let zdz = wz - zp.z;
-                    let zd2 = zdx * zdx + zdy * zdy + zdz * zdz;
-                    d2 = d2.min(zd2);
-                }
-            }
-            let dir_xz = Vec3::new(dx, 0.0, dz).normalize_or_zero();
-            let dot_f = dir_xz.dot(fwd_xz);
-            let behind = if d2 < span * span * 2.5 || dot_f > -0.10 {
-                0u8
-            } else {
-                1u8
-            };
-            let tier = if behind == 0 { lod } else { 10 + lod };
-            let cone_w = if behind == 0 {
-                (1.25 - 0.55 * dot_f.max(0.0)).max(0.45)
-            } else {
-                1.0
-            };
-            let eff_d2 = d2 * cone_w + (lod as f32) * 4.0;
-            StreamJob {
-                key,
-                tier,
-                behind,
-                dist_sq: eff_d2,
-            }
-        };
+        let (x0_min, x0_max) = lod_aligned_xz_range_q(0, centers[0].0, quality.min(1));
+        let (z0_min, z0_max) = lod_aligned_xz_range_q(0, centers[0].2, quality.min(1));
+        let (cy0_min, cy0_max) = lod_cy_range(0, centers[0].1);
+        let lod0_span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[0];
+        let lod0_bounds = [
+            x0_min as f32 * lod0_span,
+            (x0_max + 1) as f32 * lod0_span,
+            z0_min as f32 * lod0_span,
+            (z0_max + 1) as f32 * lod0_span,
+            cy0_min as f32 * lod0_span,
+            (cy0_max + 1) as f32 * lod0_span,
+        ];
 
         // Merkez, LOD kalitesi, Z zoom odağı veya bakış yönü (~25°) değiştiyse kuyruk önceliklerini tazele!
+        // Önemli: sütun yükseklik örneklemesi (sample_landscape_height_m) mutex KILIDINI ALMADAN önce yapılır!
         if centers_changed || turned {
             self.last_fwd_xz = fwd_xz;
-            if centers_changed {
-                self.initialized = true;
-                self.quality_dirty = false;
-                self.last_centers = centers;
-                self.last_zoom_centers = zoom_centers;
+            let mut candidate_jobs: Vec<(ChunkKey, u8)> = Vec::new();
 
+            if centers_changed {
                 // 1. Menzil dışına çıkan chunk'ları (histerezis +1 ile) boşalt
                 let to_evict: Vec<ChunkKey> = self
                     .loaded
@@ -416,39 +607,51 @@ impl InfiniteChunkStreamer {
                     .collect();
                 for key in to_evict {
                     self.loaded.remove(&key);
+                    self.true_covered_parents.remove(&key);
+                    if let Some(p) = parent_key(key) {
+                        self.true_covered_parents.remove(&p);
+                    }
                     self.hidden_dirty = true;
+                    force_hidden_recompute = true;
                     evicted.push(key);
                 }
 
                 self.pending.retain(|&k| in_keep_range(k));
-            }
 
-            // Bekleyen işlerin önceliklerini güncel kamera konumu & bakış yönüne göre yeniden hesapla!
-            {
-                let (lock, cvar) = &*self.job_queue;
-                let mut guard = lock.lock().expect("Stream queue retain lock");
-                let mut kept = BinaryHeap::with_capacity(guard.jobs.len());
-                for j in guard.jobs.drain() {
-                    if self.pending.contains(&j.key) {
-                        kept.push(make_job(j.key));
+                // 2. Yeni işleri ve LOD 0..9 sütun yükseklik sınırlarını mutex dışında hesapla.
+                // Önce tüm sütun sınırları (col_bounds) doldurulur ki make_stream_job içinde all_lod0_children_loaded doğru çalışsın!
+                let seed = self.seed;
+                let col_bounds = &mut self.col_bounds;
+                let loaded = &self.loaded;
+                let pending = &mut self.pending;
+                let mut enqueue_box = |lod: usize, center: (i32, i32, i32), q_use: u8, clear_lod: bool| {
+                    let (ccx, ccy, ccz) = center;
+                    let (x_min, x_max) = lod_aligned_xz_range_q(lod, ccx, q_use);
+                    let (z_min, z_max) = lod_aligned_xz_range_q(lod, ccz, q_use);
+                    let (cy_min, cy_max) = lod_cy_range(lod, ccy);
+                    let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
+                    let smooth = use_smooth_for_lod(lod as u8);
+                    if clear_lod {
+                        col_bounds.retain(|&(l, _, _), _| l != lod as u8);
                     }
-                }
-                if centers_changed {
-                    let seed = self.seed;
-                    let mut enqueue_box = |lod: usize, center: (i32, i32, i32), q_use: u8| {
-                        let (ccx, ccy, ccz) = center;
-                        let (x_min, x_max) = lod_aligned_xz_range_q(lod, ccx, q_use);
-                        let (z_min, z_max) = lod_aligned_xz_range_q(lod, ccz, q_use);
-                        let (cy_min, cy_max) = lod_cy_range(lod, ccy);
-                        let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
-                        let smooth = use_smooth_for_lod(lod as u8);
 
-                        for cz in z_min..=z_max {
-                            let wz0 = cz as f32 * span;
-                            for cx in x_min..=x_max {
-                                let wx0 = cx as f32 * span;
-                                let col_cy_max = if lod >= 4 && !smooth {
-                                    let mut col_max_h = LANDSCAPE_WATER_Y_M;
+                    for cz in z_min..=z_max {
+                        let wz0 = cz as f32 * span;
+                        for cx in x_min..=x_max {
+                            let wx0 = cx as f32 * span;
+                            let (col_cy_min, col_cy_max, col_surf_min_h) = if smooth {
+                                (cy_min, cy_max, 0.0f32)
+                            } else {
+                                let (col_min_h, col_max_h) = if lod <= 2 {
+                                    let h = sample_landscape_height_m(
+                                        wx0 + 0.5 * span,
+                                        wz0 + 0.5 * span,
+                                        seed,
+                                    );
+                                    (h, h.max(LANDSCAPE_WATER_Y_M))
+                                } else {
+                                    let mut mn = f32::MAX;
+                                    let mut mx = LANDSCAPE_WATER_Y_M;
                                     for &(ox, oz) in &[
                                         (0.0f32, 0.0f32),
                                         (1.0, 0.0),
@@ -461,45 +664,134 @@ impl InfiniteChunkStreamer {
                                             wz0 + oz * span,
                                             seed,
                                         );
-                                        if h > col_max_h {
-                                            col_max_h = h;
+                                        if h < mn {
+                                            mn = h;
+                                        }
+                                        if h > mx {
+                                            mx = h;
                                         }
                                     }
-                                    (((col_max_h + span.max(256.0)) / span).ceil() as i32)
-                                        .max(cy_min)
-                                        .min(cy_max)
-                                } else {
-                                    cy_max
+                                    (mn, mx)
                                 };
-                                for cy in cy_min..=col_cy_max {
-                                    let key = (lod as u8, cx, cy, cz);
-                                    if !self.loaded.contains(&key) && !self.pending.contains(&key) {
-                                        self.pending.insert(key);
-                                        kept.push(make_job(key));
-                                    }
+
+                                if lod == 0 {
+                                    let top = (((col_max_h + 48.0) / span).floor() as i32)
+                                        .min(cy_max);
+                                    (cy_min, top, col_min_h)
+                                } else if lod <= 3 {
+                                    // LOD 1..3: mağara üretimi için yeraltı cy_min korunur, üst boş gökyüzü kırpılır
+                                    let top = (((col_max_h + 20.0) / span).floor() as i32)
+                                        .min(cy_max);
+                                    (cy_min, top, col_min_h)
+                                } else if lod <= 8 {
+                                    // LOD 4..8: mağarasız katı yeraltı alt tabanı + üst gökyüzü tavanı kırpılır
+                                    let bot_margin = span.max(64.0);
+                                    let bot = (((col_min_h - bot_margin) / span).floor() as i32)
+                                        .max(cy_min);
+                                    let top = (((col_max_h + span.max(128.0)) / span).floor()
+                                        as i32)
+                                        .min(cy_max);
+                                    (bot, top, col_min_h)
+                                } else {
+                                    let top = (((col_max_h + 256.0) / span).floor() as i32)
+                                        .max(cy_min)
+                                        .min(cy_max);
+                                    (cy_min, top, col_min_h)
+                                }
+                            };
+                            col_bounds.insert((lod as u8, cx, cz), (col_cy_min, col_cy_max));
+
+                            for cy in col_cy_min..=col_cy_max {
+                                let key = (lod as u8, cx, cy, cz);
+                                if !loaded.contains(&key) && !pending.contains(&key) {
+                                    pending.insert(key);
+                                    let underground = if !smooth
+                                        && lod <= 3
+                                        && ((cy + 1) as f32 * span) < col_surf_min_h - 4.0
+                                    {
+                                        1u8
+                                    } else {
+                                        0u8
+                                    };
+                                    candidate_jobs.push((key, underground));
                                 }
                             }
                         }
-                    };
-                    for lod in 0..LOD_COUNT {
-                        enqueue_box(lod, centers[lod], quality);
                     }
-                    if let Some(zc) = zoom_centers {
-                        for lod in 0..3 {
-                            enqueue_box(lod, zc[lod], quality.min(1));
+                };
+
+                for lod in 0..LOD_COUNT {
+                    if quality_changed || centers[lod] != self.last_centers[lod] {
+                        enqueue_box(lod, centers[lod], quality, true);
+                    }
+                }
+                if let Some(zc) = zoom_centers {
+                    let prev_zc = self.last_zoom_centers;
+                    for lod in 0..3 {
+                        if quality_changed || prev_zc.map_or(true, |p| p[lod] != zc[lod]) {
+                            enqueue_box(lod, zc[lod], quality.min(1), false);
                         }
                     }
                 }
-                guard.jobs = kept;
-                cvar.notify_all();
+
+                self.initialized = true;
+                self.quality_dirty = false;
+                self.last_effective_quality = quality;
+                self.last_centers = centers;
+                self.last_zoom_centers = zoom_centers;
             }
+
+            let new_jobs: Vec<StreamJob> = candidate_jobs
+                .into_iter()
+                .map(|(key, underground)| {
+                    make_stream_job(
+                        key,
+                        underground,
+                        player_pos,
+                        fwd_xz,
+                        zoom_focus,
+                        lod0_bounds,
+                        &self.loaded,
+                        &self.col_bounds,
+                    )
+                })
+                .collect();
+
+            // Bekleyen işlerin önceliklerini güncel kamera konumu & bakış yönüne göre yeniden hesapla (sadece heap işlemi)!
+            let (lock, cvar) = &*self.job_queue;
+            let mut guard = lock.lock().expect("Stream queue retain lock");
+            let mut kept_vec: Vec<StreamJob> = guard
+                .jobs
+                .drain()
+                .filter(|j| self.pending.contains(&j.key))
+                .map(|j| {
+                    make_stream_job(
+                        j.key,
+                        j.underground,
+                        player_pos,
+                        fwd_xz,
+                        zoom_focus,
+                        lod0_bounds,
+                        &self.loaded,
+                        &self.col_bounds,
+                    )
+                })
+                .collect();
+            kept_vec.extend(new_jobs);
+            guard.jobs = BinaryHeap::from(kept_vec);
+            cvar.notify_all();
         }
 
-        // 3. Arka planda hazır olan chunk'ları topla (boş/menzil dışı eski sonuçlar bütçeyi yemez!)
+        // 3. Arka planda hazır olan chunk'ları topla (boş/menzil dışı eski sonuçlar bütçeyi yemez; 4 MiB/kare tavanı!)
+        const MAX_DRAIN_BYTES_PER_FRAME: usize = 4 * 1024 * 1024;
         let mut added = Vec::with_capacity(max_drain_per_frame);
         let mut drained_non_empty = 0usize;
+        let mut drained_bytes = 0usize;
         let mut total_popped = 0usize;
-        while drained_non_empty < max_drain_per_frame && total_popped < max_drain_per_frame * 8 {
+        while drained_non_empty < max_drain_per_frame
+            && (drained_non_empty == 0 || drained_bytes < MAX_DRAIN_BYTES_PER_FRAME)
+            && total_popped < max_drain_per_frame * 8
+        {
             match self.res_rx.try_recv() {
                 Ok(res) => {
                     total_popped += 1;
@@ -507,9 +799,62 @@ impl InfiniteChunkStreamer {
                     if in_keep_range(res.key) {
                         if self.loaded.insert(res.key) {
                             self.hidden_dirty = true;
+                            if !smooth_mode {
+                                let k = res.key;
+                                if k.0 >= 1 && all_v2v_children_loaded(&self.loaded, &self.col_bounds, k) {
+                                    self.true_covered_parents.insert(k);
+                                    if self.cached_hidden.insert(k) {
+                                        cached_hidden_changed = true;
+                                    }
+                                } else {
+                                    // Parent daha erken gelip hali hazırda görünür çocukları/torunları varsa anında yeniden hesapla
+                                    if k.0 >= 1 {
+                                        if self.loaded.len() < 3000 {
+                                            force_hidden_recompute = true;
+                                        } else {
+                                            let child_lod = k.0 - 1;
+                                            'chk_child: for dz in 0..2 {
+                                                for dy in 0..2 {
+                                                    for dx in 0..2 {
+                                                        if self.loaded.contains(&(
+                                                            child_lod,
+                                                            k.1 * 2 + dx,
+                                                            k.2 * 2 + dy,
+                                                            k.3 * 2 + dz,
+                                                        )) {
+                                                            force_hidden_recompute = true;
+                                                            break 'chk_child;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if has_visible_ancestor(&self.loaded, &self.cached_hidden, k)
+                                        && self.cached_hidden.insert(k)
+                                    {
+                                        cached_hidden_changed = true;
+                                    }
+                                }
+                                if let Some(p) = parent_key(k) {
+                                    if self.loaded.contains(&p)
+                                        && all_v2v_children_loaded(&self.loaded, &self.col_bounds, p)
+                                    {
+                                        self.true_covered_parents.insert(p);
+                                        if self.loaded.len() < 3000 {
+                                            force_hidden_recompute = true;
+                                        }
+                                    }
+                                }
+                            }
                         }
                         if !res.mesh.is_empty() {
                             drained_non_empty += 1;
+                            drained_bytes += (res.mesh.vertices.len()
+                                + res.mesh.water_vertices.len())
+                                * std::mem::size_of::<VoxelVertex>()
+                                + (res.mesh.indices.len() + res.mesh.water_indices.len())
+                                    * std::mem::size_of::<u32>();
                         }
                         added.push(res);
                     }
@@ -518,94 +863,74 @@ impl InfiniteChunkStreamer {
             }
         }
 
-        let out_covered_parents = if self.hidden_dirty {
-            let mut covered_parents = HashSet::new();
-            for &(lod, cx, cy, cz) in &self.loaded {
-                if lod >= 1 {
-                    let child_lod = lod - 1;
-                    let parent_smooth = use_smooth_for_lod(lod);
-                    let child_smooth = use_smooth_for_lod(child_lod);
-                    let mut all_ready = true;
-                    if parent_smooth && child_smooth {
-                        's2s: for dz in 0..2 {
-                            for dx in 0..2 {
-                                if !self
-                                    .loaded
-                                    .contains(&(child_lod, cx * 2 + dx, 0, cz * 2 + dz))
-                                {
-                                    all_ready = false;
-                                    break 's2s;
-                                }
-                            }
-                        }
-                    } else if parent_smooth && !child_smooth {
-                        let (cy_min, cy_max) =
-                            lod_cy_range(child_lod as usize, centers[child_lod as usize].1);
-                        's2v: for dz in 0..2 {
-                            for dx in 0..2 {
-                                for ccy in cy_min..=cy_max {
-                                    if !self.loaded.contains(&(
-                                        child_lod,
-                                        cx * 2 + dx,
-                                        ccy,
-                                        cz * 2 + dz,
-                                    )) {
-                                        all_ready = false;
-                                        break 's2v;
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        'v2v: for dz in 0..2 {
-                            for dy in 0..2 {
+        let need_full_recompute = self.hidden_dirty
+            && (force_hidden_recompute
+                || self.pending.is_empty()
+                || (self.update_tick & 3) == 0);
+
+        let out_covered_parents = if need_full_recompute {
+            if smooth_mode {
+                let mut covered_parents = HashSet::new();
+                for &(lod, cx, cy, cz) in &self.loaded {
+                    if lod >= 1 {
+                        let child_lod = lod - 1;
+                        let parent_smooth = use_smooth_for_lod(lod);
+                        let child_smooth = use_smooth_for_lod(child_lod);
+                        let mut all_ready = true;
+                        if parent_smooth && child_smooth {
+                            's2s: for dz in 0..2 {
                                 for dx in 0..2 {
                                     if !self.loaded.contains(&(
                                         child_lod,
                                         cx * 2 + dx,
-                                        cy * 2 + dy,
+                                        0,
                                         cz * 2 + dz,
                                     )) {
                                         all_ready = false;
-                                        break 'v2v;
+                                        break 's2s;
                                     }
                                 }
                             }
+                        } else if parent_smooth && !child_smooth {
+                            let (cy_min, cy_max) =
+                                lod_cy_range(child_lod as usize, centers[child_lod as usize].1);
+                            's2v: for dz in 0..2 {
+                                for dx in 0..2 {
+                                    for ccy in cy_min..=cy_max {
+                                        if !self.loaded.contains(&(
+                                            child_lod,
+                                            cx * 2 + dx,
+                                            ccy,
+                                            cz * 2 + dz,
+                                        )) {
+                                            all_ready = false;
+                                            break 's2v;
+                                        }
+                                    }
+                                }
+                            }
+                        } else if !all_v2v_children_loaded(&self.loaded, &self.col_bounds, (lod, cx, cy, cz)) {
+                            all_ready = false;
+                        }
+                        if all_ready {
+                            covered_parents.insert((lod, cx, cy, cz));
                         }
                     }
-                    if all_ready {
-                        covered_parents.insert((lod, cx, cy, cz));
-                    }
                 }
+                self.true_covered_parents = covered_parents;
             }
 
             // Eksik kalan yarım çocuk gruplarını herhangi bir atası (LOD+1..9) hâlâ görünürken gizle (0 Z-fighting!)
-            let mut hidden_chunks = covered_parents.clone();
-            for &(lod, cx, cy, cz) in &self.loaded {
-                let mut ax = cx;
-                let mut ay = cy;
-                let mut az = cz;
-                let mut has_visible_ancestor = false;
-                for p_lod in (lod + 1)..(LOD_COUNT as u8) {
-                    ax = ax.div_euclid(2);
-                    ay = if use_smooth_for_lod(p_lod) {
-                        0
-                    } else {
-                        ay.div_euclid(2)
-                    };
-                    az = az.div_euclid(2);
-                    let anc = (p_lod, ax, ay, az);
-                    if self.loaded.contains(&anc) && !covered_parents.contains(&anc) {
-                        has_visible_ancestor = true;
-                        break;
-                    }
-                }
-                if has_visible_ancestor {
-                    hidden_chunks.insert((lod, cx, cy, cz));
+            let mut hidden_chunks = self.true_covered_parents.clone();
+            for &k in &self.loaded {
+                if has_visible_ancestor(&self.loaded, &self.true_covered_parents, k) {
+                    hidden_chunks.insert(k);
                 }
             }
             self.cached_hidden = hidden_chunks;
             self.hidden_dirty = false;
+            Some(self.cached_hidden.clone())
+        } else if cached_hidden_changed {
             Some(self.cached_hidden.clone())
         } else {
             None
@@ -634,5 +959,94 @@ impl Drop for InfiniteChunkStreamer {
         for w in self.workers.drain(..) {
             let _ = w.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_covered_parents_incremental_and_eviction() {
+        let mut streamer = InfiniteChunkStreamer::new(421337, std::iter::empty());
+        // Başlangıçta üst ve alt boş
+        let t0 = streamer.update(Vec3::new(120.0, 70.0, -80.0), Vec3::NEG_Z, None, 32);
+        assert!(t0.pending_count > 0);
+        // İşçilerin ilk partiyi üretmesini bekle ve birkaç kare drain et
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        let mut drained = 0usize;
+        for _ in 0..8 {
+            let t = streamer.update(Vec3::new(120.0, 70.0, -80.0), Vec3::NEG_Z, None, 32);
+            for r in &t.added {
+                if r.key.0 == 0 && r.mesh.is_empty() {
+                    assert!(
+                        r.padded_lod0.is_none(),
+                        "Bos LOD 0 chunk padded_lod0 tahsis etmemeli"
+                    );
+                }
+            }
+            drained += t.added.len();
+        }
+        assert!(drained > 0);
+    }
+
+    #[test]
+    fn test_horizon_lods_prioritized_before_far_lod0() {
+        let j_near_lod0 = StreamJob {
+            key: (0, 0, 0, 0),
+            tier: 0,
+            behind: 0,
+            underground: 0,
+            dist_sq: 100.0,
+        };
+        let j_lod1_cone = StreamJob {
+            key: (1, 1, 0, 1),
+            tier: 1,
+            behind: 0,
+            underground: 0,
+            dist_sq: 900.0,
+        };
+        let j_lod4_cone = StreamJob {
+            key: (4, 1, 0, 1),
+            tier: 4,
+            behind: 0,
+            underground: 0,
+            dist_sq: 50_000.0,
+        };
+        let j_far_lod0 = StreamJob {
+            key: (0, 5, 0, 5),
+            tier: 10,
+            behind: 0,
+            underground: 0,
+            dist_sq: 1600.0,
+        };
+        let j_side = StreamJob {
+            key: (2, -1, 0, 1),
+            tier: 14,
+            behind: 0,
+            underground: 0,
+            dist_sq: 400.0,
+        };
+        let j_underground = StreamJob {
+            key: (1, 0, -2, 0),
+            tier: 41,
+            behind: 0,
+            underground: 1,
+            dist_sq: 50.0,
+        };
+        let mut heap = BinaryHeap::from(vec![
+            j_underground,
+            j_side,
+            j_far_lod0,
+            j_lod4_cone,
+            j_lod1_cone,
+            j_near_lod0,
+        ]);
+        assert_eq!(heap.pop().unwrap().key, (0, 0, 0, 0));
+        assert_eq!(heap.pop().unwrap().key, (1, 1, 0, 1));
+        assert_eq!(heap.pop().unwrap().key, (4, 1, 0, 1));
+        assert_eq!(heap.pop().unwrap().key, (0, 5, 0, 5));
+        assert_eq!(heap.pop().unwrap().key, (2, -1, 0, 1));
+        assert_eq!(heap.pop().unwrap().key, (1, 0, -2, 0));
     }
 }
