@@ -223,6 +223,20 @@ impl WeatherSystem {
             self.lightning_flash,
         ]
     }
+
+    /// Açık/ormanlık havada rüzgarla süzülen polen, toz, buz zerresi ve düşen yaprak parametreleri.
+    /// `[intensity, leaf_ratio, dust_ratio, frost_ratio]`
+    pub fn ambient_params(&self) -> [f32; 4] {
+        let clear_factor = (1.0 - self.overcast() * 0.88).clamp(0.0, 1.0);
+        match self.active_biome {
+            BiomeId::TemperateForest => [0.76 * clear_factor, 0.55, 0.10, 0.0],
+            BiomeId::Jungle => [0.84 * clear_factor, 0.42, 0.12, 0.0],
+            BiomeId::Taiga => [0.54 * clear_factor, 0.32, 0.14, 0.25],
+            BiomeId::Savanna => [0.60 * clear_factor, 0.12, 0.78, 0.0],
+            BiomeId::Desert => [0.66 * clear_factor, 0.0, 1.0, 0.0],
+            BiomeId::Tundra => [0.46 * clear_factor, 0.0, 0.05, 0.90],
+        }
+    }
 }
 
 #[cfg(test)]

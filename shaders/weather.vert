@@ -16,13 +16,14 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
 } scene;
 
 layout(push_constant) uniform WeatherPush {
-    vec4 origin_scale;
-    uvec4 cascade_pad; // x: 0 = yagmur, 1 = kar
+    vec4 origin_scale; // kind==2: [intensity, leaf_ratio, dust_ratio, frost_ratio]
+    uvec4 cascade_pad; // x: 0 = yagmur, 1 = kar, 2 = polen / toz / dusen yaprak
 } pc;
 
 layout(location = 0) out vec2 v_uv;
 layout(location = 1) out float v_alpha;
 layout(location = 2) flat out uint v_kind;
+layout(location = 3) out vec4 v_tint;
 
 float hash11(uint n) {
     n = (n ^ 61u) ^ (n >> 16u);
@@ -35,16 +36,20 @@ float hash11(uint n) {
 
 void main() {
     uint kind = pc.cascade_pad.x;
-    v_kind = kind;
-    float intensity = (kind == 0u) ? scene.weather_params.x : scene.weather_params.y;
+    float intensity = (kind == 0u)
+        ? scene.weather_params.x
+        : ((kind == 1u) ? scene.weather_params.y : pc.origin_scale.x);
     vec3 cam_pos = scene.cam_pos_time.xyz;
 
-    // Su altındayken veya yağış yoksa ekran dışı at
+    // Su altındayken, yüksek irtifada (ortam parçacıkları için) veya yoğunluk yoksa ekran dışı at
     bool cam_in_water = (cam_pos.y < 64.0) || (scene.planet_seed_params.w < -0.5);
-    if (intensity <= 0.02 || cam_in_water) {
+    float alt_fade = (kind == 2u) ? (1.0 - smoothstep(320.0, 660.0, cam_pos.y)) : 1.0;
+    if (intensity <= 0.02 || cam_in_water || alt_fade <= 0.01) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         v_uv = vec2(0.0);
         v_alpha = 0.0;
+        v_kind = kind;
+        v_tint = vec4(0.0);
         return;
     }
 
@@ -53,37 +58,73 @@ void main() {
     float r1 = hash11(id * 3u + 2u);
     float r2 = hash11(id * 3u + 3u);
     float r3 = hash11(id * 7u + 13u);
+    float r4 = hash11(id * 11u + 29u);
 
     // Yoğunluğa göre aktif parçacık oranını yumuşakça kırp
     if (r3 > intensity) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         v_uv = vec2(0.0);
         v_alpha = 0.0;
+        v_kind = kind;
+        v_tint = vec4(0.0);
         return;
     }
 
-    vec3 box = (kind == 0u) ? vec3(32.0, 22.0, 32.0) : vec3(34.0, 20.0, 34.0);
+    vec3 box = (kind == 0u)
+        ? vec3(32.0, 22.0, 32.0)
+        : ((kind == 1u) ? vec3(34.0, 20.0, 34.0) : vec3(26.0, 14.0, 26.0));
     float t = scene.wind_params.z;
     vec2 wind = scene.wind_params.xy;
 
     vec3 vel;
     vec3 base_pos = vec3(r0, r1, r2) * box;
+    bool is_leaf = false;
+
     if (kind == 0u) {
         // Yağmur: hızlı düşüş + rüzgar eğimi
         vel = vec3(wind.x * 0.65, -24.0 - r3 * 6.0, wind.y * 0.65);
-    } else {
+        v_kind = 0u;
+        v_tint = vec4(0.0);
+    } else if (kind == 1u) {
         // Kar: yavaş süzülüş + sinüzoidal salınım
         float sway_x = sin(t * (1.2 + r3 * 0.8) + r0 * 12.0) * 0.75;
         float sway_z = cos(t * (1.0 + r2 * 0.7) + r1 * 12.0) * 0.75;
         vel = vec3(wind.x * 0.45 + sway_x, -2.1 - r3 * 1.1, wind.y * 0.45 + sway_z);
+        v_kind = 1u;
+        v_tint = vec4(0.0);
+    } else {
+        // Ortam parçacıkları: rüzgarla süzülen polen, toz, buz zerresi ve düşen yapraklar
+        is_leaf = (r4 < pc.origin_scale.y * 0.42);
+        if (is_leaf) {
+            float flutter_x = sin(t * (1.8 + r3 * 1.4) + r0 * 24.0) * 0.65;
+            float flutter_z = cos(t * (1.5 + r2 * 1.3) + r1 * 24.0) * 0.65;
+            float flutter_y = sin(t * 2.4 + r4 * 18.0) * 0.14;
+            vel = vec3(wind.x * 0.85 + flutter_x, -0.52 - r3 * 0.35 + flutter_y, wind.y * 0.85 + flutter_z);
+            v_kind = 3u;
+            vec3 leaf_green = vec3(0.14, 0.28, 0.06);
+            vec3 leaf_autumn = vec3(0.36, 0.16, 0.04);
+            v_tint = vec4(mix(leaf_green, leaf_autumn, smoothstep(0.30, 0.90, r3)), r4);
+        } else {
+            float drift_x = sin(t * (0.7 + r3 * 0.6) + r0 * 19.0) * 0.32;
+            float drift_z = cos(t * (0.65 + r2 * 0.5) + r1 * 19.0) * 0.32;
+            float lift_y = sin(t * (0.55 + r4 * 0.5) + r2 * 15.0) * 0.18 + 0.06;
+            vel = vec3(wind.x * 0.52 + drift_x, lift_y, wind.y * 0.52 + drift_z);
+            v_kind = 2u;
+            vec3 pollen_col = vec3(0.46, 0.40, 0.16);
+            vec3 dust_col = vec3(0.38, 0.30, 0.18);
+            vec3 frost_col = vec3(0.36, 0.48, 0.62);
+            vec3 mote_col = mix(pollen_col, dust_col, pc.origin_scale.z);
+            mote_col = mix(mote_col, frost_col, pc.origin_scale.w);
+            v_tint = vec4(mote_col, r3);
+        }
     }
 
     // Kamera etrafında toroidal sarmal (kamera-göreli koordinat!)
     vec3 world_offset = base_pos + vel * t;
     vec3 rel_pos = mod(world_offset - cam_pos + box * 0.5, box) - box * 0.5;
 
-    // Okyanus seviyesinin altına yağmur/kar damlası düşürme
-    if (cam_pos.y > 64.0 && cam_pos.y + rel_pos.y < 64.05) {
+    // Okyanus seviyesinin altına düşürme
+    if (cam_pos.y > 64.0 && cam_pos.y + rel_pos.y < 64.08) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         v_uv = vec2(0.0);
         v_alpha = 0.0;
@@ -111,17 +152,35 @@ void main() {
         up_axis = normalize(-vel);
         half_w = 0.011;
         half_h = 0.28 + r3 * 0.16;
-    } else {
+    } else if (kind == 1u) {
         up_axis = normalize(cross(view_dir, right_axis));
         float sz = 0.038 + r3 * 0.032;
+        half_w = sz;
+        half_h = sz;
+    } else if (is_leaf) {
+        // Yapraklarda zamanla savrulan açı (tumble)
+        float ang = t * (1.8 + r3 * 1.4) + r0 * 6.28;
+        float ca = cos(ang), sa = sin(ang);
+        vec3 base_up = normalize(cross(view_dir, right_axis));
+        vec3 r_rot = right_axis * ca + base_up * sa;
+        vec3 u_rot = -right_axis * sa + base_up * ca;
+        right_axis = r_rot;
+        up_axis = u_rot;
+        half_w = 0.042 + r3 * 0.022;
+        half_h = 0.022 + r2 * 0.012;
+    } else {
+        up_axis = normalize(cross(view_dir, right_axis));
+        float sz = 0.014 + r3 * 0.016;
         half_w = sz;
         half_h = sz;
     }
 
     vec3 v_rel = rel_pos + right_axis * (q.x * half_w) + up_axis * (q.y * half_h);
     float dist = length(rel_pos);
-    float dist_fade = (1.0 - smoothstep(10.0, 17.0, dist)) * smoothstep(0.65, 1.6, dist);
-    v_alpha = dist_fade * clamp(intensity, 0.0, 1.0);
+    float max_fade_d = (kind == 2u) ? 13.0 : 17.0;
+    float start_fade_d = (kind == 2u) ? 8.0 : 10.0;
+    float dist_fade = (1.0 - smoothstep(start_fade_d, max_fade_d, dist)) * smoothstep(0.65, 1.5, dist);
+    v_alpha = dist_fade * clamp(intensity, 0.0, 1.0) * alt_fade;
 
     gl_Position = scene.view_proj * vec4(v_rel, 1.0);
 }

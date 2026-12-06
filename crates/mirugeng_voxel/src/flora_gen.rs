@@ -8,6 +8,7 @@
 use crate::greedy_mesher::{
     sample_landscape_height_m, sample_planet_climate, LANDSCAPE_WATER_Y_M, MICRO_VOXEL_M,
 };
+use crate::terrain_noise::sample_landscape_full_m;
 
 /// Bitki/ağaç tabanını doğrudan 12.5 cm (`MICRO_VOXEL_M`) voksellerin kesin üst yüzeyine oturtur.
 #[inline]
@@ -131,18 +132,19 @@ pub fn generate_flora_around(
                 let wx_f = wx as f32;
                 let wz_f = wz as f32;
 
-                let surf_h = sample_landscape_height_m(wx_f, wz_f, seed);
+                let (surf_h, _, local_water_y) = sample_landscape_full_m(wx_f, wz_f, seed);
+                let is_ocean = local_water_y <= LANDSCAPE_WATER_Y_M + 0.5;
                 let rx = (wx - anchor_x) as f32;
                 let rz = (wz - anchor_z) as f32;
 
                 // Su altı ekosistemi: deniz yosunu (`SPECIES_KELP`), mercan (`SPECIES_CORAL`) ve balık (`SPECIES_FISH`)
-                if surf_h < LANDSCAPE_WATER_Y_M - 0.7 {
+                if surf_h < local_water_y - 0.7 {
                     let ground_y = exact_voxel_top_12_5cm(surf_h);
                     let sea_roll = rand_u64(&mut h_rng);
                     let yaw_sea = rand_u64(&mut h_rng) * std::f32::consts::TAU;
-                    if surf_h < LANDSCAPE_WATER_Y_M - 1.2 && sea_roll < 0.22 {
+                    if surf_h < local_water_y - 1.2 && sea_roll < 0.22 {
                         let k_scale = (0.65 + rand_u64(&mut h_rng) * 0.85)
-                            .min((LANDSCAPE_WATER_Y_M - ground_y - 0.25) / 1.45);
+                            .min((local_water_y - ground_y - 0.25) / 1.45);
                         if k_scale > 0.35 {
                             let kv = 0.85 + rand_u64(&mut h_rng) * 0.30;
                             lists[SPECIES_KELP].push(FloraInstanceRaw {
@@ -150,7 +152,7 @@ pub fn generate_flora_around(
                                 rot_color: [yaw_sea, 0.20 * kv, 0.68 * kv, 0.34 * kv],
                             });
                         }
-                    } else if surf_h > LANDSCAPE_WATER_Y_M - 8.5 && sea_roll > 0.86 {
+                    } else if is_ocean && surf_h > local_water_y - 8.5 && sea_roll > 0.86 {
                         let cr = rand_u64(&mut h_rng);
                         let c_col = if cr < 0.34 {
                             [0.98, 0.46, 0.44]
@@ -166,10 +168,10 @@ pub fn generate_flora_around(
                         });
                     }
 
-                    if ENABLE_LIVING_CREATURES && surf_h < LANDSCAPE_WATER_Y_M - 1.5 {
+                    if ENABLE_LIVING_CREATURES && surf_h < local_water_y - 1.5 {
                         let fish_prob = rand_u64(&mut h_rng);
                         if fish_prob < 0.045 && (rx * rx + rz * rz) < 95.0 * 95.0 {
-                            let depth_span = (LANDSCAPE_WATER_Y_M - 0.5 - (surf_h + 0.5)).max(0.4);
+                            let depth_span = (local_water_y - 0.5 - (surf_h + 0.5)).max(0.4);
                             let school_cnt = 1 + (rand_u64(&mut h_rng) * 3.0) as usize;
                             for fi in 0..school_cnt {
                                 let fy = surf_h + 0.5 + rand_u64(&mut h_rng) * depth_span;
@@ -196,7 +198,7 @@ pub fn generate_flora_around(
                     continue;
                 }
 
-                if surf_h < LANDSCAPE_WATER_Y_M - 0.15 || surf_h > 980.0 {
+                if surf_h < local_water_y - 0.15 || surf_h > 980.0 {
                     continue;
                 }
                 let ground_y = exact_voxel_top_12_5cm(surf_h);
@@ -211,10 +213,10 @@ pub fn generate_flora_around(
                 let yaw = rand_u64(&mut h_rng) * std::f32::consts::TAU;
                 let prob = rand_u64(&mut h_rng);
 
-                // Su kıyısı sazlıkları (`SPECIES_OAK` slotu): gerçek su kenarında (`WATER_Y - 0.15 .. +0.85`) kümelenir
-                let near_water = surf_h < LANDSCAPE_WATER_Y_M + 2.8;
+                // Su kıyısı sazlıkları (`SPECIES_OAK` slotu): gerçek su kenarında (`local_water_y - 0.15 .. +0.85`) kümelenir
+                let near_water = surf_h < local_water_y + 2.8;
                 let reed_zone =
-                    surf_h >= LANDSCAPE_WATER_Y_M - 0.15 && surf_h <= LANDSCAPE_WATER_Y_M + 0.85;
+                    surf_h >= local_water_y - 0.15 && surf_h <= local_water_y + 0.85;
                 if reed_zone
                     && slope < 0.72
                     && matches!(
@@ -242,7 +244,7 @@ pub fn generate_flora_around(
                 }
 
                 // Su altı/çok alçak kıyıya çimen/çiçek basma
-                if surf_h < LANDSCAPE_WATER_Y_M + 0.9 {
+                if surf_h < local_water_y + 0.9 {
                     continue;
                 }
 
@@ -345,7 +347,7 @@ pub fn generate_flora_around(
                     }
 
                     // Su kıyısı yusufçukları (`SPECIES_CACTUS`) ve kelebekler (`SPECIES_JUNGLE`) — doğal ~0.18..0.26 m boyut!
-                    if temp > 0.24 && surf_h < LANDSCAPE_WATER_Y_M + 4.8 && roll > 0.942 {
+                    if temp > 0.24 && surf_h < local_water_y + 4.8 && roll > 0.942 {
                         let fly_y = ground_y + 0.55 + rand_u64(&mut h_rng) * 0.9;
                         let d_scale = 0.47 + rand_u64(&mut h_rng) * 0.21;
                         lists[SPECIES_CACTUS].push(FloraInstanceRaw {
@@ -454,8 +456,9 @@ pub fn generate_flora_around(
                     if grove > 0.56 && (rx * rx + rz * rz) < 42.0 * 42.0 {
                         let ox = (rand_u64(&mut h_rng) - 0.5) * 0.95;
                         let oz = (rand_u64(&mut h_rng) - 0.5) * 0.95;
-                        let sub_h = sample_landscape_height_m(wx_f + ox, wz_f + oz, seed);
-                        if sub_h >= LANDSCAPE_WATER_Y_M - 0.15 {
+                        let (sub_h, _, sub_water_y) =
+                            sample_landscape_full_m(wx_f + ox, wz_f + oz, seed);
+                        if sub_h >= sub_water_y - 0.15 {
                             let sub_ground_y = exact_voxel_top_12_5cm(sub_h);
                             let sub_yaw = rand_u64(&mut h_rng) * std::f32::consts::TAU;
                             lists[SPECIES_GRASS].push(FloraInstanceRaw {
@@ -490,11 +493,11 @@ pub fn generate_flora_around(
                 let wz = (gz as f64 + rand_u64(&mut h_rng) as f64) * bird_cell;
                 let wx_f = wx as f32;
                 let wz_f = wz as f32;
-                let surf_h = sample_landscape_height_m(wx_f, wz_f, seed);
+                let (surf_h, _, local_water_y) = sample_landscape_full_m(wx_f, wz_f, seed);
                 let (abs_lat, temp, moist, _) = sample_planet_climate(wx_f, wz_f, surf_h, seed);
                 let biome =
                     crate::biome_gen::classify_biome_dithered(abs_lat, temp, moist, wx_f, wz_f, seed);
-                let base_sky_y = surf_h.max(LANDSCAPE_WATER_Y_M) + 25.0 + rand_u64(&mut h_rng) * 70.0;
+                let base_sky_y = surf_h.max(local_water_y) + 25.0 + rand_u64(&mut h_rng) * 70.0;
                 let flock_yaw = rand_u64(&mut h_rng) * std::f32::consts::TAU;
                 let flock_cnt = 2 + (rand_u64(&mut h_rng) * 3.0) as usize;
                 let rx = (wx - anchor_x) as f32;
@@ -505,7 +508,7 @@ pub fn generate_flora_around(
                     let oz = (bi as f32 * 1.4) + (rand_u64(&mut h_rng) - 0.5) * 2.8;
                     let oy = (rand_u64(&mut h_rng) - 0.5) * 4.5;
                     let b_scale = 0.85 + rand_u64(&mut h_rng) * 0.55;
-                    let b_col = if surf_h < LANDSCAPE_WATER_Y_M + 4.0 {
+                    let b_col = if surf_h < local_water_y + 4.0 {
                         [0.96, 0.96, 0.98] // Deniz martısı
                     } else if biome == crate::biome_gen::BiomeId::Jungle {
                         [0.94, 0.34, 0.26] // Tropik papağan

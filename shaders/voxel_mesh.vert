@@ -90,6 +90,31 @@ void main() {
         ao = 0.48 + float(ao_i) * 0.173;
     }
 
+    uint flags_low = (in_color_rgba >> 24u) & 0x0Fu;
+    if ((flags_low & 1u) != 0u) {
+        float cam_dist = length(rel_pos);
+        float detail_near = exp(-cam_dist * 0.0085) * (1.0 - smoothstep(140.0, 260.0, cam_dist));
+        float shore_damp = smoothstep(0.65, 0.98, ao);
+        float lod_damp = 1.0 - smoothstep(1.0, 4.0, origin_scale.w);
+        if (detail_near > 0.002 && shore_damp > 0.002 && lod_damp > 0.002) {
+            vec2 wp = rel_pos.xz + scene.cam_pos_time.xz;
+            float t = scene.cam_pos_time.w;
+            vec2 wind_v = scene.wind_params.xy;
+            float wind_spd = length(wind_v);
+            vec2 wind_dir = (wind_spd > 0.05) ? (wind_v / wind_spd) : vec2(0.92, 0.39);
+            vec2 wind_perp = vec2(-wind_dir.y, wind_dir.x);
+            float wave_amp = clamp(0.065 + wind_spd * 0.018, 0.055, 0.22);
+            vec2 w_drift = wind_dir * (t * (0.65 + wind_spd * 0.28));
+            float wu = dot(wp - w_drift, wind_dir);
+            float wv = dot(wp - w_drift, wind_perp);
+            float w1 = sin(wu * 0.42 + wv * 0.14 + t * 1.45);
+            float w2 = cos(wv * 0.65 - wu * 0.22 - t * 1.15) * 0.55;
+            float w3 = sin((wu + wv) * 0.95 + t * 2.15) * 0.28;
+            float wave_disp = (w1 + w2 + w3) * (wave_amp * 0.55) * shore_damp * detail_near * lod_damp;
+            rel_pos.y += wave_disp;
+        }
+    }
+
     v_rel_pos = rel_pos;
 
     // Ay boyutlu küre gezegen eğriliği (R = 1,737.4 km) — Kamera-Merkezli (RTE) iptal-hatasız formül:

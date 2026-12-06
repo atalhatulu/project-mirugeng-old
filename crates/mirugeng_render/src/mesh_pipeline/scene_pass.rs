@@ -1,4 +1,4 @@
-//! Ana Sahne (Gökyüzü, Solid, Flora, Hava, Su), Hacimsel Bulutlar, HUD ve Swapchain Blit Geçişi.
+//! Ana Sahne (HDR: Gökyüzü, Solid, Flora, Su, Hava/Ortam, Hacimsel Bulutlar), Post-Process (Bloom/Exposure/ACES/FXAA), LDR HUD ve Swapchain Blit.
 
 use ash::vk;
 use bytemuck;
@@ -63,9 +63,9 @@ impl VoxelMeshPipeline {
             .clear_value(vk::ClearValue {
                 color: vk::ClearColorValue {
                     float32: if wireframe {
-                        [0.05, 0.06, 0.08, 1.0]
+                        [0.006, 0.008, 0.014, 1.0]
                     } else {
-                        [0.52, 0.66, 0.80, 1.0]
+                        [0.22, 0.42, 0.72, 1.0]
                     },
                 },
             });
@@ -251,16 +251,17 @@ impl VoxelMeshPipeline {
                 );
             }
 
-            // D) GPU Yağmur & Kar Parçacıkları (depth-test açık, depth-write kapalı)
-            if !wireframe
-                && (self.last_weather_params[0] > 0.02 || self.last_weather_params[1] > 0.02)
-            {
+            // D) GPU Yağmur, Kar & Ortam Parçacıkları (depth-test açık, depth-write kapalı, lineer HDR)
+            let has_rain = self.last_weather_params[0] > 0.02;
+            let has_snow = self.last_weather_params[1] > 0.02;
+            let has_ambient = self.last_ambient_params[0] > 0.02 && cam_pos.y < 680.0;
+            if !wireframe && (has_rain || has_snow || has_ambient) {
                 ctx.device.cmd_bind_pipeline(
                     cmd,
                     vk::PipelineBindPoint::GRAPHICS,
                     self.weather_pipeline,
                 );
-                if self.last_weather_params[0] > 0.02 {
+                if has_rain {
                     let rain_push = MeshPushConstants {
                         origin_scale: [0.0; 4],
                         cascade_pad: [0, 0, 0, 0],
@@ -274,7 +275,7 @@ impl VoxelMeshPipeline {
                     );
                     ctx.device.cmd_draw(cmd, 6, 4096, 0, 0);
                 }
-                if self.last_weather_params[1] > 0.02 {
+                if has_snow {
                     let snow_push = MeshPushConstants {
                         origin_scale: [0.0; 4],
                         cascade_pad: [1, 0, 0, 0],
@@ -287,6 +288,20 @@ impl VoxelMeshPipeline {
                         bytemuck::bytes_of(&snow_push),
                     );
                     ctx.device.cmd_draw(cmd, 6, 3072, 0, 0);
+                }
+                if has_ambient {
+                    let ambient_push = MeshPushConstants {
+                        origin_scale: self.last_ambient_params,
+                        cascade_pad: [2, 0, 0, 0],
+                    };
+                    ctx.device.cmd_push_constants(
+                        cmd,
+                        self.pipeline_layout,
+                        vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                        0,
+                        bytemuck::bytes_of(&ambient_push),
+                    );
+                    ctx.device.cmd_draw(cmd, 6, 1536, 0, 0);
                 }
             }
 
@@ -327,33 +342,31 @@ impl VoxelMeshPipeline {
             // 1.6 Sonraki kare için Hi-Z Max-Depth Mip Piramidi üret (COMPUTE, frame_slot yalıtımlı)
             self.hiz_cull.dispatch_build_hiz(ctx, cmd, frame_slot);
 
-            // Pass 2 (Yalnızca Renk, LOAD_OP_LOAD): Derinlik-duyarlı 3B Hacimsel Bulut Denizi + HUD
-            let color_att_post = vk::RenderingAttachmentInfo::default()
-                .image_view(self.color_target.view)
-                .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                .load_op(vk::AttachmentLoadOp::LOAD)
-                .store_op(vk::AttachmentStoreOp::STORE);
-            let post_ri = vk::RenderingInfo::default()
-                .render_area(vk::Rect2D {
-                    offset: vk::Offset2D { x: 0, y: 0 },
-                    extent: ext,
-                })
-                .layer_count(1)
-                .color_attachments(std::slice::from_ref(&color_att_post));
-            ctx.device.cmd_begin_rendering(cmd, &post_ri);
-            ctx.device.cmd_set_viewport(cmd, 0, &[viewport]);
-            ctx.device.cmd_set_scissor(cmd, 0, &[scissor]);
-            ctx.device.cmd_bind_descriptor_sets(
-                cmd,
-                vk::PipelineBindPoint::GRAPHICS,
-                self.pipeline_layout,
-                0,
-                &[frame_desc_set],
-                &[],
-            );
-
-            // D) 3B Hacimsel Bulut Denizi (dağ zirveleri bulut katmanını gerçek derinlikle deler!)
+            // Pass 1B (HDR `color_target`, LOAD_OP_LOAD): Derinlik-duyarlı 3B Hacimsel Bulut Denizi
             if cloud_mode > 0 && !wireframe {
+                let color_att_cloud = vk::RenderingAttachmentInfo::default()
+                    .image_view(self.color_target.view)
+                    .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .load_op(vk::AttachmentLoadOp::LOAD)
+                    .store_op(vk::AttachmentStoreOp::STORE);
+                let cloud_ri = vk::RenderingInfo::default()
+                    .render_area(vk::Rect2D {
+                        offset: vk::Offset2D { x: 0, y: 0 },
+                        extent: ext,
+                    })
+                    .layer_count(1)
+                    .color_attachments(std::slice::from_ref(&color_att_cloud));
+                ctx.device.cmd_begin_rendering(cmd, &cloud_ri);
+                ctx.device.cmd_set_viewport(cmd, 0, &[viewport]);
+                ctx.device.cmd_set_scissor(cmd, 0, &[scissor]);
+                ctx.device.cmd_bind_descriptor_sets(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.pipeline_layout,
+                    0,
+                    &[frame_desc_set],
+                    &[],
+                );
                 ctx.device.cmd_bind_pipeline(
                     cmd,
                     vk::PipelineBindPoint::GRAPHICS,
@@ -374,9 +387,72 @@ impl VoxelMeshPipeline {
                     bytemuck::bytes_of(&cloud_push),
                 );
                 ctx.device.cmd_draw(cmd, 3, 1, 0, 0);
+                ctx.device.cmd_end_rendering(cmd);
             }
 
-            // E) Debug HUD + Nişangah (veya ESC Ayarlar Menüsü) — aynı render pass içinde
+            // Pass 2: HDR -> Bloom + Auto-Exposure + ACES + Gamma 2.2 + FXAA -> LDR `post_target`
+            let overcast = self.last_weather_params[0]
+                .max(self.last_weather_params[1] * 0.85)
+                .clamp(0.0, 1.0);
+            let exposure = self.post_process.compute_exposure(
+                self.last_sun_y,
+                self.last_cam_depth,
+                self.last_cam_y,
+                overcast,
+                wireframe,
+            );
+            self.post_process.record_post_passes(
+                ctx,
+                cmd,
+                self.color_target.image,
+                ext,
+                color_sub,
+                exposure,
+                wireframe,
+            );
+
+            // Pass 3 (LDR `post_target` üzerinde, en son): Debug HUD + Nişangah + Menü (FXAA/Bloom'dan keskin korunur)
+            let hud_barrier = vk::ImageMemoryBarrier2::default()
+                .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                .dst_access_mask(
+                    vk::AccessFlags2::COLOR_ATTACHMENT_READ
+                        | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+                )
+                .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                .image(self.post_process.post_target.image)
+                .subresource_range(color_sub);
+            ctx.device.cmd_pipeline_barrier2(
+                cmd,
+                &vk::DependencyInfo::default()
+                    .image_memory_barriers(std::slice::from_ref(&hud_barrier)),
+            );
+
+            let color_att_hud = vk::RenderingAttachmentInfo::default()
+                .image_view(self.post_process.post_target.view)
+                .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                .load_op(vk::AttachmentLoadOp::LOAD)
+                .store_op(vk::AttachmentStoreOp::STORE);
+            let hud_ri = vk::RenderingInfo::default()
+                .render_area(vk::Rect2D {
+                    offset: vk::Offset2D { x: 0, y: 0 },
+                    extent: ext,
+                })
+                .layer_count(1)
+                .color_attachments(std::slice::from_ref(&color_att_hud));
+            ctx.device.cmd_begin_rendering(cmd, &hud_ri);
+            ctx.device.cmd_set_viewport(cmd, 0, &[viewport]);
+            ctx.device.cmd_set_scissor(cmd, 0, &[scissor]);
+            ctx.device.cmd_bind_descriptor_sets(
+                cmd,
+                vk::PipelineBindPoint::GRAPHICS,
+                self.pipeline_layout,
+                0,
+                &[frame_desc_set],
+                &[],
+            );
             ctx.device
                 .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.hud_pipeline);
             let hud_push = MeshPushConstants {
@@ -391,10 +467,9 @@ impl VoxelMeshPipeline {
                 bytemuck::bytes_of(&hud_push),
             );
             ctx.device.cmd_draw(cmd, 3, 1, 0, 0);
-
             ctx.device.cmd_end_rendering(cmd);
 
-            // 2. ColorTarget -> TRANSFER_SRC, Swapchain -> TRANSFER_DST
+            // 2. PostTarget (LDR) -> TRANSFER_SRC, Swapchain -> TRANSFER_DST
             let blit_barriers = [
                 vk::ImageMemoryBarrier2::default()
                     .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
@@ -403,7 +478,7 @@ impl VoxelMeshPipeline {
                     .dst_access_mask(vk::AccessFlags2::TRANSFER_READ)
                     .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
                     .new_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
-                    .image(self.color_target.image)
+                    .image(self.post_process.post_target.image)
                     .subresource_range(color_sub),
                 vk::ImageMemoryBarrier2::default()
                     .src_stage_mask(vk::PipelineStageFlags2::TOP_OF_PIPE)
@@ -452,7 +527,7 @@ impl VoxelMeshPipeline {
                 ]);
             ctx.device.cmd_blit_image(
                 cmd,
-                self.color_target.image,
+                self.post_process.post_target.image,
                 vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
                 swapchain_image,
                 vk::ImageLayout::TRANSFER_DST_OPTIMAL,

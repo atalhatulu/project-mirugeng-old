@@ -18,6 +18,7 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
 layout(location = 0) in vec2 v_uv;
 layout(location = 1) in float v_alpha;
 layout(location = 2) flat in uint v_kind;
+layout(location = 3) in vec4 v_tint;
 
 layout(location = 0) out vec4 out_color;
 
@@ -27,29 +28,56 @@ void main() {
     }
 
     float day_t = smoothstep(-0.08, 0.22, scene.sun_dir_intensity.y);
+    float sunset_t = smoothstep(-0.14, 0.08, scene.sun_dir_intensity.y) * (1.0 - smoothstep(0.14, 0.42, scene.sun_dir_intensity.y));
     float lightning = scene.wind_params.w;
 
     if (v_kind == 0u) {
-        // Yağmur çizgisi: yatayda yumuşak, dikeyde uçlara doğru sönümlenen ince damla
+        // Yağmur çizgisi (lineer HDR, aşırı parlamasın)
         float edge_x = 1.0 - abs(v_uv.x * 2.0 - 1.0);
         float edge_y = sin(v_uv.y * 3.14159265);
         float a = pow(edge_x, 1.6) * edge_y * v_alpha * 0.42;
         if (a <= 0.004) {
             discard;
         }
-        vec3 col = mix(vec3(0.18, 0.24, 0.34), vec3(0.68, 0.78, 0.88), day_t);
-        col += vec3(0.45, 0.62, 0.95) * lightning * 0.8;
+        vec3 col = mix(vec3(0.025, 0.042, 0.080), vec3(0.42, 0.54, 0.68), day_t);
+        col += vec3(0.45, 0.62, 0.95) * lightning * 0.75;
         out_color = vec4(col, a);
-    } else {
-        // Kar tanesi: yumuşak dairesel/kristal profil
+    } else if (v_kind == 1u) {
+        // Kar tanesi (lineer HDR)
         vec2 d = v_uv * 2.0 - 1.0;
         float r2 = dot(d, d);
         if (r2 > 1.0) {
             discard;
         }
         float soft = pow(1.0 - r2, 1.8);
-        float a = soft * v_alpha * 0.82;
-        vec3 col = mix(vec3(0.28, 0.34, 0.48), vec3(0.95, 0.97, 1.00), day_t);
+        float a = soft * v_alpha * 0.80;
+        vec3 col = mix(vec3(0.055, 0.078, 0.145), vec3(0.84, 0.89, 0.96), day_t);
+        col += vec3(0.45, 0.62, 0.95) * lightning * 0.45;
         out_color = vec4(col, a);
+    } else if (v_kind == 2u) {
+        // Polen / toz / buz zerresi (yumuşak ışık zerresi, HDR bloom eşiğini aşmaz)
+        vec2 d = v_uv * 2.0 - 1.0;
+        float r2 = dot(d, d);
+        if (r2 > 1.0) {
+            discard;
+        }
+        float soft = pow(1.0 - r2, 2.2);
+        float a = soft * v_alpha * 0.56;
+        vec3 sun_warm = mix(vec3(0.04, 0.06, 0.12), mix(vec3(1.0, 0.94, 0.78), vec3(1.10, 0.64, 0.36), sunset_t), day_t);
+        vec3 col = v_tint.rgb * sun_warm * (0.75 + 0.35 * v_tint.a);
+        out_color = vec4(min(col, vec3(0.75)), a);
+    } else {
+        // Rüzgarda süzülen düşen yaprak (eliptik yaprak silüeti, HDR uyumlu)
+        vec2 d = v_uv * 2.0 - 1.0;
+        float shape = d.x * d.x + pow(abs(d.y) + abs(d.x) * 0.25, 2.0);
+        if (shape > 0.92) {
+            discard;
+        }
+        float edge = smoothstep(0.92, 0.55, shape);
+        float vein = 0.88 + 0.12 * smoothstep(0.18, 0.0, abs(d.y));
+        float a = edge * v_alpha * 0.68;
+        vec3 light_mul = mix(vec3(0.04, 0.06, 0.11), mix(vec3(0.95, 0.90, 0.78), vec3(1.05, 0.65, 0.38), sunset_t), day_t);
+        vec3 col = v_tint.rgb * light_mul * vein;
+        out_color = vec4(min(col, vec3(0.65)), a);
     }
 }

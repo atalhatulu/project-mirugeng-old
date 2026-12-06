@@ -142,11 +142,11 @@ impl MirugengApp {
         let day_t = ((sun_dir.y + 0.10) / 0.34).clamp(0.0, 1.0);
         let sunset_t = ((sun_dir.y + 0.16) / 0.24).clamp(0.0, 1.0)
             * (1.0 - ((sun_dir.y - 0.14) / 0.32).clamp(0.0, 1.0));
-        let fog_day = Vec3::new(0.80, 0.86, 0.93);
-        let fog_sunset = Vec3::new(0.94, 0.70, 0.56);
-        let fog_night = Vec3::new(0.010, 0.018, 0.040);
+        let fog_day = Vec3::new(0.56, 0.70, 0.88);
+        let fog_sunset = Vec3::new(0.88, 0.46, 0.25);
+        let fog_night = Vec3::new(0.004, 0.008, 0.020);
         let base_fog = fog_night.lerp(fog_day.lerp(fog_sunset, sunset_t), day_t) * self.weather.fog_tint;
-        let storm_fog = Vec3::new(0.022, 0.028, 0.042).lerp(Vec3::new(0.28, 0.32, 0.38), day_t);
+        let storm_fog = Vec3::new(0.006, 0.009, 0.015).lerp(Vec3::new(0.11, 0.13, 0.17), day_t);
         let fog_rgb = base_fog
             .lerp(storm_fog, overcast * 0.65)
             .clamp(Vec3::ZERO, Vec3::ONE);
@@ -210,6 +210,9 @@ impl MirugengApp {
             wind_params: self.weather.wind_params(),
         };
         state.pipeline.update_scene(&state.ctx, &ubo);
+        state
+            .pipeline
+            .set_ambient_weather(self.weather.ambient_params());
 
         // GPU-Instanced Biyom Bitki Örtüsü (24 m'lik sabit dünya ızgarasında veya yeni LOD 0 chunk akışında güncellenir)
         if self.start_screen.is_none() && eye_f64.y < 1550.0 {

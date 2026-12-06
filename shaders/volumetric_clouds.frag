@@ -86,8 +86,8 @@ float cloud_macro_2d(vec2 xz) {
     return n0 * 0.60 + n1 * 0.28 + n2 * 0.12;
 }
 
-// Sürekli, katmansız, devasa 3B prosedürel kümülüs bulutları (1450..3050 m, rastgele taban/kalınlık/kule)
-float sample_cloud_density(vec3 pos, float min_y, float max_y, float time, float coverage) {
+// Sürekli, katmansız, zamanla evrilen (3B evolution) dev 3B prosedürel kümülüs & fırtına örsü
+float sample_cloud_density(vec3 pos, float min_y, float max_y, float time, float coverage, float overcast) {
     if (pos.y <= min_y || pos.y >= max_y) {
         return 0.0;
     }
@@ -102,12 +102,13 @@ float sample_cloud_density(vec3 pos, float min_y, float max_y, float time, float
         return 0.0;
     }
 
-    // Her bulut adasına rastgele taban yüksekliği ve kalınlık (320..920 m)
+    // Her bulut adasına rastgele taban yüksekliği ve kalınlık (320..920 m; fırtınada örs yüksekliğine uzar)
     float alt_rnd = noise2(pw.xz * 0.00065 + vec2(41.2, -19.7));
     float thick_rnd = noise2(pw.xz * 0.00095 - vec2(12.5, 31.4));
     float span_y = max(max_y - min_y, 100.0);
-    float local_min_y = mix(min_y, min_y + span_y * 0.28, alt_rnd);
-    float local_thick = mix(320.0, 920.0, thick_rnd * (0.45 + 0.55 * island));
+    float local_min_y = mix(min_y, min_y + span_y * 0.28, alt_rnd) * (1.0 - overcast * 0.06);
+    float storm_boost = mix(1.0, 1.38, overcast * smoothstep(0.45, 0.90, island));
+    float local_thick = mix(320.0, 960.0, thick_rnd * (0.45 + 0.55 * island)) * storm_boost;
     float local_max_y = min(local_min_y + local_thick, max_y);
 
     float h = (pos.y - local_min_y) / max(local_max_y - local_min_y, 1.0);
@@ -115,26 +116,30 @@ float sample_cloud_density(vec3 pos, float min_y, float max_y, float time, float
         return 0.0;
     }
 
-    // Geniş düz tabanlı, yukarıda devasa kubbeli kümülüs profili
+    // Geniş düz tabanlı, yukarıda kubbeli kümülüs + fırtına örsü (anvil) yayılımı
     float top_h = mix(0.52, 1.0, island);
     float bottom_flat = smoothstep(0.0, 0.14, h);
     float dome_top = 1.0 - smoothstep(top_h * 0.44, top_h, h);
-    float vertical_mask = bottom_flat * dome_top;
+    float anvil_band = smoothstep(0.64, 0.86, h) * (1.0 - smoothstep(0.90, 1.0, h));
+    float anvil_strength = (overcast * 0.42 + smoothstep(0.68, 0.95, island) * 0.18) * anvil_band;
+    float vertical_mask = clamp(bottom_flat * dome_top + anvil_strength, 0.0, 1.0);
     if (vertical_mask < 0.005) {
         return 0.0;
     }
 
-    // 3B kabartmalı pamuksu billow erozyonu
-    float p0 = noise3(pw * vec3(0.0036, 0.0048, 0.0036));
-    float p1 = noise3(pw * vec3(0.0085, 0.0110, 0.0085) + vec3(11.7, -4.3, 8.2));
+    // 3B kabartmalı pamuksu billow erozyonu + zamanla yavaş şekil değişimi (3B evolution)
+    vec3 evo0 = vec3(0.0, time * 0.048, time * 0.022);
+    vec3 evo1 = vec3(-time * 0.031, time * 0.072, 0.0);
+    float p0 = noise3(pw * vec3(0.0036, 0.0048, 0.0036) + evo0);
+    float p1 = noise3(pw * vec3(0.0085, 0.0110, 0.0085) + vec3(11.7, -4.3, 8.2) + evo1);
     float billow = 1.0 - abs(p0 * 2.0 - 1.0);
     float detail = (1.0 - abs(p1 * 2.0 - 1.0)) * 0.25;
 
-    float shape = vertical_mask * island + (billow - 0.44) * 0.30 + (detail - 0.12);
+    float shape = vertical_mask * mix(island, max(island, 0.52), anvil_strength) + (billow - 0.44) * 0.30 + (detail - 0.12);
     return smoothstep(0.16, 0.60, shape);
 }
 
-// Orta İrtifa 3B Altokümülüs / Örs Katmanı (5,200..6,500 m — daha hızlı üst rüzgar, gerçek Dünya troposfer orta tabakası!)
+// Orta İrtifa 3B Altokümülüs / Örs Katmanı (5,200..6,500 m — zamanla evrilen jet-stream üst tabakası)
 float sample_mid_cloud_density(vec3 pos, float min_y, float max_y, float time) {
     if (pos.y <= min_y || pos.y >= max_y) {
         return 0.0;
@@ -154,7 +159,7 @@ float sample_mid_cloud_density(vec3 pos, float min_y, float max_y, float time) {
     }
     float h = (pos.y - min_y) / max(max_y - min_y, 1.0);
     float v_mask = smoothstep(0.0, 0.22, h) * (1.0 - smoothstep(0.48, 1.0, h));
-    float b = 1.0 - abs(noise3(pw * vec3(0.0012, 0.0022, 0.0012)) * 2.0 - 1.0);
+    float b = 1.0 - abs(noise3(pw * vec3(0.0012, 0.0022, 0.0012) + vec3(0.0, time * 0.036, 0.0)) * 2.0 - 1.0);
     return smoothstep(0.18, 0.64, v_mask * island + (b - 0.45) * 0.26) * 0.72;
 }
 
@@ -194,15 +199,6 @@ float hg_phase(float cos_theta, float g) {
     float g2 = g * g;
     float denom = max(1.0 + g2 - 2.0 * g * cos_theta, 0.001);
     return (1.0 - g2) / (4.0 * 3.14159265 * pow(denom, 1.5));
-}
-
-vec3 aces_tonemap(vec3 x) {
-    const float a = 2.51;
-    const float b = 0.03;
-    const float c = 2.43;
-    const float d = 0.59;
-    const float e = 0.14;
-    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
 }
 
 void main() {
@@ -247,52 +243,60 @@ void main() {
     float lightning = scene.wind_params.w;
 
     vec3 sun_warm = mix(
-        vec3(0.075, 0.115, 0.22),
-        mix(vec3(1.06, 0.94, 0.80), vec3(1.14, 0.58, 0.28), sunset_t),
+        vec3(0.032, 0.052, 0.115),
+        mix(vec3(1.12, 0.96, 0.80), vec3(1.22, 0.52, 0.20), sunset_t),
         day_t
-    ) * (1.0 - overcast * 0.45);
+    ) * (1.0 - overcast * 0.52);
     vec3 sky_top = mix(
-        vec3(0.018, 0.028, 0.062),
-        mix(vec3(0.88, 0.92, 0.98), vec3(0.92, 0.68, 0.64), sunset_t),
+        vec3(0.008, 0.014, 0.036),
+        mix(vec3(0.76, 0.84, 0.94), vec3(0.82, 0.52, 0.48), sunset_t),
         day_t
     );
     vec3 shadow_cool = mix(
-        vec3(0.005, 0.009, 0.024),
-        mix(vec3(0.42, 0.49, 0.66), vec3(0.36, 0.30, 0.46), sunset_t),
+        vec3(0.0025, 0.0045, 0.014),
+        mix(vec3(0.22, 0.28, 0.44), vec3(0.20, 0.15, 0.28), sunset_t),
         day_t
     );
-    sky_top = mix(sky_top, shadow_cool * 0.85, overcast * 0.50);
-    shadow_cool *= (1.0 - overcast * 0.35);
+    sky_top = mix(sky_top, shadow_cool * 0.80, overcast * 0.56);
+    shadow_cool *= (1.0 - overcast * 0.42);
 
-    // sky_hud.frag ve voxel_mesh.frag ile birebir aynı ufuk gökyüzü (uzak bulutlarda kesintisiz harmanlama)
+    // sky_hud.frag Rayleigh + Mie gökyüzü ile uyumlu ufuk harmanlaması (lineer HDR)
     float space_t = smoothstep(8000.0, 55000.0, cam_pos.y);
     float atmo_vis = 1.0 - space_t;
     float up_sky = clamp(rd.y, 0.0, 1.0);
-    float sdot_raw = dot(rd, sun_dir);
-    float sdot_pos = max(sdot_raw, 0.0);
+    float mu_sky = dot(rd, sun_dir);
     vec3 fog_lin = clamp(scene.fog_color_density.xyz, 0.0, 1.0);
-    vec3 golden_hor = mix(vec3(1.00, 0.50, 0.22), vec3(0.62, 0.36, 0.52), smoothstep(0.35, -0.45, sdot_raw));
-    vec3 sky_hor = mix(fog_lin * atmo_vis, mix(fog_lin * atmo_vis, golden_hor * atmo_vis, 0.62), sunset_t * atmo_vis);
-    vec3 sky_zen = mix(
-        vec3(0.002, 0.005, 0.016),
-        mix(vec3(0.13, 0.33, 0.74), vec3(0.14, 0.22, 0.54), sunset_t),
-        day_t * atmo_vis
-    );
-    vec3 sky_hor_exact = mix(sky_hor, sky_zen, pow(up_sky, 0.50));
-    float hor_band = pow(1.0 - up_sky, 5.0) * atmo_vis;
-    vec3 mie_band = mix(vec3(0.45, 0.68, 0.96), vec3(1.0, 0.56, 0.26), sunset_t);
-    sky_hor_exact += mie_band * hor_band * (0.14 + 0.38 * pow(sdot_pos, 2.2)) * day_t;
+    float twilight_t = smoothstep(-0.22, -0.02, sun_dir.y) * (1.0 - smoothstep(0.02, 0.24, sun_dir.y));
+
+    const vec3 TAU_R = vec3(0.055, 0.130, 0.310);
+    const float TAU_M = 0.042;
+    vec3 ext_total = TAU_R + vec3(TAU_M);
+    float air_view = 1.0 / (max(rd.y, 0.0) + 0.068);
+    float air_sun = 1.0 / (max(sun_dir.y, 0.0) + 0.068);
+    vec3 T_sun = exp(-ext_total * air_sun) * exp(-max(-sun_dir.y, 0.0) * 14.0);
+    vec3 T_view = exp(-ext_total * air_view * 0.85);
+    float phase_R = 0.059683 * (1.0 + mu_sky * mu_sky);
+    float g2_m = 0.76 * 0.76;
+    float phase_M = min((1.0 - g2_m) / (4.0 * 3.14159265 * pow(max(1.0 + g2_m - 2.0 * 0.76 * mu_sky, 0.001), 1.5)), 2.4);
+    vec3 single_sc = 20.0 * T_sun * (1.0 - T_view) * ((TAU_R * phase_R + vec3(TAU_M * phase_M)) / ext_total);
+
+    vec3 multi_day = mix(vec3(0.18, 0.34, 0.56), vec3(0.032, 0.105, 0.34), pow(up_sky, 0.55));
+    vec3 multi_tw = mix(vec3(0.11, 0.06, 0.14), vec3(0.012, 0.022, 0.065), pow(up_sky, 0.45));
+    vec3 multi_ng = mix(vec3(0.004, 0.008, 0.020), vec3(0.0018, 0.0038, 0.011), pow(up_sky, 0.55));
+    vec3 sky_hor_exact = single_sc + mix(mix(multi_ng, multi_day, day_t), multi_tw, twilight_t * 0.72);
+    float hor_blend = pow(1.0 - up_sky, 6.0) * mix(0.28, 0.45, day_t);
+    sky_hor_exact = mix(sky_hor_exact, fog_lin * mix(1.0, 0.85, sunset_t), hor_blend) * atmo_vis;
     if (rd.y < 0.0) {
-        vec3 ground_fog = mix(vec3(0.002, 0.004, 0.010), vec3(0.18, 0.21, 0.29), day_t * atmo_vis);
-        sky_hor_exact = mix(sky_hor * 0.90, ground_fog, clamp(-rd.y * 2.5, 0.0, 1.0));
+        vec3 ground_fog = mix(vec3(0.0015, 0.003, 0.008), fog_lin * 0.42, day_t * atmo_vis);
+        sky_hor_exact = mix(mix(sky_hor_exact, fog_lin * atmo_vis, 0.35) * 0.88, ground_fog, clamp(-rd.y * 2.5, 0.0, 1.0));
     }
     float precip_oc = overcast * atmo_vis;
     if (precip_oc > 0.01) {
-        vec3 storm_sky = mix(vec3(0.022, 0.028, 0.042), vec3(0.26, 0.29, 0.34), day_t);
-        sky_hor_exact = mix(sky_hor_exact, storm_sky, precip_oc * 0.68);
+        vec3 storm_sky = mix(vec3(0.006, 0.009, 0.015), vec3(0.11, 0.13, 0.17), day_t);
+        sky_hor_exact = mix(sky_hor_exact, storm_sky * atmo_vis, precip_oc * 0.72);
     }
     if (lightning > 0.001) {
-        sky_hor_exact += vec3(0.55, 0.72, 1.0) * lightning * 0.75 * atmo_vis;
+        sky_hor_exact += vec3(0.55, 0.72, 1.0) * lightning * 0.95 * atmo_vis;
     }
 
     // 2. Çift 3B Küresel Bulut Kabuğu:
@@ -428,19 +432,20 @@ void main() {
                 vec2 rel_xz = pos_raw.xz - cam_pos.xz;
                 float sph_alt = pos_raw.y + dot(rel_xz, rel_xz) / (2.0 * PLANET_R);
                 vec3 pos = vec3(pos_raw.x, sph_alt, pos_raw.z);
-                float dens = sample_cloud_density(pos, min_y, max_y, time, coverage);
+                float dens = sample_cloud_density(pos, min_y, max_y, time, coverage, overcast);
                 if (dens > 0.004) {
                     float sun_occ = 0.0;
-                    sun_occ += sample_cloud_density(pos + light_dir * 110.0, min_y, max_y, time, coverage) * 0.95;
-                    sun_occ += sample_cloud_density(pos + light_dir * 340.0, min_y, max_y, time, coverage) * 1.15;
+                    sun_occ += sample_cloud_density(pos + light_dir * 110.0, min_y, max_y, time, coverage, overcast) * 0.95;
+                    sun_occ += sample_cloud_density(pos + light_dir * 340.0, min_y, max_y, time, coverage, overcast) * 1.15;
 
-                    float beer = max(exp(-sun_occ * 1.55), exp(-sun_occ * 0.42) * 0.28);
+                    float beer = max(exp(-sun_occ * (1.55 + overcast * 0.45)), exp(-sun_occ * 0.42) * 0.28);
                     float powder = 1.0 - 0.52 * exp(-dens * 2.8);
-                    float light_energy = max(beer * mix(0.62, 1.38, powder), 0.14);
+                    float light_energy = max(beer * mix(0.62, 1.38, powder), 0.12);
 
                     float h_frac = clamp((pos.y - min_y) / max(max_y - min_y, 1.0), 0.0, 1.0);
                     vec3 direct = sun_warm * (0.70 + 1.68 * cloud_phase) * light_energy;
-                    vec3 amb = mix(shadow_cool * 0.56, sky_top * 0.96, pow(h_frac, 0.62));
+                    vec3 anvil_base = mix(shadow_cool * 0.42, shadow_cool * 0.56, h_frac);
+                    vec3 amb = mix(mix(shadow_cool * 0.56, anvil_base, overcast), sky_top * 0.96, pow(h_frac, 0.62));
                     vec3 scatter = (direct + amb) * 0.78;
                     scatter += vec3(0.62, 0.78, 1.05) * lightning * (0.28 + 0.55 * (1.0 - h_frac));
 
@@ -536,7 +541,6 @@ void main() {
 
     vec3 combined_light = accum_light + god_rays * (0.45 + 0.55 * transmittance);
     vec3 straight = combined_light / max(total_alpha, 1e-4);
-    vec3 col = aces_tonemap(straight * 1.05);
-    col = pow(col, vec3(1.0 / 2.2));
-    out_color = vec4(col, total_alpha);
+    // Lineer HDR çıkış: color_target (R16G16B16A16_SFLOAT) ile doğru harmanlanır, tonemap post_process.frag içinde!
+    out_color = vec4(max(straight, vec3(0.0)), total_alpha);
 }

@@ -4,8 +4,8 @@ use crate::biome_gen::BiomeId;
 use crate::greedy_mesher::{PaddedChunk, GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M, PADDED_SIZE};
 use crate::material;
 use crate::terrain_noise::{
-    chunk_has_potential_cave, hash2_seed, sample_cave_override,
-    sample_landscape_height_and_river_m, sample_landscape_height_m, sample_planet_climate,
+    chunk_has_potential_cave, hash2_seed, sample_cave_override_with_water, sample_landscape_full_m,
+    sample_landscape_height_m, sample_planet_climate,
 };
 
 /// Gerçek 12.5 cm / 25 cm voksel çimen, çiçek, taş/kaya ve ağaç üretimi aktif.
@@ -256,20 +256,26 @@ pub fn generate_landscape_chunk_ex(
     let base_y = cy as f32 * chunk_m;
     let base_z = cz as f32 * chunk_m;
 
-    // 1. Önce 34x34 yükseklik ve nehir haritasını hesapla ve tamamen hava veya tamamen yeraltı chunk'larını erken atla!
+    // 1. Önce 34x34 yükseklik, nehir ve yerel su seviyesi haritasını hesapla; tamamen hava veya yeraltı chunk'larını erken atla!
     let mut heights = [0.0f32; PADDED_SIZE * PADDED_SIZE];
     let mut river_factors = [0.0f32; PADDED_SIZE * PADDED_SIZE];
+    let mut water_ys = [LANDSCAPE_WATER_Y_M; PADDED_SIZE * PADDED_SIZE];
     let mut max_h = LANDSCAPE_WATER_Y_M;
+    let mut max_water_y = LANDSCAPE_WATER_Y_M;
     let mut min_h = f32::MAX;
     for lz in 0..PADDED_SIZE {
         let wz = base_z + (lz as f32 - 0.5) * voxel_m;
         for lx in 0..PADDED_SIZE {
             let wx = base_x + (lx as f32 - 0.5) * voxel_m;
-            let (h, rf) = sample_landscape_height_and_river_m(wx, wz, seed);
+            let (h, rf, wy_local) = sample_landscape_full_m(wx, wz, seed);
             heights[lx + lz * PADDED_SIZE] = h;
             river_factors[lx + lz * PADDED_SIZE] = rf;
+            water_ys[lx + lz * PADDED_SIZE] = wy_local;
             if h > max_h {
                 max_h = h;
+            }
+            if wy_local > max_water_y {
+                max_water_y = wy_local;
             }
             if h < min_h {
                 min_h = h;
@@ -283,7 +289,7 @@ pub fn generate_landscape_chunk_ex(
         voxel_m * 2.0
     };
     // Tamamen gökyüzünde (hava) VEYA tamamen yerin altında gömülü (sıfır dış yüz -> 5x hızlı akış!)
-    if base_y > max_h + sky_margin {
+    if base_y > max_h.max(max_water_y) + sky_margin {
         return chunk;
     }
     let caves_enabled = voxel_m <= 0.30;
@@ -300,13 +306,14 @@ pub fn generate_landscape_chunk_ex(
     let flora_on = ENABLE_FLORA_AND_TREES && detail_flora;
 
     // 2. Saf arazi, kaya katmanları, sahil, su ve 3B mağaralar/kristal grottolar
-    if base_y - voxel_m <= max_h.max(LANDSCAPE_WATER_Y_M) {
+    if base_y - voxel_m <= max_h.max(max_water_y) {
         for lz in 0..PADDED_SIZE {
             let wz = base_z + (lz as f32 - 0.5) * voxel_m;
             for lx in 0..PADDED_SIZE {
                 let wx = base_x + (lx as f32 - 0.5) * voxel_m;
                 let surf_h = heights[lx + lz * PADDED_SIZE];
-                let col_top = surf_h.max(LANDSCAPE_WATER_Y_M);
+                let local_water_y = water_ys[lx + lz * PADDED_SIZE];
+                let col_top = surf_h.max(local_water_y);
                 if base_y - voxel_m > col_top {
                     continue;
                 }
@@ -322,12 +329,16 @@ pub fn generate_landscape_chunk_ex(
                     crate::biome_gen::classify_biome_dithered(abs_lat_c, temp_c, moist_c, wx, wz, seed);
                 let river_f = river_factors[lx + lz * PADDED_SIZE];
                 let is_polar_ice_c = abs_lat_c > 0.955 || (abs_lat_c > 0.88 && temp_c < 0.14);
-                let is_river_bed = river_f > 0.28 && surf_h <= LANDSCAPE_WATER_Y_M + 1.5;
+                let is_high_lake_shore =
+                    local_water_y > LANDSCAPE_WATER_Y_M + 0.5 && surf_h <= local_water_y + 1.5;
+                let is_river_bed =
+                    (river_f > 0.28 && surf_h <= local_water_y + 1.5) || is_high_lake_shore;
                 let is_coastal_beach = !is_river_bed
+                    && local_water_y <= LANDSCAPE_WATER_Y_M + 0.5
                     && biome_c != BiomeId::Tundra
                     && !is_polar_ice_c
-                    && surf_h >= LANDSCAPE_WATER_Y_M - 3.5
-                    && surf_h <= LANDSCAPE_WATER_Y_M + 2.5;
+                    && surf_h >= local_water_y - 3.5
+                    && surf_h <= local_water_y + 2.5;
                 let surf_thick = if voxel_m >= 16.0 {
                     voxel_m * 0.7
                 } else {
@@ -342,9 +353,15 @@ pub fn generate_landscape_chunk_ex(
                     let wy = base_y + (ly as f32 - 0.5) * voxel_m;
                     if wy <= surf_h {
                         if caves_enabled {
-                            if let Some(cave_mat) =
-                                sample_cave_override(wx, wy, wz, surf_h, slope, seed)
-                            {
+                            if let Some(cave_mat) = sample_cave_override_with_water(
+                                wx,
+                                wy,
+                                wz,
+                                surf_h,
+                                local_water_y,
+                                slope,
+                                seed,
+                            ) {
                                 if cave_mat != material::AIR {
                                     chunk.set(lx, ly, lz, cave_mat);
                                 }
@@ -372,10 +389,10 @@ pub fn generate_landscape_chunk_ex(
                             } else {
                                 material::WET_GRAVEL
                             }
-                        } else if surf_h < LANDSCAPE_WATER_Y_M - 3.5 {
+                        } else if surf_h < local_water_y - 3.5 {
                             if wy < 44.0 || surf_h < 42.0 {
                                 material::BASALT
-                            } else if surf_h > LANDSCAPE_WATER_Y_M - 5.5 && depth < 1.2 {
+                            } else if surf_h > local_water_y - 5.5 && depth < 1.2 {
                                 material::WET_GRAVEL
                             } else {
                                 material::STONE
@@ -442,9 +459,9 @@ pub fn generate_landscape_chunk_ex(
                             material::DIRT
                         };
                         chunk.set(lx, ly, lz, mat);
-                    } else if wy <= LANDSCAPE_WATER_Y_M {
-                        if is_polar_ice_c && wy > LANDSCAPE_WATER_Y_M - 1.2 {
-                            let ice_mat = if wy > LANDSCAPE_WATER_Y_M - 0.35 {
+                    } else if wy <= local_water_y {
+                        if is_polar_ice_c && wy > local_water_y - 1.2 {
+                            let ice_mat = if wy > local_water_y - 0.35 {
                                 material::SNOW
                             } else {
                                 material::PACKED_ICE
@@ -491,8 +508,8 @@ pub fn generate_landscape_chunk_ex(
                     continue;
                 }
 
-                let ty = sample_landscape_height_m(tx, tz, seed);
-                if ty < LANDSCAPE_WATER_Y_M + 1.2 || ty > 1020.0 {
+                let (ty, _, local_wy_t) = sample_landscape_full_m(tx, tz, seed);
+                if ty < local_wy_t + 1.2 || ty > 1020.0 {
                     continue;
                 }
                 if base_y > ty + 28.0 || base_y + chunk_m < ty - 0.5 {
@@ -515,7 +532,7 @@ pub fn generate_landscape_chunk_ex(
                         // Vaha palmiyesi yalnızca nemli vaha / kıyı yakınında çıkar; kuru kum tepelerinde anıta çevir
                         if prop == crate::biome_gen::BiomeProp::OasisPalmBoulder
                             && moist_t < 0.28
-                            && ty > LANDSCAPE_WATER_Y_M + 5.0
+                            && ty > local_wy_t + 5.0
                         {
                             prop = if biome == BiomeId::Desert {
                                 crate::biome_gen::BiomeProp::DesertCairn

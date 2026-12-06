@@ -428,6 +428,8 @@ impl VoxelMeshPipeline {
 
     pub fn update_scene(&mut self, ctx: &VulkanContext, ubo: &MeshSceneUniforms) {
         self.last_cam_y = ubo.cam_pos_time[1];
+        self.last_sun_y = ubo.sun_dir_intensity[1];
+        self.last_cam_depth = ubo.planet_seed_params[3];
         self.last_weather_params = ubo.weather_params;
         let slot = ctx.current_frame % FRAMES_IN_FLIGHT;
         if let Some(alloc) = self.scene_ubos[slot].allocation.as_mut() {
@@ -473,7 +475,7 @@ impl VoxelMeshPipeline {
         self.color_target = RenderTargetImage::create(
             ctx,
             target,
-            vk::Format::R8G8B8A8_UNORM,
+            vk::Format::R16G16B16A16_SFLOAT,
             vk::ImageUsageFlags::COLOR_ATTACHMENT
                 | vk::ImageUsageFlags::TRANSFER_SRC
                 | vk::ImageUsageFlags::STORAGE
@@ -481,6 +483,8 @@ impl VoxelMeshPipeline {
             vk::ImageAspectFlags::COLOR,
             "mesh_color_target",
         )?;
+        self.post_process
+            .resize(ctx, target, self.color_target.view)?;
         self.depth_target = RenderTargetImage::create(
             ctx,
             target,

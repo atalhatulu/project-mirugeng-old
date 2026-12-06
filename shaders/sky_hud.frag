@@ -72,24 +72,54 @@ float fbm_cloud(vec2 p) {
     return s;
 }
 
-// 3B küresel yıldız alanı (zoom yapınca bile keskin, hafif parıldayan yıldızlar!)
-vec3 star_layer(vec3 rd, float scale, float time) {
+// 3B küresel yıldız alanı (çok katmanlı, karacisim renk sıcaklığı ve hafif titreşimli parıltı)
+vec3 star_layer(vec3 rd, float scale, float time, float boost) {
     vec3 p = rd * scale;
     vec3 cell = floor(p);
     vec3 f = fract(p) - 0.5;
     vec3 rnd = hash33(cell);
-    vec3 star_pos = (rnd - 0.5) * 0.72;
+    vec3 star_pos = (rnd - 0.5) * 0.74;
     float d = length(f - star_pos);
-    float bright = smoothstep(0.92, 0.995, rnd.z);
+    float bright = smoothstep(0.89, 0.996, rnd.z);
     if (bright <= 0.0) {
         return vec3(0.0);
     }
-    float radius = mix(0.024, 0.068, bright);
-    float core = pow(smoothstep(radius, radius * 0.10, d), 1.35);
-    float twinkle = 0.76 + 0.24 * sin(time * (1.8 + rnd.x * 3.5) + rnd.y * 62.8);
-    // Sıcak sarı-turuncu, saf beyaz ve mavi-beyaz yıldız spektrum çeşitliliği
-    vec3 star_col = mix(vec3(1.0, 0.80, 0.58), vec3(0.72, 0.86, 1.0), rnd.x);
-    return star_col * core * bright * twinkle * 2.8;
+    float radius = mix(0.020, 0.068, bright);
+    float core = pow(smoothstep(radius, radius * 0.08, d), 1.4);
+    float twinkle = 0.78 + 0.22 * sin(time * (1.6 + rnd.x * 3.8) + rnd.y * 62.8);
+    // O/B mavi-beyaz, A saf beyaz, G/K sıcak kehribar yıldız spektrumu
+    vec3 warm_star = vec3(1.00, 0.72, 0.44);
+    vec3 white_star = vec3(0.96, 0.97, 1.00);
+    vec3 cool_star = vec3(0.66, 0.82, 1.00);
+    vec3 star_col = (rnd.x < 0.45)
+        ? mix(warm_star, white_star, rnd.x / 0.45)
+        : mix(white_star, cool_star, (rnd.x - 0.45) / 0.55);
+    return star_col * core * pow(bright, 1.25) * twinkle * boost;
+}
+
+// Ay diski üzerinde prosedürel krater kabartması (Voronoi çember + aydınlık kenar halkası)
+float moon_crater_layer(vec2 p, float scale) {
+    vec2 g = p * scale;
+    vec2 cell = floor(g);
+    vec2 f = fract(g);
+    float min_d = 1.5;
+    float min_id = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            vec2 off = vec2(float(x), float(y));
+            vec2 rnd = vec2(hash21(cell + off), hash21(cell + off + vec2(37.2, 91.7)));
+            vec2 pos = off + 0.20 + rnd * 0.60 - f;
+            float d = length(pos);
+            if (d < min_d) {
+                min_d = d;
+                min_id = rnd.x;
+            }
+        }
+    }
+    float r = mix(0.18, 0.42, min_id);
+    float bowl = smoothstep(r, r * 0.15, min_d) * -0.26;
+    float rim = exp(-pow((min_d - r) / (r * 0.24), 2.0)) * 0.34;
+    return (bowl + rim) * smoothstep(0.25, 0.92, min_id);
 }
 
 // Rust (`greedy_mesher.rs`) ile %100 BİREBİR AYNI kıta, okyanus ve dağ fonksiyonu (tek bütün dünya!)
@@ -273,13 +303,74 @@ vec2 sample_unified_planet_3d(vec3 p_world, out vec4 out_at) {
     return vec2(base_e + alpine_h, out_at.y);
 }
 
-vec3 aces_tonemap(vec3 x) {
-    const float a = 2.51;
-    const float b = 0.03;
-    const float c = 2.43;
-    const float d = 0.59;
-    const float e = 0.14;
-    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+// Fiziksel Rayleigh + Mie atmosfer saçılımı (lineer HDR çıkış)
+vec3 compute_rayleigh_mie_sky(
+    vec3 rd,
+    vec3 sun_dir,
+    vec3 fog_lin,
+    float day_t,
+    float sunset_t,
+    float twilight_t,
+    float atmo_vis,
+    float precip_overcast,
+    float lightning
+) {
+    const vec3 TAU_R = vec3(0.055, 0.130, 0.310);
+    const float TAU_M = 0.042;
+    const float G_MIE = 0.76;
+
+    float up_t = clamp(rd.y, 0.0, 1.0);
+    float cos_v = max(rd.y, 0.0);
+    float air_view = 1.0 / (cos_v + 0.068);
+    float air_sun = 1.0 / (max(sun_dir.y, 0.0) + 0.068);
+
+    vec3 ext_total = TAU_R + vec3(TAU_M);
+    float sun_below_att = exp(-max(-sun_dir.y, 0.0) * 14.0);
+    vec3 T_sun = exp(-ext_total * air_sun) * sun_below_att;
+    vec3 T_view = exp(-ext_total * air_view * 0.85);
+
+    float mu = dot(rd, sun_dir);
+    float phase_R = 0.059683 * (1.0 + mu * mu);
+    float g2 = G_MIE * G_MIE;
+    float phase_M = (1.0 - g2) / (4.0 * 3.14159265 * pow(max(1.0 + g2 - 2.0 * G_MIE * mu, 0.001), 1.5));
+    phase_M = min(phase_M, 2.4);
+
+    vec3 scatter_coeff = (TAU_R * phase_R + vec3(TAU_M * phase_M)) / ext_total;
+    vec3 single_scatter = 20.0 * T_sun * (1.0 - T_view) * scatter_coeff;
+
+    // Çoklu saçılım gökyüzü tabanı (gündüz derin gök mavisi, alacakaranlık Venüs kuşağı, gece koyu lacivert)
+    vec3 multi_day = mix(vec3(0.18, 0.34, 0.56), vec3(0.032, 0.105, 0.34), pow(up_t, 0.55));
+    vec3 multi_twilight = mix(vec3(0.11, 0.06, 0.14), vec3(0.012, 0.022, 0.065), pow(up_t, 0.45));
+    vec3 multi_night = mix(vec3(0.004, 0.008, 0.020), vec3(0.0018, 0.0038, 0.011), pow(up_t, 0.55));
+
+    vec3 sky_multi = mix(multi_night, multi_day, day_t);
+    sky_multi = mix(sky_multi, multi_twilight, twilight_t * 0.72);
+
+    // Güneş batarken karşı ufukta Venüs Kuşağı (pembe-eflatun) ve Dünya gölgesi bandı
+    float anti_sun = smoothstep(0.25, -0.55, mu);
+    float venus_band = exp(-pow((up_t - 0.08) / 0.09, 2.0)) * anti_sun * twilight_t;
+    float earth_shadow = (1.0 - smoothstep(0.0, 0.055, up_t)) * anti_sun * twilight_t;
+    vec3 atmo = (single_scatter + sky_multi);
+    atmo += vec3(0.32, 0.14, 0.24) * venus_band * 0.55;
+    atmo = mix(atmo, vec3(0.014, 0.020, 0.048), earth_shadow * 0.55);
+
+    // Biyom sis rengiyle ufukta uyumlu harmanlama
+    float hor_blend = pow(1.0 - up_t, 6.0) * mix(0.28, 0.45, day_t);
+    atmo = mix(atmo, fog_lin * mix(1.0, 0.85, sunset_t), hor_blend) * atmo_vis;
+
+    if (rd.y < 0.0) {
+        vec3 ground_fog = mix(vec3(0.0015, 0.003, 0.008), fog_lin * 0.42, day_t * atmo_vis);
+        vec3 hor_col = mix(atmo, fog_lin * atmo_vis, 0.35);
+        atmo = mix(hor_col * 0.88, ground_fog, clamp(-rd.y * 2.5, 0.0, 1.0));
+    }
+    if (precip_overcast > 0.01) {
+        vec3 storm_sky = mix(vec3(0.006, 0.009, 0.015), vec3(0.11, 0.13, 0.17), day_t);
+        atmo = mix(atmo, storm_sky * atmo_vis, precip_overcast * 0.72);
+    }
+    if (lightning > 0.001) {
+        atmo += vec3(0.55, 0.72, 1.0) * lightning * 0.95 * atmo_vis;
+    }
+    return max(atmo, vec3(0.0));
 }
 
 void main() {
@@ -295,85 +386,96 @@ void main() {
         float cam_y = scene.cam_pos_time.y;
         float day_t = smoothstep(-0.10, 0.24, sun_dir.y);
         float sunset_t = smoothstep(-0.18, 0.08, sun_dir.y) * (1.0 - smoothstep(0.14, 0.45, sun_dir.y));
-        float night_t = smoothstep(0.14, -0.14, sun_dir.y);
+        float twilight_t = smoothstep(-0.22, -0.02, sun_dir.y) * (1.0 - smoothstep(0.02, 0.24, sun_dir.y));
+        float night_t = smoothstep(0.12, -0.14, sun_dir.y);
         // İrtifa arttıkça atmosfer incelir, gökyüzü derin uzaya döner (8 km -> 55 km)
         float space_t = smoothstep(8000.0, 55000.0, cam_y);
         float atmo_vis = 1.0 - space_t;
 
-        float up_t = clamp(rd.y, 0.0, 1.0);
-        float sdot_raw = dot(rd, sun_dir);
-        float sdot_pos = max(sdot_raw, 0.0);
-        vec3 horizon_base = clamp(scene.fog_color_density.xyz, 0.0, 1.0) * atmo_vis;
-        // Altın saat (gün doğumu / gün batımı) Rayleigh + Mie ufuk saçılımı + Venüs Kuşağı
-        vec3 golden_hor = mix(vec3(1.00, 0.50, 0.22), vec3(0.62, 0.36, 0.52), smoothstep(0.35, -0.45, sdot_raw));
-        vec3 horizon = mix(horizon_base, mix(horizon_base, golden_hor, 0.62), sunset_t * atmo_vis);
-        vec3 zenith_day = vec3(0.13, 0.33, 0.74);
-        vec3 zenith_sunset = vec3(0.14, 0.22, 0.54);
-        vec3 zenith_night = vec3(0.002, 0.005, 0.016);
-        vec3 zenith = mix(zenith_night, mix(zenith_day, zenith_sunset, sunset_t), day_t * atmo_vis);
-
-        vec3 col = mix(horizon, zenith, pow(up_t, 0.50));
-        // Ufka yakın ince Mie atmosfer parıltısı (gün batımında sıcak kehribar, gündüz ferah gök mavisi)
-        float hor_band = pow(1.0 - up_t, 5.0) * atmo_vis;
-        vec3 mie_band = mix(vec3(0.45, 0.68, 0.96), vec3(1.0, 0.56, 0.26), sunset_t);
-        col += mie_band * hor_band * (0.14 + 0.38 * pow(sdot_pos, 2.2)) * day_t;
-        if (rd.y < 0.0) {
-            vec3 ground_fog = mix(vec3(0.002, 0.004, 0.010), vec3(0.18, 0.21, 0.29), day_t * atmo_vis);
-            col = mix(horizon * 0.90, ground_fog, clamp(-rd.y * 2.5, 0.0, 1.0));
-        }
+        vec3 fog_lin = clamp(scene.fog_color_density.xyz, 0.0, 1.0);
         float precip_overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0) * atmo_vis;
-        if (precip_overcast > 0.01) {
-            vec3 storm_sky = mix(vec3(0.022, 0.028, 0.042), vec3(0.26, 0.29, 0.34), day_t);
-            col = mix(col, storm_sky, precip_overcast * 0.68);
-        }
-        if (scene.wind_params.w > 0.001) {
-            col += vec3(0.55, 0.72, 1.0) * scene.wind_params.w * 0.75 * atmo_vis;
-        }
+        vec3 col = compute_rayleigh_mie_sky(
+            rd,
+            sun_dir,
+            fog_lin,
+            day_t,
+            sunset_t,
+            twilight_t,
+            atmo_vis,
+            precip_overcast,
+            scene.wind_params.w
+        );
+        vec3 horizon = mix(fog_lin * atmo_vis, col, 0.45);
 
-        // Yıldızlar + Samanyolu: gece veya yüksek uzay irtifasında görünür (gezegenden ÖNCE çizilir -> gezegen arkadaki yıldızları tamamen örter!)
-        float star_vis = max(night_t * smoothstep(0.0, 0.22, rd.y), space_t);
+        // Çok katmanlı yıldız alanı + eğik Samanyolu kuşağı (gezegen diski arkasında kalır!)
+        float star_vis = max(night_t * smoothstep(-0.02, 0.22, rd.y) * (1.0 - precip_overcast * 0.85), space_t);
         if (star_vis > 0.01) {
-            vec3 stars = star_layer(rd, 135.0, time)
-                + star_layer(rd, 240.0, time) * 0.68
-                + star_layer(rd, 360.0, time) * 0.42;
-            float mw_band = exp(-pow(abs(dot(rd, normalize(vec3(0.42, 0.36, 0.83)))), 1.6) * 14.0);
-            float mw_noise = fbm_cloud(rd.xz / (abs(rd.y) + 0.35) * 2.4 + vec2(3.1, -1.7));
-            float mw_dust = smoothstep(0.42, 0.72, fbm_cloud(rd.xz / (abs(rd.y) + 0.35) * 5.2 + vec2(-2.4, 4.8)));
-            vec3 mw_col = mix(vec3(0.09, 0.13, 0.25), vec3(0.16, 0.17, 0.28), mw_dust);
-            vec3 milky_way = mw_col * mw_band * smoothstep(0.30, 0.78, mw_noise) * 0.62;
+            vec3 gal_z = normalize(vec3(0.42, 0.36, 0.83));
+            vec3 gal_x = normalize(cross(vec3(0.0, 1.0, 0.0), gal_z));
+            vec3 gal_y = cross(gal_z, gal_x);
+            float gal_lat = dot(rd, gal_z);
+            float gal_lon = atan(dot(rd, gal_y), dot(rd, gal_x));
+
+            float mw_band = exp(-gal_lat * gal_lat * 22.0);
+            float mw_core = exp(-pow(gal_lon - 0.55, 2.0) * 0.9) * exp(-gal_lat * gal_lat * 10.0);
+            vec2 gal_uv = vec2(gal_lon * 1.6, gal_lat * 4.2);
+            float mw_cloud = fbm_cloud(gal_uv + vec2(3.1, -1.7));
+            float mw_dust = smoothstep(0.36, 0.70, fbm_cloud(gal_uv * 2.3 + vec2(-2.4, 4.8)));
+            float dust_rift = 1.0 - exp(-gal_lat * gal_lat * 180.0) * mw_dust * 0.78;
+            vec3 mw_col = mix(vec3(0.032, 0.050, 0.115), vec3(0.11, 0.088, 0.072), mw_core * 0.72);
+            vec3 milky_way = mw_col * (mw_band + mw_core * 0.55) * smoothstep(0.24, 0.78, mw_cloud) * dust_rift * 0.72;
+
+            float mw_star_boost = 1.0 + mw_band * 1.35;
+            vec3 stars = star_layer(rd, 115.0, time, 2.4) * mw_star_boost
+                + star_layer(rd, 210.0, time, 1.35) * mw_star_boost
+                + star_layer(rd, 340.0, time, 0.72) * (1.0 + mw_band * 1.8);
             col += (stars + milky_way) * star_vis;
         }
 
         // Küresel gezegen ufuk eğimi (2..8 km irtifada güneş/ayın yatay çizgide kesilmesini önler)
         float hor_dip = -sqrt(2.0 * max(cam_y - 64.0, 0.0) / 1737400.0);
 
-        // Güneş diski + korona (gezegenden ÖNCE çizilir -> gezegenin arkasındayken içinden geçmez, gerçek tutulma oluşturur!)
+        // Güneş diski + korona (lineer HDR: disk ~10.0 -> Bloom tetikler!)
         float sun_vis = max(smoothstep(-0.08, 0.04, sun_dir.y) * smoothstep(hor_dip - 0.02, hor_dip + 0.02, rd.y), space_t);
         if (sun_vis > 0.001) {
             float sdot = max(dot(rd, sun_dir), 0.0);
-            float halo_att = mix(1.0, 0.20, precip_overcast);
-            float disk_att = mix(1.0, 0.05, smoothstep(0.12, 0.88, precip_overcast));
-            vec3 sun_halo = mix(vec3(1.0, 0.76, 0.46), vec3(1.0, 0.46, 0.20), sunset_t);
-            // Atmosferde geniş saçılım, uzay boşluğunda keskin dar güneş koronası
-            col += sun_halo * pow(sdot, 5.5) * mix(0.50, 0.05, space_t) * sun_vis * halo_att;
-            col += vec3(1.0, 0.88, 0.66) * pow(sdot, 42.0) * mix(0.68, 0.28, space_t) * sun_vis * disk_att;
-            // Keskin güneş diski (zoom yapınca net yuvarlak yıldız!)
+            float halo_att = mix(1.0, 0.18, precip_overcast);
+            float disk_att = mix(1.0, 0.04, smoothstep(0.12, 0.88, precip_overcast));
+            vec3 sun_halo = mix(vec3(1.0, 0.76, 0.44), vec3(1.0, 0.40, 0.14), sunset_t);
+            col += sun_halo * pow(sdot, 6.0) * mix(0.42, 0.04, space_t) * sun_vis * halo_att;
+            col += vec3(1.0, 0.86, 0.62) * pow(sdot, 48.0) * mix(0.85, 0.35, space_t) * sun_vis * disk_att;
             float sun_disk = smoothstep(0.9990, 0.99945, sdot);
-            col += vec3(1.0, 0.97, 0.88) * sun_disk * 6.5 * sun_vis * disk_att;
+            vec3 disk_col = mix(vec3(11.0, 10.2, 8.8), vec3(10.5, 5.2, 2.0), sunset_t);
+            col += disk_col * sun_disk * sun_vis * disk_att;
         }
 
-        // Ay diski + krater dokusu + serin gümüş gece halesi (gezegenden ÖNCE çizilir -> gezegen arkadaki ayı örter!)
+        // Kraterli, kabartmalı & hâleli Ay diski (lineer HDR: disk ~2.2 -> yumuşak ay halesi)
         float moon_vis = max(smoothstep(-0.06, 0.06, moon_dir.y) * smoothstep(hor_dip - 0.02, hor_dip + 0.02, rd.y), space_t);
         if (moon_vis > 0.001) {
             float mdot = max(dot(rd, moon_dir), 0.0);
-            float moon_att = mix(1.0, 0.14, smoothstep(0.15, 0.88, precip_overcast));
-            col += vec3(0.30, 0.45, 0.72) * pow(mdot, 9.0) * mix(0.28, 0.04, space_t) * moon_vis * moon_att;
-            col += vec3(0.72, 0.82, 0.98) * pow(mdot, 96.0) * 0.50 * moon_vis * moon_att;
-            float moon_disk = smoothstep(0.99925, 0.99955, mdot);
-            if (moon_disk > 0.001) {
-                float maria = fbm_cloud(rd.xy * 42.0 + rd.z * 19.0);
-                vec3 moon_col = mix(vec3(0.72, 0.78, 0.88), vec3(0.96, 0.98, 1.00), smoothstep(0.35, 0.72, maria));
-                col = mix(col, moon_col * 2.1, moon_disk * moon_vis * moon_att);
+            float moon_att = mix(1.0, 0.12, smoothstep(0.15, 0.88, precip_overcast));
+            col += vec3(0.16, 0.28, 0.52) * pow(mdot, 10.0) * mix(0.24, 0.03, space_t) * moon_vis * moon_att;
+            col += vec3(0.55, 0.68, 0.90) * pow(mdot, 96.0) * 0.42 * moon_vis * moon_att;
+            if (mdot > 0.99920) {
+                vec3 m_ref = (abs(moon_dir.y) < 0.95) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+                vec3 m_right = normalize(cross(m_ref, moon_dir));
+                vec3 m_up = cross(moon_dir, m_right);
+                vec2 mp = vec2(dot(rd, m_right), dot(rd, m_up)) / 0.0365;
+                float r2 = dot(mp, mp);
+                float edge_aa = smoothstep(1.02, 0.92, sqrt(r2));
+                if (edge_aa > 0.001) {
+                    float nz = sqrt(max(1.0 - r2, 0.0));
+                    vec3 m_norm = normalize(vec3(mp.x * 0.85, mp.y * 0.85, nz));
+                    float maria = fbm_cloud(mp * 2.1 + vec2(4.2, -2.9));
+                    float highland = fbm_cloud(mp * 6.5 - vec2(1.8, 5.1));
+                    float craters = moon_crater_layer(mp, 5.5) + moon_crater_layer(mp + vec2(3.7, -1.9), 11.5) * 0.55;
+                    float relief_shade = clamp(dot(m_norm, normalize(vec3(0.32, 0.24, 0.92))) * 0.45 + 0.65 + craters, 0.25, 1.25);
+                    float limb = 0.72 + 0.28 * nz;
+                    vec3 moon_albedo = mix(vec3(0.34, 0.37, 0.44), vec3(0.78, 0.82, 0.88), smoothstep(0.34, 0.70, maria));
+                    moon_albedo *= mix(0.88, 1.10, highland) * relief_shade * limb;
+                    vec3 moon_hdr = moon_albedo * 2.35;
+                    col = mix(col, moon_hdr, edge_aa * moon_vis * moon_att);
+                }
             }
         }
 
@@ -570,9 +672,8 @@ void main() {
             }
         }
 
-        col = aces_tonemap(col * 1.05);
-        col = pow(col, vec3(1.0 / 2.2));
-        out_color = vec4(col, 1.0);
+        // Lineer HDR çıkış: tonemap ve gamma 2.2 yalnızca post_process.frag içinde uygulanır!
+        out_color = vec4(max(col, vec3(0.0)), 1.0);
         return;
     }
 

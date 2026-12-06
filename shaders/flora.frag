@@ -96,15 +96,6 @@ float sample_csm_flora(vec3 rel_pos, vec3 normal, vec3 light_dir, float dist) {
     return mix(1.0, s * 0.25, smoothstep(0.06, 0.14, light_dir.y));
 }
 
-vec3 aces_tonemap(vec3 x) {
-    const float a = 2.51;
-    const float b = 0.03;
-    const float c = 2.43;
-    const float d = 0.59;
-    const float e = 0.14;
-    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
-}
-
 void main() {
     vec3 base_col = v_color;
 
@@ -133,24 +124,31 @@ void main() {
         : 1.0;
     float vis = csm * cld;
 
-    vec3 sun_col = mix(vec3(1.05, 0.96, 0.84), vec3(1.12, 0.58, 0.30), sunset_t);
-    vec3 moon_col = vec3(0.16, 0.22, 0.36);
-    vec3 direct_col = mix(moon_col, sun_col, day_t) * scene.sun_dir_intensity.w;
+    vec3 sun_col = mix(vec3(1.00, 0.91, 0.74), vec3(1.00, 0.62, 0.30), sunset_t);
+    vec3 moon_col = vec3(0.30, 0.46, 0.84);
+    float active_int = is_day
+        ? scene.sun_dir_intensity.w * 0.80 * smoothstep(0.0, 0.14, sun_dir.y)
+        : 0.135 * smoothstep(0.0, 0.18, -sun_dir.y);
+    vec3 direct_col = (is_day ? sun_col : moon_col) * active_int;
 
-    vec3 sky_amb = mix(vec3(0.035, 0.050, 0.095), vec3(0.32, 0.42, 0.56), day_t);
-    vec3 ground_amb = mix(vec3(0.018, 0.024, 0.036), vec3(0.16, 0.20, 0.14), day_t);
-    vec3 hemi_amb = mix(ground_amb, sky_amb, n.y * 0.5 + 0.5);
+    vec3 sky_amb = mix(vec3(0.012, 0.022, 0.052), vec3(0.24, 0.36, 0.58), day_t);
+    vec3 ground_amb = mix(vec3(0.005, 0.007, 0.014), vec3(0.14, 0.12, 0.085), day_t);
+    vec3 hemi_amb = mix(ground_amb, sky_amb, n.y * 0.5 + 0.5) * mix(0.42, 0.68, day_t);
 
-    // Çimen/Çalı/Sazlık Kök Gölgelemesi: su altı (KELP/CORAL, y < 63.8), canlılar (kind < 0) ve mantar/çiçek (kind >= 2) hariç!
+    bool cam_in_water = (scene.planet_seed_params.w < -0.5);
+    bool in_underwater_flora = (v_world_pos.y < 64.0)
+        || (cam_in_water && v_world_pos.y < scene.cam_pos_time.y + 8.0);
+
+    // Çimen/Çalı/Sazlık Kök Gölgelemesi: su altı (KELP/CORAL), canlılar (kind < 0) ve mantar/çiçek (kind >= 2) hariç!
     vec3 root_soil = mix(vec3(0.025, 0.022, 0.018), vec3(0.14, 0.11, 0.07), day_t);
-    bool use_root_soil = (v_uv_kind.z > 0.5 && v_uv_kind.z < 1.5 && v_world_pos.y >= 63.8);
+    bool use_root_soil = (v_uv_kind.z > 0.5 && v_uv_kind.z < 1.5 && v_world_pos.y >= 63.8 && !in_underwater_flora);
     float root_h = use_root_soil ? clamp(v_uv_kind.y, 0.0, 1.0) : 1.0;
     vec3 grounded_col = mix(root_soil, base_col, smoothstep(0.0, 0.52, root_h));
     float root_ao = mix(0.42, 1.0, smoothstep(0.0, 0.65, root_h)) * v_ao;
 
     // Dinamik kar örtüsü ve yağmur ıslaklığı (su üstü sabit bitki/kaya türleri için)
     float dyn_wet = 0.0;
-    if (v_world_pos.y > 64.12 && v_uv_kind.z >= -0.5) {
+    if (v_world_pos.y > 64.12 && !in_underwater_flora && v_uv_kind.z >= -0.5) {
         float snow_mask = 0.0;
         float dyn_snow = scene.weather_params.w;
         if (dyn_snow > 0.01 && n.y > 0.15) {
@@ -164,10 +162,11 @@ void main() {
         grounded_col *= mix(1.0, 0.72, dyn_wet * 0.75);
     }
 
-    // Gece Purkinje tonlaması (voxel_mesh.frag ile uyumlu)
-    float luma = dot(grounded_col, vec3(0.2126, 0.7152, 0.0722));
-    vec3 night_col = mix(grounded_col, vec3(luma) * vec3(0.74, 0.86, 1.15), 0.62);
-    vec3 eff_col = mix(night_col, grounded_col, day_t);
+    // Lineer albedo dönüşümü + Gece Purkinje tonlaması (voxel_mesh.frag ile %100 uyumlu!)
+    vec3 albedo_lin = pow(clamp(grounded_col, 0.0, 1.5), vec3(2.15));
+    float luma = dot(albedo_lin, vec3(0.2126, 0.7152, 0.0722));
+    vec3 night_col = mix(albedo_lin, vec3(luma) * vec3(0.74, 0.86, 1.15), 0.62);
+    vec3 eff_col = mix(night_col, albedo_lin, day_t);
 
     float lightning = scene.wind_params.w * smoothstep(0.35, 0.75, v_ao);
     vec3 lit = eff_col * (hemi_amb * root_ao + direct_col * (ndotl * 0.95 + back_lit) * vis + vec3(0.55, 0.72, 1.0) * lightning * (0.35 + 0.65 * max(n.y, 0.15)));
@@ -176,23 +175,37 @@ void main() {
         float w_sp = pow(max(dot(n, half_w), 0.0), 48.0) * dyn_wet * vis;
         lit += direct_col * w_sp * 0.35;
     }
-    if (v_world_pos.y < 64.0) {
-        float uw_d = clamp((64.0 - v_world_pos.y) / 28.0, 0.0, 1.0);
+    if (in_underwater_flora) {
+        float water_ref_y = (scene.cam_pos_time.y > 64.5 && cam_in_water) ? (scene.cam_pos_time.y + 1.5) : 64.0;
+        float uw_d = clamp((water_ref_y - v_world_pos.y) / 28.0, 0.0, 1.0);
         lit = mix(lit, lit * vec3(0.42, 0.78, 0.88), uw_d * 0.75);
     }
     if (v_uv_kind.z < -3.5) {
-        // Ateşböceği: gece/alacakaranlıkta güçlü sıcak sarı-yeşil emisyon parıltısı, gündüz hafif
-        float night_boost = mix(0.30, 3.2, 1.0 - day_t);
+        // Ateşböceği: gece/alacakaranlıkta HDR lineer emisyon parıltısı (1.6..3.7 -> Bloom tetikler!)
+        float night_boost = mix(0.25, 1.35, 1.0 - day_t);
         vec3 firefly_glow = mix(vec3(0.68, 1.00, 0.22), vec3(1.00, 0.92, 0.36), v_ao);
-        lit = firefly_glow * (0.35 + 2.5 * v_ao) * night_boost;
+        lit = firefly_glow * (0.35 + 2.4 * v_ao) * night_boost;
     }
 
-    // Yükseklik Sisi (Height Fog) + mesafe atmosfer sisi (`voxel_mesh.frag` ile uyumlu)
-    float h_falloff = exp(-max(v_world_pos.y - 64.0, 0.0) * 0.0042);
-    float fog_f = 1.0 - exp(-max(dist - 36.0, 0.0) * scene.fog_color_density.w * (0.85 + 0.55 * h_falloff));
-    vec3 col = mix(lit, scene.fog_color_density.xyz, clamp(fog_f, 0.0, 0.88));
+    // Sabah/akşam vadi sisi + Rayleigh/Mie güneş in-scattering (voxel_mesh.frag ile uyumlu HDR lineer çıkış)
+    float time = scene.cam_pos_time.w;
+    float twilight_mist = smoothstep(-0.14, 0.06, sun_dir.y) * (1.0 - smoothstep(0.16, 0.44, sun_dir.y));
+    float mist_boost = 1.0 + twilight_mist * 1.45 + scene.weather_params.x * 0.65;
+    float mist_wisp = 0.82 + 0.36 * noise2(v_world_pos.xz * 0.0028 + vec2(time * 0.015, -time * 0.009));
+    float h_falloff = exp(-max(v_world_pos.y - 64.0, 0.0) * 0.0052);
+    float fog_f = 1.0 - exp(-max(dist - 36.0, 0.0) * scene.fog_color_density.w * (0.85 + 0.55 * h_falloff * mist_boost * mist_wisp));
 
-    col = aces_tonemap(col * 1.05);
-    col = pow(col, vec3(1.0 / 2.2));
-    out_color = vec4(col, 1.0);
+    float sdot_raw = dot(rd, sun_dir);
+    const float g_mie = 0.76;
+    float hg_mie = (1.0 - g_mie * g_mie) / (4.0 * 3.14159265 * pow(max(1.0 + g_mie * g_mie - 2.0 * g_mie * sdot_raw, 0.01), 1.5));
+    float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
+    float sun_scatter = clamp(pow(max(dot(rd, light_dir), 0.0), 5.0) * 0.65 + hg_mie * 0.16, 0.0, 1.0) * mix(0.25, 1.0, vis);
+    vec3 mist_sun_tint = mix(vec3(0.68, 0.76, 0.88), vec3(1.00, 0.76, 0.56), twilight_mist * smoothstep(-0.3, 0.8, sdot_raw));
+    vec3 valley_mist_col = mix(vec3(0.010, 0.018, 0.040), mist_sun_tint, day_t);
+    vec3 fog_base = mix(scene.fog_color_density.xyz, valley_mist_col, h_falloff * (0.35 + 0.25 * twilight_mist));
+    vec3 scatter_col = is_day ? mix(vec3(1.00, 0.84, 0.60), vec3(1.06, 0.54, 0.22), sunset_t) : vec3(0.14, 0.22, 0.44);
+    vec3 fog_col = mix(fog_base, scatter_col, sun_scatter * (is_day ? 0.34 : 0.14) * (1.0 - overcast * 0.80));
+    vec3 col = mix(lit, fog_col, clamp(fog_f, 0.0, 0.88));
+
+    out_color = vec4(max(col, vec3(0.0)), 1.0);
 }

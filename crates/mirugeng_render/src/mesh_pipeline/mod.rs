@@ -10,6 +10,7 @@ mod cull_hiz;
 mod culling;
 mod gpu_resources;
 mod pipelines;
+mod post_process;
 mod render_pass;
 mod scene_pass;
 mod shadow_pass;
@@ -40,6 +41,7 @@ use pipelines::{
     build_flora_pipeline, build_flora_shadow_pipeline, build_graphics_pipeline,
     build_shadow_pipeline, build_weather_pipeline, create_shader_module,
 };
+use post_process::PostProcessResources;
 
 /// Maksimum GPU-Instanced bitki/ağaç/çimen örneği (32,768 × 32 B = 1.0 MB).
 pub const MAX_FLORA_INSTANCES: usize = 32_768;
@@ -122,7 +124,10 @@ pub struct VoxelMeshPipeline {
     last_fade_instant: Instant,
     chunk_flash: HashMap<(u8, i32, i32, i32), f32>,
     last_cam_y: f32,
+    last_sun_y: f32,
+    last_cam_depth: f32,
     last_weather_params: [f32; 4],
+    last_ambient_params: [f32; 4],
     lod0_upload_gen: u64,
     descriptor_set_layout: vk::DescriptorSetLayout,
     descriptor_pool: vk::DescriptorPool,
@@ -138,6 +143,7 @@ pub struct VoxelMeshPipeline {
     water_pipeline: vk::Pipeline,
     cloud_pipeline: vk::Pipeline,
     hud_pipeline: vk::Pipeline,
+    post_process: PostProcessResources,
     hiz_cull: HizCullResources,
     destroyed: bool,
 }
@@ -150,7 +156,8 @@ impl VoxelMeshPipeline {
         chunks: Vec<ChunkDrawRecord>,
     ) -> Result<Self, String> {
         let ext = ctx.swapchain.extent;
-        let color_format = vk::Format::R8G8B8A8_UNORM;
+        let color_format = vk::Format::R16G16B16A16_SFLOAT;
+        let ldr_format = vk::Format::R8G8B8A8_UNORM;
         let depth_format = vk::Format::D32_SFLOAT;
 
         let color_target = RenderTargetImage::create(
@@ -677,7 +684,7 @@ impl VoxelMeshPipeline {
             pipeline_layout,
             sky_vs,
             sky_fs,
-            color_format,
+            ldr_format,
             vk::Format::UNDEFINED,
             false,
             vk::PolygonMode::FILL,
@@ -686,6 +693,7 @@ impl VoxelMeshPipeline {
             false,
             true,
         )?;
+        let post_process = PostProcessResources::create(ctx, ext, color_target.view, sky_vs)?;
 
         unsafe {
             ctx.device.destroy_shader_module(shadow_vs, None);
@@ -752,7 +760,10 @@ impl VoxelMeshPipeline {
             last_fade_instant: Instant::now(),
             chunk_flash: HashMap::new(),
             last_cam_y: 0.0,
+            last_sun_y: 0.4,
+            last_cam_depth: 0.0,
             last_weather_params: [0.0; 4],
+            last_ambient_params: [0.0; 4],
             lod0_upload_gen: 0,
             descriptor_set_layout,
             descriptor_pool,
@@ -768,6 +779,7 @@ impl VoxelMeshPipeline {
             water_pipeline,
             cloud_pipeline,
             hud_pipeline,
+            post_process,
             hiz_cull,
             destroyed: false,
         })
@@ -779,10 +791,15 @@ impl VoxelMeshPipeline {
         self.lod0_upload_gen
     }
 
-    /// Otomatik ekran görüntüsü doğrulaması için son çizilen renk görüntüsünü CPU'ya okur.
+    /// Açık/ormanlık biyomlar için rüzgarla süzülen ortam parçacık parametrelerini günceller.
+    pub fn set_ambient_weather(&mut self, params: [f32; 4]) {
+        self.last_ambient_params = params;
+    }
+
+    /// Otomatik ekran görüntüsü doğrulaması için son LDR renk görüntüsünü CPU'ya okur.
     pub fn readback_rgba(&self, ctx: &VulkanContext) -> Result<(u32, u32, Vec<u8>), String> {
-        let width = self.color_target.extent.width;
-        let height = self.color_target.extent.height;
+        let width = self.post_process.post_target.extent.width;
+        let height = self.post_process.post_target.extent.height;
         let byte_len = (width as u64) * (height as u64) * 4;
         let mut staging = GpuBuf::create(
             ctx,
@@ -806,7 +823,7 @@ impl VoxelMeshPipeline {
         ctx.execute_immediate(|cmd| unsafe {
             ctx.device.cmd_copy_image_to_buffer(
                 cmd,
-                self.color_target.image,
+                self.post_process.post_target.image,
                 vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
                 staging.buffer,
                 &[copy],
@@ -849,6 +866,7 @@ impl VoxelMeshPipeline {
         }
         self.color_target.destroy(ctx);
         self.depth_target.destroy(ctx);
+        self.post_process.destroy(ctx);
         self.hiz_cull.destroy(ctx);
         self.shadow_map.destroy(ctx);
         for ubo in &mut self.scene_ubos {
