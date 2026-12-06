@@ -280,8 +280,36 @@ fn has_visible_ancestor(
     false
 }
 
+#[inline]
+fn is_ridge_occluded(
+    player_pos: Vec3,
+    wx: f32,
+    chunk_top_y: f32,
+    wz: f32,
+    seed: u64,
+) -> bool {
+    let dx = wx - player_pos.x;
+    let dz = wz - player_pos.z;
+    let dist_xz = (dx * dx + dz * dz).sqrt();
+    if dist_xz <= 96.0 {
+        return false;
+    }
+    let eye_y = player_pos.y + 1.6;
+    let slope = (chunk_top_y - eye_y) / dist_xz;
+    for &t in &[0.25f32, 0.50, 0.75] {
+        let sx = player_pos.x + dx * t;
+        let sz = player_pos.z + dz * t;
+        let h_mid = sample_landscape_height_m(sx, sz, seed);
+        if h_mid - 6.0 > eye_y + slope * (dist_xz * t) {
+            return true;
+        }
+    }
+    false
+}
+
 #[allow(clippy::too_many_arguments)]
 fn make_stream_job(
+    seed: u64,
     key: ChunkKey,
     underground: u8,
     caves_allowed: bool,
@@ -340,12 +368,24 @@ fn make_stream_job(
         false
     };
 
+    let ridge_occluded = lod <= 6
+        && cone == 0
+        && !is_shield
+        && underground == 0
+        && {
+            let surf_y = sample_landscape_height_m(wx, wz, seed).max(LANDSCAPE_WATER_Y_M);
+            let chunk_top_y = (wy + span * 0.5 + 8.0).min(surf_y + 32.0);
+            is_ridge_occluded(player_pos, wx, chunk_top_y, wz, seed)
+        };
+
     let tier = if underground != 0 && !is_shield {
-        40 + cone * 10 + lod
+        50 + cone * 10 + lod
     } else if lod == 0 && d2 < 24.0 * 24.0 {
         0
     } else if is_shield {
         lod // 1..=8: LOD 0 kalkanı
+    } else if ridge_occluded {
+        40 + lod
     } else if cone == 0 {
         if lod >= 3 {
             9 + (9 - lod) // 9..=15: kaba ufuk (LOD 9..3)
@@ -867,6 +907,7 @@ impl InfiniteChunkStreamer {
                 .into_iter()
                 .map(|(key, underground)| {
                     make_stream_job(
+                        self.seed,
                         key,
                         underground,
                         player_underground,
@@ -889,6 +930,7 @@ impl InfiniteChunkStreamer {
                 .filter(|j| self.pending.contains(&j.key))
                 .map(|j| {
                     make_stream_job(
+                        self.seed,
                         j.key,
                         j.underground,
                         player_underground,
@@ -1241,5 +1283,73 @@ mod tests {
             }
         }
         assert!(checked_cols > 0, "LOD 4..9 sutunlari kontrol edilmeli");
+    }
+
+    #[test]
+    fn test_ridge_occluded_chunk_is_demoted_below_visible_cone() {
+        let seed = 421337u64;
+        // Find a natural ridge where mid-point terrain is significantly higher than player + target chunk top
+        let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[2]; // 64m
+        let mut found = None;
+        'outer: for pz_i in (-2000..=2000).step_by(500) {
+            for px_i in (-4000..=4000).step_by(250) {
+                let px = px_i as f32;
+                let pz = pz_i as f32;
+                let py = sample_landscape_height_m(px, pz, seed) + 2.0;
+                for &dist in &[300.0f32, 600.0, 900.0] {
+                    let cx = (px / span).floor() as i32;
+                    let cz = ((pz + dist) / span).floor() as i32;
+                    let wx = (cx as f32 + 0.5) * span;
+                    let wz = (cz as f32 + 0.5) * span;
+                    let wy = sample_landscape_height_m(wx, wz, seed).max(LANDSCAPE_WATER_Y_M);
+                    let cy = (wy / span).floor() as i32;
+                    let chunk_top_y = ((cy as f32 + 1.0) * span + 8.0).min(wy + 32.0);
+                    if is_ridge_occluded(Vec3::new(px, py, pz), wx, chunk_top_y, wz, seed) {
+                        found = Some((Vec3::new(px, py, pz), cx, cy, cz));
+                        break 'outer;
+                    }
+                }
+            }
+        }
+        let (player_pos, cx, cy, cz) = found.expect("En az bir sirt-gizli konum bulunmali");
+        let empty_loaded = HashSet::new();
+        let empty_bounds = HashMap::new();
+        let lod0_bounds = [0.0; 6];
+        let occluded_job = make_stream_job(
+            seed,
+            (2, cx, cy, cz),
+            0,
+            false,
+            player_pos,
+            Vec3::Z,
+            None,
+            lod0_bounds,
+            &empty_loaded,
+            &empty_bounds,
+        );
+        // Same distance, but raised high above the ridge (sky-visible)
+        let visible_job = make_stream_job(
+            seed,
+            (2, cx, cy + 12, cz),
+            0,
+            false,
+            player_pos,
+            Vec3::Z,
+            None,
+            lod0_bounds,
+            &empty_loaded,
+            &empty_bounds,
+        );
+        assert!(
+            occluded_job.tier >= 40 && occluded_job.tier < 50,
+            "Sirt arkasindaki chunk tier 40..49 olmali, gelen: {}",
+            occluded_job.tier
+        );
+        assert!(
+            visible_job.tier < 20,
+            "Gorunur konideki chunk tier < 20 olmali, gelen: {}",
+            visible_job.tier
+        );
+        assert!(visible_job > occluded_job, "Gorunur chunk daha yuksek oncelikli olmali");
     }
 }
