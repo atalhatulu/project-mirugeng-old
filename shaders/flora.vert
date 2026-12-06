@@ -64,16 +64,18 @@ void main() {
         return;
     }
 
-    float yaw = inst_rot_color.x;
-    float cy = cos(yaw);
-    float sy = sin(yaw);
-
     float inst_rnd = hash_inst(uint(gl_InstanceIndex) ^ 0x9E37u);
     float eff_scale = inst_pos_scale.w;
     vec3 local = in_pos_wind.xyz * eff_scale;
 
     vec3 world_base = scene.cam_pos_time.xyz + base_rel;
     float time = scene.cam_pos_time.w;
+
+    float glide_ang = time * (0.32 + 0.16 * inst_rnd) + inst_rnd * 6.28318;
+    float swim_ang = time * (0.65 + 0.35 * inst_rnd) + inst_rnd * 6.28318;
+    float yaw = is_bird ? glide_ang : (is_fish ? swim_ang : inst_rot_color.x);
+    float cy = cos(yaw);
+    float sy = sin(yaw);
 
     // Balık yüzme dalgası (yerel uzayda kuyruk esnemesi, dönüşten önce)
     if (is_fish) {
@@ -90,14 +92,12 @@ void main() {
         // Kuş: geniş ritmik kanat çırpma + gökyüzünde dairesel süzülme
         float flap = sin(time * (6.8 + 1.8 * inst_rnd) + inst_rnd * 19.0) * 0.42 * eff_scale;
         rot_p.y += abs(in_pos_wind.w) * flap;
-        float glide_ang = time * (0.32 + 0.16 * inst_rnd) + inst_rnd * 6.28318;
         float glide_rad = 4.5 + 3.5 * inst_rnd;
         base_rel.x += cos(glide_ang) * glide_rad;
         base_rel.z += sin(glide_ang) * glide_rad;
         base_rel.y += sin(time * 1.15 + inst_rnd * 13.0) * 1.4;
     } else if (is_fish) {
         // Balık: su altında dairesel yüzme yörüngesi
-        float swim_ang = time * (0.65 + 0.35 * inst_rnd) + inst_rnd * 6.28318;
         float swim_rad = 1.2 + 0.9 * inst_rnd;
         base_rel.x += cos(swim_ang) * swim_rad;
         base_rel.z += sin(swim_ang) * swim_rad;

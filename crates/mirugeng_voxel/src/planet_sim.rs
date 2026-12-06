@@ -609,14 +609,9 @@ impl PlanetAtlas {
                     }
                 }
 
-                // 3B yerel sıcaklık dalgalanması (kutup buzulları dikişsiz doğal eğri alır)
+                // 3B yerel sıcaklık dalgalanması (kutup buzulları dikişsiz doğal eğri alır; irtifa soğuması tek yerden sample_planet_climate içinde uygulanır)
                 let t_var = detail_noise.fbm(sx * 3.0, sy * 3.0, sz * 3.0, 2, 2.0, 0.5) * 4.5;
-                let alt_cool_c = if norm_elev[idx] > 0.0 {
-                    norm_elev[idx] * 26.0
-                } else {
-                    0.0
-                };
-                let temp_c = base_temp_c + current_c + t_var - alt_cool_c;
+                let temp_c = base_temp_c + current_c + t_var;
                 // -26°C .. +32°C -> 0.0 .. 1.0 (0.14 altı donma/kutup buzu, 0.55 ılıman, >0.75 tropikal)
                 temp_base[idx] = ((temp_c + 26.0) / 58.0).clamp(0.0, 1.0);
             }

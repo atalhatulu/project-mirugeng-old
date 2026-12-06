@@ -45,16 +45,7 @@ pub fn generate_landscape_chunk_ex(
         let wz = base_z + (lz as f32 - 0.5) * voxel_m;
         for lx in 0..PADDED_SIZE {
             let wx = base_x + (lx as f32 - 0.5) * voxel_m;
-            // Orta-uzak LOD 3..4 (1..2 m) bloklarında 3-noktalı alan ortalaması, uzak LOD 5..9'da hızlı tek nokta
-            let h = if (0.99..=2.5).contains(&voxel_m) {
-                let r = voxel_m * 0.32;
-                (sample_landscape_height_m(wx, wz, seed)
-                    + sample_landscape_height_m(wx + r, wz, seed)
-                    + sample_landscape_height_m(wx, wz + r, seed))
-                    / 3.0
-            } else {
-                sample_landscape_height_m(wx, wz, seed)
-            };
+            let h = sample_landscape_height_m(wx, wz, seed);
             heights[lx + lz * PADDED_SIZE] = h;
             if h > max_h {
                 max_h = h;
@@ -157,10 +148,10 @@ pub fn generate_landscape_chunk_ex(
         }
 
         let cell_m = 8.5f32;
-        let min_tcx = ((base_x - 6.5) / cell_m).floor() as i32;
-        let max_tcx = ((base_x + chunk_m + 6.5) / cell_m).floor() as i32;
-        let min_tcz = ((base_z - 6.5) / cell_m).floor() as i32;
-        let max_tcz = ((base_z + chunk_m + 6.5) / cell_m).floor() as i32;
+        let min_tcx = ((base_x - 8.6) / cell_m).floor() as i32;
+        let max_tcx = ((base_x + chunk_m + 8.6) / cell_m).floor() as i32;
+        let min_tcz = ((base_z - 8.6) / cell_m).floor() as i32;
+        let max_tcz = ((base_z + chunk_m + 8.6) / cell_m).floor() as i32;
 
         for tcz in min_tcz..=max_tcz {
             for tcx in min_tcx..=max_tcx {
@@ -182,11 +173,17 @@ pub fn generate_landscape_chunk_ex(
                 if ty < LANDSCAPE_WATER_Y_M + 1.2 || ty > 1020.0 {
                     continue;
                 }
+                let thx = sample_landscape_height_m(tx + 1.5, tz, seed);
+                let thz = sample_landscape_height_m(tx, tz + 1.5, seed);
+                let t_slope = ((thx - ty).abs() + (thz - ty).abs()) / 1.5;
                 let (lat_t, temp_t, moist_t, _) = sample_planet_climate(tx, tz, ty, seed);
                 let biome = crate::biome_gen::classify_biome(lat_t, temp_t, moist_t);
 
                 // Hücrelerin ~%20'sinde biyom dekorasyon objesi (mantar, kamp ateşi, harabe, çöl anıtı, buz dikiti)
                 if h0 < 0.56 {
+                    if t_slope > 0.55 {
+                        continue;
+                    }
                     let h_prop = hash2_seed(tcx, tcz, seed ^ 0x3D91);
                     if let Some(prop) = crate::biome_gen::pick_biome_prop(biome, h_prop) {
                         if base_y <= ty + prop.max_height_m() + 0.5 && base_y + chunk_m >= ty - 0.5
@@ -198,6 +195,9 @@ pub fn generate_landscape_chunk_ex(
                             );
                         }
                     }
+                    continue;
+                }
+                if t_slope > 0.95 {
                     continue;
                 }
 
@@ -410,12 +410,17 @@ pub fn generate_landscape_chunk_ex(
                 let ly1 = (((ty + tree_h - base_y) / voxel_m).ceil() as i32 + 1)
                     .clamp(0, PADDED_SIZE as i32 - 1) as usize;
 
+                let cactus_yaw = hash2_seed(tcx, tcz, seed ^ 0x51A7) * std::f32::consts::TAU;
+                let (cyaw, syaw) = (cactus_yaw.cos(), cactus_yaw.sin());
+
                 for lz in lz0..=lz1 {
                     let wz = base_z + (lz as f32 - 0.5) * voxel_m;
                     let dz = wz - tz;
                     for lx in lx0..=lx1 {
                         let wx = base_x + (lx as f32 - 0.5) * voxel_m;
                         let dx = wx - tx;
+                        let rdx = dx * cyaw + dz * syaw;
+                        let rdz = -dx * syaw + dz * cyaw;
                         let dist_xz = (dx * dx + dz * dz).sqrt();
                         for ly in ly0..=ly1 {
                             let wy = base_y + (ly as f32 - 0.5) * voxel_m;
@@ -433,10 +438,10 @@ pub fn generate_landscape_chunk_ex(
                                 }
                                 VoxelPrefab::Cactus => {
                                     let in_stem = dist_xz <= trunk_r * 1.1;
-                                    let in_arm_r = ((dx - 0.55).hypot(dz) <= trunk_r * 0.85 && rel_y > tree_h * 0.35 && rel_y < tree_h * 0.78)
-                                        || (dz.abs() <= trunk_r * 0.85 && dx > 0.0 && dx < 0.55 && (rel_y - tree_h * 0.35).abs() < 0.25);
-                                    let in_arm_l = ((dx + 0.52).hypot(dz) <= trunk_r * 0.85 && rel_y > tree_h * 0.45 && rel_y < tree_h * 0.85)
-                                        || (dz.abs() <= trunk_r * 0.85 && dx < 0.0 && dx > -0.52 && (rel_y - tree_h * 0.45).abs() < 0.25);
+                                    let in_arm_r = ((rdx - 0.55).hypot(rdz) <= trunk_r * 0.85 && rel_y > tree_h * 0.35 && rel_y < tree_h * 0.78)
+                                        || (rdz.abs() <= trunk_r * 0.85 && rdx > 0.0 && rdx < 0.55 && (rel_y - tree_h * 0.35).abs() < 0.25);
+                                    let in_arm_l = ((rdx + 0.52).hypot(rdz) <= trunk_r * 0.85 && rel_y > tree_h * 0.45 && rel_y < tree_h * 0.85)
+                                        || (rdz.abs() <= trunk_r * 0.85 && rdx < 0.0 && rdx > -0.52 && (rel_y - tree_h * 0.45).abs() < 0.25);
                                     if (in_stem || in_arm_r || in_arm_l) && chunk.get(lx, ly, lz) == material::AIR {
                                         chunk.set(lx, ly, lz, material::LEAVES);
                                     }

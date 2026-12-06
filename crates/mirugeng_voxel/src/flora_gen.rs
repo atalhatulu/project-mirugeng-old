@@ -388,11 +388,15 @@ pub fn generate_flora_around(
                     if grove > 0.56 && (rx * rx + rz * rz) < 42.0 * 42.0 {
                         let ox = (rand_u64(&mut h_rng) - 0.5) * 0.95;
                         let oz = (rand_u64(&mut h_rng) - 0.5) * 0.95;
-                        let sub_yaw = rand_u64(&mut h_rng) * std::f32::consts::TAU;
-                        lists[SPECIES_GRASS].push(FloraInstanceRaw {
-                            pos_scale: [rx + ox, ground_y, rz + oz, scale * 0.88],
-                            rot_color: [sub_yaw, tint[0], tint[1], tint[2]],
-                        });
+                        let sub_h = sample_landscape_height_m(wx_f + ox, wz_f + oz, seed);
+                        if sub_h >= LANDSCAPE_WATER_Y_M - 0.15 {
+                            let sub_ground_y = exact_voxel_top_12_5cm(sub_h);
+                            let sub_yaw = rand_u64(&mut h_rng) * std::f32::consts::TAU;
+                            lists[SPECIES_GRASS].push(FloraInstanceRaw {
+                                pos_scale: [rx + ox, sub_ground_y, rz + oz, scale * 0.88],
+                                rot_color: [sub_yaw, tint[0], tint[1], tint[2]],
+                            });
+                        }
                     }
                 }
             }

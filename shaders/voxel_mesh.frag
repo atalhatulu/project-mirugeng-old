@@ -452,16 +452,33 @@ void main() {
             float puddle = smoothstep(0.45, 0.82, n.y) * smoothstep(0.42, 0.72, n_macro);
             tex_col *= mix(1.0, 0.68, dyn_wet * (0.55 + 0.45 * puddle));
             wet_spec = max(wet_spec, dyn_wet * (0.45 + 0.50 * puddle));
+            bump_x = mix(bump_x, 0.0, puddle * dyn_wet * 0.85);
+            bump_z = mix(bump_z, 0.0, puddle * dyn_wet * 0.85);
+            float rain_i = scene.weather_params.x;
+            if (rain_i > 0.05 && dist < 35.0 && puddle > 0.15) {
+                float r_fade = (1.0 - smoothstep(14.0, 35.0, dist)) * puddle * rain_i;
+                vec2 rc = floor(v_world_pos.xz * 2.2);
+                vec2 rp = fract(v_world_pos.xz * 2.2) - 0.5;
+                float r_ph = fract(time * 1.65 + fract(sin(dot(rc, vec2(12.9898, 78.233))) * 43758.5453));
+                float r_d = length(rp);
+                float ring = sin((r_d - r_ph * 0.48) * 44.0) * exp(-abs(r_d - r_ph * 0.48) * 14.0) * (1.0 - r_ph);
+                vec2 r_dir = rp / max(r_d, 0.001);
+                bump_x += r_dir.x * ring * r_fade * 0.16;
+                bump_z += r_dir.y * ring * r_fade * 0.16;
+            }
         }
     }
 
-    // Yüzey normaline ince prosedürel mikro kabartma (bump) — kübik voksel yan yüzleri net ve keskin kalsın!
+    // Yüzey normaline eksen-hizalı teğet kabartma (dikey kayalıklarda gerçek 3B derinlik!)
     vec3 n_base = n;
     if (!is_smooth && !is_water && (is_grass_like || is_sand_like || is_snow_like) && abs(n.y) < 0.5) {
         float step_blend = smoothstep(18.0, 90.0, dist);
         n_base = normalize(mix(n, vec3(0.0, 1.0, 0.0), step_blend * 0.22));
     }
-    vec3 n_lit = normalize(n_base + vec3(bump_x, 0.0, bump_z));
+    vec3 bump_vec = abs(n_base.y) > 0.5
+        ? vec3(bump_x, 0.0, bump_z)
+        : (abs(n_base.x) > 0.5 ? vec3(0.0, bump_x, bump_z) : vec3(bump_x, bump_z, 0.0));
+    vec3 n_lit = normalize(n_base + bump_vec);
 
     vec3 albedo_srgb = clamp(tex_col, 0.0, 1.0);
     if (scene.planet_seed_params.z > 0.5) {
