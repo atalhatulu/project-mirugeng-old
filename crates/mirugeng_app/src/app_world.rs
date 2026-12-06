@@ -164,14 +164,7 @@ impl MirugengApp {
             let mut gpu_evict = Vec::with_capacity(tick.evicted.len());
             for &(lod, cx, cy, cz) in &tick.evicted {
                 if lod == 0 {
-                    if self.world.is_edited((cx, cy, cz)) {
-                        let dx = (cx as f32 * 4.0 - feet_p.x).abs();
-                        let dz = (cz as f32 * 4.0 - feet_p.z).abs();
-                        if dx < 160.0 && dz < 160.0 {
-                            continue;
-                        }
-                    }
-                    self.world.evict_unedited_lod0((cx, cy, cz));
+                    self.world.evict_lod0((cx, cy, cz));
                 }
                 gpu_evict.push((lod, cx, cy, cz));
             }
@@ -190,11 +183,7 @@ impl MirugengApp {
             Vec::with_capacity(tick.added.len());
         for res in tick.added {
             let (lod, cx, cy, cz) = res.key;
-            if lod == 0 && self.world.is_edited((cx, cy, cz)) {
-                if let Some((orig, edited_mesh)) = self.world.remesh_edited_chunk((cx, cy, cz)) {
-                    meshes_to_upload.push((res.key, orig, MICRO_VOXEL_M, edited_mesh));
-                }
-            } else if !res.mesh.is_empty() {
+            if !res.mesh.is_empty() {
                 if let Some(padded) = res.padded_lod0 {
                     self.world.insert_streamed_lod0((cx, cy, cz), padded);
                 }

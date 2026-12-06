@@ -1,32 +1,23 @@
 # Project Mirugeng
 
-`project-mirugeng`, Rust ve Vulkan 1.3 (`ash` + `gpu-allocator` + `winit`) tabanlı, **GPU odaklı micro-voxel** (brickmap + compute shader raytracing/raymarching) oyun motoru ve oyun projesidir.
-
-`project-rugeng` genel amaçlı 2B/3B motorundan yalnızca micro-voxel mimarisine uygun çekirdek katmanlar seçilerek temiz bir başlangıç olarak ayrılmıştır.
+`project-mirugeng`, Rust ve Vulkan 1.3 (`ash` + `gpu-allocator` + `winit`) tabanlı, **12.5 cm Binary Greedy Meshed Micro-Voxel** gezegen keşif motoru ve oyun projesidir.
 
 ## Mimari ve Paket Yapısı
 
-- `crates/mirugeng_core`: Temel bellek yapıları (`arena`, `sparse_set`), girdi (`input`), 3B dönüşüm (`transform_3d`), kayıt/durum ve çekirdek tipler (`rugeng_core` üzerinden taşındı).
-- `crates/mirugeng_scheduler`: Çok iş parçacıklı iş havuzu ve DAG zamanlayıcı (`rugeng_scheduler` üzerinden taşındı). Arka planda prosedürel arazi ve brick streaming üretimi için kullanılır.
-- `crates/mirugeng_render`: Yalnızca Vulkan 1.3 donanım katmanı (`context.rs` — Dynamic Rendering, Synchronization2, swapchain, `gpu-allocator`) ve 3B kamera/ışık yapıları (`camera_3d.rs`). Klasik 2B/3B mesh, glTF, iskelet animasyonu ve gölge haritası katmanları bilinçli olarak dışarıda bırakılmıştır.
-- `crates/mirugeng_voxel`: Micro-voxel veri yapıları (8x8x8 `VoxelBrick`, iki seviyeli brickmap, VRAM brick havuzu ve streaming).
-- `crates/mirugeng_app`: Çalıştırılabilir ana uygulama giriş noktası.
-- `shaders/`: Compute shader (DDA raymarching, ışıklandırma, TAA) kaynak dizini.
+- `crates/mirugeng_voxel`: Gezegen tektonik/iklim simülatörü (`planet_sim`), gürültü ve mağara/kristal alanı (`terrain_noise`), 12.5 cm Binary Greedy Meshing (`greedy_mesher`), smooth LOD (`smooth_mesher`), biyom/ağaç/bitki üreticileri (`biome_gen`, `procedural_trees`, `flora_gen`), çok iş parçacıklı chunk akışı (`chunk_streamer`) ve çarpışma sorguları (`editable_world`).
+- `crates/mirugeng_render`: Vulkan 1.3 RHI (`context`), 3B kamera/CSM matrisleri (`camera_3d`), Multi-Draw Indirect & Hi-Z culling çizim hattı (`mesh_pipeline`), GPU-instanced bitki örtüsü/canlılar (`flora`) ve bitmap HUD (`hud`).
+- `crates/mirugeng_app`: Başlangıç menüsü (`start_menu`), dünya kayıt/yükleme (`world_save`), oyuncu kontrolü (`player`), hava durumu (`weather`), menü/harita UI (`ui_menu`) ve ana uygulama döngüsü (`main`, `app_input`, `app_world`, `app_ui`, `spawn`, `world_gen`).
+- `shaders/`: GLSL 460 -> SPIR-V vertex/fragment/compute shader kaynakları (MDI arazi, 2 kademeli CSM gölge, hacimsel bulutlar, Hi-Z culling, hava durumu, flora ve HUD).
 
-## Geliştirme Yol Haritası
+## Temel Özellikler
 
-1. **Aşama 1 — Çekirdek Raymarcher:** `mirugeng_render` üzerine compute shader hattı kurulumu, sabit boyutlu 2 seviyeli brickmap (üst ızgara + 8x8x8 brick havuzu), DDA birincil ışın takibi (`primary`) ve serbest uçuş kamerası.
-2. **Aşama 2 — Prosedürel Dünya ve Işık:** Gürültü (noise) tabanlı arazi/biyom üretimi, yönlü güneş ışığı için tek gölge ışını, temel ortam kapatması (AO) ve atmosferik sis.
-3. **Aşama 3 — Streaming ve Uzak Ufuk:** `mirugeng_scheduler` ile arka planda brick üretimi, VRAM brick havuzu yönetimi ve uzak ufuk için LOD / clipmap akışı.
-4. **Aşama 4 — Görsel Kalite ve Oynanış:** TAA (Temporal Anti-Aliasing), ışık önbelleği (light cache), bitki örtüsü salınımı, voksel ekleme/kırma ve karakter kontrolü.
-
-## Geliştirme Günlüğü ve Ekran Görüntüleri
-
-Her aşamada eklenen sistemler ve geniş açılı oyun içi ekran görüntüleri için: [docs/README.md](docs/README.md)
+- **Başlangıç & Kayıt:** Dünya adı ve seed ile yeni gezegen oluşturma (`New Game`), `saves/*.miru` üzerinden kayıtlı dünyalara devam etme (`Load Game`).
+- **Gezegen İniş Seçimi:** Seed'e göre üretilen tektonik/biyom haritası üzerinden iniş noktasını seçerek oyuna başlama.
+- **Hareket & Keşif:** Yürüme, çömelme, yüzme, çift-Space uçuş (`FLY`), `G` süzülme (`GLIDE`), `Z` zoom, `F8` hava durumu, `F9` biyom keşfi, `M` 2B gezegen haritası.
 
 ## Hızlı Başlangıç
 
 ```bash
-cargo check --workspace
+cargo test --workspace
 cargo run --release -p mirugeng_app
 ```
