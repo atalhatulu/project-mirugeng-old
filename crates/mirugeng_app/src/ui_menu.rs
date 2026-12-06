@@ -34,6 +34,10 @@ pub struct HudViewState<'a> {
     pub stats: MeshFrameStats,
     pub stream_loaded: usize,
     pub stream_pending: usize,
+    pub stream_vis_loaded: usize,
+    pub stream_vis_pending: usize,
+    pub stream_unseen_loaded: usize,
+    pub stream_unseen_pending: usize,
     pub frustum_frozen: bool,
     pub cloud_mode: u32,
     pub shadows_enabled: bool,
@@ -148,18 +152,26 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
         "POS:{:+.0} {:+.0} {:+.0} {} {}",
         h.pos.x, h.pos.y, h.pos.z, h.mode_label, lock_str
     );
-    let total_stream = h.stream_loaded + h.stream_pending;
-    let load_pct = if total_stream == 0 {
+    let vis_total = h.stream_vis_loaded + h.stream_vis_pending;
+    let vis_pct = if vis_total == 0 {
         100
     } else {
-        ((h.stream_loaded * 100) / total_stream).min(100)
+        ((h.stream_vis_loaded * 100) / vis_total).min(100)
     };
+    let unseen_total = h.stream_unseen_loaded + h.stream_unseen_pending;
+    let unseen_pct = if unseen_total == 0 {
+        100
+    } else {
+        ((h.stream_unseen_loaded * 100) / unseen_total).min(100)
+    };
+    let _ = (h.stream_loaded, h.stream_pending);
     let l2 = format!(
-        "CHK:{} REN:{} Q:{} ({}%) {}X{}{}",
+        "CHK:{} REN:{} Q:{} (GOR:{}% DIS:{}%) {}X{}{}",
         h.stats.total_chunks,
         h.stats.rendered_chunks,
         h.stream_pending,
-        load_pct,
+        vis_pct,
+        unseen_pct,
         h.extent_w,
         h.extent_h,
         frz_tag

@@ -40,10 +40,10 @@ pub fn lod_aligned_xz_range_q(lod: usize, center_c: i32, quality: u8) -> (i32, i
     let q = (quality as usize).min(3);
     // Üst kademe (2x) biriminde yarıçaplar [LOD 0..8]; LOD 9 doğrudan chunk yarıçapı (2048 m/chunk -> ~75 km ufuk!)
     const PARENT_HALF: [[i32; 9]; 4] = [
-        [2, 2, 2, 2, 2, 2, 2, 2, 2], // 0: KISA   (ön odaklı ~4.1 km ufuk)
-        [3, 3, 3, 3, 2, 2, 2, 3, 3], // 1: ORTA   (ön odaklı ~6.1 km ufuk)
-        [4, 4, 3, 3, 3, 3, 3, 3, 4], // 2: YUKSEK (ön odaklı ~12.3 km ufuk)
-        [4, 4, 4, 4, 3, 3, 3, 4, 4], // 3: ULTRA  (ön odaklı ~24.6 km gezegen ufku)
+        [1, 1, 1, 2, 2, 2, 2, 2, 2], // 0: KISA   (~4.1 km ufuk)
+        [2, 2, 2, 2, 2, 2, 2, 3, 3], // 1: ORTA   (~6.1 km ufuk)
+        [3, 3, 3, 3, 3, 3, 3, 3, 4], // 2: YUKSEK (~12.3 km ufuk)
+        [3, 3, 3, 3, 3, 3, 3, 4, 4], // 3: ULTRA  (~24.6 km gezegen ufku)
     ];
     const FAR_RADIUS: [i32; 4] = [2, 3, 6, 12];
 
@@ -127,6 +127,10 @@ pub struct StreamTick {
     pub covered_parents: Option<HashSet<ChunkKey>>,
     pub loaded_count: usize,
     pub pending_count: usize,
+    pub visible_loaded_count: usize,
+    pub visible_pending_count: usize,
+    pub unseen_loaded_count: usize,
+    pub unseen_pending_count: usize,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -281,27 +285,21 @@ fn has_visible_ancestor(
 }
 
 #[inline]
-fn is_column_behind_camera(
-    wx_center: f32,
-    wz_center: f32,
-    span: f32,
-    player_pos: Vec3,
-    fwd_xz: Vec3,
-    dot_cutoff: f32,
-) -> bool {
+fn is_chunk_in_visible_cone(key: ChunkKey, player_pos: Vec3, fwd_xz: Vec3) -> bool {
     if fwd_xz.length_squared() < 0.25 {
-        return false;
+        return true;
     }
-    let dx = wx_center - player_pos.x;
-    let dz = wz_center - player_pos.z;
+    let (lod, cx, _, cz) = key;
+    let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod as usize];
+    let dx = (cx as f32 + 0.5) * span - player_pos.x;
+    let dz = (cz as f32 + 0.5) * span - player_pos.z;
     let dist2 = dx * dx + dz * dz;
     let safety_r = (span * 1.75).max(20.0);
     if dist2 <= safety_r * safety_r {
-        return false;
+        return true;
     }
-    let inv_d = 1.0 / dist2.sqrt();
-    let dot_f = (dx * fwd_xz.x + dz * fwd_xz.z) * inv_d;
-    dot_f < dot_cutoff
+    let dot_f = (dx * fwd_xz.x + dz * fwd_xz.z) / dist2.sqrt();
+    dot_f > 0.15
 }
 
 #[inline]
@@ -594,11 +592,11 @@ impl InfiniteChunkStreamer {
         for lod in 0..LOD_COUNT {
             let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
             let min_cy = (MIN_WORLD_Y_M / span).floor() as i32;
-            // Arkamızdaki chunk'ları yüklemek yerine LOD kutusunu bakış yönüne öne kaydır (LOD 0..6)
+            // Bakış yönüne hafif öne kaydırma (%35) — hem ön taraf uzağa gider hem etraf hızlı yüklenir
             let forward_shift_m = if lod <= 6 {
                 let (rx0, rx1) = lod_aligned_xz_range_q(lod, 0, quality);
                 let half_span_m = ((rx1 - rx0 + 1) as f32 * 0.5) * span;
-                half_span_m * 0.50
+                half_span_m * 0.35
             } else {
                 0.0
             };
@@ -656,17 +654,6 @@ impl InfiniteChunkStreamer {
                         }
                     }
                 }
-                let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod as usize];
-                if is_column_behind_camera(
-                    (cx as f32 + 0.5) * span,
-                    (cz as f32 + 0.5) * span,
-                    span,
-                    player_pos,
-                    fwd_xz,
-                    -0.35,
-                ) {
-                    return false;
-                }
                 if in_box(key, centers[lod as usize], quality) {
                     return true;
                 }
@@ -695,7 +682,7 @@ impl InfiniteChunkStreamer {
             self.last_fwd_xz = fwd_xz;
             let mut candidate_jobs: Vec<(ChunkKey, u8)> = Vec::new();
 
-            if centers_changed || turned {
+            if centers_changed {
                 // 1. Menzil dışına çıkan chunk'ları (histerezis +1 ile) boşalt
                 let to_evict: Vec<ChunkKey> = self
                     .loaded
@@ -738,16 +725,6 @@ impl InfiniteChunkStreamer {
                         let wz0 = cz as f32 * span;
                         for cx in x_min..=x_max {
                             let wx0 = cx as f32 * span;
-                            if is_column_behind_camera(
-                                wx0 + span * 0.5,
-                                wz0 + span * 0.5,
-                                span,
-                                player_pos,
-                                fwd_xz,
-                                -0.25,
-                            ) {
-                                continue;
-                            }
                             let (col_cy_min, col_cy_max, col_surf_min_h) = if smooth {
                                 (cy_min, cy_max, 0.0f32)
                             } else {
@@ -1157,12 +1134,35 @@ impl InfiniteChunkStreamer {
             None
         };
 
+        let mut visible_loaded_count = 0usize;
+        let mut unseen_loaded_count = 0usize;
+        for &k in &self.loaded {
+            if is_chunk_in_visible_cone(k, player_pos, fwd_xz) {
+                visible_loaded_count += 1;
+            } else {
+                unseen_loaded_count += 1;
+            }
+        }
+        let mut visible_pending_count = 0usize;
+        let mut unseen_pending_count = 0usize;
+        for &k in &self.pending {
+            if is_chunk_in_visible_cone(k, player_pos, fwd_xz) {
+                visible_pending_count += 1;
+            } else {
+                unseen_pending_count += 1;
+            }
+        }
+
         StreamTick {
             added,
             evicted,
             covered_parents: out_covered_parents,
             loaded_count: self.loaded.len(),
             pending_count: self.pending.len(),
+            visible_loaded_count,
+            visible_pending_count,
+            unseen_loaded_count,
+            unseen_pending_count,
         }
     }
 }
@@ -1409,27 +1409,20 @@ mod tests {
     }
 
     #[test]
-    fn test_behind_camera_chunks_are_skipped_and_evicted_on_turn() {
+    fn test_stream_tick_splits_visible_and_unseen_counts() {
         let seed = 421337u64;
         let pos = Vec3::new(0.0, 120.0, 0.0);
         let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
-        // +Z yönüne bakarken -Z tarafında uzakta kalan chunk'lar kuyruğa alınmamalı
-        let _ = streamer.update(pos, Vec3::Z, None, 0);
-        let mut behind_enqueued = 0usize;
-        let mut front_enqueued = 0usize;
-        for &(lod, cx, _, cz) in &streamer.pending {
-            let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod as usize];
-            let wx = (cx as f32 + 0.5) * span;
-            let wz = (cz as f32 + 0.5) * span;
-            let safety_r = (span * 1.75).max(20.0);
-            if wz < -safety_r && (wx * wx + wz * wz).sqrt() > safety_r {
-                behind_enqueued += 1;
-            }
-            if wz > safety_r {
-                front_enqueued += 1;
-            }
-        }
-        assert_eq!(behind_enqueued, 0, "Arkamızdaki uzak chunklar kuyruğa alınmamalı");
-        assert!(front_enqueued > 0, "Önümüzdeki chunklar kuyruğa alınmalı");
+        let tick = streamer.update(pos, Vec3::Z, None, 0);
+        assert!(tick.visible_pending_count > 0, "Görülen ön konide bekleyen chunk olmalı");
+        assert!(tick.unseen_pending_count > 0, "Görülmeyen yan/arka alanda bekleyen chunk olmalı");
+        assert_eq!(
+            tick.visible_loaded_count + tick.unseen_loaded_count,
+            tick.loaded_count
+        );
+        assert_eq!(
+            tick.visible_pending_count + tick.unseen_pending_count,
+            tick.pending_count
+        );
     }
 }

@@ -186,6 +186,10 @@ impl MirugengApp {
         self.covered_parents.clear();
         self.stream_loaded = init_len;
         self.stream_pending = 0;
+        self.stream_vis_loaded = init_len;
+        self.stream_vis_pending = 0;
+        self.stream_unseen_loaded = 0;
+        self.stream_unseen_pending = 0;
         self.total_naive_quads = built.total_naive_quads;
         self.total_greedy_quads = built.total_greedy_quads;
         let vram_bytes = built.vertices.len() * std::mem::size_of::<VoxelVertex>()
@@ -226,6 +230,8 @@ impl MirugengApp {
     pub(crate) fn pump_infinite_streaming(&mut self) {
         if self.start_screen.is_some() || self.frozen_cull_vp.is_some() {
             self.stream_pending = 0;
+            self.stream_vis_pending = 0;
+            self.stream_unseen_pending = 0;
             return;
         }
         let (forward, _, _) = self.player.basis();
@@ -265,6 +271,10 @@ impl MirugengApp {
         }
         self.stream_loaded = tick.loaded_count;
         self.stream_pending = tick.pending_count;
+        self.stream_vis_loaded = tick.visible_loaded_count;
+        self.stream_vis_pending = tick.visible_pending_count;
+        self.stream_unseen_loaded = tick.unseen_loaded_count;
+        self.stream_unseen_pending = tick.unseen_pending_count;
 
         if !tick.evicted.is_empty() {
             let mut gpu_evict = Vec::with_capacity(tick.evicted.len());
