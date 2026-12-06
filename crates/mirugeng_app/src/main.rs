@@ -18,6 +18,7 @@ mod world_gen;
 mod world_save;
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicU32, AtomicU8};
 use std::sync::{mpsc::Receiver, Arc};
 use std::time::Instant;
 
@@ -53,6 +54,23 @@ impl Drop for RenderState {
     fn drop(&mut self) {
         self.pipeline.destroy(&self.ctx);
     }
+}
+
+pub(crate) struct WorldBuildResult {
+    pub(crate) seed: u64,
+    pub(crate) built: BuiltLandscape,
+    pub(crate) atlas_gpu: Vec<[f32; 4]>,
+    pub(crate) spawn_override: Option<(Vec3, f32, f32)>,
+    pub(crate) elapsed_ms: f32,
+}
+
+pub(crate) struct PendingWorldLoad {
+    pub(crate) seed: u64,
+    pub(crate) save_after_load: bool,
+    pub(crate) stage: Arc<AtomicU8>,
+    pub(crate) done_chunks: Arc<AtomicU32>,
+    pub(crate) total_chunks: Arc<AtomicU32>,
+    pub(crate) rx: Receiver<WorldBuildResult>,
 }
 
 pub(crate) struct MirugengApp {
@@ -98,6 +116,7 @@ pub(crate) struct MirugengApp {
     pub(crate) genesis_active: bool,
     pub(crate) genesis_timer: Instant,
     pub(crate) pending_world_rebuild: bool,
+    pub(crate) pending_world_load: Option<PendingWorldLoad>,
     pub(crate) last_flora_key: Option<(i32, i32, u64)>,
     pub(crate) flora_rx: Option<
         Receiver<(
@@ -299,6 +318,7 @@ impl MirugengApp {
             genesis_active,
             genesis_timer: now,
             pending_world_rebuild: false,
+            pending_world_load: None,
             last_flora_key: None,
             flora_rx: None,
             cursor_pos: (0.0, 0.0),

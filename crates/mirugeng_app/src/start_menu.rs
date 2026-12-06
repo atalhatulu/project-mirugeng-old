@@ -20,6 +20,7 @@ pub enum StartScreen {
     NewWorld,
     LoadWorld,
     LandingSelect,
+    Loading,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,7 +86,7 @@ pub fn start_menu_hit_test(
             }
             None
         }
-        StartScreen::LandingSelect => None,
+        StartScreen::LandingSelect | StartScreen::Loading => None,
     }
 }
 
@@ -348,4 +349,126 @@ pub fn draw_landing_selector(
         hovered == Some(LandingHit::Back),
         HUD_WHITE,
     );
+}
+
+/// Minecraft tarzı genişleyen 7×7 chunk mozaiği ve ilerleme çubuğuna sahip asenkron yükleme ekranı.
+pub fn draw_loading_screen(
+    canvas: &mut DebugHudCanvas,
+    world_name: &str,
+    seed: u64,
+    stage: u8,
+    done: u32,
+    total: u32,
+) {
+    canvas.clear();
+    canvas.fill_rect(0, 0, HUD_WIDTH, HUD_HEIGHT, HUD_BG);
+    canvas.draw_rect_border(0, 0, HUD_WIDTH, HUD_HEIGHT, 1, HUD_BORDER);
+    canvas.fill_rect(1, 1, HUD_WIDTH - 2, 42, HUD_HEADER);
+
+    canvas.draw_text_at(118, 13, "DUNYA OLUSTURULUYOR", HUD_GOLD, 2);
+
+    let sub = format!("{}  |  TOHUM: {}", world_name, seed);
+    let sub_x = ((HUD_WIDTH as i32 - (sub.len() as i32 * 6)) / 2).max(16) as usize;
+    canvas.draw_text_at(sub_x, 54, &sub, HUD_CYAN, 1);
+
+    // 0.0..1.0 toplam ilerleme (Aşama 0: Atlas 0..20%, Aşama 1: Konum 20..30%, Aşama 2: Chunk 30..100%)
+    let frac = match stage {
+        0 => 0.12f32,
+        1 => 0.25f32,
+        _ => {
+            let t = total.max(1) as f32;
+            (0.30 + 0.70 * (done.min(total) as f32 / t)).clamp(0.30, 1.0)
+        }
+    };
+    let pct = (frac * 100.0).round() as u32;
+
+    // 7×7 merkezden dışa genişleyen Minecraft chunk haritası mozaiği (49 kare)
+    const GRID: i32 = 7;
+    const CELL: usize = 22;
+    const GAP: usize = 4;
+    let grid_px = GRID as usize * CELL + (GRID as usize - 1) * GAP;
+    let gx0 = (HUD_WIDTH - grid_px) / 2;
+    let gy0 = 92usize;
+
+    // Kareleri merkeze olan Chebyshev+Manhattan mesafesine göre sırala (spiral açılış hissi)
+    let mut cells: [(i32, i32, i32); 49] = [(0, 0, 0); 49];
+    let mut idx = 0usize;
+    for gy in 0..GRID {
+        for gx in 0..GRID {
+            let dx = (gx - 3).abs();
+            let dy = (gy - 3).abs();
+            let ring = dx.max(dy) * 10 + (dx + dy);
+            cells[idx] = (ring, gx, gy);
+            idx += 1;
+        }
+    }
+    cells.sort_by_key(|c| (c.0, c.2, c.1));
+
+    let lit_count = ((frac * 49.0).ceil() as usize).clamp(1, 49);
+    for (order, &(_ring, gx, gy)) in cells.iter().enumerate() {
+        let px = gx0 + gx as usize * (CELL + GAP);
+        let py = gy0 + gy as usize * (CELL + GAP);
+        let col = if order + 3 < lit_count {
+            HUD_GREEN
+        } else if order < lit_count {
+            HUD_GOLD
+        } else {
+            HUD_INPUT_BG
+        };
+        canvas.fill_rect(px, py, CELL, CELL, col);
+        canvas.draw_rect_border(px, py, CELL, CELL, 1, HUD_BORDER);
+    }
+
+    let stage_text = match stage {
+        0 => "1/3  GEZEGEN ATLASI & IKLIM HESAPLANIYOR...",
+        1 => "2/3  BASLANGIC KONUMU & BIYOM SECILIYOR...",
+        _ => "3/3  ARAZI CHUNK'LARI URETILIYOR...",
+    };
+    let st_x = ((HUD_WIDTH as i32 - (stage_text.len() as i32 * 6)) / 2).max(16) as usize;
+    canvas.draw_text_at(st_x, 304, stage_text, HUD_WHITE, 1);
+
+    // Yatay ilerleme çubuğu
+    let bar_x = 56usize;
+    let bar_y = 328usize;
+    let bar_w = HUD_WIDTH - 112;
+    let bar_h = 24usize;
+    canvas.fill_rect(bar_x, bar_y, bar_w, bar_h, HUD_INPUT_BG);
+    let fill_w = ((bar_w - 4) as f32 * frac).round() as usize;
+    if fill_w > 0 {
+        canvas.fill_rect(bar_x + 2, bar_y + 2, fill_w, bar_h - 4, HUD_GREEN);
+    }
+    canvas.draw_rect_border(bar_x, bar_y, bar_w, bar_h, 1, HUD_BORDER);
+
+    let pct_str = if stage >= 2 && total > 0 {
+        format!("%{}  ({} / {} CHUNK)", pct, done.min(total), total)
+    } else {
+        format!("%{}", pct)
+    };
+    let px_t = ((HUD_WIDTH as i32 - (pct_str.len() as i32 * 12)) / 2).max(16) as usize;
+    canvas.draw_text_at(px_t, 368, &pct_str, HUD_GOLD, 2);
+
+    canvas.draw_text_at(
+        82,
+        420,
+        "CEVRE CHUNK'LAR OYUN ACILINCA ARKA PLANDA AKMAYA DEVAM EDER",
+        HUD_MUTED,
+        1,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_draw_loading_screen_renders_progress_stages() {
+        let mut canvas = DebugHudCanvas::new();
+        for (stage, done, total) in [(0u8, 0u32, 0u32), (1, 0, 25), (2, 12, 25), (2, 25, 25)] {
+            draw_loading_screen(&mut canvas, "TEST-DUNYA", 123456789, stage, done, total);
+            assert!(
+                canvas.as_bytes().iter().any(|&b| b != 0),
+                "Yukleme ekrani stage={stage} icin bos olmamali"
+            );
+        }
+    }
 }

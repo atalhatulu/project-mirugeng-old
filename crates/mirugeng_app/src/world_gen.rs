@@ -1,15 +1,16 @@
 //! Paralel başlangıç arazi üretimi ve texel-hizalı 2-kademeli CSM gölge matrisleri.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 
 use glam::{DMat4, DVec3, Mat4, Vec3};
 use mirugeng_render::{ChunkDrawRecord, SHADOW_MAP_RES};
 use mirugeng_voxel::chunk_streamer::MIN_WORLD_Y_M;
 use mirugeng_voxel::{
-    generate_landscape_chunk_ex, greedy_mesh_chunk, lod_aligned_xz_range_q, lod_cy_range,
-    sample_landscape_height_m, smooth_mesh_chunk, use_smooth_for_lod, ChunkKey, GreedyChunkMesh,
-    PaddedChunk, VoxelVertex, GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M, LOD_COUNT, LOD_VOXEL_M,
+    generate_landscape_chunk_ex, greedy_mesh_chunk, lod_cy_range, sample_landscape_height_m,
+    smooth_mesh_chunk, use_smooth_for_lod, ChunkKey, GreedyChunkMesh, PaddedChunk, VoxelVertex,
+    GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M, LOD_COUNT, LOD_VOXEL_M,
 };
 
 pub struct BuiltLandscape {
@@ -22,20 +23,19 @@ pub struct BuiltLandscape {
     pub total_greedy_quads: u64,
 }
 
-/// Pencere anında (< 0.5 sn) açılsın diye başlangıçta yalnızca oyuncunun altındaki `LOD 0` (12.5 cm) senkron üretilir;
-/// `LOD 1..=9` halkaları pencere açıldığı anda (ve harita açılış animasyonu oynarken) `InfiniteChunkStreamer` ile arka planda akar.
+/// Pencere ve dünya anında (< 0.4 sn) açılsın diye başlangıçta yalnızca oyuncunun altındaki sıkı `5×5`
+/// `LOD 0` (12.5 cm) doğuş platformu senkron üretilir; kalan `LOD 0..=9` halkaları `InfiniteChunkStreamer` ile arka planda akar.
 pub fn build_landscape_parallel(seed: u64, center: Vec3) -> BuiltLandscape {
-    build_landscape_parallel_with_quality(seed, center, 1)
+    build_landscape_parallel_with_progress(seed, center, None, None)
 }
 
-pub fn build_landscape_parallel_with_quality(
+/// İlerleme sayaçlarıyla (`done_counter`, `total_counter`) paralel sıkı `5×5` başlangıç arazi üretimi.
+pub fn build_landscape_parallel_with_progress(
     seed: u64,
     center: Vec3,
-    quality: u8,
+    done_counter: Option<&AtomicU32>,
+    total_counter: Option<&AtomicU32>,
 ) -> BuiltLandscape {
-    // Başlangıç senkron yükünü seçili kaliteye hizala ama YUKSEK/ULTRA'da açılış < 0.5s kalsın diye 1'de tut
-    // (dış halkalar arka planda asenkron akar).
-    let init_q = quality.min(1);
     let ground_y =
         sample_landscape_height_m(center.x, center.z, seed).max(LANDSCAPE_WATER_Y_M);
     let player_underground = center.y < ground_y - 2.5;
@@ -47,8 +47,9 @@ pub fn build_landscape_parallel_with_quality(
         let ccx = (center.x / span).floor() as i32;
         let ccy = ((anchor_y / span).floor() as i32).max(min_cy);
         let ccz = (center.z / span).floor() as i32;
-        let (x_min, x_max) = lod_aligned_xz_range_q(lod, ccx, init_q);
-        let (z_min, z_max) = lod_aligned_xz_range_q(lod, ccz, init_q);
+        // Sıkı 5×5 XZ doğuş platformu (±2 chunk = 40×40 m) -> ~8-10x daha hızlı açılış!
+        let (x_min, x_max) = (ccx - 2, ccx + 2);
+        let (z_min, z_max) = (ccz - 2, ccz + 2);
         let (cy_min, cy_max) = lod_cy_range(lod, ccy);
         for cz in z_min..=z_max {
             let wz0 = cz as f32 * span;
@@ -87,6 +88,10 @@ pub fn build_landscape_parallel_with_quality(
                 }
             }
         }
+    }
+
+    if let Some(tc) = total_counter {
+        tc.store(jobs.len().max(1) as u32, Ordering::Relaxed);
     }
 
     let workers = thread::available_parallelism()
@@ -130,6 +135,9 @@ pub fn build_landscape_parallel_with_quality(
                         };
                         (mesh, keep)
                     };
+                    if let Some(dc) = done_counter {
+                        dc.fetch_add(1, Ordering::Relaxed);
+                    }
                     local.push(((lod, cx, cy, cz), origin, vox_m, mesh, keep));
                 }
                 local

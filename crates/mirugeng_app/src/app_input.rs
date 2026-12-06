@@ -207,6 +207,7 @@ impl MirugengApp {
                                             }
                                         }
                                     }
+                                    StartScreen::Loading => {}
                                 }
                                 return;
                             }

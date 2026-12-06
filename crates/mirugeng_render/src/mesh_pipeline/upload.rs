@@ -361,6 +361,10 @@ impl VoxelMeshPipeline {
         self.lod_fades.clear();
         self.chunk_flash.clear();
         self.lod_fade_initialized = false;
+        self.flora_counts = [0; FLORA_SPECIES_COUNT];
+        self.flora_packed_cpu.clear();
+        self.flora_slot_dirty = [true; FRAMES_IN_FLIGHT];
+        self.lod0_upload_gen = self.lod0_upload_gen.wrapping_add(1);
 
         let init_v_count = (vertex_bytes.len() / 8) as u32;
         let init_i_count = (index_bytes.len() / 4) as u32;

@@ -18,6 +18,8 @@ impl MirugengApp {
         let dt = (now - self.last_frame_time).as_secs_f32().min(0.1);
         self.last_frame_time = now;
 
+        self.poll_async_world_load();
+
         let ui_blocking = self.menu_open || self.map_open || self.start_screen.is_some();
         if !ui_blocking {
             self.player.update(dt, &self.pressed_keys, &self.world);
@@ -59,7 +61,10 @@ impl MirugengApp {
         }
 
         if self.start_screen.is_some() {
-            if self.menu_dirty || self.total_frames == 0 {
+            if self.start_screen == Some(crate::start_menu::StartScreen::Loading)
+                || self.menu_dirty
+                || self.total_frames == 0
+            {
                 self.refresh_start_screen();
             }
         } else if self.map_open {

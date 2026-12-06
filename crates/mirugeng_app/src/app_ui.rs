@@ -1,12 +1,14 @@
 //! Menü, Debug HUD ve 2B Dünya Haritası durum güncellemeleri.
 
+use std::sync::atomic::Ordering;
+
 use mirugeng_voxel::{atlas_uv_to_world_xz, get_or_build_atlas, parse_world_seed};
 use winit::event_loop::ActiveEventLoop;
 
 use crate::spawn::find_scenic_spawn;
 use crate::start_menu::{
-    draw_landing_selector, draw_load_world_menu, draw_new_world_menu, draw_start_home,
-    LandingHit, NewWorldField, StartScreen,
+    draw_landing_selector, draw_load_world_menu, draw_loading_screen, draw_new_world_menu,
+    draw_start_home, LandingHit, NewWorldField, StartScreen,
 };
 use crate::ui_menu::{
     draw_debug_hud, draw_pause_menu, draw_world_map_2d, HudViewState, MenuViewState,
@@ -44,6 +46,26 @@ impl MirugengApp {
                     self.landing_target_xz.1,
                     self.map_layer,
                     self.hovered_landing,
+                );
+            }
+            StartScreen::Loading => {
+                let (seed, stage, done, total) = if let Some(p) = self.pending_world_load.as_ref() {
+                    (
+                        p.seed,
+                        p.stage.load(Ordering::Relaxed),
+                        p.done_chunks.load(Ordering::Relaxed),
+                        p.total_chunks.load(Ordering::Relaxed),
+                    )
+                } else {
+                    (self.seed, 2, 1, 1)
+                };
+                draw_loading_screen(
+                    &mut self.hud_canvas,
+                    &self.world_name,
+                    seed,
+                    stage,
+                    done,
+                    total,
                 );
             }
         }
@@ -115,7 +137,7 @@ impl MirugengApp {
                     self.load_saved_world(w);
                 }
             }
-            StartScreen::LandingSelect => {}
+            StartScreen::LandingSelect | StartScreen::Loading => {}
         }
         self.menu_dirty = true;
     }
