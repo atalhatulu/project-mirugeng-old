@@ -194,7 +194,9 @@ fn emit_tree(
     snow_dusted: bool,
     high_detail: bool,
 ) {
-    if high_detail {
+    if high_detail || voxel_m <= 1.05 {
+        // LOD 0..3 (0.125 m .. 1.0 m): aynı prosedürel iskelet + yaprak rafları kullanılır;
+        // ağaç şekli LOD geçişinde değişmez ve chunk sınırında ikiye bölünmez, yalnızca voksel boyutu büyür.
         let skel = crate::procedural_trees::build_tree_skeleton(kind, tree_seed, voxel_m);
         if base_y <= ty + skel.total_height + 1.0 && base_y + chunk_m >= ty - 0.5 {
             crate::procedural_trees::stamp_procedural_tree(
@@ -830,4 +832,54 @@ pub fn generate_landscape_chunk_ex(
     }
 
     chunk
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::procedural_trees::ProcTreeKind;
+
+    #[test]
+    fn test_emit_tree_keeps_procedural_shape_across_lod1_and_lod2() {
+        let tree_seed = 0x1234_5678_9ABC_DEF0u64;
+        for &vox_m in &[0.125f32, 0.25, 0.50, 1.0] {
+            let chunk_m = GREEDY_CHUNK_SIZE as f32 * vox_m;
+            let mut c_emit = PaddedChunk::new_empty();
+            emit_tree(
+                &mut c_emit,
+                ProcTreeKind::Oak,
+                tree_seed,
+                16.0,
+                0.0,
+                16.0,
+                0.0,
+                0.0,
+                0.0,
+                vox_m,
+                chunk_m,
+                42,
+                false,
+                false, // detail_flora = false (LOD 1..3 simülasyonu)
+            );
+            let mut c_proc = PaddedChunk::new_empty();
+            let skel = crate::procedural_trees::build_tree_skeleton(ProcTreeKind::Oak, tree_seed, vox_m);
+            crate::procedural_trees::stamp_procedural_tree(
+                &mut c_proc,
+                &skel,
+                16.0,
+                0.0,
+                16.0,
+                0.0,
+                0.0,
+                0.0,
+                vox_m,
+                42,
+                false,
+            );
+            assert_eq!(
+                c_emit.voxels, c_proc.voxels,
+                "voxel_m={vox_m} icin emit_tree prosedurel agacla birebir ayni olmali"
+            );
+        }
+    }
 }
