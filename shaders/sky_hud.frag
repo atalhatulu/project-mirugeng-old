@@ -578,35 +578,57 @@ void main() {
     if (menu_open) {
         ivec2 origin = (img_size - ivec2(512, 480)) / 2;
         ivec2 lp = pixel - origin;
-        if (lp.x >= 0 && lp.x < 512 && lp.y >= 0 && lp.y < 480) {
+        vec2 half_sz = vec2(256.0, 240.0);
+        vec2 q = abs(vec2(lp) + 0.5 - half_sz) - (half_sz - vec2(10.0));
+        float panel_sdf = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 10.0;
+
+        if (lp.x >= 0 && lp.x < 512 && lp.y >= 0 && lp.y < 480 && panel_sdf <= 0.0) {
             uint idx = uint(lp.y * 512 + lp.x);
             uint code = (hud_data[idx >> 2u] >> ((idx & 3u) * 8u)) & 0xFFu;
+            float vy = float(lp.y) / 480.0;
             if (code == 1u) {
-                out_color = vec4(0.06, 0.08, 0.13, 0.92);
+                vec3 top_bg = vec3(0.075, 0.105, 0.175);
+                vec3 bot_bg = vec3(0.038, 0.052, 0.095);
+                out_color = vec4(mix(top_bg, bot_bg, vy), 0.94);
                 return;
             } else if (code == 2u) {
-                out_color = vec4(0.0, 0.0, 0.0, 0.92);
+                out_color = vec4(0.01, 0.02, 0.04, 0.90);
                 return;
             } else if (code == 3u) {
-                out_color = vec4(0.96, 0.98, 1.00, 1.0);
+                out_color = vec4(0.95, 0.97, 1.00, 1.0);
                 return;
             } else if (code == 4u) {
-                out_color = vec4(1.00, 0.86, 0.44, 1.0);
+                out_color = vec4(1.00, 0.84, 0.40, 1.0);
                 return;
             } else if (code == 5u) {
-                out_color = vec4(0.45, 0.96, 0.58, 1.0);
+                out_color = vec4(0.42, 0.95, 0.58, 1.0);
                 return;
             } else if (code == 6u) {
-                out_color = vec4(0.13, 0.17, 0.25, 0.96);
+                vec3 btn_col = mix(vec3(0.14, 0.19, 0.29), vec3(0.09, 0.13, 0.21), vy);
+                out_color = vec4(btn_col, 0.96);
                 return;
             } else if (code == 7u) {
-                out_color = vec4(0.24, 0.34, 0.52, 0.98);
+                vec3 hov_col = mix(vec3(0.24, 0.36, 0.56), vec3(0.16, 0.25, 0.42), vy);
+                out_color = vec4(hov_col, 0.99);
                 return;
             } else if (code == 8u) {
-                out_color = vec4(0.96, 0.80, 0.42, 0.90);
+                out_color = vec4(0.96, 0.80, 0.42, 0.92);
                 return;
             } else if (code == 9u) {
                 out_color = vec4(0.98, 0.38, 0.36, 1.0);
+                return;
+            } else if (code == 10u) {
+                vec3 hdr = mix(vec3(0.11, 0.16, 0.27), vec3(0.07, 0.10, 0.18), float(lp.y) / 56.0);
+                out_color = vec4(hdr, 0.97);
+                return;
+            } else if (code == 11u) {
+                out_color = vec4(0.32, 0.88, 0.98, 1.0);
+                return;
+            } else if (code == 12u) {
+                out_color = vec4(0.62, 0.70, 0.82, 1.0);
+                return;
+            } else if (code == 13u) {
+                out_color = vec4(0.04, 0.06, 0.10, 0.98);
                 return;
             } else if (code >= 16u && code <= 35u) {
                 // 2B Dünya Haritası (M tuşu + 4 Aşamalı Oluşum) kartografik & tektonik palet
@@ -636,8 +658,11 @@ void main() {
                 return;
             }
         }
-        // Menü arkasında yumuşak koyu cam karartması
-        out_color = vec4(0.02, 0.03, 0.06, 0.52);
+        // Panel dışı yumuşak dış gölge + vinyet karartması
+        float shadow = exp(-max(panel_sdf, 0.0) * 0.09) * 0.45;
+        vec2 uv_scr = vec2(pixel) / vec2(img_size);
+        float vig = length(uv_scr - 0.5) * 0.45;
+        out_color = vec4(0.015, 0.025, 0.055, clamp(0.42 + shadow + vig, 0.0, 0.88));
         return;
     }
 

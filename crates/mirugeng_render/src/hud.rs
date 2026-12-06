@@ -17,6 +17,10 @@ pub const HUD_BTN: u8 = 6;
 pub const HUD_BTN_HOVER: u8 = 7;
 pub const HUD_BORDER: u8 = 8;
 pub const HUD_RED: u8 = 9;
+pub const HUD_HEADER: u8 = 10;
+pub const HUD_CYAN: u8 = 11;
+pub const HUD_MUTED: u8 = 12;
+pub const HUD_INPUT_BG: u8 = 13;
 
 // 2B Dünya Haritası (M tuşu) kartografik biyom renk kodları (sky_hud.frag MAP_PAL ile birebir eşleşir)
 pub const MAP_DEEP_OCEAN: u8 = 16;
@@ -197,7 +201,7 @@ impl DebugHudCanvas {
         }
     }
 
-    /// Tıklanabilir menü butonu çizer (sol etiket + sağ durum değeri, hover vurgusu).
+    /// Tıklanabilir menü butonu çizer (sol vurgu şeridi, üst ışık, sol etiket + sağ değer).
     pub fn draw_button(
         &mut self,
         x: usize,
@@ -211,18 +215,46 @@ impl DebugHudCanvas {
     ) {
         let bg = if hovered { HUD_BTN_HOVER } else { HUD_BTN };
         self.fill_rect(x, y, w, h, bg);
+        // Üst parlama + alt gölge ile derinlik
+        self.fill_rect(x + 1, y, w.saturating_sub(2), 1, if hovered { HUD_CYAN } else { HUD_BTN_HOVER });
+        self.fill_rect(x + 1, y + h.saturating_sub(1), w.saturating_sub(2), 1, HUD_SHADOW);
         self.draw_rect_border(x, y, w, h, 1, if hovered { HUD_BORDER } else { HUD_SHADOW });
+        if hovered {
+            self.fill_rect(x + 1, y + 2, 4, h.saturating_sub(4), HUD_GOLD);
+        }
 
         let text_y = y + h.saturating_sub(14) / 2;
         if let Some((val_str, val_col)) = value {
-            self.draw_text_at(x + 14, text_y, label, label_color, 2);
+            self.draw_text_at(x + 16, text_y, label, label_color, 2);
             let val_w = val_str.chars().count() * 12;
-            let val_x = (x + w).saturating_sub(val_w + 14);
+            let val_x = (x + w).saturating_sub(val_w + 16);
             self.draw_text_at(val_x, text_y, val_str, val_col, 2);
         } else {
             let lbl_w = label.chars().count() * 12;
             let lbl_x = x + w.saturating_sub(lbl_w) / 2;
             self.draw_text_at(lbl_x, text_y, label, label_color, 2);
+        }
+    }
+
+    /// Ortak menü paneli çerçevesi, başlık şeridi ve köşe süsleri çizer.
+    pub fn draw_panel_frame(&mut self, title: &str, subtitle: Option<&str>) {
+        self.clear();
+        self.fill_rect(0, 0, HUD_WIDTH, HUD_HEIGHT, HUD_BG);
+        self.fill_rect(0, 0, HUD_WIDTH, 56, HUD_HEADER);
+        self.draw_rect_border(0, 0, HUD_WIDTH, HUD_HEIGHT, 2, HUD_BORDER);
+        self.fill_rect(16, 55, HUD_WIDTH - 32, 2, HUD_BORDER);
+
+        // Köşe vurguları
+        self.fill_rect(4, 4, 10, 2, HUD_CYAN);
+        self.fill_rect(4, 4, 2, 10, HUD_CYAN);
+        self.fill_rect(HUD_WIDTH - 14, 4, 10, 2, HUD_CYAN);
+        self.fill_rect(HUD_WIDTH - 6, 4, 2, 10, HUD_CYAN);
+
+        let title_x = HUD_WIDTH.saturating_sub(title.chars().count() * 12) / 2;
+        self.draw_text_at(title_x, 14, title, HUD_GOLD, 2);
+        if let Some(sub) = subtitle {
+            let sub_x = HUD_WIDTH.saturating_sub(sub.chars().count() * 6) / 2;
+            self.draw_text_at(sub_x, 38, sub, HUD_MUTED, 1);
         }
     }
 }

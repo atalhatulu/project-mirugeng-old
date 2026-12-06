@@ -2,11 +2,11 @@
 
 use glam::Vec3;
 use mirugeng_render::{
-    DebugHudCanvas, MeshFrameStats, HUD_BG, HUD_BORDER, HUD_GOLD, HUD_GREEN, HUD_HEIGHT, HUD_RED,
-    HUD_WHITE, HUD_WIDTH, MAP_DEEP_OCEAN, MAP_DESERT, MAP_FAULT_ORANGE, MAP_FAULT_RED, MAP_GRID,
-    MAP_MOUNTAIN, MAP_PLATE_CONT, MAP_PLATE_OCEAN, MAP_POLAR_SNOW, MAP_RAINFOREST, MAP_RED_CANYON,
-    MAP_RIFT_CYAN, MAP_SAVANNA, MAP_SEA_ICE, MAP_SHALLOW_OCEAN, MAP_TAIGA, MAP_TEMPERATE,
-    MAP_TROPICAL_REEF, MAP_TUNDRA,
+    DebugHudCanvas, MeshFrameStats, HUD_BG, HUD_BORDER, HUD_CYAN, HUD_GOLD, HUD_GREEN, HUD_HEIGHT,
+    HUD_MUTED, HUD_RED, HUD_WHITE, HUD_WIDTH, MAP_DEEP_OCEAN, MAP_DESERT, MAP_FAULT_ORANGE,
+    MAP_FAULT_RED, MAP_GRID, MAP_MOUNTAIN, MAP_PLATE_CONT, MAP_PLATE_OCEAN, MAP_POLAR_SNOW,
+    MAP_RAINFOREST, MAP_RED_CANYON, MAP_RIFT_CYAN, MAP_SAVANNA, MAP_SEA_ICE, MAP_SHALLOW_OCEAN,
+    MAP_TAIGA, MAP_TEMPERATE, MAP_TROPICAL_REEF, MAP_TUNDRA,
 };
 use mirugeng_voxel::{get_or_build_atlas, ATLAS_H, ATLAS_W, LANDSCAPE_WATER_Y_M};
 
@@ -68,11 +68,7 @@ pub fn menu_hit_test(px: f32, py: f32, ext_w: u32, ext_h: u32) -> Option<usize> 
 }
 
 pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
-    canvas.clear();
-    canvas.fill_rect(0, 0, HUD_WIDTH, HUD_HEIGHT, HUD_BG);
-    canvas.draw_rect_border(0, 0, HUD_WIDTH, HUD_HEIGHT, 2, HUD_BORDER);
-    canvas.draw_text_at(134, 20, "MIRUGENG AYARLAR", HUD_GOLD, 2);
-    canvas.fill_rect(24, 48, 464, 2, HUD_BORDER);
+    canvas.draw_panel_frame("MIRUGENG AYARLAR", Some("OYUN VE GORUNTU SECENEKLERI"));
 
     let on_off = |b: bool, on_col: u8, off_col: u8| -> (&'static str, u8) {
         if b {
@@ -114,7 +110,7 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
         ("GUN/GECE DONGUSU", Some(auto_val), HUD_WHITE),
         ("ZAMAN / GUNES", Some(sun_val), HUD_WHITE),
         ("UCUS MODU (FLY)", Some(fly_val), HUD_WHITE),
-        ("HARITA / ATLAS (M)", Some(("AC", HUD_GREEN)), HUD_WHITE),
+        ("HARITA / ATLAS (M)", Some(("AC", HUD_CYAN)), HUD_WHITE),
         ("DEBUG HUD (F3)", Some(hud_val), HUD_WHITE),
         ("OYUNDAN CIK", None, HUD_RED),
     ];
@@ -125,7 +121,8 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
         canvas.draw_button(24, y0, 464, 31, label, *val, hovered, *col);
     }
 
-    canvas.draw_text_at(24, 461, "F8: HAVA   F9: KESIF   G: SUZUL   2xSPC: UCUS   Z: ZOOM   M: HARITA   ESC", HUD_WHITE, 1);
+    canvas.fill_rect(24, 450, 464, 1, HUD_BORDER);
+    canvas.draw_text_at(24, 461, "F8: HAVA   F9: KESIF   G: SUZUL   2xSPC: UCUS   Z: ZOOM   M: HARITA   ESC", HUD_MUTED, 1);
 }
 
 pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {

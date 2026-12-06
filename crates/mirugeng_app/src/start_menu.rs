@@ -1,10 +1,10 @@
 //! Başlangıç menüsü (New Game / Load Game) ve Gezegen İniş Seçimi arayüzü.
 
 use glam::Vec3;
-use mirugeng_render::hud::{HUD_BTN, HUD_BTN_HOVER};
+use mirugeng_render::hud::HUD_BTN_HOVER;
 use mirugeng_render::{
-    DebugHudCanvas, HUD_BG, HUD_BORDER, HUD_GOLD, HUD_GREEN, HUD_HEIGHT, HUD_RED, HUD_WHITE,
-    HUD_WIDTH,
+    DebugHudCanvas, HUD_BG, HUD_BORDER, HUD_CYAN, HUD_GOLD, HUD_GREEN, HUD_HEADER, HUD_HEIGHT,
+    HUD_INPUT_BG, HUD_MUTED, HUD_RED, HUD_WHITE, HUD_WIDTH,
 };
 use mirugeng_voxel::biome_gen::classify_biome;
 use mirugeng_voxel::greedy_mesher::sample_planet_climate;
@@ -113,11 +113,18 @@ pub fn draw_start_home(
 ) {
     canvas.clear();
     canvas.fill_rect(0, 0, HUD_WIDTH, HUD_HEIGHT, HUD_BG);
+    canvas.fill_rect(0, 0, HUD_WIDTH, 114, HUD_HEADER);
     canvas.draw_rect_border(0, 0, HUD_WIDTH, HUD_HEIGHT, 2, HUD_BORDER);
+    canvas.fill_rect(24, 113, HUD_WIDTH - 48, 2, HUD_BORDER);
 
-    canvas.draw_text_at(154, 42, "MIRUGENG", HUD_GOLD, 3);
-    canvas.draw_text_at(104, 86, "MIKRO-VOKSEL GEZEGEN MOTORU", HUD_WHITE, 1);
-    canvas.fill_rect(24, 114, 464, 2, HUD_BORDER);
+    // Köşe süsleri
+    canvas.fill_rect(6, 6, 14, 2, HUD_CYAN);
+    canvas.fill_rect(6, 6, 2, 14, HUD_CYAN);
+    canvas.fill_rect(HUD_WIDTH - 20, 6, 14, 2, HUD_CYAN);
+    canvas.fill_rect(HUD_WIDTH - 8, 6, 2, 14, HUD_CYAN);
+
+    canvas.draw_text_at(154, 30, "MIRUGENG", HUD_GOLD, 3);
+    canvas.draw_text_at(104, 78, "MIKRO-VOKSEL GEZEGEN MOTORU", HUD_CYAN, 1);
 
     let save_badge = if save_count == 0 {
         "BOS".to_string()
@@ -125,8 +132,8 @@ pub fn draw_start_home(
         format!("{save_count} KAYIT")
     };
     let btns: [(&str, Option<(&str, u8)>, u8, i32); 3] = [
-        ("YENI DUNYA (NEW GAME)", Some(("BASLA", HUD_GREEN)), HUD_GREEN, 148),
-        ("KAYITLI DUNYA (LOAD)", Some((&save_badge, HUD_GOLD)), HUD_WHITE, 212),
+        ("YENI DUNYA (NEW GAME)", Some(("OLUSTUR", HUD_GREEN)), HUD_GREEN, 148),
+        ("KAYITLI DUNYA (LOAD)", Some((&save_badge, HUD_CYAN)), HUD_WHITE, 212),
         ("OYUNDAN CIK", None, HUD_RED, 276),
     ];
 
@@ -134,7 +141,8 @@ pub fn draw_start_home(
         canvas.draw_button(24, y0 as usize, 464, 46, label, val, hovered_idx == Some(i), col);
     }
 
-    canvas.draw_text_at(82, 444, "FARE ILE SEC VEYA 1 / 2 TUSUNA BAS", HUD_GOLD, 1);
+    canvas.fill_rect(24, 428, 464, 1, HUD_BORDER);
+    canvas.draw_text_at(82, 444, "FARE ILE SEC VEYA 1 / 2 TUSUNA BAS", HUD_MUTED, 1);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -145,17 +153,12 @@ pub fn draw_new_world_menu(
     active_field: NewWorldField,
     hovered_idx: Option<usize>,
 ) {
-    canvas.clear();
-    canvas.fill_rect(0, 0, HUD_WIDTH, HUD_HEIGHT, HUD_BG);
-    canvas.draw_rect_border(0, 0, HUD_WIDTH, HUD_HEIGHT, 2, HUD_BORDER);
-
-    canvas.draw_text_at(126, 26, "YENI DUNYA OLUSTUR", HUD_GOLD, 2);
-    canvas.fill_rect(24, 54, 464, 2, HUD_BORDER);
+    canvas.draw_panel_frame("YENI DUNYA OLUSTUR", Some("GEZEGEN ADI VE TOHUM BELIRLE"));
 
     // 0: Dünya Adı kutusu
-    canvas.draw_text_at(24, 74, "DUNYA ADI:", HUD_WHITE, 1);
+    canvas.draw_text_at(24, 76, "DUNYA ADI:", HUD_MUTED, 1);
     let name_focused = active_field == NewWorldField::Name;
-    let name_bg = if hovered_idx == Some(0) { HUD_BTN_HOVER } else { HUD_BTN };
+    let name_bg = if hovered_idx == Some(0) { HUD_BTN_HOVER } else { HUD_INPUT_BG };
     canvas.fill_rect(24, 94, 464, 42, name_bg);
     canvas.draw_rect_border(
         24,
@@ -163,7 +166,7 @@ pub fn draw_new_world_menu(
         464,
         42,
         2,
-        if name_focused { HUD_GOLD } else { HUD_BORDER },
+        if name_focused { HUD_CYAN } else { HUD_BORDER },
     );
     let name_disp = if name_focused {
         format!("{name_buf}_")
@@ -173,9 +176,9 @@ pub fn draw_new_world_menu(
     canvas.draw_text_at(38, 107, &name_disp, HUD_WHITE, 2);
 
     // 1: Seed kutusu
-    canvas.draw_text_at(24, 146, "SEED (BOS = RASTGELE):", HUD_WHITE, 1);
+    canvas.draw_text_at(24, 148, "SEED (BOS = RASTGELE):", HUD_MUTED, 1);
     let seed_focused = active_field == NewWorldField::Seed;
-    let seed_bg = if hovered_idx == Some(1) { HUD_BTN_HOVER } else { HUD_BTN };
+    let seed_bg = if hovered_idx == Some(1) { HUD_BTN_HOVER } else { HUD_INPUT_BG };
     canvas.fill_rect(24, 166, 464, 42, seed_bg);
     canvas.draw_rect_border(
         24,
@@ -183,7 +186,7 @@ pub fn draw_new_world_menu(
         464,
         42,
         2,
-        if seed_focused { HUD_GOLD } else { HUD_BORDER },
+        if seed_focused { HUD_CYAN } else { HUD_BORDER },
     );
     let seed_disp = if seed_focused {
         format!("{seed_buf}_")
@@ -216,7 +219,7 @@ pub fn draw_new_world_menu(
         464,
         46,
         "DUNYAYI OLUSTUR ->",
-        Some(("INIS SEC", HUD_GREEN)),
+        Some(("INIS SEC", HUD_CYAN)),
         hovered_idx == Some(3),
         HUD_GREEN,
     );
@@ -228,14 +231,15 @@ pub fn draw_new_world_menu(
         "<< GERI",
         None,
         hovered_idx == Some(4),
-        HUD_WHITE,
+        HUD_MUTED,
     );
 
+    canvas.fill_rect(24, 428, 464, 1, HUD_BORDER);
     canvas.draw_text_at(
         48,
         444,
         "YAZMAK ICIN KUTUYA TIKLA | TAB: ALAN DEGISTIR | ENTER: OLUSTUR",
-        HUD_WHITE,
+        HUD_MUTED,
         1,
     );
 }
@@ -245,15 +249,10 @@ pub fn draw_load_world_menu(
     saves: &[SavedWorld],
     hovered_idx: Option<usize>,
 ) {
-    canvas.clear();
-    canvas.fill_rect(0, 0, HUD_WIDTH, HUD_HEIGHT, HUD_BG);
-    canvas.draw_rect_border(0, 0, HUD_WIDTH, HUD_HEIGHT, 2, HUD_BORDER);
-
-    canvas.draw_text_at(134, 24, "KAYITLI DUNYALAR", HUD_GOLD, 2);
-    canvas.fill_rect(24, 52, 464, 2, HUD_BORDER);
+    canvas.draw_panel_frame("KAYITLI DUNYALAR", Some("KAYIT SECIP KALDIGINDAN DEVAM ET"));
 
     if saves.is_empty() {
-        canvas.draw_text_at(118, 210, "HENUZ KAYITLI DUNYA YOK", HUD_WHITE, 2);
+        canvas.draw_text_at(118, 210, "HENUZ KAYITLI DUNYA YOK", HUD_MUTED, 2);
     } else {
         for (i, w) in saves.iter().take(6).enumerate() {
             let y0 = 76 + i * 52;
@@ -269,7 +268,7 @@ pub fn draw_load_world_menu(
                 464,
                 42,
                 &title,
-                Some((&badge, HUD_GOLD)),
+                Some((&badge, HUD_CYAN)),
                 hovered_idx == Some(i),
                 HUD_GREEN,
             );
@@ -284,7 +283,7 @@ pub fn draw_load_world_menu(
         "<< GERI",
         None,
         hovered_idx == Some(6),
-        HUD_WHITE,
+        HUD_MUTED,
     );
 }
 
