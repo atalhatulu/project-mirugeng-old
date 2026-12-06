@@ -3,9 +3,9 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use glam::{DVec3, Mat4, Vec3};
+use glam::{DVec3, Vec3};
 use mirugeng_render::{MeshSceneUniforms, SHADOW_MAP_RES};
-use mirugeng_voxel::{sample_landscape_height_m, seed_planet_offset, LANDSCAPE_WATER_Y_M};
+use mirugeng_voxel::{sample_landscape_height_m, seed_planet_offset};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::KeyCode;
 

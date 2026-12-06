@@ -19,34 +19,26 @@ mod world_save;
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use glam::{DVec3, Mat4, Vec3};
-use mirugeng_render::{
-    DebugHudCanvas, MeshFrameStats, MeshSceneUniforms, VoxelMeshPipeline, VulkanContext,
-    SHADOW_MAP_RES,
-};
+use mirugeng_render::{DebugHudCanvas, MeshFrameStats, VoxelMeshPipeline, VulkanContext};
 use mirugeng_voxel::{
-    get_or_build_atlas, parse_world_seed, sample_landscape_height_m, seed_planet_offset,
-    ChunkKey, EditableMicroWorld, InfiniteChunkStreamer, VoxelVertex, DEFAULT_WORLD_SEED,
-    LANDSCAPE_WATER_Y_M,
+    get_or_build_atlas, parse_world_seed, sample_landscape_height_m, ChunkKey, EditableMicroWorld,
+    InfiniteChunkStreamer, VoxelVertex, DEFAULT_WORLD_SEED, LANDSCAPE_WATER_Y_M,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
-use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
+use winit::event::{DeviceEvent, DeviceId, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::KeyCode;
 use winit::window::{CursorGrabMode, Window, WindowId};
 
 use player::PlayerController;
-use spawn::{
-    ensure_safe_spawn_above_world, find_biome_teleport_target, find_scenic_spawn,
-    next_random_seed, DISCOVERY_TARGETS,
-};
+use spawn::{ensure_safe_spawn_above_world, find_scenic_spawn, next_random_seed};
 use start_menu::{LandingHit, NewWorldField, StartScreen};
 use weather::WeatherSystem;
-use world_gen::{build_landscape_parallel, compute_csm_matrices, BuiltLandscape};
+use world_gen::{build_landscape_parallel, BuiltLandscape};
 use world_save::{list_saved_worlds, SavedWorld};
 
 const DOUBLE_TAP_WINDOW_SECS: f32 = 0.30;

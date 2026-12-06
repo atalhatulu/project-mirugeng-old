@@ -6,7 +6,7 @@ use glam::Vec3;
 use mirugeng_render::{DynamicChunkUpload, VoxelMeshPipeline};
 use mirugeng_voxel::{
     get_or_build_atlas, sample_landscape_height_m, ChunkKey, EditableMicroWorld, GreedyChunkMesh,
-    InfiniteChunkStreamer, VoxelVertex, GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M, MICRO_VOXEL_M,
+    InfiniteChunkStreamer, VoxelVertex, GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M,
 };
 
 use crate::spawn::{ensure_safe_spawn_above_world, find_scenic_spawn};
@@ -184,7 +184,7 @@ impl MirugengApp {
         let mut meshes_to_upload: Vec<(ChunkKey, [f32; 3], f32, GreedyChunkMesh)> =
             Vec::with_capacity(tick.added.len());
         for res in tick.added {
-            let (lod, cx, cy, cz) = res.key;
+            let (_lod, cx, cy, cz) = res.key;
             if !res.mesh.is_empty() {
                 if let Some(padded) = res.padded_lod0 {
                     self.world.insert_streamed_lod0((cx, cy, cz), padded);
