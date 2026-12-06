@@ -1,6 +1,6 @@
 //! Biyom-duyarlı dinamik hava durumu, yağmur, fırtına, kar ve rüzgar kontrolcüsü.
 
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 use mirugeng_voxel::biome_gen::{classify_biome, BiomeId};
 use mirugeng_voxel::sample_planet_climate;
 
@@ -56,6 +56,7 @@ pub struct WeatherSystem {
     pub wind: Vec2,
     pub precip_time: f32,
     pub lightning_flash: f32,
+    pub fog_tint: Vec3,
     auto_clock: f32,
     storm_flash_cooldown: f32,
 }
@@ -72,6 +73,7 @@ impl Default for WeatherSystem {
             wind: Vec2::new(1.8, 0.7),
             precip_time: 0.0,
             lightning_flash: 0.0,
+            fog_tint: Vec3::ONE,
             auto_clock: 0.0,
             storm_flash_cooldown: 4.5,
         }
@@ -169,6 +171,17 @@ impl WeatherSystem {
             self.snow_cover = (self.snow_cover - dt * melt_rate).max(0.0);
         }
 
+        // Biyom bazlı atmosferik sis tonu yumuşak geçişi
+        let target_tint = match biome {
+            BiomeId::Desert => Vec3::new(1.08, 0.99, 0.86),
+            BiomeId::Savanna => Vec3::new(1.04, 1.00, 0.91),
+            BiomeId::Tundra => Vec3::new(0.90, 0.97, 1.08),
+            BiomeId::Taiga => Vec3::new(0.94, 0.99, 1.04),
+            BiomeId::Jungle => Vec3::new(0.93, 1.04, 0.97),
+            BiomeId::TemperateForest => Vec3::ONE,
+        };
+        self.fog_tint = self.fog_tint.lerp(target_tint, (dt * 1.5).min(1.0));
+
         // Fırtına şimşek parlaması
         self.lightning_flash = (self.lightning_flash - dt * 4.2).max(0.0);
         if storm_active && self.rain_intensity > 0.65 {
@@ -179,6 +192,12 @@ impl WeatherSystem {
                 self.storm_flash_cooldown = h;
             }
         }
+    }
+
+    pub fn overcast(&self) -> f32 {
+        self.rain_intensity
+            .max(self.snow_intensity * 0.85)
+            .clamp(0.0, 1.0)
     }
 
     pub fn weather_params(&self) -> [f32; 4] {

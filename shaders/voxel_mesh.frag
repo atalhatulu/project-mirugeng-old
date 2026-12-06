@@ -79,7 +79,9 @@ float compute_cloud_shadow(vec3 world_pos, vec3 light_dir, float time) {
     float n1 = noise2(p * 0.00210 + vec2(17.3, -9.1));
     float n2 = noise2(p * 0.00480 + vec2(-5.4, 23.7));
     float macro = n0 * 0.60 + n1 * 0.28 + n2 * 0.12;
-    float cover = smoothstep(0.41, 0.61, macro) * height_fade;
+    float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
+    float th = 0.41 - overcast * 0.23;
+    float cover = smoothstep(th, th + 0.20, macro) * height_fade;
     // Bütün olarak belirgin hareketli bulut gölgeleri (güneş ışığının %80'ini keser!)
     return mix(1.0, 0.20, cover);
 }
@@ -599,13 +601,21 @@ void main() {
             : mix(albedo, vec3(0.72, 0.94, 1.0), 0.32);
         lit = mix(albedo, core_tint, facet_e * 0.65) * (2.6 + 1.4 * fres_e) * pulse_t;
     } else if (is_water) {
-        // Çok katmanlı dalgalı, kıyı köpüklü, Fresnel yansımalı ve şeffaf göl/nehir suyu!
+        // Çok katmanlı rüzgarlı dalgalar, kıyı/dalga köpüğü, senkron bulut yansıması ve Fresnel!
         vec2 wp = v_world_pos.xz;
-        float w1 = sin(wp.x * 1.85 + time * 1.65 + wp.y * 0.65) * 0.024;
-        float w2 = cos(wp.y * 2.45 - time * 1.35 + wp.x * 0.85) * 0.020;
-        float w3 = sin((wp.x - wp.y) * 4.6 + time * 2.5) * 0.012;
-        float w4 = cos((wp.x + wp.y) * 6.4 - time * 2.2) * 0.009;
-        float w5 = (noise2(wp * 3.8 + vec2(time * 0.9, -time * 0.7)) - 0.5) * 0.016 * detail_near;
+        vec2 wind_v = scene.wind_params.xy;
+        float wind_spd = length(wind_v);
+        vec2 wind_dir = (wind_spd > 0.05) ? (wind_v / wind_spd) : vec2(0.92, 0.39);
+        vec2 wind_perp = vec2(-wind_dir.y, wind_dir.x);
+        float wave_amp = clamp(0.78 + wind_spd * 0.14, 0.78, 2.15);
+        vec2 w_drift = wind_dir * (time * (0.65 + wind_spd * 0.28));
+        float wu = dot(wp - w_drift, wind_dir);
+        float wv = dot(wp - w_drift, wind_perp);
+        float w1 = sin(wu * 1.85 + wv * 0.45 + time * 1.15) * 0.024 * wave_amp;
+        float w2 = cos(wv * 2.45 - wu * 0.55 - time * 0.95) * 0.020 * wave_amp;
+        float w3 = sin((wu - wv) * 3.8 + time * 2.1) * 0.012 * wave_amp;
+        float w4 = cos((wu + wv) * 5.2 - time * 1.8) * 0.009 * wave_amp;
+        float w5 = (noise2(wp * 3.8 - w_drift * 0.9) - 0.5) * 0.016 * detail_near * wave_amp;
         float rain_i = scene.weather_params.x;
         vec2 ripple_grad = vec2(0.0);
         float ripple_foam = 0.0;
@@ -627,20 +637,33 @@ void main() {
                 ripple_foam += max(ring, 0.0) * rain_i * fade_r * 0.18;
             }
         }
-        vec3 wn = normalize(vec3(w1 + w3 + w5 + ripple_grad.x, 1.0, w2 + w4 - w5 + ripple_grad.y));
+        vec2 w_grad = wind_dir * (w1 + w3) + wind_perp * (w2 + w4) + vec2(w5, -w5) + ripple_grad;
+        vec3 wn = normalize(vec3(w_grad.x, 1.0, w_grad.y));
 
         float ndotv = max(dot(wn, view_dir), 0.0);
         float fresnel = pow(1.0 - ndotv, 4.2);
         vec3 refl_dir = reflect(-view_dir, wn);
         vec3 refl_col = sky_gradient(refl_dir, light_dir) * mix(0.11, 0.92, day_t);
 
-        // Hareketli üst bulutların su yüzeyine yumuşak yansıması
+        // Gökyüzündeki bulut katmanı (volumetric_clouds.frag) ile birebir hız/ölçek/kapalılıkta su yansıması
         if (refl_dir.y > 0.02) {
-            float t_rc = 190.0 / refl_dir.y;
-            vec2 r_xz = v_world_pos.xz + refl_dir.xz * t_rc + vec2(time * 11.5, time * 4.8);
-            float r_cl = smoothstep(0.46, 0.62, noise2(r_xz * 0.0032) * 0.62 + noise2(r_xz * 0.0074) * 0.38);
+            float t_rc = max(2100.0 - v_world_pos.y, 200.0) / max(refl_dir.y, 0.06);
+            vec2 r_xz = v_world_pos.xz + refl_dir.xz * t_rc + vec2(time * 28.0, time * 13.0);
+            vec2 rw = vec2(
+                noise2(r_xz * 0.00068 + vec2(5.2, -3.7)) - 0.5,
+                noise2(r_xz * 0.00068 + vec2(-8.1, 6.4)) - 0.5
+            ) * 310.0;
+            vec2 rp_c = r_xz + rw;
+            float r_macro = noise2(rp_c * 0.00088) * 0.60
+                          + noise2(rp_c * 0.00210 + vec2(17.3, -9.1)) * 0.28
+                          + noise2(rp_c * 0.00480 + vec2(-5.4, 23.7)) * 0.12;
+            float r_overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
+            float r_th = 0.41 - r_overcast * 0.23;
+            float r_cl = smoothstep(r_th, r_th + 0.20, r_macro) * smoothstep(0.02, 0.14, refl_dir.y);
             vec3 r_cl_col = mix(vec3(0.03, 0.04, 0.09), mix(vec3(0.95, 0.88, 0.78), vec3(1.0, 0.62, 0.36), sunset_t), day_t);
-            refl_col = mix(refl_col, r_cl_col, r_cl * 0.48);
+            r_cl_col = mix(r_cl_col, vec3(0.32, 0.36, 0.44) * mix(0.12, 1.0, day_t), r_overcast * 0.60)
+                     + vec3(0.55, 0.72, 1.0) * scene.wind_params.w * 0.55;
+            refl_col = mix(refl_col, r_cl_col, r_cl * mix(0.48, 0.78, r_overcast));
         }
 
         vec3 half_v = normalize(light_dir + view_dir);
@@ -660,12 +683,19 @@ void main() {
             water_body += light_col * s_caust * shore * shadow * active_int * 0.24 * (1.0 - smoothstep(45.0, 120.0, dist));
         }
 
-        // Kıyıda dalgalanan çok katmanlı dantelli beyaz köpük şeritleri
-        float foam_wave = sin(wp.x * 2.8 + wp.y * 2.4 - time * 2.8) * 0.5 + 0.5;
-        float foam_noise = noise2(wp * 4.5 + vec2(time * 0.4, -time * 0.3));
-        float foam_lace = noise2(wp * 13.5 - vec2(time * 0.7, time * 0.5));
+        // Kıyıda dantelli beyaz köpük + şiddetli rüzgarda beyaz dalga tepeleri (whitecaps)
+        float foam_wave = sin(wu * 2.8 + wv * 1.4 - time * 2.8) * 0.5 + 0.5;
+        float foam_noise = noise2(wp * 4.5 - w_drift * 0.35);
+        float foam_lace = noise2(wp * 13.5 - w_drift * 0.65);
         float foam_mask = smoothstep(0.30, 0.72, shore + (foam_wave * 0.26 + foam_noise * 0.24 + foam_lace * 0.14 - 0.16)) * shore;
-        foam_mask = clamp(foam_mask + ripple_foam, 0.0, 1.0);
+        float wind_gust = smoothstep(4.2, 8.8, wind_spd);
+        float crest = smoothstep(
+            0.68,
+            0.90,
+            noise2(wp * 0.85 - w_drift * 0.75) * 0.6 + noise2(wp * 2.4 - w_drift * 1.1) * 0.4
+        );
+        float whitecap = crest * wind_gust * (1.0 - smoothstep(120.0, 320.0, dist)) * 0.65;
+        foam_mask = clamp(foam_mask + ripple_foam + whitecap, 0.0, 1.0);
         vec3 foam_col = mix(vec3(0.14, 0.18, 0.28), vec3(0.96, 0.98, 1.00), day_t) * (0.52 + 0.48 * shadow);
 
         if (cam_pos.y < 64.0 || scene.planet_seed_params.w < -0.5) {

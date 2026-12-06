@@ -173,7 +173,9 @@ float sample_cloud_shadow_at(vec3 pos, vec3 sun_dir, float time) {
     float t_up = max(2100.0 - pos.y, 0.0) / max(sun_dir.y, 0.14);
     vec2 hit_xz = pos.xz + sun_dir.xz * t_up + vec2(time * 28.0, time * 13.0);
     float macro = cloud_macro_2d(hit_xz);
-    float cover = smoothstep(0.41, 0.61, macro) * height_fade;
+    float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
+    float th = 0.41 - overcast * 0.23;
+    float cover = smoothstep(th, th + 0.20, macro) * height_fade;
     return mix(1.0, 0.16, cover);
 }
 
@@ -246,12 +248,14 @@ void main() {
 
     float cos_th = dot(rd, light_dir);
     float cloud_phase = mix(hg_phase(cos_th, 0.72), hg_phase(cos_th, -0.22), 0.34);
+    float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
+    float lightning = scene.wind_params.w;
 
     vec3 sun_warm = mix(
         vec3(0.075, 0.115, 0.22),
         mix(vec3(1.06, 0.94, 0.80), vec3(1.14, 0.58, 0.28), sunset_t),
         day_t
-    );
+    ) * (1.0 - overcast * 0.45);
     vec3 sky_top = mix(
         vec3(0.018, 0.028, 0.062),
         mix(vec3(0.88, 0.92, 0.98), vec3(0.92, 0.68, 0.64), sunset_t),
@@ -262,6 +266,8 @@ void main() {
         mix(vec3(0.42, 0.49, 0.66), vec3(0.36, 0.30, 0.46), sunset_t),
         day_t
     );
+    sky_top = mix(sky_top, shadow_cool * 0.85, overcast * 0.50);
+    shadow_cool *= (1.0 - overcast * 0.35);
 
     // 2. Çift 3B Küresel Bulut Kabuğu:
     //    - Alt Katman: 1,450..3,050 m dev kümülüs / stratokümülüs
@@ -368,6 +374,7 @@ void main() {
                     vec3 direct = sun_warm * (0.72 + 1.35 * cloud_phase) * light_energy;
                     vec3 amb = mix(shadow_cool * 0.65, sky_top * 0.98, pow(h_frac, 0.65));
                     vec3 scatter = (direct + amb) * 0.78;
+                    scatter += vec3(0.62, 0.78, 1.05) * lightning * (0.28 + 0.55 * (1.0 - h_frac));
                     float dist_fade = exp(-t * 0.00010);
                     scatter = mix(scene.fog_color_density.xyz * 0.98, scatter, dist_fade);
                     float near_fade = smoothstep(4.0, 42.0, t);
@@ -410,6 +417,7 @@ void main() {
                     vec3 direct = sun_warm * (0.70 + 1.68 * cloud_phase) * light_energy;
                     vec3 amb = mix(shadow_cool * 0.56, sky_top * 0.96, pow(h_frac, 0.62));
                     vec3 scatter = (direct + amb) * 0.78;
+                    scatter += vec3(0.62, 0.78, 1.05) * lightning * (0.28 + 0.55 * (1.0 - h_frac));
 
                     float dist_fade = exp(-t * 0.00013);
                     scatter = mix(scene.fog_color_density.xyz * 0.98, scatter, dist_fade);
@@ -487,6 +495,7 @@ void main() {
             }
             float shaft_vis = smoothstep(0.04, 0.14, light_dir.y);
             float shaft_strength = (shaft_accum / 950.0) * shaft_phase * (is_day ? 0.85 : 0.24) * shaft_vis;
+            shaft_strength *= (1.0 - overcast * 0.82);
             vec3 shaft_col = is_day ? mix(vec3(1.00, 0.84, 0.56), vec3(1.00, 0.64, 0.36), sunset_t) : vec3(0.42, 0.56, 0.88);
             god_rays = shaft_col * clamp(shaft_strength, 0.0, 0.55);
         }

@@ -58,7 +58,9 @@ float compute_cloud_shadow(vec3 world_pos, vec3 light_dir, float time) {
     float macro = noise2(p * 0.00088) * 0.60
                 + noise2(p * 0.00210 + vec2(17.3, -9.1)) * 0.28
                 + noise2(p * 0.00480 + vec2(-5.4, 23.7)) * 0.12;
-    float cover = smoothstep(0.41, 0.61, macro) * height_fade;
+    float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
+    float th = 0.41 - overcast * 0.23;
+    float cover = smoothstep(th, th + 0.20, macro) * height_fade;
     return mix(1.0, 0.20, cover);
 }
 
@@ -135,7 +137,38 @@ void main() {
     vec3 grounded_col = mix(root_soil, base_col, smoothstep(0.0, 0.52, root_h));
     float root_ao = mix(0.42, 1.0, smoothstep(0.0, 0.65, root_h)) * v_ao;
 
-    vec3 lit = grounded_col * (hemi_amb * root_ao + direct_col * (ndotl * 0.95 + back_lit) * vis);
+    // Dinamik kar örtüsü ve yağmur ıslaklığı (su üstü sabit bitki/kaya türleri için)
+    float dyn_wet = 0.0;
+    if (v_world_pos.y > 64.12 && v_uv_kind.z >= -0.5) {
+        float snow_mask = 0.0;
+        float dyn_snow = scene.weather_params.w;
+        if (dyn_snow > 0.01 && n.y > 0.15) {
+            float sn_n = noise2(v_world_pos.xz * 0.45) * 0.6 + noise2(v_world_pos.xz * 1.8) * 0.4;
+            snow_mask = smoothstep(1.0 - dyn_snow * 1.15, 1.12 - dyn_snow * 0.85, sn_n)
+                      * smoothstep(0.15, 0.55, n.y)
+                      * smoothstep(0.45, 0.85, v_ao);
+            grounded_col = mix(grounded_col, vec3(0.91, 0.94, 0.99), snow_mask * 0.88);
+        }
+        dyn_wet = scene.weather_params.z * (1.0 - snow_mask) * smoothstep(0.42, 0.75, v_ao);
+        grounded_col *= mix(1.0, 0.72, dyn_wet * 0.75);
+    }
+
+    // Gece Purkinje tonlaması (voxel_mesh.frag ile uyumlu)
+    float luma = dot(grounded_col, vec3(0.2126, 0.7152, 0.0722));
+    vec3 night_col = mix(grounded_col, vec3(luma) * vec3(0.74, 0.86, 1.15), 0.62);
+    vec3 eff_col = mix(night_col, grounded_col, day_t);
+
+    float lightning = scene.wind_params.w * smoothstep(0.35, 0.75, v_ao);
+    vec3 lit = eff_col * (hemi_amb * root_ao + direct_col * (ndotl * 0.95 + back_lit) * vis + vec3(0.55, 0.72, 1.0) * lightning * (0.35 + 0.65 * max(n.y, 0.15)));
+    if (dyn_wet > 0.01) {
+        vec3 half_w = normalize(light_dir - rd);
+        float w_sp = pow(max(dot(n, half_w), 0.0), 48.0) * dyn_wet * vis;
+        lit += direct_col * w_sp * 0.35;
+    }
+    if (v_world_pos.y < 64.0) {
+        float uw_d = clamp((64.0 - v_world_pos.y) / 28.0, 0.0, 1.0);
+        lit = mix(lit, lit * vec3(0.42, 0.78, 0.88), uw_d * 0.75);
+    }
     if (v_uv_kind.z < -3.5) {
         // Ateşböceği: gece/alacakaranlıkta güçlü sıcak sarı-yeşil emisyon parıltısı, gündüz hafif
         float night_boost = mix(0.30, 3.2, 1.0 - day_t);

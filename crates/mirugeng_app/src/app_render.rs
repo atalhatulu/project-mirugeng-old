@@ -138,20 +138,23 @@ impl MirugengApp {
         self.last_vp = vp;
         let (cull_vp, cull_cam) = self.frozen_cull_vp.unwrap_or((vp, eye_f64));
 
+        let overcast = self.weather.overcast();
         let day_t = ((sun_dir.y + 0.10) / 0.34).clamp(0.0, 1.0);
         let sunset_t = ((sun_dir.y + 0.16) / 0.24).clamp(0.0, 1.0)
             * (1.0 - ((sun_dir.y - 0.14) / 0.32).clamp(0.0, 1.0));
         let fog_day = Vec3::new(0.80, 0.86, 0.93);
         let fog_sunset = Vec3::new(0.94, 0.70, 0.56);
         let fog_night = Vec3::new(0.010, 0.018, 0.040);
-        let fog_rgb = fog_night.lerp(fog_day.lerp(fog_sunset, sunset_t), day_t);
-        // Adaptive Fog: 10-kademeli gezegen LOD ufuk menziline (28..75 km) göre sis yoğunluğunu uyarla!
+        let base_fog = fog_night.lerp(fog_day.lerp(fog_sunset, sunset_t), day_t) * self.weather.fog_tint;
+        let storm_fog = Vec3::new(0.015, 0.020, 0.032).lerp(Vec3::new(0.48, 0.53, 0.59), day_t);
+        let fog_rgb = base_fog.lerp(storm_fog, overcast * 0.65);
+        // Adaptive Fog: 10-kademeli gezegen LOD ufuk menziline (28..75 km) ve hava kapalılığına göre sis yoğunluğu
         let adaptive_fog_density = match self.lod_quality {
             0 => 0.00072, // KISA (~4.1 km)
             1 => 0.00046, // ORTA (~6.1 km)
             2 => 0.00024, // YUKSEK (~12.3 km)
             _ => 0.00014, // ULTRA (~24.6 km)
-        };
+        } * (1.0 + overcast * 1.65);
 
         let brush_sphere = [0.0; 4];
 
@@ -170,7 +173,7 @@ impl MirugengApp {
                 light_vps[1].to_cols_array_2d(),
             ],
             cam_pos_time: [eye.x, eye.y, eye.z, elapsed],
-            sun_dir_intensity: [sun_dir.x, sun_dir.y, sun_dir.z, 2.35],
+            sun_dir_intensity: [sun_dir.x, sun_dir.y, sun_dir.z, 2.35 * (1.0 - overcast * 0.52)],
             fog_color_density: [fog_rgb.x, fog_rgb.y, fog_rgb.z, adaptive_fog_density],
             screen_hud_params: [
                 ext.width as f32,
