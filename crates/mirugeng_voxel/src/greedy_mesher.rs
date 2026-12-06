@@ -170,60 +170,114 @@ impl PaddedChunk {
     }
 }
 
+/// Pürüzsüz (smooth) arazi köşeleri için 4-bit yüzey malzeme kodu (`rgba[3]` bit 4..7).
+#[inline]
+pub(crate) const fn smooth_mat_code(mat: u8) -> u8 {
+    match mat {
+        material::GRASS => 1,
+        material::DIRT => 2,
+        material::BASALT => 3,
+        material::SAND => 4,
+        material::WATER => 5,
+        material::SNOW => 6,
+        material::MOSS_STONE => 7,
+        material::SAVANNA_GRASS => 8,
+        material::TAIGA_GRASS => 9,
+        material::TUNDRA_GROUND => 10,
+        material::JUNGLE_GRASS => 11,
+        material::RED_SANDSTONE => 12,
+        material::WET_GRAVEL => 13,
+        material::PACKED_ICE => 14,
+        material::MOSS_TURF => 15,
+        _ => 0, // STONE
+    }
+}
+
 /// Malzeme + katman (strata) rengini `[R, G, B, flags]` olarak döndürür.
-/// `flags`: bit 0 = water, bit 1 = emissive, bit 2 = foliage.
+/// `flags`: bit 0 = water, bit 1 = emissive, bit 2 = foliage, bit 3 = smooth.
 #[inline]
 pub(crate) fn material_color_rgba(mat: u8, world_y_m: f32, normal_id: u32) -> [u8; 4] {
     match mat {
         material::GRASS => {
             if normal_id == 2 {
-                [74, 118, 42, 0] // İzlanda tarzı zengin zeytin-zümrüt çayır
+                [74, 118, 42, 0] // Ilıman zengin zeytin-zümrüt çayır
             } else {
-                [68, 108, 40, 0] // üst yüzeyle uyumlu çayır kenarı (siyah basamak şeridi yapmaz!)
+                [68, 108, 40, 0]
             }
         }
-        material::DIRT => [74, 62, 46, 0], // koyu nemli turba/toprak
+        material::DIRT => [92, 72, 52, 0], // sıcak nemli toprak/turba
         material::STONE => {
-            // Doğal koyu bazalt-granit & kahve-gri kıyı uçurumu tonları
+            // Doğal koyu bazalt-granit & kahve-gri kıyı uçurumu tonları (color_key ile %100 senkron 6 bant)
             let band = ((world_y_m * 0.09).floor() as i32).rem_euclid(6);
             match band {
-                0 => [76, 70, 64, 0], // koyu volkanik bazalt-kahve
-                1 => [64, 62, 60, 0], // kömür bazalt
-                2 => [92, 82, 70, 0], // sıcak eskitilmiş uçurum kayası
-                3 => [56, 56, 58, 0], // ıslak koyu arduvaz
-                4 => [84, 74, 62, 0], // kahverengi yosunlu kaya
-                _ => [70, 68, 65, 0], // orta koyu granit
+                0 => [78, 74, 70, 0], // koyu volkanik bazalt-kahve
+                1 => [66, 64, 62, 0], // kömür bazalt
+                2 => [94, 86, 78, 0], // sıcak eskitilmiş uçurum kayası
+                3 => [58, 58, 60, 0], // ıslak koyu arduvaz
+                4 => [86, 78, 70, 0], // sıcak granit
+                _ => [72, 70, 68, 0], // orta koyu granit
             }
         }
         material::BASALT => [46, 48, 52, 0],    // koyu İzlanda bazaltı
-        material::SAND => [196, 174, 128, 0],   // sıcak altın kıyı kumu (ılıman koylar)
+        material::SAND => [196, 174, 128, 0],   // sıcak altın kıyı/çöl kumu
         material::WOOD => [94, 62, 38, 0],
         material::LEAVES => [46, 108, 48, 4],   // bit2 = foliage
         material::CRYSTAL => [255, 194, 72, 2], // bit1 = emissive
         material::WATER => [24, 112, 134, 1],   // bit0 = water (canlı turkuaz kıyı suyu)
         material::SNOW => [236, 242, 248, 0],
         // Ek bitki/çiçek ve biyom zemin kimlikleri (11..18)
-        11 => [118, 178, 64, 4], // açık çimen tutamı
-        12 => [226, 56, 52, 4],  // kırmızı çiçek
-        13 => [234, 186, 48, 4], // sarı çiçek
-        14 => [168, 86, 224, 4], // mor çiçek
-        15 => [74, 132, 54, 4],  // gölet nilüferi / sazlık
-        16 => {
-            // İzlanda yosunlu sarı-zeytin tepe örtüsü (referans görseldeki parlak yosunlu yamaçlar!)
+        material::LIGHT_GRASS => [118, 178, 64, 4],   // açık çimen tutamı
+        material::RED_FLOWER => [226, 56, 52, 4],     // kırmızı çiçek
+        material::YELLOW_FLOWER => [234, 186, 48, 4], // sarı çiçek
+        material::PURPLE_FLOWER => [168, 86, 224, 4], // mor çiçek
+        material::REED_LILY => [74, 132, 54, 4],      // gölet nilüferi / sazlık
+        material::MOSS_TURF => {
             if normal_id == 2 {
                 [102, 128, 44, 0]
             } else {
                 [72, 88, 36, 0]
             }
         }
-        17 => [34, 38, 44, 0], // İzlanda siyah volkanik kumu (Reynisfjara!)
-        18 => [52, 56, 62, 0], // ıslak koyu kıyı çakılı / bazalt kırması
+        material::VOLCANIC_SAND => [34, 38, 44, 0], // siyah volkanik kum
+        material::WET_GRAVEL => [62, 66, 70, 0],    // ıslak kıyı/nehir çakılı
         material::BIRCH_WOOD => [216, 212, 202, 0],   // beyaz huş gövdesi
         material::BIRCH_LEAVES => [76, 146, 52, 4],   // taze bahar yeşili huş yaprağı
         material::AUTUMN_LEAVES => [186, 108, 34, 4], // sıcak sonbahar kehribar yaprağı
         material::MOSS_STONE => [68, 96, 44, 0],      // yosunlu orman taşı/kütüğü
-        material::MUSHROOM_CAP => [198, 44, 38, 0],   // kırmızı orman mantarı şapkası
+        material::MUSHROOM_CAP => [182, 56, 48, 0],   // doğal kırmızı orman mantarı şapkası
         material::CAMPFIRE_EMBER => [255, 118, 28, 2], // parlayan kamp ateşi koru (emissive)
+        material::SAVANNA_GRASS => {
+            if normal_id == 2 {
+                [146, 134, 58, 0] // sıcak altın-zeytin savan otu
+            } else {
+                [124, 114, 52, 0]
+            }
+        }
+        material::TAIGA_GRASS => {
+            if normal_id == 2 {
+                [52, 86, 46, 0] // koyu boreal tayga zemini
+            } else {
+                [46, 76, 42, 0]
+            }
+        }
+        material::TUNDRA_GROUND => {
+            if normal_id == 2 {
+                [104, 96, 74, 0] // arktik liken/permafrost zemini
+            } else {
+                [86, 80, 62, 0]
+            }
+        }
+        material::JUNGLE_GRASS => {
+            if normal_id == 2 {
+                [44, 102, 36, 0] // zengin koyu tropikal yağmur ormanı zemini
+            } else {
+                [40, 90, 34, 0]
+            }
+        }
+        material::RED_SANDSTONE => [162, 96, 60, 0], // kızıl çöl/kanyon kumtaşı
+        material::CACTUS => [66, 132, 54, 0],        // çöl kaktüsü (flags=0: yaprak rüzgarı yok!)
+        material::ICE_CORE => [130, 214, 255, 2],    // soğuk mavi parlayan buz çekirdeği (emissive)
+        material::PACKED_ICE => [176, 218, 244, 0],  // kutup deniz buzu / buzul kütlesi
         _ => [180, 180, 180, 0],
     }
 }
@@ -415,9 +469,9 @@ pub fn greedy_mesh_chunk(
 
                     let wy_m = origin_y_m + (py as f32 - 0.5) * voxel_m;
                     let rgba = material_color_rgba(mat, wy_m, face_dir);
-                    // Taş dışındaki malzemeler aynı renk olduğundan strata anahtarı 0; taşta şerit kimliği
+                    // Taş dışındaki malzemeler aynı renk olduğundan strata anahtarı 0; taşta 6-bant frekansı ile birebir eşleş
                     let color_key = if mat == material::STONE {
-                        (((wy_m * 0.42).floor() as i32).rem_euclid(10) as u32) + 1
+                        (((wy_m * 0.09).floor() as i32).rem_euclid(6) as u32) + 1
                     } else {
                         0
                     };
@@ -743,5 +797,26 @@ mod tests {
         assert!(found_crystal, "Magaralarda parlayan CRYSTAL kumesi uretilmeli");
         // Doğuş alanı (0, 0) yüzeye yakın oyulmamalı
         assert!(sample_cave_override(0.0, 66.0, 0.0, 72.0, 0.1, seed).is_none());
+    }
+
+    #[test]
+    fn test_material_flags_and_stone_band_merging() {
+        assert_eq!(material_color_rgba(material::CACTUS, 70.0, 2)[3] & 4, 0);
+        assert_eq!(material_color_rgba(material::ICE_CORE, 70.0, 2)[3] & 2, 2);
+        assert_eq!(material_color_rgba(material::WATER, 64.0, 2)[3] & 1, 1);
+
+        // Tek taş bandı içinde (y = 0..8 m, band 0: [0, 11.11m)) greedy mesher tek birleşik quad üretmeli
+        let mut chunk = PaddedChunk::new_empty();
+        for z in 1..=8 {
+            for y in 1..=16 {
+                for x in 1..=8 {
+                    chunk.set(x, y, z, material::STONE);
+                }
+            }
+        }
+        let mesh = greedy_mesh_chunk(&chunk, 0.0, MICRO_VOXEL_M);
+        assert_eq!(mesh.greedy_quad_count, 6);
+        let mat_in_packed = (mesh.vertices[0].packed0 >> 23) & 0xFF;
+        assert_eq!(mat_in_packed, material::STONE as u32);
     }
 }

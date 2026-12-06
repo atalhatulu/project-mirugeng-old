@@ -123,6 +123,7 @@ pub struct VoxelMeshPipeline {
     chunk_flash: HashMap<(u8, i32, i32, i32), f32>,
     last_cam_y: f32,
     last_weather_params: [f32; 4],
+    lod0_upload_gen: u64,
     descriptor_set_layout: vk::DescriptorSetLayout,
     descriptor_pool: vk::DescriptorPool,
     descriptor_sets: [vk::DescriptorSet; FRAMES_IN_FLIGHT],
@@ -752,6 +753,7 @@ impl VoxelMeshPipeline {
             chunk_flash: HashMap::new(),
             last_cam_y: 0.0,
             last_weather_params: [0.0; 4],
+            lod0_upload_gen: 0,
             descriptor_set_layout,
             descriptor_pool,
             descriptor_sets,
@@ -771,6 +773,11 @@ impl VoxelMeshPipeline {
         })
     }
 
+
+    /// Akışla yüklenen `LOD 0` chunk sayacı (yeni yakın chunk geldiğinde flora tazelemek için).
+    pub fn lod0_upload_gen(&self) -> u64 {
+        self.lod0_upload_gen
+    }
 
     /// Otomatik ekran görüntüsü doğrulaması için son çizilen renk görüntüsünü CPU'ya okur.
     pub fn readback_rgba(&self, ctx: &VulkanContext) -> Result<(u32, u32, Vec<u8>), String> {

@@ -303,7 +303,7 @@ void main() {
         float up_t = clamp(rd.y, 0.0, 1.0);
         float sdot_raw = dot(rd, sun_dir);
         float sdot_pos = max(sdot_raw, 0.0);
-        vec3 horizon_base = scene.fog_color_density.xyz * atmo_vis;
+        vec3 horizon_base = clamp(scene.fog_color_density.xyz, 0.0, 1.0) * atmo_vis;
         // Altın saat (gün doğumu / gün batımı) Rayleigh + Mie ufuk saçılımı + Venüs Kuşağı
         vec3 golden_hor = mix(vec3(1.00, 0.50, 0.22), vec3(0.62, 0.36, 0.52), smoothstep(0.35, -0.45, sdot_raw));
         vec3 horizon = mix(horizon_base, mix(horizon_base, golden_hor, 0.62), sunset_t * atmo_vis);
@@ -344,30 +344,36 @@ void main() {
             col += (stars + milky_way) * star_vis;
         }
 
+        // Küresel gezegen ufuk eğimi (2..8 km irtifada güneş/ayın yatay çizgide kesilmesini önler)
+        float hor_dip = -sqrt(2.0 * max(cam_y - 64.0, 0.0) / 1737400.0);
+
         // Güneş diski + korona (gezegenden ÖNCE çizilir -> gezegenin arkasındayken içinden geçmez, gerçek tutulma oluşturur!)
-        float sun_vis = max(smoothstep(-0.08, 0.04, sun_dir.y) * smoothstep(-0.02, 0.02, rd.y), space_t);
+        float sun_vis = max(smoothstep(-0.08, 0.04, sun_dir.y) * smoothstep(hor_dip - 0.02, hor_dip + 0.02, rd.y), space_t);
         if (sun_vis > 0.001) {
             float sdot = max(dot(rd, sun_dir), 0.0);
+            float halo_att = mix(1.0, 0.20, precip_overcast);
+            float disk_att = mix(1.0, 0.05, smoothstep(0.12, 0.88, precip_overcast));
             vec3 sun_halo = mix(vec3(1.0, 0.76, 0.46), vec3(1.0, 0.46, 0.20), sunset_t);
             // Atmosferde geniş saçılım, uzay boşluğunda keskin dar güneş koronası
-            col += sun_halo * pow(sdot, 5.5) * mix(0.50, 0.05, space_t) * sun_vis;
-            col += vec3(1.0, 0.88, 0.66) * pow(sdot, 42.0) * mix(0.68, 0.28, space_t) * sun_vis;
+            col += sun_halo * pow(sdot, 5.5) * mix(0.50, 0.05, space_t) * sun_vis * halo_att;
+            col += vec3(1.0, 0.88, 0.66) * pow(sdot, 42.0) * mix(0.68, 0.28, space_t) * sun_vis * disk_att;
             // Keskin güneş diski (zoom yapınca net yuvarlak yıldız!)
             float sun_disk = smoothstep(0.9990, 0.99945, sdot);
-            col += vec3(1.0, 0.97, 0.88) * sun_disk * 6.5 * sun_vis;
+            col += vec3(1.0, 0.97, 0.88) * sun_disk * 6.5 * sun_vis * disk_att;
         }
 
         // Ay diski + krater dokusu + serin gümüş gece halesi (gezegenden ÖNCE çizilir -> gezegen arkadaki ayı örter!)
-        float moon_vis = max(smoothstep(-0.06, 0.06, moon_dir.y) * smoothstep(-0.02, 0.02, rd.y), space_t);
+        float moon_vis = max(smoothstep(-0.06, 0.06, moon_dir.y) * smoothstep(hor_dip - 0.02, hor_dip + 0.02, rd.y), space_t);
         if (moon_vis > 0.001) {
             float mdot = max(dot(rd, moon_dir), 0.0);
-            col += vec3(0.30, 0.45, 0.72) * pow(mdot, 9.0) * mix(0.28, 0.04, space_t) * moon_vis;
-            col += vec3(0.72, 0.82, 0.98) * pow(mdot, 96.0) * 0.50 * moon_vis;
+            float moon_att = mix(1.0, 0.14, smoothstep(0.15, 0.88, precip_overcast));
+            col += vec3(0.30, 0.45, 0.72) * pow(mdot, 9.0) * mix(0.28, 0.04, space_t) * moon_vis * moon_att;
+            col += vec3(0.72, 0.82, 0.98) * pow(mdot, 96.0) * 0.50 * moon_vis * moon_att;
             float moon_disk = smoothstep(0.99925, 0.99955, mdot);
             if (moon_disk > 0.001) {
                 float maria = fbm_cloud(rd.xy * 42.0 + rd.z * 19.0);
                 vec3 moon_col = mix(vec3(0.72, 0.78, 0.88), vec3(0.96, 0.98, 1.00), smoothstep(0.35, 0.72, maria));
-                col = mix(col, moon_col * 2.1, moon_disk * moon_vis);
+                col = mix(col, moon_col * 2.1, moon_disk * moon_vis * moon_att);
             }
         }
 

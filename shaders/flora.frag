@@ -141,9 +141,10 @@ void main() {
     vec3 ground_amb = mix(vec3(0.018, 0.024, 0.036), vec3(0.16, 0.20, 0.14), day_t);
     vec3 hemi_amb = mix(ground_amb, sky_amb, n.y * 0.5 + 0.5);
 
-    // Çimen Kök Gölgelemesi (Ground Blending): kelebek/böceklerde (v_uv_kind.z < -0.5) toprak karartması uygulanmaz!
+    // Çimen/Çalı/Sazlık Kök Gölgelemesi: su altı (KELP/CORAL, y < 63.8), canlılar (kind < 0) ve mantar/çiçek (kind >= 2) hariç!
     vec3 root_soil = mix(vec3(0.025, 0.022, 0.018), vec3(0.14, 0.11, 0.07), day_t);
-    float root_h = (v_uv_kind.z > 0.5) ? clamp(v_uv_kind.y, 0.0, 1.0) : 1.0;
+    bool use_root_soil = (v_uv_kind.z > 0.5 && v_uv_kind.z < 1.5 && v_world_pos.y >= 63.8);
+    float root_h = use_root_soil ? clamp(v_uv_kind.y, 0.0, 1.0) : 1.0;
     vec3 grounded_col = mix(root_soil, base_col, smoothstep(0.0, 0.52, root_h));
     float root_ao = mix(0.42, 1.0, smoothstep(0.0, 0.65, root_h)) * v_ao;
 

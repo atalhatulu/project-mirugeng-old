@@ -6,7 +6,11 @@ use glam::DVec3;
 use gpu_allocator::MemoryLocation;
 
 use crate::context::{VulkanContext, FRAMES_IN_FLIGHT};
-use crate::flora::{FloraInstance, FLORA_SPECIES_COUNT};
+use crate::flora::{
+    FloraInstance, FLORA_SPECIES_COUNT, SPECIES_BIRD, SPECIES_BOULDER, SPECIES_BUSH,
+    SPECIES_CACTUS, SPECIES_CORAL, SPECIES_FIREFLY, SPECIES_FISH, SPECIES_FLOWER, SPECIES_GRASS,
+    SPECIES_JUNGLE, SPECIES_KELP, SPECIES_OAK, SPECIES_PINE,
+};
 use crate::hud::HUD_BYTES;
 
 use super::arena::{ArenaDynamicChunk, ArenaSlice, PendingDmaBlob};
@@ -32,15 +36,32 @@ impl VoxelMeshPipeline {
         }
     }
 
-    /// 8 biyom bitki/ağaç/çimen türünün GPU-Instanced tamponunu günceller (< 0.1 ms, zero-stall, FRAMES_IN_FLIGHT güvenli).
+    /// 13 biyom bitki/canlı/kaya türünün GPU-Instanced tamponunu günceller (< 0.1 ms, zero-stall, FRAMES_IN_FLIGHT güvenli).
+    /// Öncelik sırası: canlılar, su altı (yosun/mercan) ve nadir türler önce paketlenir; `MAX_FLORA_INSTANCES`
+    /// dolarsa yalnızca fazla çimen kırpılır.
     pub fn update_flora_instances(
         &mut self,
         anchor: DVec3,
         species_lists: &[Vec<FloraInstance>; FLORA_SPECIES_COUNT],
     ) {
+        const PACK_ORDER: [usize; FLORA_SPECIES_COUNT] = [
+            SPECIES_BIRD,
+            SPECIES_FISH,
+            SPECIES_FIREFLY,
+            SPECIES_JUNGLE,
+            SPECIES_CACTUS,
+            SPECIES_KELP,
+            SPECIES_CORAL,
+            SPECIES_PINE,
+            SPECIES_OAK,
+            SPECIES_FLOWER,
+            SPECIES_BUSH,
+            SPECIES_BOULDER,
+            SPECIES_GRASS,
+        ];
         self.flora_anchor = anchor;
         self.flora_packed_cpu.clear();
-        for sp in 0..FLORA_SPECIES_COUNT {
+        for &sp in &PACK_ORDER {
             let start = self.flora_packed_cpu.len() as u32;
             let avail = MAX_FLORA_INSTANCES.saturating_sub(self.flora_packed_cpu.len());
             let take = species_lists[sp].len().min(avail);
@@ -82,6 +103,9 @@ impl VoxelMeshPipeline {
         };
 
         for up in uploads {
+            if up.key.0 == 0 {
+                self.lod0_upload_gen = self.lod0_upload_gen.wrapping_add(1);
+            }
             if let Some(&idx) = self.static_index_by_key.get(&up.key) {
                 let ch = &mut self.chunks[idx];
                 if !ch.disabled {

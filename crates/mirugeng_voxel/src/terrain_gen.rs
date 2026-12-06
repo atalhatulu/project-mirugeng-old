@@ -1,10 +1,11 @@
 //! 12.5 cm / 50 cm / 2.0 m micro-voxel arazi, mağara, ağaç ve biyom objesi chunk üretimi.
 
+use crate::biome_gen::BiomeId;
 use crate::greedy_mesher::{PaddedChunk, GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M, PADDED_SIZE};
 use crate::material;
 use crate::terrain_noise::{
-    chunk_has_potential_cave, hash2_seed, sample_cave_override, sample_landscape_height_m,
-    sample_planet_climate,
+    chunk_has_potential_cave, hash2_seed, sample_cave_override,
+    sample_landscape_height_and_river_m, sample_landscape_height_m, sample_planet_climate,
 };
 
 /// Gerçek 12.5 cm / 25 cm voksel çimen, çiçek, taş/kaya ve ağaç üretimi aktif.
@@ -26,32 +27,48 @@ fn stamp_coarse_tree(
     chunk_m: f32,
     snow_dusted: bool,
 ) {
-    use crate::procedural_trees::ProcTreeKind;
-    let mut r = tree_seed ^ 0x9E37_79B9_7F4A_7C15;
-    r ^= r >> 30;
-    r = r.wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    r ^= r >> 27;
-    let u0 = ((r >> 40) as f32) / ((1u32 << 24) as f32);
-    let (trunk_mat, leaf_mat, h_min, h_max, crown_r, trunk_frac): (u8, u8, f32, f32, f32, f32) =
-        match kind {
-        ProcTreeKind::Oak => (material::WOOD, material::LEAVES, 9.0, 14.2, 3.8, 0.56),
-        ProcTreeKind::Birch => (material::BIRCH_WOOD, material::BIRCH_LEAVES, 8.0, 12.4, 2.8, 0.62),
-        ProcTreeKind::AutumnOak => (material::WOOD, material::AUTUMN_LEAVES, 8.4, 13.4, 3.6, 0.56),
-        ProcTreeKind::WeepingWillow => (material::WOOD, material::LEAVES, 8.6, 12.6, 4.2, 0.48),
-        ProcTreeKind::Pine => (material::WOOD, material::LEAVES, 9.8, 15.6, 3.1, 0.32),
-        ProcTreeKind::Jungle => (material::WOOD, material::LEAVES, 12.4, 17.6, 4.8, 0.66),
-        ProcTreeKind::Acacia => (material::WOOD, material::LEAVES, 7.0, 10.6, 4.2, 0.72),
+    use crate::procedural_trees::{sample_tree_dims, ProcTreeKind};
+    let (trunk_mat, leaf_mat, base_r, base_yaw, _lean_x, _lean_z, h, _rng) =
+        sample_tree_dims(kind, tree_seed);
+    let (crown_r, trunk_frac): (f32, f32) = match kind {
+        ProcTreeKind::Oak => (3.8, 0.56),
+        ProcTreeKind::Birch => (2.8, 0.62),
+        ProcTreeKind::AutumnOak => (3.6, 0.56),
+        ProcTreeKind::WeepingWillow => (4.3, 0.52),
+        ProcTreeKind::Pine => (3.8, 0.24),
+        ProcTreeKind::Jungle => (5.4, 0.66),
+        ProcTreeKind::Acacia => (4.6, 0.74),
     };
-    let h = h_min + u0 * (h_max - h_min);
-    if base_y > ty + h + 1.0 || base_y + chunk_m < ty - 0.5 {
+    if base_y > ty + h + 1.5 || base_y + chunk_m < ty - 0.5 {
         return;
     }
 
-    let trunk_r = (0.32f32).max(voxel_m * 0.55);
-    let trunk_top = h * (trunk_frac + 0.18).min(0.92);
+    let trunk_r = if kind == ProcTreeKind::Birch {
+        base_r.max(voxel_m * 0.75)
+    } else {
+        (0.32f32).max(voxel_m * 0.75)
+    };
+    let is_pine = kind == ProcTreeKind::Pine;
+    let is_acacia = kind == ProcTreeKind::Acacia;
+    let is_willow = kind == ProcTreeKind::WeepingWillow;
+    let trunk_top = if is_pine {
+        h * 0.90
+    } else if is_acacia {
+        h * 0.78
+    } else {
+        h * (trunk_frac + 0.18).min(0.92)
+    };
     let canopy_bot = h * trunk_frac;
-    let canopy_mid = (canopy_bot + h) * 0.5;
-    let canopy_half_y = ((h - canopy_bot) * 0.5).max(1.2);
+    let canopy_mid = if is_acacia {
+        h * 0.85
+    } else {
+        (canopy_bot + h) * 0.5
+    };
+    let canopy_half_y = if is_acacia {
+        (h * 0.11).max(0.55)
+    } else {
+        ((h - canopy_bot) * 0.5).max(1.0)
+    };
 
     let lx0 = (((tx - crown_r - base_x) / voxel_m).floor() as i32 + 1)
         .clamp(0, PADDED_SIZE as i32 - 1) as usize;
@@ -67,16 +84,21 @@ fn stamp_coarse_tree(
         .clamp(0, PADDED_SIZE as i32 - 1) as usize;
 
     let trunk_r2 = trunk_r * trunk_r;
-    let is_pine = kind == ProcTreeKind::Pine;
     for lz in lz0..=lz1 {
-        let dz = base_z + (lz as f32 - 0.5) * voxel_m - tz;
+        let wz = base_z + (lz as f32 - 0.5) * voxel_m;
+        let dz = wz - tz;
         let dz2 = dz * dz;
+        let wz_i = (wz * 2.0).floor() as i32;
         for lx in lx0..=lx1 {
-            let dx = base_x + (lx as f32 - 0.5) * voxel_m - tx;
+            let wx = base_x + (lx as f32 - 0.5) * voxel_m;
+            let dx = wx - tx;
             let d2_xz = dx * dx + dz2;
             let in_trunk_xz = d2_xz <= trunk_r2;
+            let wx_i = (wx * 2.0).floor() as i32;
+            let ang = dz.atan2(dx);
             for ly in ly0..=ly1 {
-                let rel_y = base_y + (ly as f32 - 0.5) * voxel_m - ty;
+                let wy = base_y + (ly as f32 - 0.5) * voxel_m;
+                let rel_y = wy - ty;
                 if rel_y < -0.2 || rel_y > h {
                     continue;
                 }
@@ -84,29 +106,70 @@ fn stamp_coarse_tree(
                     chunk.set(lx, ly, lz, trunk_mat);
                     continue;
                 }
-                if rel_y >= canopy_bot && chunk.get(lx, ly, lz) == material::AIR {
-                    let in_leaf = if is_pine {
+                if chunk.get(lx, ly, lz) != material::AIR {
+                    continue;
+                }
+
+                // Dünya koordinatına bağlı pürüz gürültüsü (LOD 1..3 arası tutarlı taç kenarı)
+                let wy_i = (wy * 2.0).floor() as i32;
+                let h_j = (((wx_i.wrapping_mul(73856093)
+                    ^ wy_i.wrapping_mul(19349663)
+                    ^ wz_i.wrapping_mul(83492791)) as u32)
+                    & 0xFF) as f32
+                    / 255.0;
+
+                // Salkım Söğüt: ana taç altında gövde çevresinde sarkan yaprak perdesi eteği
+                let in_willow_skirt = is_willow
+                    && rel_y >= 1.2
+                    && rel_y < canopy_bot + 0.6
+                    && d2_xz >= (crown_r * 0.52).powi(2)
+                    && d2_xz <= (crown_r * 0.96).powi(2)
+                    && ((ang * 7.0 + base_yaw).sin() + (h_j - 0.5) * 0.8) > -0.10;
+
+                let mut r_edge = 0.0f32;
+                let mut tier_top_edge = false;
+                let in_leaf = if in_willow_skirt {
+                    true
+                } else if rel_y >= canopy_bot {
+                    if is_pine {
                         let t = ((rel_y - canopy_bot) / (h - canopy_bot)).clamp(0.0, 1.0);
-                        let r_cone = crown_r * (1.0 - t * 0.88);
-                        d2_xz <= r_cone * r_cone
+                        let tier_phase = (rel_y * 2.1).sin();
+                        let arm_mod = 0.78 + 0.24 * (ang * 4.0 + base_yaw + (rel_y * 0.9).floor()).cos();
+                        let tier_mod = 0.82 + 0.22 * tier_phase;
+                        let r_cone = (crown_r * (1.0 - t * 0.88) * arm_mod * tier_mod).max(0.35);
+                        let dist_xz = d2_xz.sqrt();
+                        r_edge = if r_cone > 0.01 { dist_xz / r_cone } else { 0.0 };
+                        tier_top_edge = tier_phase > 0.15 || t > 0.72;
+                        dist_xz <= r_cone
+                    } else if is_acacia {
+                        // Yayvan düz Akasya şemsiye tablası
+                        let ny = (rel_y - canopy_mid) / canopy_half_y;
+                        let r_norm2 = d2_xz / (crown_r * crown_r) + ny * ny;
+                        r_edge = r_norm2.sqrt();
+                        r_norm2 <= 0.84 + h_j * 0.24
                     } else {
                         let ny = (rel_y - canopy_mid) / canopy_half_y;
                         let r_norm2 = d2_xz / (crown_r * crown_r) + ny * ny;
-                        let h_j = (((lx as u32).wrapping_mul(73856093)
-                            ^ (ly as u32).wrapping_mul(19349663)
-                            ^ (lz as u32).wrapping_mul(83492791))
-                            & 0xFF) as f32
-                            / 255.0;
+                        r_edge = r_norm2.sqrt();
                         r_norm2 <= 0.78 + h_j * 0.30
-                    };
-                    if in_leaf {
-                        let mat = if snow_dusted && rel_y > canopy_mid {
-                            material::SNOW
-                        } else {
-                            leaf_mat
-                        };
-                        chunk.set(lx, ly, lz, mat);
                     }
+                } else {
+                    false
+                };
+
+                if in_leaf {
+                    // Karlı çam: tüm üst yarıyı katı beyaz koni yapmak yerine yalnızca üst dal uçlarına serp
+                    let mat = if snow_dusted
+                        && !in_willow_skirt
+                        && tier_top_edge
+                        && r_edge > 0.62
+                        && h_j > 0.38
+                    {
+                        material::SNOW
+                    } else {
+                        leaf_mat
+                    };
+                    chunk.set(lx, ly, lz, mat);
                 }
             }
         }
@@ -193,16 +256,18 @@ pub fn generate_landscape_chunk_ex(
     let base_y = cy as f32 * chunk_m;
     let base_z = cz as f32 * chunk_m;
 
-    // 1. Önce 34x34 yükseklik haritasını hesapla ve tamamen hava veya tamamen yeraltı chunk'larını erken atla!
+    // 1. Önce 34x34 yükseklik ve nehir haritasını hesapla ve tamamen hava veya tamamen yeraltı chunk'larını erken atla!
     let mut heights = [0.0f32; PADDED_SIZE * PADDED_SIZE];
+    let mut river_factors = [0.0f32; PADDED_SIZE * PADDED_SIZE];
     let mut max_h = LANDSCAPE_WATER_Y_M;
     let mut min_h = f32::MAX;
     for lz in 0..PADDED_SIZE {
         let wz = base_z + (lz as f32 - 0.5) * voxel_m;
         for lx in 0..PADDED_SIZE {
             let wx = base_x + (lx as f32 - 0.5) * voxel_m;
-            let h = sample_landscape_height_m(wx, wz, seed);
+            let (h, rf) = sample_landscape_height_and_river_m(wx, wz, seed);
             heights[lx + lz * PADDED_SIZE] = h;
+            river_factors[lx + lz * PADDED_SIZE] = rf;
             if h > max_h {
                 max_h = h;
             }
@@ -253,8 +318,23 @@ pub fn generate_landscape_chunk_ex(
 
                 let _ = flora_on;
                 let (abs_lat_c, temp_c, moist_c, _) = sample_planet_climate(wx, wz, surf_h, seed);
-                let is_desert_c = moist_c < 0.24 && temp_c > 0.56;
-                let is_polar_ice_c = abs_lat_c > 0.968;
+                let biome_c =
+                    crate::biome_gen::classify_biome_dithered(abs_lat_c, temp_c, moist_c, wx, wz, seed);
+                let river_f = river_factors[lx + lz * PADDED_SIZE];
+                let is_polar_ice_c = abs_lat_c > 0.955 || (abs_lat_c > 0.88 && temp_c < 0.14);
+                let is_river_bed = river_f > 0.28 && surf_h <= LANDSCAPE_WATER_Y_M + 1.5;
+                let is_coastal_beach = !is_river_bed
+                    && biome_c != BiomeId::Tundra
+                    && !is_polar_ice_c
+                    && surf_h >= LANDSCAPE_WATER_Y_M - 3.5
+                    && surf_h <= LANDSCAPE_WATER_Y_M + 2.5;
+                let surf_thick = if voxel_m >= 16.0 {
+                    voxel_m * 0.7
+                } else {
+                    voxel_m * 1.35
+                };
+                let rock_moss_patch =
+                    ((wx * 0.17).sin() * (wz * 0.19).cos() + (wx * 0.07 - wz * 0.11).sin()) * 0.5;
 
                 let max_ly = (((col_top - base_y) / voxel_m + 0.5).floor() as isize + 1)
                     .clamp(0, PADDED_SIZE as isize - 1) as usize;
@@ -272,34 +352,104 @@ pub fn generate_landscape_chunk_ex(
                             }
                         }
                         let depth = surf_h - wy;
-                        let mat = if temp_c < 0.09 && slope < 1.85 && depth < 3.5 {
+                        let mat = if (temp_c < 0.11 || abs_lat_c > 0.955)
+                            && slope < 1.85
+                            && depth < 3.5
+                        {
                             material::SNOW
-                        } else if (is_desert_c
-                            || (surf_h < LANDSCAPE_WATER_Y_M + 2.8 && abs_lat_c < 0.88))
+                        } else if (biome_c == BiomeId::Tundra || temp_c < 0.16)
                             && slope < 1.35
+                            && depth < surf_thick.max(1.5)
+                        {
+                            if temp_c < 0.14 && rock_moss_patch > 0.15 {
+                                material::SNOW
+                            } else {
+                                material::TUNDRA_GROUND
+                            }
+                        } else if is_river_bed && depth < 2.2 {
+                            if moist_c > 0.42 && rock_moss_patch > 0.20 {
+                                material::MOSS_STONE
+                            } else {
+                                material::WET_GRAVEL
+                            }
+                        } else if surf_h < LANDSCAPE_WATER_Y_M - 3.5 {
+                            if wy < 44.0 || surf_h < 42.0 {
+                                material::BASALT
+                            } else if surf_h > LANDSCAPE_WATER_Y_M - 5.5 && depth < 1.2 {
+                                material::WET_GRAVEL
+                            } else {
+                                material::STONE
+                            }
+                        } else if (biome_c == BiomeId::Desert || is_coastal_beach)
+                            && slope < 1.30
                             && depth < 2.4
                         {
-                            // Subtropikal çöller ve kutup dışı sıcak kıyı kumsalları
                             material::SAND
-                        } else if slope > 1.35 || surf_h > 460.0 || depth > 2.2 {
+                        } else if slope > 1.25 || surf_h > 440.0 || depth > surf_thick.max(2.0) {
                             let strata = (wy * 0.18 + (wx + wz) * 0.012).sin();
-                            if wy < 46.0 || slope > 2.25 || (surf_h > 400.0 && strata > 0.25) {
+                            if biome_c == BiomeId::Desert && surf_h < 340.0 && depth < 16.0 {
+                                material::RED_SANDSTONE
+                            } else if wy < 46.0
+                                || slope > 2.25
+                                || (surf_h > 400.0 && strata > 0.25)
+                            {
                                 material::BASALT
-                            } else if moist_c > 0.56 && depth < 1.6 && surf_h < 220.0 {
+                            } else if matches!(
+                                biome_c,
+                                BiomeId::TemperateForest | BiomeId::Taiga | BiomeId::Jungle
+                            ) && depth < 1.8
+                                && surf_h < 280.0
+                                && (biome_c == BiomeId::Jungle
+                                    || moist_c > 0.44
+                                    || rock_moss_patch > 0.05)
+                            {
                                 material::MOSS_STONE
                             } else {
                                 material::STONE
                             }
-                        } else if depth < voxel_m * 1.4 {
-                            material::GRASS
+                        } else if depth < surf_thick {
+                            match biome_c {
+                                BiomeId::Tundra => material::TUNDRA_GROUND,
+                                BiomeId::Savanna => material::SAVANNA_GRASS,
+                                BiomeId::Taiga => {
+                                    if slope > 0.85 && rock_moss_patch > 0.0 {
+                                        material::MOSS_STONE
+                                    } else {
+                                        material::TAIGA_GRASS
+                                    }
+                                }
+                                BiomeId::Jungle => {
+                                    if slope > 0.88 && rock_moss_patch > 0.0 {
+                                        material::MOSS_STONE
+                                    } else {
+                                        material::JUNGLE_GRASS
+                                    }
+                                }
+                                BiomeId::Desert => material::SAND,
+                                BiomeId::TemperateForest => {
+                                    if slope > 0.90 && rock_moss_patch > 0.05 {
+                                        material::MOSS_STONE
+                                    } else if moist_c > 0.66 && surf_h > 130.0 {
+                                        material::MOSS_TURF
+                                    } else {
+                                        material::GRASS
+                                    }
+                                }
+                            }
+                        } else if biome_c == BiomeId::Desert {
+                            material::RED_SANDSTONE
                         } else {
                             material::DIRT
                         };
                         chunk.set(lx, ly, lz, mat);
                     } else if wy <= LANDSCAPE_WATER_Y_M {
                         if is_polar_ice_c && wy > LANDSCAPE_WATER_Y_M - 1.2 {
-                            // Kutup deniz buzu tabakası (Arktik / Antarktika buz kütlesi)
-                            chunk.set(lx, ly, lz, material::SNOW);
+                            let ice_mat = if wy > LANDSCAPE_WATER_Y_M - 0.35 {
+                                material::SNOW
+                            } else {
+                                material::PACKED_ICE
+                            };
+                            chunk.set(lx, ly, lz, ice_mat);
                         } else {
                             chunk.set(lx, ly, lz, material::WATER);
                         }
@@ -320,10 +470,10 @@ pub fn generate_landscape_chunk_ex(
         }
 
         let cell_m = 8.5f32;
-        let min_tcx = ((base_x - 8.6) / cell_m).floor() as i32;
-        let max_tcx = ((base_x + chunk_m + 8.6) / cell_m).floor() as i32;
-        let min_tcz = ((base_z - 8.6) / cell_m).floor() as i32;
-        let max_tcz = ((base_z + chunk_m + 8.6) / cell_m).floor() as i32;
+        let min_tcx = ((base_x - 11.6) / cell_m).floor() as i32;
+        let max_tcx = ((base_x + chunk_m + 11.6) / cell_m).floor() as i32;
+        let min_tcz = ((base_z - 11.6) / cell_m).floor() as i32;
+        let max_tcz = ((base_z + chunk_m + 11.6) / cell_m).floor() as i32;
 
         for tcz in min_tcz..=max_tcz {
             for tcx in min_tcx..=max_tcx {
@@ -361,8 +511,19 @@ pub fn generate_landscape_chunk_ex(
                         continue;
                     }
                     let h_prop = hash2_seed(tcx, tcz, seed ^ 0x3D91);
-                    if let Some(prop) = crate::biome_gen::pick_biome_prop(biome, h_prop) {
-                        if base_y <= ty + prop.max_height_m() + 0.5 && base_y + chunk_m >= ty - 0.5
+                    if let Some(mut prop) = crate::biome_gen::pick_biome_prop(biome, h_prop) {
+                        // Vaha palmiyesi yalnızca nemli vaha / kıyı yakınında çıkar; kuru kum tepelerinde anıta çevir
+                        if prop == crate::biome_gen::BiomeProp::OasisPalmBoulder
+                            && moist_t < 0.28
+                            && ty > LANDSCAPE_WATER_Y_M + 5.0
+                        {
+                            prop = if biome == BiomeId::Desert {
+                                crate::biome_gen::BiomeProp::DesertCairn
+                            } else {
+                                crate::biome_gen::BiomeProp::RuinsPillar
+                            };
+                        }
+                        if base_y <= ty + prop.max_height_m() + 0.5 && base_y + chunk_m >= ty - 1.35
                         {
                             let yaw = hash2_seed(tcx, tcz, seed ^ 0xB412) * std::f32::consts::TAU;
                             crate::biome_gen::stamp_biome_prop(
@@ -421,11 +582,19 @@ pub fn generate_landscape_chunk_ex(
                         if !flora_on {
                             continue;
                         }
-                        let feat_h = match feat {
+                        // Eğimli yamaçlarda devrilmiş kütüğün ucu havada kalmasın; dik yamaçta yosunlu kayaya çevir
+                        let safe_feat = if feat == crate::biome_gen::ForestFeature::FallenLog
+                            && t_slope > 0.35
+                        {
+                            crate::biome_gen::ForestFeature::MossyBoulder
+                        } else {
+                            feat
+                        };
+                        let feat_h = match safe_feat {
                             crate::biome_gen::ForestFeature::FallenLog => 1.2,
                             _ => 1.3 + hash2_seed(tcx, tcz, seed ^ 0xAAAA) * 1.1,
                         };
-                        if base_y <= ty + feat_h + 1.5 && base_y + chunk_m >= ty - 0.5 {
+                        if base_y <= ty + feat_h + 1.5 && base_y + chunk_m >= ty - 1.35 {
                             let max_r = 2.6f32;
                             let trunk_r = (0.28f32).max(voxel_m * 0.60);
                             let yaw = hash2_seed(tcx, tcz, seed ^ 0xCAFE) * std::f32::consts::TAU;
@@ -437,12 +606,12 @@ pub fn generate_landscape_chunk_ex(
                                 .clamp(0, PADDED_SIZE as i32 - 1) as usize;
                             let lz1 = (((tz + max_r - base_z) / voxel_m).ceil() as i32 + 1)
                                 .clamp(0, PADDED_SIZE as i32 - 1) as usize;
-                            let ly0 = (((ty - base_y) / voxel_m).floor() as i32 + 1)
+                            let ly0 = (((ty - 1.25 - base_y) / voxel_m).floor() as i32 + 1)
                                 .clamp(0, PADDED_SIZE as i32 - 1) as usize;
                             let ly1 = (((ty + feat_h - base_y) / voxel_m).ceil() as i32 + 1)
                                 .clamp(0, PADDED_SIZE as i32 - 1) as usize;
                             crate::biome_gen::stamp_temperate_feature(
-                                &mut chunk, feat, tx, ty, tz, base_x, base_y, base_z, voxel_m,
+                                &mut chunk, safe_feat, tx, ty, tz, base_x, base_y, base_z, voxel_m,
                                 feat_h, trunk_r, yaw, lx0, lx1, ly0, ly1, lz0, lz1,
                             );
                         }
@@ -450,28 +619,24 @@ pub fn generate_landscape_chunk_ex(
                     }
                 }
 
-                let is_desert = moist_t < 0.24 && temp_t > 0.54;
+                let is_desert = biome == BiomeId::Desert;
                 if h0 >= 0.65
                     && !is_desert
                     && matches!(
                         biome,
-                        crate::biome_gen::BiomeId::Jungle
-                            | crate::biome_gen::BiomeId::Savanna
-                            | crate::biome_gen::BiomeId::Taiga
+                        BiomeId::Jungle | BiomeId::Savanna | BiomeId::Taiga
                     )
                 {
                     let pk = match biome {
-                        crate::biome_gen::BiomeId::Jungle => {
+                        BiomeId::Jungle => {
                             if hash2_seed(tcx, tcz, seed ^ 0x4F1B) < 0.72 {
                                 crate::procedural_trees::ProcTreeKind::Jungle
                             } else {
                                 crate::procedural_trees::ProcTreeKind::WeepingWillow
                             }
                         }
-                        crate::biome_gen::BiomeId::Savanna => {
-                            crate::procedural_trees::ProcTreeKind::Acacia
-                        }
-                        crate::biome_gen::BiomeId::Taiga => {
+                        BiomeId::Savanna => crate::procedural_trees::ProcTreeKind::Acacia,
+                        BiomeId::Taiga => {
                             if hash2_seed(tcx, tcz, seed ^ 0x4F1B) < 0.24 {
                                 crate::procedural_trees::ProcTreeKind::Birch
                             } else {
@@ -501,14 +666,14 @@ pub fn generate_landscape_chunk_ex(
                     continue;
                 }
 
-                let prefab = if h0 < 0.65 && (ty > 380.0 || temp_t < 0.25 || is_desert) {
+                let prefab = if h0 < 0.65 && (ty > 380.0 || biome == BiomeId::Tundra || is_desert) {
                     VoxelPrefab::Boulder
                 } else if is_desert {
                     if h0 < 0.86 {
                         continue;
                     }
                     VoxelPrefab::Cactus
-                } else if temp_t < 0.14 {
+                } else if biome == BiomeId::Tundra {
                     continue;
                 } else if temp_t < 0.38 || ty > 420.0 {
                     VoxelPrefab::Pine
@@ -618,7 +783,7 @@ pub fn generate_landscape_chunk_ex(
                                     let in_arm_l = ((rdx + 0.52).hypot(rdz) <= trunk_r * 0.85 && rel_y > tree_h * 0.45 && rel_y < tree_h * 0.85)
                                         || (rdz.abs() <= trunk_r * 0.85 && rdx < 0.0 && rdx > -0.52 && (rel_y - tree_h * 0.45).abs() < 0.25);
                                     if (in_stem || in_arm_r || in_arm_l) && chunk.get(lx, ly, lz) == material::AIR {
-                                        chunk.set(lx, ly, lz, material::LEAVES);
+                                        chunk.set(lx, ly, lz, material::CACTUS);
                                     }
                                 }
                                 VoxelPrefab::Oak | VoxelPrefab::Pine => unreachable!(),

@@ -146,8 +146,10 @@ impl MirugengApp {
         let fog_sunset = Vec3::new(0.94, 0.70, 0.56);
         let fog_night = Vec3::new(0.010, 0.018, 0.040);
         let base_fog = fog_night.lerp(fog_day.lerp(fog_sunset, sunset_t), day_t) * self.weather.fog_tint;
-        let storm_fog = Vec3::new(0.015, 0.020, 0.032).lerp(Vec3::new(0.48, 0.53, 0.59), day_t);
-        let fog_rgb = base_fog.lerp(storm_fog, overcast * 0.65);
+        let storm_fog = Vec3::new(0.022, 0.028, 0.042).lerp(Vec3::new(0.28, 0.32, 0.38), day_t);
+        let fog_rgb = base_fog
+            .lerp(storm_fog, overcast * 0.65)
+            .clamp(Vec3::ZERO, Vec3::ONE);
         // Adaptive Fog: 10-kademeli gezegen LOD ufuk menziline (28..75 km) ve hava kapalılığına göre sis yoğunluğu
         let adaptive_fog_density = match self.lod_quality {
             0 => 0.00072, // KISA (~4.1 km)
@@ -159,7 +161,11 @@ impl MirugengApp {
         let brush_sphere = [0.0; 4];
 
         let cam_surf_y = sample_landscape_height_m(eye.x, eye.z, self.seed);
-        let cam_depth = if self.world.is_water_at(eye) {
+        let in_or_near_water = self.world.is_water_at(eye)
+            || (eye.y >= 63.5
+                && eye.y < 64.35
+                && self.world.is_water_at(Vec3::new(eye.x, 63.5, eye.z)));
+        let cam_depth = if in_or_near_water {
             -1.0
         } else {
             (cam_surf_y - eye.y).max(0.0)
@@ -205,22 +211,42 @@ impl MirugengApp {
         };
         state.pipeline.update_scene(&state.ctx, &ubo);
 
-        // GPU-Instanced Biyom Bitki Örtüsü (24 m'lik sabit dünya ızgarasında yalnızca hücre/seed değişince ~4 ms güncellenir!)
+        // GPU-Instanced Biyom Bitki Örtüsü (24 m'lik sabit dünya ızgarasında veya yeni LOD 0 chunk akışında güncellenir)
         if self.start_screen.is_none() && eye_f64.y < 1550.0 {
             let snap_x = (eye_f64.x / 24.0).floor() as i32;
             let snap_z = (eye_f64.z / 24.0).floor() as i32;
             let flora_key = (snap_x, snap_z, self.seed);
-            if self.last_flora_key != Some(flora_key) {
+            let lod0_gen = state.pipeline.lod0_upload_gen();
+            if lod0_gen < self.last_flora_lod0_gen {
+                self.last_flora_lod0_gen = lod0_gen;
+            }
+            let lod0_dirty = lod0_gen != self.last_flora_lod0_gen
+                && (self.stream_pending == 0
+                    || self.last_flora_refresh.elapsed().as_secs_f32() >= 0.25);
+            if self.last_flora_key != Some(flora_key) || lod0_dirty {
                 self.last_flora_key = Some(flora_key);
+                self.last_flora_lod0_gen = lod0_gen;
+                self.last_flora_refresh = now;
                 let ax = (snap_x as f64 + 0.5) * 24.0;
                 let az = (snap_z as f64 + 0.5) * 24.0;
                 let raw_lists = mirugeng_voxel::flora_gen::generate_flora_around(ax, az, self.seed);
                 let gpu_lists: [Vec<mirugeng_render::flora::FloraInstance>;
                     mirugeng_render::flora::FLORA_SPECIES_COUNT] =
                     std::array::from_fn(|sp| {
+                        let skip_solid_check = matches!(
+                            sp,
+                            mirugeng_render::flora::SPECIES_BIRD
+                                | mirugeng_render::flora::SPECIES_FISH
+                                | mirugeng_render::flora::SPECIES_FIREFLY
+                                | mirugeng_render::flora::SPECIES_JUNGLE
+                                | mirugeng_render::flora::SPECIES_CACTUS
+                        );
                         raw_lists[sp]
                             .iter()
                             .filter(|r| {
+                                if skip_solid_check {
+                                    return true;
+                                }
                                 let wx = ax as f32 + r.pos_scale[0];
                                 let wy = r.pos_scale[1] - 0.14;
                                 let wz = az as f32 + r.pos_scale[2];

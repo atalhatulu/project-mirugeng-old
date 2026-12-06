@@ -27,14 +27,8 @@ layout(push_constant) uniform CloudPush {
 
 layout(location = 0) out vec4 out_color;
 
-float bayer4x4(ivec2 p) {
-    const float M[16] = float[16](
-         0.0,  8.0,  2.0, 10.0,
-        12.0,  4.0, 14.0,  6.0,
-         3.0, 11.0,  1.0,  9.0,
-        15.0,  7.0, 13.0,  5.0
-    );
-    return (M[(p.x & 3) + ((p.y & 3) << 2)] + 0.5) / 16.0;
+float interleaved_gradient_noise(vec2 p) {
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
 
 float hash21(vec2 p) {
@@ -221,7 +215,8 @@ void main() {
     vec3 cam_pos = scene.cam_pos_time.xyz;
     float time = scene.cam_pos_time.w;
     vec3 sun_dir = normalize(scene.sun_dir_intensity.xyz);
-    float dither = bayer4x4(ivec2(gl_FragCoord.xy));
+    // Çapraz 4x4 Bayer dilimlemesini ortadan kaldıran mavi-gürültü benzeri uzaysal IGN titreşimi
+    float dither = interleaved_gradient_noise(gl_FragCoord.xy);
 
     // 1. Derinlik tamponundan kamera-merkezli (RTE) ışın yönü ve arazi mesafesini çöz (0 kayan nokta titremesi!)
     float depth = texture(depth_tex, v_uv).r;
@@ -268,6 +263,37 @@ void main() {
     );
     sky_top = mix(sky_top, shadow_cool * 0.85, overcast * 0.50);
     shadow_cool *= (1.0 - overcast * 0.35);
+
+    // sky_hud.frag ve voxel_mesh.frag ile birebir aynı ufuk gökyüzü (uzak bulutlarda kesintisiz harmanlama)
+    float space_t = smoothstep(8000.0, 55000.0, cam_pos.y);
+    float atmo_vis = 1.0 - space_t;
+    float up_sky = clamp(rd.y, 0.0, 1.0);
+    float sdot_raw = dot(rd, sun_dir);
+    float sdot_pos = max(sdot_raw, 0.0);
+    vec3 fog_lin = clamp(scene.fog_color_density.xyz, 0.0, 1.0);
+    vec3 golden_hor = mix(vec3(1.00, 0.50, 0.22), vec3(0.62, 0.36, 0.52), smoothstep(0.35, -0.45, sdot_raw));
+    vec3 sky_hor = mix(fog_lin * atmo_vis, mix(fog_lin * atmo_vis, golden_hor * atmo_vis, 0.62), sunset_t * atmo_vis);
+    vec3 sky_zen = mix(
+        vec3(0.002, 0.005, 0.016),
+        mix(vec3(0.13, 0.33, 0.74), vec3(0.14, 0.22, 0.54), sunset_t),
+        day_t * atmo_vis
+    );
+    vec3 sky_hor_exact = mix(sky_hor, sky_zen, pow(up_sky, 0.50));
+    float hor_band = pow(1.0 - up_sky, 5.0) * atmo_vis;
+    vec3 mie_band = mix(vec3(0.45, 0.68, 0.96), vec3(1.0, 0.56, 0.26), sunset_t);
+    sky_hor_exact += mie_band * hor_band * (0.14 + 0.38 * pow(sdot_pos, 2.2)) * day_t;
+    if (rd.y < 0.0) {
+        vec3 ground_fog = mix(vec3(0.002, 0.004, 0.010), vec3(0.18, 0.21, 0.29), day_t * atmo_vis);
+        sky_hor_exact = mix(sky_hor * 0.90, ground_fog, clamp(-rd.y * 2.5, 0.0, 1.0));
+    }
+    float precip_oc = overcast * atmo_vis;
+    if (precip_oc > 0.01) {
+        vec3 storm_sky = mix(vec3(0.022, 0.028, 0.042), vec3(0.26, 0.29, 0.34), day_t);
+        sky_hor_exact = mix(sky_hor_exact, storm_sky, precip_oc * 0.68);
+    }
+    if (lightning > 0.001) {
+        sky_hor_exact += vec3(0.55, 0.72, 1.0) * lightning * 0.75 * atmo_vis;
+    }
 
     // 2. Çift 3B Küresel Bulut Kabuğu:
     //    - Alt Katman: 1,450..3,050 m dev kümülüs / stratokümülüs
@@ -350,8 +376,8 @@ void main() {
         bool do_mid = (pass == 0) ? mid_first : !mid_first;
         if (do_mid) {
             if (!hit_mid) continue;
-            float march_len = min(t1_mid - t0_mid, 7200.0);
-            int steps = (mode >= 2) ? 10 : 6;
+            float march_len = min(t1_mid - t0_mid, 6800.0);
+            int steps = (mode >= 2) ? 10 : 8;
             float base_dt = march_len / float(steps);
             for (int i = 0; i < steps; ++i) {
                 if (transmittance < 0.02) break;
@@ -376,7 +402,7 @@ void main() {
                     vec3 scatter = (direct + amb) * 0.78;
                     scatter += vec3(0.62, 0.78, 1.05) * lightning * (0.28 + 0.55 * (1.0 - h_frac));
                     float dist_fade = exp(-t * 0.00010);
-                    scatter = mix(scene.fog_color_density.xyz * 0.98, scatter, dist_fade);
+                    scatter = mix(sky_hor_exact, scatter, dist_fade);
                     float near_fade = smoothstep(4.0, 42.0, t);
                     float far_fade = 1.0 - smoothstep(18500.0, 25500.0, t);
                     float step_ext = dens * near_fade * far_fade * dt * 0.0065;
@@ -387,8 +413,8 @@ void main() {
             }
         } else {
             if (!hit_lo) continue;
-            float march_len = min(t1_lo - t0_lo, 7600.0);
-            int steps = (mode >= 2) ? 26 : 16;
+            float march_len = min(t1_lo - t0_lo, 7400.0);
+            int steps = (mode >= 2) ? 26 : 20;
             float base_dt = march_len / float(steps);
             for (int i = 0; i < steps; ++i) {
                 if (transmittance < 0.02) break;
@@ -419,7 +445,7 @@ void main() {
                     scatter += vec3(0.62, 0.78, 1.05) * lightning * (0.28 + 0.55 * (1.0 - h_frac));
 
                     float dist_fade = exp(-t * 0.00013);
-                    scatter = mix(scene.fog_color_density.xyz * 0.98, scatter, dist_fade);
+                    scatter = mix(sky_hor_exact, scatter, dist_fade);
 
                     float near_fade = smoothstep(4.0, 36.0, t);
                     float far_fade = 1.0 - smoothstep(17500.0, 25000.0, t);
@@ -436,7 +462,8 @@ void main() {
 
     // 3. Su Altı Hacimsel Işık Süzmeleri (berrak su içinde zarif ışık şeritleri!) veya Hava Işık Süzmeleri
     vec3 god_rays = vec3(0.0);
-    float sub_t = smoothstep(64.15, 63.35, cam_pos.y);
+    bool cam_in_water = (scene.planet_seed_params.w < -0.5);
+    float sub_t = cam_in_water ? smoothstep(64.25, 63.35, cam_pos.y) : 0.0;
     if (sub_t > 0.001) {
         // Su altındayken üstteki gökyüzü bulutlarını doğal su filtresinden geçir (yapay beyaz kalmasın!)
         float snell_c = smoothstep(0.32, 0.72, rd.y);
@@ -509,7 +536,7 @@ void main() {
 
     vec3 combined_light = accum_light + god_rays * (0.45 + 0.55 * transmittance);
     vec3 straight = combined_light / max(total_alpha, 1e-4);
-    vec3 col = aces_tonemap(straight * 1.06);
+    vec3 col = aces_tonemap(straight * 1.05);
     col = pow(col, vec3(1.0 / 2.2));
     out_color = vec4(col, total_alpha);
 }

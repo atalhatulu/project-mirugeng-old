@@ -13,6 +13,9 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 screen_hud_params; // x: width, y: height, z: hud_enabled (1/0), w: wireframe (1/0)
     vec4 shadow_params;     // x: c0_dist, y: c1_dist, z: shadow_enabled (1/0), w: 1.0/shadow_res
     vec4 planet_seed_params; // z: debug_lod_colors (1/0)
+    vec4 brush_sphere;
+    vec4 weather_params;
+    vec4 wind_params;
 } scene;
 
 struct GpuChunkMeta {
@@ -43,6 +46,11 @@ const vec3 NORMALS[6] = vec3[6](
     vec3( 0.0, -1.0,  0.0),
     vec3( 0.0,  0.0,  1.0),
     vec3( 0.0,  0.0, -1.0)
+);
+
+const uint SMOOTH_MAT_LUT[16] = uint[16](
+    3u, 1u, 2u, 4u, 5u, 9u, 10u, 22u,
+    25u, 26u, 27u, 28u, 29u, 18u, 32u, 16u
 );
 
 void main() {
@@ -117,7 +125,10 @@ void main() {
     float g = float((in_color_rgba >> 8u) & 0xFFu) / 255.0;
     float b = float((in_color_rgba >> 16u) & 0xFFu) / 255.0;
     v_color = vec3(r, g, b);
-    v_flags = (in_color_rgba >> 24u) & 0xFFu;
+    uint mat_id = is_smooth
+        ? SMOOTH_MAT_LUT[(in_color_rgba >> 28u) & 0xFu]
+        : ((in_packed0 >> 23u) & 0xFFu);
+    v_flags = ((in_color_rgba >> 24u) & 0x0Fu) | ((mat_id & 0xFFu) << 8u);
 
     // Ağaç yaprakları ve çiçek vokselleri ((v_flags & 4u) != 0) için çift katmanlı GPU rüzgar salınımı!
     if ((v_flags & 4u) != 0u && !is_smooth) {

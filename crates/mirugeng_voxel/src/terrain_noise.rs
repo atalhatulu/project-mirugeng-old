@@ -169,47 +169,98 @@ fn smoothstep_f32(edge0: f32, edge1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Uzak smooth LOD (`LOD 2..9`) için `sky_hud.frag` ile birebir uyumlu Dünya biyom rengi.
+/// Uzak smooth LOD (`LOD 2..9`) için `material_color_rgba` ile birebir uyumlu Dünya biyom rengi + 4-bit malzeme kodu.
 pub(crate) fn biome_surface_rgba(wx: f32, wz: f32, h_m: f32, slope: f32, seed: u64) -> [u8; 4] {
     let (abs_lat, temp, moisture, _) = sample_planet_climate(wx, wz, h_m, seed);
     let desert_t = smoothstep_f32(0.28, 0.14, moisture) * smoothstep_f32(0.48, 0.68, temp);
     let savanna_t = smoothstep_f32(0.42, 0.24, moisture) * smoothstep_f32(0.42, 0.64, temp);
     let jungle_t = smoothstep_f32(0.48, 0.68, moisture) * smoothstep_f32(0.58, 0.78, temp);
     let taiga_t = smoothstep_f32(0.32, 0.18, temp);
-    let tundra_t = smoothstep_f32(0.18, 0.10, temp);
-    let snow_t = smoothstep_f32(0.11, 0.05, temp) * smoothstep_f32(1.95, 1.35, slope);
+    let tundra_t = smoothstep_f32(0.18, 0.11, temp).max(smoothstep_f32(0.945, 0.965, abs_lat));
+    let snow_t = smoothstep_f32(0.12, 0.06, temp) * smoothstep_f32(1.95, 1.35, slope);
 
-    let mut col = [0.16, 0.32, 0.10]; // ılıman yeşil ova
-    col = lerp3(col, [0.06, 0.24, 0.07], jungle_t); // ekvator yağmur ormanı
-    col = lerp3(col, [0.46, 0.43, 0.20], savanna_t * 0.75); // savan / step
-    col = lerp3(col, [0.78, 0.66, 0.42], desert_t); // Sahra altın çölü
-    col = lerp3(col, [0.11, 0.21, 0.12], taiga_t); // kuzey tayga ormanı
-    col = lerp3(col, [0.34, 0.31, 0.24], tundra_t); // arktik tundra
+    // Renkler greedy_mesher::material_color_rgba ile birebir hizalıdır (0 dikiş!)
+    let mut col = [0.290, 0.463, 0.165]; // GRASS [74, 118, 42]
+    col = lerp3(col, [0.173, 0.400, 0.141], jungle_t); // JUNGLE_GRASS [44, 102, 36]
+    col = lerp3(col, [0.573, 0.525, 0.227], savanna_t * 0.85); // SAVANNA_GRASS [146, 134, 58]
+    col = lerp3(col, [0.769, 0.682, 0.502], desert_t); // SAND [196, 174, 128]
+    col = lerp3(col, [0.204, 0.337, 0.180], taiga_t); // TAIGA_GRASS [52, 86, 46]
+    col = lerp3(col, [0.408, 0.376, 0.290], tundra_t); // TUNDRA_GROUND [104, 96, 74]
 
-    // Kıyı kumsalı (kutup dışı ılıman/tropikal kıyılar)
-    let beach_t = smoothstep_f32(LANDSCAPE_WATER_Y_M + 3.4, LANDSCAPE_WATER_Y_M + 0.5, h_m)
+    // Kıyı kumsalı (kutup dışı ılıman/tropikal kıyılar) & derin okyanus tabanı (STONE/BASALT)
+    let beach_t = smoothstep_f32(LANDSCAPE_WATER_Y_M + 2.5, LANDSCAPE_WATER_Y_M - 0.5, h_m)
+        * smoothstep_f32(LANDSCAPE_WATER_Y_M - 4.5, LANDSCAPE_WATER_Y_M - 2.5, h_m)
         * smoothstep_f32(1.35, 0.85, slope)
-        * smoothstep_f32(0.72, 0.58, abs_lat);
-    col = lerp3(col, [0.76, 0.68, 0.49], beach_t);
+        * smoothstep_f32(0.92, 0.78, abs_lat);
+    col = lerp3(col, [0.769, 0.682, 0.502], beach_t);
+    let deep_t = smoothstep_f32(LANDSCAPE_WATER_Y_M - 2.5, LANDSCAPE_WATER_Y_M - 5.0, h_m);
+    let deep_col = if h_m < 44.0 {
+        [0.180, 0.188, 0.204] // BASALT
+    } else {
+        [0.298, 0.282, 0.267] // STONE
+    };
+    col = lerp3(col, deep_col, deep_t);
 
-    // Kayalık dağ yamaçları ve dik uçurumlar (çöl kuşağında kızıl kumtaşı, diğer yerlerde Alp graniti)
-    let rock_col = lerp3([0.35, 0.32, 0.28], [0.58, 0.36, 0.24], desert_t);
+    // Kayalık dağ yamaçları ve dik uçurumlar (çöl kuşağında kızıl kumtaşı, diğer yerlerde granit/bazalt)
+    let rock_col = lerp3([0.298, 0.282, 0.267], [0.635, 0.376, 0.235], desert_t);
     let rock_t = smoothstep_f32(420.0, 680.0, h_m).max(smoothstep_f32(1.15, 1.65, slope));
     col = lerp3(col, rock_col, rock_t);
 
     // Kutup buzulları + yüksek Alp karı
-    col = lerp3(col, [0.91, 0.94, 0.98], snow_t);
+    col = lerp3(col, [0.925, 0.949, 0.973], snow_t); // SNOW [236, 242, 248]
 
+    let mut dom_mat = material::GRASS;
+    if jungle_t > 0.5 {
+        dom_mat = material::JUNGLE_GRASS;
+    }
+    if savanna_t > 0.45 {
+        dom_mat = material::SAVANNA_GRASS;
+    }
+    if desert_t > 0.5 {
+        dom_mat = material::SAND;
+    }
+    if taiga_t > 0.5 {
+        dom_mat = material::TAIGA_GRASS;
+    }
+    if tundra_t > 0.45 {
+        dom_mat = material::TUNDRA_GROUND;
+    }
+    if deep_t > 0.5 {
+        dom_mat = if h_m < 44.0 {
+            material::BASALT
+        } else {
+            material::STONE
+        };
+    } else if beach_t > 0.5 {
+        dom_mat = material::SAND;
+    }
+    if rock_t > 0.5 {
+        dom_mat = if desert_t > 0.5 {
+            material::RED_SANDSTONE
+        } else {
+            material::STONE
+        };
+    }
+    if snow_t > 0.5 {
+        dom_mat = material::SNOW;
+    }
+
+    let smooth_code = crate::greedy_mesher::smooth_mat_code(dom_mat);
     [
         (col[0] * 255.0).clamp(0.0, 255.0) as u8,
         (col[1] * 255.0).clamp(0.0, 255.0) as u8,
         (col[2] * 255.0).clamp(0.0, 255.0) as u8,
-        8, // bit3 = smooth
+        8 | (smooth_code << 4), // bit3 = smooth, bit4..7 = smooth_mat_code
     ]
 }
 
 /// 4 Aşamalı Tektonik `PlanetAtlas` + 3B Yerel Dağ/Kanyon/Nehir Detayı (`sky_hud.frag` ile %100 senkron!).
 pub fn sample_landscape_height_m(wx: f32, wz: f32, seed: u64) -> f32 {
+    sample_landscape_height_and_river_m(wx, wz, seed).0
+}
+
+/// Arazi yüksekliği (m) ile yumuşatılmış nehir kanalı faktörünü (`0.0..1.0`) birlikte döndürür.
+pub(crate) fn sample_landscape_height_and_river_m(wx: f32, wz: f32, seed: u64) -> (f32, f32) {
     let s = sample_planet_atlas_fast(wx, wz, seed);
     let (ox, oz) = seed_planet_offset(seed);
     let px = wx + ox;
@@ -278,8 +329,9 @@ pub fn sample_landscape_height_m(wx: f32, wz: f32, seed: u64) -> f32 {
         + (rolling - 0.5) * 18.0 * land_mask
         + (micro - 0.5) * 1.6 * land_mask;
 
-    if land_mask > 0.10 && h < 145.0 && s.mountain_uplift < 0.25 && s.moisture > 0.22 {
-        // Nem + D8 nehir akış birikimi (`s.river_flux`) güdümlü kıvrımlı akarsular
+    let mut river_factor = 0.0f32;
+    if land_mask > 0.10 && h < 118.0 && s.mountain_uplift < 0.25 && s.moisture > 0.22 {
+        // Nem + D8 nehir akış birikimi (`s.river_flux`) güdümlü yumuşak akarsu vadileri (86..145m kuru hendek yok!)
         let rw_x = (fbm2(wx * 0.00022 + 11.4, wz * 0.00022 - 4.2, seed ^ 0x6611, 2) - 0.5) * 680.0;
         let rw_z = (fbm2(wx * 0.00022 - 6.8, wz * 0.00022 + 9.5, seed ^ 0x6622, 2) - 0.5) * 680.0;
         let river_f = fbm2((wx + rw_x) * 0.00017, (wz + rw_z) * 0.00017, seed ^ 0x7711, 3);
@@ -287,15 +339,19 @@ pub fn sample_landscape_height_m(wx: f32, wz: f32, seed: u64) -> f32 {
         let river_half_w = (0.014 + s.river_flux * 0.012).clamp(0.012, 0.026);
         let river_carve =
             (1.0 - ((river_f - 0.5).abs() / river_half_w).clamp(0.0, 1.0)).powf(1.85);
-        let river_allow = (1.0 - ((h - 86.0) / 58.0).clamp(0.0, 1.0)).powf(1.4);
-        let eff_carve = (river_carve * river_allow * flux_gain).clamp(0.0, 1.0);
+        let valley_allow = smoothstep_f32(118.0, 72.0, h);
+        let water_reach = smoothstep_f32(92.0, 70.0, h);
+        let eff_carve = (river_carve * valley_allow * flux_gain).clamp(0.0, 1.0);
         if eff_carve > 0.001 {
-            let river_bed = 55.0 + (rolling - 0.5) * 3.0;
-            h = h * (1.0 - eff_carve) + river_bed * eff_carve;
+            let water_bed = 57.5 + (rolling - 0.5) * 2.4;
+            let gentle_valley = (h - 4.5).max(water_bed);
+            let target_bed = gentle_valley * (1.0 - water_reach) + water_bed * water_reach;
+            h = h * (1.0 - eff_carve) + target_bed * eff_carve;
+            river_factor = (eff_carve * water_reach).clamp(0.0, 1.0);
         }
     }
 
-    h.clamp(4.0, 3450.0)
+    (h.clamp(4.0, 3450.0), river_factor)
 }
 
 #[inline]
@@ -356,6 +412,29 @@ fn raw_cave_field(wx: f32, wy: f32, wz: f32, seed: u64) -> f32 {
     (chamber - 0.72).max(tunnel_score * 1.15)
 }
 
+/// `floor_fade * depth_fade` ile ağırlıklandırılmış mağara boşluk skoru (tavan/taban sarkıt tutarlılığı için).
+#[inline]
+fn faded_cave_field(wx: f32, wy: f32, wz: f32, surf_h: f32, slope: f32, seed: u64) -> f32 {
+    if wy < 10.0 || wy >= surf_h {
+        return -1.0;
+    }
+    let depth = surf_h - wy;
+    let floor_fade = ((wy - 10.0) / 5.0).clamp(0.0, 1.0);
+    let deep_fade = ((depth - 3.8) / 4.2).clamp(0.0, 1.0);
+    let slope_entrance = ((slope - 0.35) / 0.45).clamp(0.0, 1.0)
+        * ((depth - 0.5) / 2.2).clamp(0.0, 1.0)
+        * if surf_h > LANDSCAPE_WATER_Y_M + 8.0 {
+            1.0
+        } else {
+            0.0
+        };
+    let depth_fade = deep_fade.max(slope_entrance);
+    if floor_fade <= 0.001 || depth_fade <= 0.001 {
+        return -1.0;
+    }
+    raw_cave_field(wx, wy, wz, seed) * floor_fade * depth_fade
+}
+
 /// Verilen dünya koordinatında mağara, çıkıntı (overhang) veya kristal mağarası (grotto)
 /// malzemesini döndürür; `None` ise normal arazi katmanı korunur.
 #[inline]
@@ -370,8 +449,8 @@ pub(crate) fn sample_cave_override(
     if wy < 10.0 || surf_h <= LANDSCAPE_WATER_Y_M + 5.0 {
         return None;
     }
-    // Su seviyesinin altında yalnızca kalın kaya tavanı varsa oy (su sızmasını önle)
-    if wy < LANDSCAPE_WATER_Y_M + 2.0 && surf_h <= LANDSCAPE_WATER_Y_M + 10.0 {
+    // Su seviyesinin altında yalnızca kalın kaya tavanı varsa oy (kıyı uçurumlarında su sızmasını önle)
+    if wy < LANDSCAPE_WATER_Y_M + 3.0 && surf_h <= LANDSCAPE_WATER_Y_M + 10.0 + slope * 6.0 {
         return None;
     }
     // Doğuş alanı (0, 0) çevresinde yüzeye yakın çöküntü açma
@@ -381,7 +460,6 @@ pub(crate) fn sample_cave_override(
     }
 
     let depth = surf_h - wy;
-    let floor_fade = ((wy - 10.0) / 5.0).clamp(0.0, 1.0);
 
     // 1. Dik yamaçlarda ve sırtlarda dramatik 3B uçurum çıkıntıları / oyukları (overhang)
     if slope > 0.62 && depth > 0.5 && depth < 13.5 && surf_h > LANDSCAPE_WATER_Y_M + 7.0 {
@@ -392,31 +470,18 @@ pub(crate) fn sample_cave_override(
         }
     }
 
-    let deep_fade = ((depth - 3.8) / 4.2).clamp(0.0, 1.0);
-    let slope_entrance = ((slope - 0.35) / 0.45).clamp(0.0, 1.0)
-        * ((depth - 0.5) / 2.2).clamp(0.0, 1.0)
-        * if surf_h > LANDSCAPE_WATER_Y_M + 8.0 {
-            1.0
-        } else {
-            0.0
-        };
-    let depth_fade = deep_fade.max(slope_entrance);
-    if depth_fade <= 0.001 {
-        return None;
-    }
-
-    let field = raw_cave_field(wx, wy, wz, seed) * floor_fade * depth_fade;
+    let field = faded_cave_field(wx, wy, wz, surf_h, slope, seed);
     if field <= -0.09 {
         return None;
     }
     let is_grotto = vnoise3(wx * 0.014, wy * 0.020, wz * 0.014, seed ^ 0xC715) > 0.57;
 
     if field > 0.0 {
-        // Mağara içi: sarkıtlar, dikitler ve parlayan kristal kümeleri
+        // Mağara içi: sarkıtlar, dikitler ve parlayan kristal kümeleri (tavan/taban tutarlı `faded_cave_field` ile!)
         let col = vnoise2(wx * 0.42, wz * 0.42, seed ^ 0x57A1);
-        if col > 0.74 {
-            let near_ceil = raw_cave_field(wx, wy + 1.8, wz, seed) <= 0.0;
-            let near_floor = raw_cave_field(wx, wy - 1.8, wz, seed) <= 0.0;
+        if col > 0.74 && depth > 2.8 {
+            let near_ceil = faded_cave_field(wx, wy + 1.8, wz, surf_h, slope, seed) <= 0.0;
+            let near_floor = faded_cave_field(wx, wy - 1.8, wz, surf_h, slope, seed) <= 0.0;
             if near_ceil || near_floor {
                 let tip_crystal = is_grotto && col > 0.81;
                 return Some(if tip_crystal {
@@ -428,8 +493,8 @@ pub(crate) fn sample_cave_override(
         }
 
         if is_grotto {
-            let near_wall = raw_cave_field(wx, wy - 1.3, wz, seed) <= 0.0
-                || raw_cave_field(wx, wy + 1.3, wz, seed) <= 0.0;
+            let near_wall = faded_cave_field(wx, wy - 1.3, wz, surf_h, slope, seed) <= 0.0
+                || faded_cave_field(wx, wy + 1.3, wz, surf_h, slope, seed) <= 0.0;
             if near_wall {
                 let c_noise = vnoise3(wx * 0.28, wy * 0.28, wz * 0.28, seed ^ 0xE317);
                 if c_noise > 0.73 {

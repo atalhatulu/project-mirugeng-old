@@ -199,7 +199,8 @@ pub fn generate_flora_around(
                 }
                 let ground_y = exact_voxel_top_12_5cm(surf_h);
                 let (abs_lat, temp, moist, _) = sample_planet_climate(wx_f, wz_f, surf_h, seed);
-                let biome = crate::biome_gen::classify_biome(abs_lat, temp, moist);
+                let biome =
+                    crate::biome_gen::classify_biome_dithered(abs_lat, temp, moist, wx_f, wz_f, seed);
                 let slope = approx_slope(wx_f, wz_f, surf_h, 1.5, seed);
                 if slope > 1.15 {
                     continue;
@@ -208,9 +209,11 @@ pub fn generate_flora_around(
                 let yaw = rand_u64(&mut h_rng) * std::f32::consts::TAU;
                 let prob = rand_u64(&mut h_rng);
 
-                // Su kıyısı sazlıkları (`SPECIES_OAK` slotu): tüm ılıman/tropik/savana/tayga kıyılarında kümelenir
+                // Su kıyısı sazlıkları (`SPECIES_OAK` slotu): gerçek su kenarında (`WATER_Y - 0.15 .. +0.85`) kümelenir
                 let near_water = surf_h < LANDSCAPE_WATER_Y_M + 2.8;
-                if near_water
+                let reed_zone =
+                    surf_h >= LANDSCAPE_WATER_Y_M - 0.15 && surf_h <= LANDSCAPE_WATER_Y_M + 0.85;
+                if reed_zone
                     && slope < 0.72
                     && matches!(
                         biome,
@@ -289,7 +292,7 @@ pub fn generate_flora_around(
                 if slope > 0.78 {
                     continue;
                 }
-                if temp < 0.16 {
+                if biome == crate::biome_gen::BiomeId::Tundra || temp < 0.16 {
                     // Tundra ve yüksek alpin liken/yosun öbekleri
                     if prob < 0.18 && surf_h < 520.0 {
                         let lv = 0.85 + rand_u64(&mut h_rng) * 0.25;
@@ -300,7 +303,7 @@ pub fn generate_flora_around(
                     }
                     continue;
                 }
-                if moist < 0.28 && temp > 0.44 {
+                if biome == crate::biome_gen::BiomeId::Desert || (moist < 0.28 && temp > 0.44) {
                     // Çöl ve kurak step bodur çalısı
                     if prob < 0.14 {
                         let dv = 0.85 + rand_u64(&mut h_rng) * 0.26;
@@ -338,8 +341,15 @@ pub fn generate_flora_around(
                     });
                 }
 
-                // Kelebekler (`SPECIES_JUNGLE`) ve su kıyısı yusufçukları (`SPECIES_CACTUS`)
-                if matches!(
+                // Su kıyısı yusufçukları (`SPECIES_CACTUS`) ve kelebekler (`SPECIES_JUNGLE`) — doğal ~0.18..0.26 m boyut!
+                if temp > 0.24 && surf_h < LANDSCAPE_WATER_Y_M + 4.8 && roll > 0.942 {
+                    let fly_y = ground_y + 0.55 + rand_u64(&mut h_rng) * 0.9;
+                    let d_scale = 0.47 + rand_u64(&mut h_rng) * 0.21;
+                    lists[SPECIES_CACTUS].push(FloraInstanceRaw {
+                        pos_scale: [rx, fly_y, rz, d_scale],
+                        rot_color: [yaw, 0.28, 0.86, 0.74],
+                    });
+                } else if matches!(
                     biome,
                     crate::biome_gen::BiomeId::TemperateForest
                         | crate::biome_gen::BiomeId::Jungle
@@ -357,15 +367,10 @@ pub fn generate_flora_around(
                         [0.98, 0.55, 0.82]
                     };
                     let fly_y = ground_y + 0.85 + rand_u64(&mut h_rng) * 1.45;
+                    let b_scale = 0.39 + rand_u64(&mut h_rng) * 0.175;
                     lists[SPECIES_JUNGLE].push(FloraInstanceRaw {
-                        pos_scale: [rx, fly_y, rz, 0.85 + rand_u64(&mut h_rng) * 0.45],
+                        pos_scale: [rx, fly_y, rz, b_scale],
                         rot_color: [yaw, b_col[0], b_col[1], b_col[2]],
-                    });
-                } else if temp > 0.24 && roll > 0.942 && surf_h < LANDSCAPE_WATER_Y_M + 4.8 {
-                    let fly_y = ground_y + 0.55 + rand_u64(&mut h_rng) * 0.9;
-                    lists[SPECIES_CACTUS].push(FloraInstanceRaw {
-                        pos_scale: [rx, fly_y, rz, 0.9 + rand_u64(&mut h_rng) * 0.4],
-                        rot_color: [yaw, 0.28, 0.86, 0.74],
                     });
                 }
 
@@ -399,7 +404,7 @@ pub fn generate_flora_around(
                     let m_tint = if pal_m < 0.65 {
                         [1.0, 0.95, 0.95]
                     } else {
-                        [0.68, 0.48, 0.30]
+                        [0.82, 0.62, 0.44]
                     };
                     let scale = 0.75 + rand_u64(&mut h_rng) * 0.65;
                     lists[SPECIES_PINE].push(FloraInstanceRaw {
@@ -407,7 +412,7 @@ pub fn generate_flora_around(
                         rot_color: [yaw, m_tint[0], m_tint[1], m_tint[2]],
                     });
                 } else if temp > 0.26 && moist > 0.34 && (patch > 0.56 || roll < 0.24) {
-                    // Kümelenmiş kır çiçekleri: yama gürültüsüne göre uyumlu renk öbekleri
+                    // Kümelenmiş kır çiçekleri: yama gürültüsüne göre uyumlu renk öbekleri (0.38..0.62 m)
                     let pal_r = (patch * 0.65 + rand_u64(&mut h_rng) * 0.35).clamp(0.0, 0.999);
                     let tint = if pal_r < 0.22 {
                         [0.74, 0.42, 0.98] // Mor lavanta öbeği
@@ -420,7 +425,7 @@ pub fn generate_flora_around(
                     } else {
                         [1.00, 0.88, 0.20] // Altın sarısı
                     };
-                    let scale = 0.64 + rand_u64(&mut h_rng) * 0.82;
+                    let scale = 1.06 + rand_u64(&mut h_rng) * 0.66;
                     lists[SPECIES_FLOWER].push(FloraInstanceRaw {
                         pos_scale: [rx, ground_y, rz, scale],
                         rot_color: [yaw, tint[0], tint[1], tint[2]],
@@ -483,7 +488,8 @@ pub fn generate_flora_around(
                 let wz_f = wz as f32;
                 let surf_h = sample_landscape_height_m(wx_f, wz_f, seed);
                 let (abs_lat, temp, moist, _) = sample_planet_climate(wx_f, wz_f, surf_h, seed);
-                let biome = crate::biome_gen::classify_biome(abs_lat, temp, moist);
+                let biome =
+                    crate::biome_gen::classify_biome_dithered(abs_lat, temp, moist, wx_f, wz_f, seed);
                 let base_sky_y = surf_h.max(LANDSCAPE_WATER_Y_M) + 25.0 + rand_u64(&mut h_rng) * 70.0;
                 let flock_yaw = rand_u64(&mut h_rng) * std::f32::consts::TAU;
                 let flock_cnt = 2 + (rand_u64(&mut h_rng) * 3.0) as usize;

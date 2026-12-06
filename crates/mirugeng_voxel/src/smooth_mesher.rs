@@ -162,7 +162,8 @@ pub fn smooth_mesh_chunk(
 
     // Su yüzeyi: yalnızca gerçekten su altında kalan hücrelere çiz (tepeden gri su üçgeni taşmaz!)
     if min_h < LANDSCAPE_WATER_Y_M {
-        let wrgba = material_color_rgba(material::WATER, LANDSCAPE_WATER_Y_M, 2);
+        let mut wrgba = material_color_rgba(material::WATER, LANDSCAPE_WATER_Y_M, 2);
+        wrgba[3] |= crate::greedy_mesher::smooth_mat_code(material::WATER) << 4;
         for gz in 0..GREEDY_CHUNK_SIZE {
             for gx in 0..GREEDY_CHUNK_SIZE {
                 let h00 = heights[gx + gz * G];

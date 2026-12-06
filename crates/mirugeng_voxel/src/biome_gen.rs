@@ -19,7 +19,7 @@ pub enum BiomeId {
 /// İklim parametrelerinden (`abs_lat`, `temp`, `moisture`) tek merkezli biyom seçimi.
 #[inline]
 pub fn classify_biome(abs_lat: f32, temp: f32, moisture: f32) -> BiomeId {
-    if abs_lat > 0.90 || temp < 0.14 {
+    if abs_lat > 0.955 || temp < 0.16 {
         BiomeId::Tundra
     } else if moisture < 0.24 && temp > 0.56 {
         BiomeId::Desert
@@ -119,13 +119,21 @@ pub fn stamp_temperate_feature(
             for ly in ly0..=ly1 {
                 let wy = base_y + (ly as f32 - 0.5) * voxel_m;
                 let dy = wy - ty;
-                if dy < -0.2 {
+                if dy < -1.20 {
                     continue;
                 }
                 let mat = match feature {
                     ForestFeature::FallenLog => {
                         let log_r = (0.34f32).max(voxel_m * 0.58);
-                        if along.abs() <= 2.3 && (perp * perp + (dy - log_r * 0.7).powi(2)) <= log_r * log_r {
+                        if dy < 0.0 {
+                            if along.abs() <= 2.3 && perp.abs() <= log_r * 0.95 {
+                                material::DIRT
+                            } else {
+                                material::AIR
+                            }
+                        } else if along.abs() <= 2.3
+                            && (perp * perp + (dy - log_r * 0.7).powi(2)) <= log_r * log_r
+                        {
                             if dy > log_r * 1.15 && (along * 3.1).sin() > 0.25 {
                                 material::MOSS_STONE
                             } else {
@@ -137,16 +145,24 @@ pub fn stamp_temperate_feature(
                     }
                     ForestFeature::MossyBoulder => {
                         let br = (tree_h * 0.65).max(0.75);
-                        let d2 = (dx * dx + dz * dz) / (br * br)
-                            + (dy - br * 0.35).powi(2) / (br * br * 0.55);
-                        if d2 <= 1.0 {
-                            if dy > br * 0.55 {
-                                material::MOSS_STONE
-                            } else {
+                        if dy < 0.0 {
+                            if (dx * dx + dz * dz) <= br * br * 0.85 {
                                 material::STONE
+                            } else {
+                                material::AIR
                             }
                         } else {
-                            material::AIR
+                            let d2 = (dx * dx + dz * dz) / (br * br)
+                                + (dy - br * 0.35).powi(2) / (br * br * 0.55);
+                            if d2 <= 1.0 {
+                                if dy > br * 0.55 {
+                                    material::MOSS_STONE
+                                } else {
+                                    material::STONE
+                                }
+                            } else {
+                                material::AIR
+                            }
                         }
                     }
                     ForestFeature::Oak
@@ -191,7 +207,7 @@ impl BiomeProp {
             Self::AncientStoneArch => 3.20,
             Self::WatchtowerRuin => 2.60,
             Self::GiantGlowingMushroom => 2.80,
-            Self::OasisPalmBoulder => 2.80,
+            Self::OasisPalmBoulder => 3.20,
         }
     }
 
@@ -323,7 +339,7 @@ pub fn stamp_biome_prop(
         .clamp(0, PADDED_SIZE as i32 - 1) as usize;
     let lz1 = (((tz + max_r - base_z) / voxel_m).ceil() as i32 + 1)
         .clamp(0, PADDED_SIZE as i32 - 1) as usize;
-    let ly0 = (((ty - 0.15 - base_y) / voxel_m).floor() as i32 + 1)
+    let ly0 = (((ty - 1.25 - base_y) / voxel_m).floor() as i32 + 1)
         .clamp(0, PADDED_SIZE as i32 - 1) as usize;
     let ly1 = (((ty + max_h - base_y) / voxel_m).ceil() as i32 + 1)
         .clamp(0, PADDED_SIZE as i32 - 1) as usize;
@@ -343,7 +359,53 @@ pub fn stamp_biome_prop(
             for ly in ly0..=ly1 {
                 let wy = base_y + (ly as f32 - 0.5) * voxel_m;
                 let dy = wy - ty;
-                if dy < -0.10 {
+                if dy < -1.20 {
+                    continue;
+                }
+
+                // Eğimli arazide yokuş aşağı kenarların havada kalmasını önleyen zemin temeli (`-1.20 <= dy < 0.0`)
+                if dy < 0.0 {
+                    let fnd = match prop {
+                        BiomeProp::MushroomCluster => {
+                            if r_xz <= 0.32 { material::BIRCH_WOOD } else { material::AIR }
+                        }
+                        BiomeProp::Campfire => {
+                            if r_xz <= 0.88 { material::STONE } else { material::AIR }
+                        }
+                        BiomeProp::RuinsPillar => {
+                            if rx.abs() <= 0.68 && rz.abs() <= 0.68 { material::STONE } else { material::AIR }
+                        }
+                        BiomeProp::DesertCairn => {
+                            if rx.abs() <= 0.62 && rz.abs() <= 0.62 { material::STONE } else { material::AIR }
+                        }
+                        BiomeProp::IceSpire => {
+                            if r_xz <= 0.78 { material::PACKED_ICE } else { material::AIR }
+                        }
+                        BiomeProp::AncientStoneArch => {
+                            if rx.abs() <= 2.45 && rz.abs() <= 1.25 { material::STONE } else { material::AIR }
+                        }
+                        BiomeProp::WatchtowerRuin => {
+                            if rx.abs() <= 1.68 && rz.abs() <= 1.68 { material::STONE } else { material::AIR }
+                        }
+                        BiomeProp::GiantGlowingMushroom => {
+                            if r_xz <= 0.50 { material::BIRCH_WOOD } else { material::AIR }
+                        }
+                        BiomeProp::OasisPalmBoulder => {
+                            if ((rx + 0.75).powi(2) + (rz + 0.45).powi(2)) <= 1.15
+                                || ((rx - 0.85).powi(2) + (rz - 0.55).powi(2)) <= 0.85
+                            {
+                                material::STONE
+                            } else {
+                                material::AIR
+                            }
+                        }
+                    };
+                    if fnd != material::AIR && lx < PADDED_SIZE && ly < PADDED_SIZE && lz < PADDED_SIZE {
+                        let cur = chunk.get(lx, ly, lz);
+                        if cur == material::AIR || cur == material::LEAVES || cur == material::BIRCH_LEAVES {
+                            chunk.set(lx, ly, lz, fnd);
+                        }
+                    }
                     continue;
                 }
 
@@ -431,8 +493,10 @@ pub fn stamp_biome_prop(
                             let frac = (1.0 - dy / spire_h).clamp(0.0, 1.0);
                             let rad = 0.68 * frac + 0.10;
                             if r_xz <= rad {
-                                if r_xz <= rad * 0.42 && dy > 0.4 {
-                                    material::CRYSTAL
+                                if r_xz <= rad * 0.42 && dy > 0.35 {
+                                    material::ICE_CORE
+                                } else if dy < 1.25 {
+                                    material::PACKED_ICE
                                 } else {
                                     material::SNOW
                                 }
@@ -458,8 +522,9 @@ pub fn stamp_biome_prop(
                         let in_arch =
                             dy >= 2.20 && arch_r >= 1.32 && arch_r <= 2.15 && rz.abs() <= 0.48;
                         let in_altar = dy > 0.36 && dy <= 0.92 && rx.abs() <= 0.38 && rz.abs() <= 0.38;
-                        let in_crystal =
-                            dy > 0.92 && dy <= 1.48 && (rx.abs() + rz.abs()) <= 0.28 * (1.55 - dy);
+                        let in_crystal = dy > 0.92
+                            && dy <= 1.48
+                            && (rx.abs() + rz.abs()) <= (0.36 * (1.65 - dy)).max(0.18);
                         if in_crystal {
                             material::CRYSTAL
                         } else if in_base || in_pillars || in_arch || in_altar {
@@ -474,25 +539,30 @@ pub fn stamp_biome_prop(
                             && rx.abs() <= 1.45
                             && rz.abs() >= 1.02
                             && rz.abs() <= 1.45;
-                        // Bir köşe yıkılmış görünüm için daha kısa bırakılır
+                        // Bir köşe yıkılmış görünüm için daha kısa bırakılır (ama korkuluk üstünde kalır)
                         let post_max_h = if rx > 0.0 && rz > 0.0 { 3.15 } else { 4.65 };
                         let in_post = is_corner && dy > 0.55 && dy <= post_max_h;
-                        let plank_gap = ((rx * 3.8).sin() * (rz * 2.4).cos()) > -0.62;
+                        let on_joist = rx.abs() <= 0.20
+                            || rz.abs() <= 0.20
+                            || rx.abs() >= 1.12
+                            || rz.abs() >= 1.12;
+                        let plank_gap = on_joist || ((rx * 3.8).sin() * (rz * 2.4).cos()) > -0.58;
                         let in_deck = dy >= 2.15
                             && dy <= 2.42
                             && rx.abs() <= 1.55
                             && rz.abs() <= 1.55
                             && plank_gap;
-                        let in_rail = dy >= 3.05
-                            && dy <= 3.30
+                        // Korkuluklar doğrudan döşeme üstüne (dy = 2.42..2.86) ve köşe direklerine bağlanır
+                        let in_rail = dy >= 2.42
+                            && dy <= 2.86
                             && ((rx.abs() >= 1.25 && rx.abs() <= 1.48 && rz.abs() <= 1.35)
-                                || (rz.abs() >= 1.25 && rz.abs() <= 1.48 && rx.abs() <= 1.35))
-                            && !(rx > 0.4 && rz > 0.4);
-                        let in_brazier =
-                            dy > 2.42 && dy <= 2.82 && (rx * rx + rz * rz).sqrt() <= 0.32;
+                                || (rz.abs() >= 1.25 && rz.abs() <= 1.48 && rx.abs() <= 1.35));
+                        let brazier_r = (rx * rx + rz * rz).sqrt();
+                        let in_brazier_base = dy > 2.42 && dy <= 2.62 && brazier_r <= 0.42;
+                        let in_brazier = dy > 2.62 && dy <= 2.88 && brazier_r <= 0.28;
                         if in_brazier {
                             material::CAMPFIRE_EMBER
-                        } else if in_plinth {
+                        } else if in_brazier_base || in_plinth {
                             if ((wx * 2.0).sin() * (wz * 2.0).cos()) > 0.3 {
                                 material::MOSS_STONE
                             } else {
@@ -511,24 +581,22 @@ pub fn stamp_biome_prop(
                         let stem_r = 0.46 - (dy / 3.5).clamp(0.0, 1.0) * 0.14;
                         if dy <= 3.35 && sr <= stem_r {
                             material::BIRCH_WOOD
-                        } else if dy >= 2.65 && dy <= 4.55 {
+                        } else if dy >= 2.68 && dy <= 4.55 {
                             let cx = rx - 0.20;
                             let cr = (cx * cx + rz * rz).sqrt();
                             let ny = ((dy - 2.75) / 1.75).clamp(0.0, 1.0);
                             let dome_r = 2.35 * (1.0 - ny * ny * 0.82).sqrt();
-                            if cr <= dome_r && dy >= 2.75 + (cr / 2.35) * 0.25 {
+                            let cap_floor = 2.75 + (cr / 2.35) * 0.25;
+                            if cr <= dome_r && dy >= cap_floor {
                                 let spot = ((cx * 3.6).sin() * (rz * 3.6).cos()) > 0.62 && ny > 0.35;
-                                if spot {
+                                let gill_glow = dy <= cap_floor + 0.18
+                                    && cr >= 0.45
+                                    && ((cx * 5.2).sin() * (rz * 5.2).cos()) > 0.52;
+                                if spot || gill_glow {
                                     material::CRYSTAL
                                 } else {
                                     material::MUSHROOM_CAP
                                 }
-                            } else if dy < 2.95
-                                && cr >= 0.55
-                                && cr <= 2.05
-                                && ((cx * 5.2).sin() * (rz * 5.2).cos()) > 0.55
-                            {
-                                material::CRYSTAL
                             } else {
                                 material::AIR
                             }
@@ -558,7 +626,7 @@ pub fn stamp_biome_prop(
                             let ang = fz.atan2(fx);
                             let frond_wave = (ang * 6.0).cos();
                             let target_y = 4.15 - (fr * 0.38).powi(2) + frond_wave * 0.12;
-                            if fr <= 1.85 && frond_wave > 0.18 && (dy - target_y).abs() <= 0.22 {
+                            if fr <= 1.85 && (fr <= 0.42 || frond_wave > 0.14) && (dy - target_y).abs() <= 0.22 {
                                 material::LEAVES
                             } else {
                                 material::AIR
@@ -635,5 +703,26 @@ mod tests {
             }
             assert!(count > 10, "{prop:?} en az 10 voksel uretmeli, uretilen={count}");
         }
+
+        // IceSpire içinde sıcak turuncu CRYSTAL yerine soğuk ICE_CORE bulunmalı
+        let mut ice_chunk = PaddedChunk::new_empty();
+        stamp_biome_prop(&mut ice_chunk, BiomeProp::IceSpire, 2.0, 1.5, 2.0, 0.0, 0.0, 0.0, 0.125, 0.0);
+        let mut has_ice_core = false;
+        let mut has_orange_crystal = false;
+        for z in 0..PADDED_SIZE {
+            for y in 0..PADDED_SIZE {
+                for x in 0..PADDED_SIZE {
+                    let m = ice_chunk.get(x, y, z);
+                    if m == material::ICE_CORE {
+                        has_ice_core = true;
+                    } else if m == material::CRYSTAL {
+                        has_orange_crystal = true;
+                    }
+                }
+            }
+        }
+        assert!(has_ice_core, "IceSpire soguk ICE_CORE icermeli");
+        assert!(!has_orange_crystal, "IceSpire sicak turuncu CRYSTAL icermemeli");
+        assert!(BiomeProp::OasisPalmBoulder.max_radius_m() >= 3.2);
     }
 }

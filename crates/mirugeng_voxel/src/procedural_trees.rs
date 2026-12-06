@@ -150,9 +150,12 @@ pub struct TreeSkeleton {
     pub total_height: f32,
 }
 
-/// Her ağaç konumu ve tohumu için 3 seviyeli budaklı dal iskeleti ve
-/// köşeli/basamaklı anizotropik yaprak rafları oluşturur.
-pub fn build_tree_skeleton(kind: ProcTreeKind, tree_seed: u64, voxel_m: f32) -> TreeSkeleton {
+/// Ortak deterministik ağaç temel boyutları ve ilk RNG durumu (`build_tree_skeleton` ve `stamp_coarse_tree` %100 senkron).
+#[inline]
+pub(crate) fn sample_tree_dims(
+    kind: ProcTreeKind,
+    tree_seed: u64,
+) -> (u8, u8, f32, f32, f32, f32, f32, u64) {
     let mut rng = tree_seed ^ 0x9E37_79B9_7F4A_7C15;
     let base_yaw = rng_f32(&mut rng) * std::f32::consts::TAU;
     let lean_x = (rng_f32(&mut rng) - 0.5) * 0.14;
@@ -169,6 +172,14 @@ pub fn build_tree_skeleton(kind: ProcTreeKind, tree_seed: u64, voxel_m: f32) -> 
     };
 
     let height = h_min + rng_f32(&mut rng) * (h_max - h_min);
+    (trunk_mat, leaf_mat, base_r, base_yaw, lean_x, lean_z, height, rng)
+}
+
+/// Her ağaç konumu ve tohumu için 3 seviyeli budaklı dal iskeleti ve
+/// köşeli/basamaklı anizotropik yaprak rafları oluşturur.
+pub fn build_tree_skeleton(kind: ProcTreeKind, tree_seed: u64, voxel_m: f32) -> TreeSkeleton {
+    let (trunk_mat, leaf_mat, base_r, base_yaw, lean_x, lean_z, height, mut rng) =
+        sample_tree_dims(kind, tree_seed);
     let r0 = base_r.max(voxel_m * 0.58);
     let min_twig_r = (voxel_m * 0.48).max(0.11);
     let mut trunk_segs = Vec::with_capacity(64);
@@ -186,22 +197,22 @@ pub fn build_tree_skeleton(kind: ProcTreeKind, tree_seed: u64, voxel_m: f32) -> 
         ProcTreeKind::Acacia => 0.54,
         _ => 0.64,
     };
+    let wiggle_amp = match kind {
+        ProcTreeKind::Pine => 0.16,
+        ProcTreeKind::Acacia => 0.52,
+        ProcTreeKind::Jungle => 0.28,
+        _ => 0.34,
+    };
     let segs = 5usize;
     let mut prev = Vec3::ZERO;
     for s in 1..=segs {
         let f = s as f32 / segs as f32;
         let y = height * trunk_top_frac * f;
-        let wiggle_amp = match kind {
-            ProcTreeKind::Pine => 0.16,
-            ProcTreeKind::Acacia => 0.52,
-            ProcTreeKind::Jungle => 0.28,
-            _ => 0.34,
-        };
         let wiggle_x = (f * 3.7 + base_yaw).sin() * wiggle_amp * f;
         let wiggle_z = (f * 3.1 + base_yaw).cos() * wiggle_amp * f;
         let next = Vec3::new(lean_x * y + wiggle_x, y, lean_z * y + wiggle_z);
         let ra = r0 * (1.0 - (f - 1.0 / segs as f32) * 0.52);
-        let rb = (r0 * (1.0 - f * 0.58)).max(voxel_m * 0.46);
+        let rb = (r0 * (1.0 - f * 0.58)).max(min_twig_r);
         trunk_segs.push((prev, next, ra, rb));
         max_y = max_y.max(next.y + 0.5);
         prev = next;
@@ -259,9 +270,9 @@ pub fn build_tree_skeleton(kind: ProcTreeKind, tree_seed: u64, voxel_m: f32) -> 
         let golden = 2.399_963_2f32;
         for ti in 0..tiers {
             let f = ti as f32 / tiers.max(1) as f32;
-            let y = height * (0.24 + f * 0.66);
-            let wiggle_x = (f * 3.7 + base_yaw).sin() * 0.16 * f;
-            let wiggle_z = (f * 3.1 + base_yaw).cos() * 0.16 * f;
+            let y = height * (0.22 + f * 0.70);
+            let wiggle_x = (f * 3.7 + base_yaw).sin() * wiggle_amp * f;
+            let wiggle_z = (f * 3.1 + base_yaw).cos() * wiggle_amp * f;
             let start = Vec3::new(lean_x * y + wiggle_x, y, lean_z * y + wiggle_z);
             let tier_reach =
                 (3.3 * (1.0 - f * 0.74) + (rng_f32(&mut rng) - 0.5) * 0.45).max(0.80);
@@ -293,7 +304,7 @@ pub fn build_tree_skeleton(kind: ProcTreeKind, tree_seed: u64, voxel_m: f32) -> 
                     dir,
                     Vec3::Y,
                     arm_len,
-                    0.24 + rng_f32(&mut rng) * 0.10,
+                    0.28 + rng_f32(&mut rng) * 0.10,
                     arm_w,
                     0.22 + rng_f32(&mut rng) * 0.14,
                 );
@@ -302,7 +313,7 @@ pub fn build_tree_skeleton(kind: ProcTreeKind, tree_seed: u64, voxel_m: f32) -> 
                     dir,
                     Vec3::Y,
                     arm_len * 0.85,
-                    0.22 + rng_f32(&mut rng) * 0.10,
+                    0.26 + rng_f32(&mut rng) * 0.10,
                     arm_w * 0.88,
                     0.34 + rng_f32(&mut rng) * 0.16,
                 );
@@ -329,20 +340,20 @@ pub fn build_tree_skeleton(kind: ProcTreeKind, tree_seed: u64, voxel_m: f32) -> 
             }
         }
 
-        // Sivri ve kademeli çam tepesi
+        // Sivri ve kademeli çam tepesi (boşluk bırakmadan gövde ucuna oturur)
         for sp in 0..4 {
             let sf = sp as f32;
             let s_ang = base_yaw + sf * 1.9;
             let dir = Vec3::new(s_ang.cos(), 0.0, s_ang.sin());
-            let off = Vec3::new(dir.x * 0.16, 0.20 + sf * 0.38, dir.z * 0.16);
-            let r_top = (0.64 - sf * 0.12).max(0.28);
+            let off = Vec3::new(dir.x * 0.16, 0.15 + sf * 0.34, dir.z * 0.16);
+            let r_top = (0.86 - sf * 0.14).max(0.28);
             push_shelf(
                 trunk_tip + off,
                 dir,
                 Vec3::Y,
                 r_top,
-                0.26,
-                r_top * 0.58,
+                0.28,
+                r_top * 0.62,
                 0.18,
             );
         }
@@ -364,9 +375,9 @@ pub fn build_tree_skeleton(kind: ProcTreeKind, tree_seed: u64, voxel_m: f32) -> 
             };
             let f_t = (start_y / (height * trunk_top_frac)).clamp(0.0, 1.0);
             let start = Vec3::new(
-                lean_x * start_y + (f_t * 3.7 + base_yaw).sin() * 0.34 * f_t,
+                lean_x * start_y + (f_t * 3.7 + base_yaw).sin() * wiggle_amp * f_t,
                 start_y,
-                lean_z * start_y + (f_t * 3.1 + base_yaw).cos() * 0.34 * f_t,
+                lean_z * start_y + (f_t * 3.1 + base_yaw).cos() * wiggle_amp * f_t,
             );
             let ang = base_yaw + bi as f32 * golden + (rng_f32(&mut rng) - 0.5) * 0.44;
             let b_dir = Vec3::new(ang.cos(), 0.0, ang.sin());
@@ -601,6 +612,11 @@ pub fn build_tree_skeleton(kind: ProcTreeKind, tree_seed: u64, voxel_m: f32) -> 
         max_r = max_r.max(anchor.xz().length() + 0.5);
     }
 
+    let rad_cap = if kind == ProcTreeKind::Jungle {
+        11.5
+    } else {
+        9.2
+    };
     TreeSkeleton {
         kind,
         trunk_mat,
@@ -608,7 +624,7 @@ pub fn build_tree_skeleton(kind: ProcTreeKind, tree_seed: u64, voxel_m: f32) -> 
         trunk_segs,
         leaf_shelves,
         willow_strands,
-        max_radius: max_r.min(8.5),
+        max_radius: max_r.min(rad_cap),
         total_height: (max_y + 0.5).max(height + 1.5),
     }
 }

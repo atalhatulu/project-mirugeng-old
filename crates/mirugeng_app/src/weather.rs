@@ -110,32 +110,38 @@ impl WeatherSystem {
             WeatherMode::Storm => (1.0, 0.0, Vec2::new(8.5, 3.6), true),
             WeatherMode::Snow => (0.0, 0.90, Vec2::new(2.2, 1.1), false),
             WeatherMode::AutoBiome => {
-                let cycle = (self.auto_clock * 0.035).sin() * 0.5 + 0.5;
+                // Açılışta (auto_clock = 0) temiz hava fazından başlayıp doğal açık-yağışlı döngüye girer.
+                let cycle = (self.auto_clock * 0.035 - std::f32::consts::FRAC_PI_2).sin() * 0.5 + 0.5;
                 match biome {
                     BiomeId::Tundra => {
-                        let s = (0.60 + cycle * 0.38).clamp(0.0, 1.0);
-                        (0.0, s, Vec2::new(3.6, 1.8), false)
+                        let s = ((cycle - 0.36) * 1.48).clamp(0.0, 0.92);
+                        let w = if s > 0.1 {
+                            Vec2::new(3.6, 1.8)
+                        } else {
+                            Vec2::new(2.2, 1.0)
+                        };
+                        (0.0, s, w, false)
                     }
                     BiomeId::Taiga => {
-                        let s = ((moisture * 0.6 + cycle * 0.5 - 0.32) * 1.4).clamp(0.0, 0.95);
+                        let s = ((moisture * 0.42 + cycle * 0.68 - 0.52) * 1.4).clamp(0.0, 0.95);
                         (0.0, s, Vec2::new(2.6, 1.2), false)
                     }
                     BiomeId::Jungle => {
-                        let r = ((moisture * 0.75 + cycle * 0.45 - 0.36) * 1.4).clamp(0.0, 1.0);
+                        let r = ((moisture * 0.35 + cycle * 0.85 - 0.58) * 1.45).clamp(0.0, 1.0);
                         let storm = r > 0.82;
                         let w = if storm {
                             Vec2::new(6.8, 2.9)
                         } else {
-                            Vec2::new(3.4, 1.5)
+                            Vec2::new(3.0, 1.3)
                         };
                         (r, 0.0, w, storm)
                     }
                     BiomeId::TemperateForest => {
-                        let drive = (moisture * 0.70 + cycle * 0.45 - 0.52).clamp(0.0, 1.0);
+                        let drive = (moisture * 0.48 + cycle * 0.65 - 0.58).clamp(0.0, 1.0);
                         (drive, 0.0, Vec2::new(2.6, 1.1), false)
                     }
                     BiomeId::Savanna => {
-                        let drive = ((moisture * 0.5 + cycle * 0.35 - 0.62) * 1.2).clamp(0.0, 0.45);
+                        let drive = ((moisture * 0.40 + cycle * 0.45 - 0.62) * 1.2).clamp(0.0, 0.45);
                         (drive, 0.0, Vec2::new(4.2, 1.4), false)
                     }
                     BiomeId::Desert => (0.0, 0.0, Vec2::new(5.0, 1.8), false),

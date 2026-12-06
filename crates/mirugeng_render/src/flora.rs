@@ -224,11 +224,11 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
             &mut verts, &mut idxs, base_v, 0.0, 0.0, 0.036, 0.036, 0.29, 0.36, 0.65, 0.85, 0.92,
             1.0, center_col, 0.0,
         );
-        // 4 adet 3B taç yaprak (tint_mask = 1.0 -> örnek çiçek rengini alır)
+        // 4 adet 3B taç yaprak (tint_mask = 2.0 -> örnek çiçek rengini alır, kök toprağı karışmaz)
         for &(px, pz) in &[(0.065, 0.0), (-0.065, 0.0), (0.0, 0.065), (0.0, -0.065)] {
             add_voxel_box(
                 &mut verts, &mut idxs, base_v, px, pz, 0.034, 0.034, 0.28, 0.34, 0.65, 0.85, 0.88,
-                1.0, petal_col, 1.0,
+                1.0, petal_col, 2.0,
             );
         }
         finish_species(SPECIES_FLOWER, vs, is, &idxs);
@@ -256,13 +256,13 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         let stem = [0.92, 0.88, 0.80];
         let cap = [0.84, 0.20, 0.16];
         let spot = [0.98, 0.96, 0.92];
-        // Büyük mantar
+        // Büyük mantar (tint_mask = 3.0 -> kırmızı/kahverengi şapka uyumu + kök toprağı koruması)
         add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.032, 0.032, 0.0, 0.14, 0.0, 0.2, 0.60, 0.85, stem, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.095, 0.095, 0.14, 0.21, 0.2, 0.3, 0.85, 1.0, cap, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.095, 0.095, 0.14, 0.21, 0.2, 0.3, 0.85, 1.0, cap, 3.0);
         add_voxel_box(&mut verts, &mut idxs, base_v, 0.04, 0.03, 0.028, 0.028, 0.20, 0.225, 0.3, 0.35, 0.95, 1.0, spot, 0.0);
         // Küçük eşlikçi mantar
         add_voxel_box(&mut verts, &mut idxs, base_v, -0.11, 0.07, 0.022, 0.022, 0.0, 0.09, 0.0, 0.15, 0.60, 0.85, stem, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, -0.11, 0.07, 0.060, 0.060, 0.09, 0.14, 0.15, 0.25, 0.85, 1.0, cap, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.11, 0.07, 0.060, 0.060, 0.09, 0.14, 0.15, 0.25, 0.85, 1.0, cap, 3.0);
         finish_species(SPECIES_PINE, vs, is, &idxs);
     }
 
@@ -383,10 +383,10 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         let base_v = vs as u32;
         let col_lo = [0.16, 0.48, 0.24];
         let col_hi = [0.24, 0.66, 0.34];
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.048, 0.048, 0.0, 0.36, 0.0, 0.22, 0.55, 0.72, col_lo, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.03, 0.02, 0.056, 0.036, 0.34, 0.74, 0.22, 0.52, 0.72, 0.86, col_hi, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, -0.03, -0.02, 0.054, 0.034, 0.72, 1.14, 0.52, 0.86, 0.84, 0.96, col_hi, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.02, -0.03, 0.042, 0.028, 1.12, 1.46, 0.86, 1.12, 0.92, 1.0, col_hi, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.048, 0.048, 0.0, 0.36, 0.0, 0.22, 0.55, 0.72, col_lo, 2.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.03, 0.02, 0.056, 0.036, 0.34, 0.74, 0.22, 0.52, 0.72, 0.86, col_hi, 2.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.03, -0.02, 0.054, 0.034, 0.72, 1.14, 0.52, 0.86, 0.84, 0.96, col_hi, 2.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.02, -0.03, 0.042, 0.028, 1.12, 1.46, 0.86, 1.12, 0.92, 1.0, col_hi, 2.0);
         finish_species(SPECIES_KELP, vs, is, &idxs);
     }
 
@@ -397,10 +397,10 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         let base_v = vs as u32;
         let base_col = [0.76, 0.44, 0.52];
         let tip_col = [0.96, 0.58, 0.48];
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.075, 0.075, 0.0, 0.14, 0.0, 0.0, 0.56, 0.80, base_col, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.08, 0.05, 0.045, 0.045, 0.10, 0.30, 0.0, 0.0, 0.78, 0.96, tip_col, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, -0.08, 0.04, 0.045, 0.045, 0.09, 0.26, 0.0, 0.0, 0.76, 0.95, tip_col, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.01, -0.09, 0.042, 0.042, 0.11, 0.33, 0.0, 0.0, 0.80, 1.0, tip_col, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.075, 0.075, 0.0, 0.14, 0.0, 0.0, 0.56, 0.80, base_col, 2.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.08, 0.05, 0.045, 0.045, 0.10, 0.30, 0.0, 0.0, 0.78, 0.96, tip_col, 2.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.08, 0.04, 0.045, 0.045, 0.09, 0.26, 0.0, 0.0, 0.76, 0.95, tip_col, 2.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.01, -0.09, 0.042, 0.042, 0.11, 0.33, 0.0, 0.0, 0.80, 1.0, tip_col, 2.0);
         finish_species(SPECIES_CORAL, vs, is, &idxs);
     }
 

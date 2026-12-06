@@ -65,12 +65,28 @@ pub mod material {
     pub const CRYSTAL: u8 = 8;
     pub const WATER: u8 = 9;
     pub const SNOW: u8 = 10;
+    pub const LIGHT_GRASS: u8 = 11;
+    pub const RED_FLOWER: u8 = 12;
+    pub const YELLOW_FLOWER: u8 = 13;
+    pub const PURPLE_FLOWER: u8 = 14;
+    pub const REED_LILY: u8 = 15;
+    pub const MOSS_TURF: u8 = 16;
+    pub const VOLCANIC_SAND: u8 = 17;
+    pub const WET_GRAVEL: u8 = 18;
     pub const BIRCH_WOOD: u8 = 19;
     pub const BIRCH_LEAVES: u8 = 20;
     pub const AUTUMN_LEAVES: u8 = 21;
     pub const MOSS_STONE: u8 = 22;
     pub const MUSHROOM_CAP: u8 = 23;
     pub const CAMPFIRE_EMBER: u8 = 24;
+    pub const SAVANNA_GRASS: u8 = 25;
+    pub const TAIGA_GRASS: u8 = 26;
+    pub const TUNDRA_GROUND: u8 = 27;
+    pub const JUNGLE_GRASS: u8 = 28;
+    pub const RED_SANDSTONE: u8 = 29;
+    pub const CACTUS: u8 = 30;
+    pub const ICE_CORE: u8 = 31;
+    pub const PACKED_ICE: u8 = 32;
 
     pub const fn name(mat: u8) -> &'static str {
         match mat {
@@ -85,12 +101,28 @@ pub mod material {
             CRYSTAL => "CRYSTAL",
             WATER => "WATER",
             SNOW => "SNOW",
+            LIGHT_GRASS => "LIGHT_GRASS",
+            RED_FLOWER => "RED_FLOWER",
+            YELLOW_FLOWER => "YELLOW_FLOWER",
+            PURPLE_FLOWER => "PURPLE_FLOWER",
+            REED_LILY => "REED_LILY",
+            MOSS_TURF => "MOSS_TURF",
+            VOLCANIC_SAND => "VOLCANIC_SAND",
+            WET_GRAVEL => "WET_GRAVEL",
             BIRCH_WOOD => "BIRCH_WOOD",
             BIRCH_LEAVES => "BIRCH_LEAVES",
             AUTUMN_LEAVES => "AUTUMN_LEAVES",
             MOSS_STONE => "MOSS_STONE",
             MUSHROOM_CAP => "MUSHROOM_CAP",
             CAMPFIRE_EMBER => "CAMPFIRE_EMBER",
+            SAVANNA_GRASS => "SAVANNA_GRASS",
+            TAIGA_GRASS => "TAIGA_GRASS",
+            TUNDRA_GROUND => "TUNDRA_GROUND",
+            JUNGLE_GRASS => "JUNGLE_GRASS",
+            RED_SANDSTONE => "RED_SANDSTONE",
+            CACTUS => "CACTUS",
+            ICE_CORE => "ICE_CORE",
+            PACKED_ICE => "PACKED_ICE",
             _ => "UNKNOWN",
         }
     }
