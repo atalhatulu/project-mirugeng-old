@@ -21,6 +21,7 @@ struct HizBuildPush {
 struct ChunkCullPush {
     cmd_params: [u32; 4], // x: solid_off, y: solid_cnt, z: water_off, w: water_cnt
     hiz_params: [f32; 4], // x: hiz_w, y: hiz_h, z: max_mip, w: use_hiz
+    cull_vp: [[f32; 4]; 4],
 }
 
 struct HizPyramid {
@@ -576,6 +577,7 @@ impl HizCullResources {
         water_offset_cmds: u32,
         water_count: u32,
         indirect_buf: vk::Buffer,
+        cull_vp: glam::Mat4,
     ) {
         let total = solid_count + water_count;
         if total == 0 {
@@ -615,6 +617,7 @@ impl HizCullResources {
                 self.mip_levels.saturating_sub(1) as f32,
                 if pyr.hiz_valid { 1.0 } else { 0.0 },
             ],
+            cull_vp: cull_vp.to_cols_array_2d(),
         };
         unsafe {
             ctx.device

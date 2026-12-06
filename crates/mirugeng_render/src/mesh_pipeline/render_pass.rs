@@ -616,19 +616,18 @@ impl VoxelMeshPipeline {
             cam_pos,
         );
 
-        // 0.5 GPU Compute Frustum + Hi-Z Occlusion Culling (solid_cmds & water_cmds)
-        if !frustum_frozen {
-            self.hiz_cull.dispatch_cull(
-                ctx,
-                cmd,
-                frame_slot,
-                (ind_offsets[2] / cmd_stride) as u32,
-                solid_cmds.len() as u32,
-                (ind_offsets[3] / cmd_stride) as u32,
-                water_cmds.len() as u32,
-                indirect_buf,
-            );
-        }
+        // 0.5 GPU Compute Frustum + Hi-Z Occlusion Culling (F7 dondurmada da donmuş cull_vp + Hi-Z ile çalışır!)
+        self.hiz_cull.dispatch_cull(
+            ctx,
+            cmd,
+            frame_slot,
+            (ind_offsets[2] / cmd_stride) as u32,
+            solid_cmds.len() as u32,
+            (ind_offsets[3] / cmd_stride) as u32,
+            water_cmds.len() as u32,
+            indirect_buf,
+            view_proj,
+        );
 
         self.record_scene_pass(
             ctx,
@@ -648,6 +647,7 @@ impl VoxelMeshPipeline {
             cloud_mode,
             menu_open,
             cam_pos,
+            frustum_frozen,
             &mut stats,
         );
 

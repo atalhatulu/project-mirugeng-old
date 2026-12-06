@@ -224,7 +224,7 @@ impl MirugengApp {
     }
 
     pub(crate) fn pump_infinite_streaming(&mut self) {
-        if self.start_screen.is_some() {
+        if self.start_screen.is_some() || self.frozen_cull_vp.is_some() {
             self.stream_pending = 0;
             return;
         }

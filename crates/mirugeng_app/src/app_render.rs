@@ -272,7 +272,11 @@ impl MirugengApp {
             }
         }
 
-        if self.start_screen.is_none() && eye_f64.y < 1550.0 && self.flora_rx.is_none() {
+        if self.start_screen.is_none()
+            && self.frozen_cull_vp.is_none()
+            && eye_f64.y < 1550.0
+            && self.flora_rx.is_none()
+        {
             let snap_x = (eye_f64.x / 24.0).floor() as i32;
             let snap_z = (eye_f64.z / 24.0).floor() as i32;
             let flora_key = (snap_x, snap_z, self.seed);

@@ -31,6 +31,7 @@ impl VoxelMeshPipeline {
         cloud_mode: u32,
         menu_open: bool,
         cam_pos: DVec3,
+        frustum_frozen: bool,
         stats: &mut MeshFrameStats,
     ) {
         // 1. Color & Depth -> ATTACHMENT_OPTIMAL
@@ -365,8 +366,10 @@ impl VoxelMeshPipeline {
                 &vk::DependencyInfo::default().image_memory_barriers(&post_barriers),
             );
 
-            // 1.6 Sonraki kare için Hi-Z Max-Depth Mip Piramidi üret (COMPUTE, frame_slot yalıtımlı)
-            self.hiz_cull.dispatch_build_hiz(ctx, cmd, frame_slot);
+            // 1.6 Sonraki kare için Hi-Z Max-Depth Mip Piramidi üret (F7 dondurmada mevcut Hi-Z korunur)
+            if !frustum_frozen {
+                self.hiz_cull.dispatch_build_hiz(ctx, cmd, frame_slot);
+            }
 
             // Pass 1B (HDR `color_target`, LOAD_OP_LOAD): Derinlik-duyarlı 3B Hacimsel Bulut Denizi
             if cloud_mode > 0 && !wireframe {
