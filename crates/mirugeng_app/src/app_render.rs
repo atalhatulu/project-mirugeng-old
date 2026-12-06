@@ -198,6 +198,8 @@ impl MirugengApp {
                 seed_oz,
                 if self.view_mode > 0 {
                     10.0 + self.view_mode as f32
+                } else if self.random_face_colors {
+                    2.0
                 } else if self.debug_lod_colors {
                     1.0
                 } else {

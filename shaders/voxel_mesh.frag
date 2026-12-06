@@ -346,31 +346,20 @@ void main() {
     bool is_foliage = (v_flags & 4u) != 0u;
     bool is_smooth = (v_flags & 8u) != 0u;
 
-    // 16x16 Blok Doku Atlası (sampler2DArray) UV hesabı (dikişsiz + donanımsal mipmap uyumlu!)
+    // Düz tek renk modu: her malzeme temiz katı rengiyle (v_color) çizilir; desen tekrarı/harelenme yok.
     float uv_scale = max(v_voxel_m, 0.125);
-    vec3 sample_p = v_tex_pos - n * (v_voxel_m * 0.125);
-    vec2 face_uv = (abs(n.y) > 0.5)
-        ? (sample_p.xz / uv_scale)
-        : (abs(n.x) > 0.5
-            ? vec2(sample_p.z, -sample_p.y) / uv_scale
-            : vec2(sample_p.x, -sample_p.y) / uv_scale);
+    vec3 sample_p = v_tex_pos - n * (uv_scale * 0.25);
 
     float detail_near = exp(-dist * 0.016);
-    float detail_mid = exp(-dist * 0.0018);
-    float detail_far = exp(-dist * 0.00016);
     bool do_detail_noise = (!is_water && !is_emissive && detail_near > 0.005);
 
-    float n_alpine = 0.5;
     float n_macro = 0.5;
-    float n_med = 0.5;
     float n_fine = 0.5;
     float n_micro = 0.5;
     if (!is_water && !is_emissive) {
-        n_alpine = noise2(v_tex_pos.xz * 0.042 + vec2(v_tex_pos.y * 0.017, -v_tex_pos.y * 0.013));
         n_macro = noise2(v_tex_pos.xz * 0.18 + vec2(v_tex_pos.y * 0.073, -v_tex_pos.y * 0.059));
     }
     if (do_detail_noise) {
-        n_med = vnoise3(v_tex_pos * 1.45);
         n_fine = vnoise3(v_tex_pos * 8.5);
         n_micro = vnoise3(v_tex_pos * 24.0);
     }
@@ -385,9 +374,7 @@ void main() {
     bool is_black_sand = (mat_id == 17u || mat_id == 18u);
     bool is_wood_mat = (mat_id == 6u || mat_id == 19u);
     bool is_leaf_mat = is_foliage || (mat_id == 7u || mat_id == 12u || mat_id == 13u || mat_id == 14u || mat_id == 20u || mat_id == 21u || mat_id == 23u || mat_id == 30u);
-    bool is_flower_mat = (mat_id >= 12u && mat_id <= 15u);
 
-    int tex_layer = block_tex_layer(mat_id, n);
     vec3 tex_col = v_color;
     float bump_x = 0.0;
     float bump_z = 0.0;
@@ -396,25 +383,6 @@ void main() {
     float mat_spec = 0.0;
 
     if (!is_water && !is_emissive) {
-        // Donanım sRGB -> lineer dönüşümü geri alınarak net sRGB piksel-sanatı dokusu alınır
-        vec3 atlas_lin = texture(block_textures, vec3(face_uv, float(tex_layer))).rgb;
-        vec3 atlas_srgb = pow(max(atlas_lin, vec3(0.0001)), vec3(1.0 / 2.15));
-
-        if (is_flower_mat) {
-            float luma_a = dot(atlas_srgb, vec3(0.299, 0.587, 0.114));
-            tex_col = v_color * (0.76 + 0.48 * luma_a);
-        } else if (is_smooth) {
-            // Uzak pürüzsüz LOD 2..9 arazi: yumuşak biyom renk geçişi + blok dokusu karışımı
-            vec3 far_macro = atlas_srgb * (0.86 + 0.28 * n_macro);
-            tex_col = mix(v_color, far_macro, 0.48);
-        } else {
-            tex_col = atlas_srgb;
-            // Büyük düz alanlarda tekdüzeliği kıran hafif organik makro ton dalgalanması (%6-8)
-            tex_col *= mix(1.0, 0.93 + 0.14 * n_macro, 0.65 * detail_mid);
-            tex_col *= mix(1.0, 0.94 + 0.12 * n_alpine, 0.50 * detail_far);
-        }
-
-        // Malzemeye özgü fiziksel yüzey tepkileri (ıslaklık, buz/kristal parıltısı, kar tutunması)
         if (is_black_sand) {
             float sea_wet = smoothstep(67.2, 64.1, v_world_pos.y);
             float wetness = (mat_id == 18u) ? max(sea_wet, 0.72) : sea_wet;
@@ -424,33 +392,10 @@ void main() {
             float wetness = smoothstep(66.5, 64.1, v_world_pos.y);
             tex_col *= mix(1.0, 0.68, wetness);
             wet_spec = wetness * 0.42;
-            if (do_detail_noise) {
-                float sand_glint = vnoise3(v_world_pos * 40.0 + view_dir * 2.0);
-                sparkle = smoothstep(0.89, 0.98, sand_glint) * detail_near * 0.35 * (1.0 - wetness);
-            }
-        } else if (is_snow_mat && do_detail_noise) {
-            float glint_n = vnoise3(v_world_pos * 36.0 + view_dir * 3.0);
-            sparkle = smoothstep(0.84, 0.96, glint_n) * detail_near * 0.95;
         } else if (is_ice_mat) {
             mat_spec = 0.38;
         } else if (!is_grass_mat && !is_dirt_mat && !is_wood_mat && !is_leaf_mat) {
-            // Taş/uçurum yüksek rakımlarda hafif kar serpintisi
-            float alpine_snow = smoothstep(500.0, 820.0, v_world_pos.y)
-                * smoothstep(0.32, 0.75, n.y + (n_macro - 0.45) * 0.45);
-            tex_col = mix(tex_col, vec3(0.90, 0.94, 0.99), alpine_snow * 0.80 * detail_far);
-            mat_spec = 0.08 * detail_near;
-        }
-
-        // İnce mikro-voksel kenar çizgisi (voksel modunda blok sınırlarını okunaklı kılar)
-        if (!is_smooth) {
-            vec3 frac_v = fract(sample_p / uv_scale);
-            vec3 edge_d = min(frac_v, 1.0 - frac_v);
-            float min_edge = abs(n.y) > 0.5
-                ? min(edge_d.x, edge_d.z)
-                : (abs(n.x) > 0.5 ? min(edge_d.y, edge_d.z) : min(edge_d.x, edge_d.y));
-            float bevel_fade = smoothstep(140.0, 10.0, dist);
-            float crease = smoothstep(0.0, 0.045, min_edge);
-            tex_col *= mix(0.94, 1.0, mix(1.0, crease, bevel_fade * 0.55));
+            mat_spec = 0.06 * detail_near;
         }
     }
 
@@ -509,7 +454,16 @@ void main() {
     vec3 n_lit = normalize(n_base + bump_vec);
 
     vec3 albedo_srgb = clamp(tex_col, 0.0, 1.0);
-    if (scene.planet_seed_params.z > 0.5) {
+    if (dbg_view == 2 && !is_water) {
+        // RASTGELE BLOK + YÜZEY RENGİ MODU (`C` tuşu): her bloğa ve her 6 yüzüne ayrı rastgele renk!
+        ivec3 vox_cell = ivec3(floor(sample_p / uv_scale));
+        int face_id = (n.x > 0.5) ? 0 : ((n.x < -0.5) ? 1 : ((n.y > 0.5) ? 2 : ((n.y < -0.5) ? 3 : ((n.z > 0.5) ? 4 : 5))));
+        ivec3 f_off = ivec3(face_id * 73, face_id * 151, face_id * 283);
+        float rr = hash31(vox_cell + f_off + ivec3(11, 29, 47)) * 0.5 + 0.5;
+        float rg = hash31(vox_cell + f_off + ivec3(83, 13, 197)) * 0.5 + 0.5;
+        float rb = hash31(vox_cell + f_off + ivec3(167, 211, 31)) * 0.5 + 0.5;
+        albedo_srgb = vec3(0.14 + 0.80 * rr, 0.14 + 0.80 * rg, 0.14 + 0.80 * rb);
+    } else if (dbg_view == 1) {
         // VOKSEL + LOD + AKTİF YÜKLENME DEBUG MODU (`V` tuşu):
         // Her LOD kademesi farklı renkte, her voksel küpü ince kenarlıklı, yeni yüklenenler ise PARLAK PEMBE!
         vec3 lod_col;
@@ -593,7 +547,7 @@ void main() {
     vec3 night_albedo = mix(albedo, vec3(luma) * vec3(0.74, 0.86, 1.15), 0.62);
     vec3 eff_albedo = mix(night_albedo, albedo, day_t);
     if (is_underside) {
-        eff_albedo = vec3(0.06, 0.055, 0.05) * (0.85 + 0.30 * n_med);
+        eff_albedo = vec3(0.06, 0.055, 0.05);
     }
 
     vec3 direct = light_col * active_int * (vec3(ndotl * shadow) + sss_glow);

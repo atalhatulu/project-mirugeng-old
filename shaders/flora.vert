@@ -142,31 +142,6 @@ void main() {
         base_rel.x += sin(time * 1.25 + inst_rnd * 19.0) * 0.75;
         base_rel.z += cos(time * 1.05 + inst_rnd * 23.0) * 0.75;
         base_rel.y += sin(time * 2.30 + inst_rnd * 11.0) * 0.24;
-    } else {
-        float bend_w = pow(clamp(in_pos_wind.w, 0.0, 1.0), 1.5);
-        if (world_base.y < 63.6) {
-            // Su altı (SPECIES_KELP): yavaş su altı akıntısı salınımı
-            float cur_x = sin(world_base.x * 0.28 + world_base.z * 0.19 + time * 1.15 + inst_rnd * 6.28318);
-            float cur_z = cos(world_base.x * 0.21 - world_base.z * 0.31 + time * 0.92 + inst_rnd * 4.71239);
-            float sw = bend_w * eff_scale * 0.14;
-            rot_p.x += cur_x * sw;
-            rot_p.z += cur_z * sw;
-        } else {
-            // Karasal bitki örtüsü: scene.wind_params.xy rüzgar yön ve şiddeti
-            vec2 wind_v = scene.wind_params.xy;
-            float wind_spd = length(wind_v);
-            vec2 wind_dir = (wind_spd > 0.05) ? (wind_v / wind_spd) : vec2(0.92, 0.39);
-            float wind_scale = clamp(0.65 + wind_spd * 0.24, 0.65, 2.60);
-            float w_proj = dot(world_base.xz, wind_dir);
-            float w_perp = dot(world_base.xz, vec2(-wind_dir.y, wind_dir.x));
-            float gust = sin(w_proj * 0.14 + w_perp * 0.06 - time * (1.5 + wind_spd * 0.22)) * 0.65
-                       + cos(w_proj * 0.29 - w_perp * 0.17 - time * (2.6 + wind_spd * 0.28)) * 0.35;
-            float flutter = sin(world_base.x * 1.85 + world_base.z * 2.15 + time * (5.6 + wind_spd * 0.45) + inst_rnd * 6.28318) * 0.26;
-            float w_amp = bend_w * eff_scale * 0.15 * wind_scale;
-            float lean = clamp(wind_spd * 0.055, 0.0, 0.35) * bend_w * eff_scale;
-            rot_p.x += wind_dir.x * (lean + gust * w_amp) + flutter * w_amp;
-            rot_p.z += wind_dir.y * (lean + gust * w_amp) - flutter * 0.6 * w_amp;
-        }
     }
 
     vec3 rel_pos = base_rel + rot_p;

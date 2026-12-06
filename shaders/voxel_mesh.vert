@@ -155,19 +155,6 @@ void main() {
         : ((in_packed0 >> 23u) & 0xFFu);
     v_flags = ((in_color_rgba >> 24u) & 0x0Fu) | ((mat_id & 0xFFu) << 8u);
 
-    // Ağaç yaprakları ve çiçek vokselleri ((v_flags & 4u) != 0) için çift katmanlı GPU rüzgar salınımı!
-    if ((v_flags & 4u) != 0u && !is_smooth) {
-        vec3 wp = rel_pos + scene.cam_pos_time.xyz;
-        float t = scene.cam_pos_time.w;
-        float gust = sin(wp.x * 0.12 + wp.z * 0.08 + t * 1.8) * 0.65
-                   + cos(wp.x * 0.27 - wp.z * 0.19 + t * 2.9) * 0.35;
-        float flutter = sin(wp.x * 2.1 + wp.z * 2.5 + wp.y * 1.7 + t * 6.4) * 0.25;
-        float sway = (gust + flutter) * min(origin_scale.w * 0.28, 0.08);
-        curved_rel_pos.x += sway;
-        curved_rel_pos.z += sway * 0.55;
-        v_rel_pos = rel_pos + vec3(sway, 0.0, sway * 0.55);
-    }
-
     v_ao = ao;
     v_voxel_m = origin_scale.w;
     v_fade_raw = meta.flags.x;

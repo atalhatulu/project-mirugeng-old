@@ -73,6 +73,7 @@ pub(crate) struct MirugengApp {
     pub(crate) show_hud: bool,
     pub(crate) wireframe: bool,
     pub(crate) debug_lod_colors: bool,
+    pub(crate) random_face_colors: bool,
     pub(crate) view_mode: u8,
     pub(crate) shadows_enabled: bool,
     pub(crate) cloud_mode: u32,
@@ -140,6 +141,7 @@ impl MirugengApp {
             .and_then(|v| v.parse::<u64>().ok());
         let screenshot_path = std::env::var("MIRUGENG_SCREENSHOT").ok();
         let wireframe = std::env::var("MIRUGENG_WIREFRAME").is_ok();
+        let random_face_colors = std::env::var("MIRUGENG_RANDOM_COLORS").is_ok();
         let far_fly = std::env::var("MIRUGENG_FAR_FLY").is_ok();
         let orbit_test = std::env::var("MIRUGENG_ORBIT_TEST").is_ok();
         let mid_orbit_test = std::env::var("MIRUGENG_MID_ORBIT_TEST").is_ok();
@@ -272,6 +274,7 @@ impl MirugengApp {
             show_hud: true,
             wireframe,
             debug_lod_colors: false,
+            random_face_colors,
             view_mode: 0,
             shadows_enabled: true,
             cloud_mode: 1,  // Varsayilan ORTA (ESC menusunden ULTRA acilabilir)

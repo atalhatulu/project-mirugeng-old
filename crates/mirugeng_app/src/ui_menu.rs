@@ -241,7 +241,7 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     canvas.draw_text_at(
         10,
         164,
-        "F8:HAVA F9:KESIF G:SUZUL 2xSPC:UCUS Z:ZOOM T:ZAMAN M:HARITA ESC:MENU",
+        "C:RENK F8:HAVA F9:KESIF G:SUZUL 2xSPC:UCUS Z:ZOOM T:ZAMAN M:HARITA ESC:MENU",
         HUD_WHITE,
         1,
     );

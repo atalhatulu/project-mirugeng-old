@@ -383,6 +383,9 @@ impl MirugengApp {
                                     }
                                     KeyCode::KeyT => self.auto_sun = !self.auto_sun,
                                     KeyCode::KeyV => self.debug_lod_colors = !self.debug_lod_colors,
+                                    KeyCode::KeyC => {
+                                        self.random_face_colors = !self.random_face_colors
+                                    }
                                     KeyCode::F2 => self.wireframe = !self.wireframe,
                                     KeyCode::F3 => self.show_hud = !self.show_hud,
                                     KeyCode::F4 => self.shadows_enabled = !self.shadows_enabled,
