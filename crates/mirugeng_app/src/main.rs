@@ -18,7 +18,7 @@ mod world_gen;
 mod world_save;
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{mpsc::Receiver, Arc};
 use std::time::Instant;
 
 use glam::{DVec3, Mat4, Vec3};
@@ -98,8 +98,14 @@ pub(crate) struct MirugengApp {
     pub(crate) genesis_timer: Instant,
     pub(crate) pending_world_rebuild: bool,
     pub(crate) last_flora_key: Option<(i32, i32, u64)>,
-    pub(crate) last_flora_lod0_gen: u64,
-    pub(crate) last_flora_refresh: Instant,
+    pub(crate) flora_rx: Option<
+        Receiver<(
+            u64,
+            DVec3,
+            [Vec<mirugeng_voxel::flora_gen::FloraInstanceRaw>;
+                mirugeng_render::flora::FLORA_SPECIES_COUNT],
+        )>,
+    >,
     pub(crate) cursor_pos: (f32, f32),
     pub(crate) hovered_menu_idx: Option<usize>,
     pub(crate) weather: WeatherSystem,
@@ -291,8 +297,7 @@ impl MirugengApp {
             genesis_timer: now,
             pending_world_rebuild: false,
             last_flora_key: None,
-            last_flora_lod0_gen: 0,
-            last_flora_refresh: now,
+            flora_rx: None,
             cursor_pos: (0.0, 0.0),
             hovered_menu_idx: None,
             weather: WeatherSystem::default(),

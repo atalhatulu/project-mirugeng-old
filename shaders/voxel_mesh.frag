@@ -383,6 +383,21 @@ void main() {
         tex_col *= hue_tint * (1.0 + lod_rnd * 0.06 * max(detail_far, 0.35));
         tex_col *= (1.0 + cell_rnd * 0.065 * detail_mid + fine_rnd * 0.025 * exp(-dist * 0.004));
 
+        // 8x8 prosedürel voksel texel koordinatı (yakın/orta mesafede düz plastik görüntüyü kırar, 0 vnoise3)
+        vec2 face_coord = abs(n.y) > 0.5
+            ? (sample_p.xz / sub_vox)
+            : (abs(n.x) > 0.5 ? (sample_p.zy / sub_vox) : (sample_p.xy / sub_vox));
+        vec2 face_uv = fract(face_coord);
+        float tx_blend = (!is_smooth && detail_near > 0.01) ? smoothstep(0.01, 0.28, detail_near) : 0.0;
+        float tx_rnd = 0.5;
+        float tx_rnd2 = 0.5;
+        vec2 tx_cell = vec2(0.0);
+        if (tx_blend > 0.005) {
+            tx_cell = floor(face_coord * 8.0);
+            tx_rnd = hash21(tx_cell);
+            tx_rnd2 = hash21(tx_cell + vec2(37.0, 91.0));
+        }
+
         // Dik yan yüzlerde yatay jeolojik katmanlaşma (stratified voxel bands!)
         if (abs(n.y) < 0.5) {
             float y_band = sin(v_world_pos.y * 0.55 + n_alpine * 3.8) * 0.5 + 0.5;
@@ -401,7 +416,7 @@ void main() {
             bump_x = (n_fine - 0.5) * 0.16 * detail_near;
             bump_z = (n_micro - 0.5) * 0.16 * detail_near;
         } else if (is_grass_mat) {
-            // Doğal çayır yeşili + yonca/kır çiçeği mikro tonları + rüzgar gölge dalgası!
+            // Doğal çayır yeşili + 8x8 keskin çim texelleri + yan yüzde organik sarkan çim/toprak katmanı!
             float tuft = (n_fine * 0.6 + n_micro * 0.4) - 0.5;
             float far_grass_t = smoothstep(50.0, 160.0, dist);
             float wind_wave = sin(v_world_pos.x * 0.09 + v_world_pos.z * 0.06 + time * 1.65 + n_macro * 1.8) * 0.5 + 0.5;
@@ -409,18 +424,45 @@ void main() {
                 ? (vnoise3(vec3(v_world_pos.x * 0.85, 0.0, v_world_pos.z * 0.85)) - 0.5) * 0.18
                 : 0.0;
             float clover_n = mix(n_macro, n_med, clamp(detail_near * 4.0, 0.0, 1.0));
-            vec3 clover_tint = mix(vec3(0.92, 1.04, 0.88), vec3(1.06, 0.98, 0.86), smoothstep(0.35, 0.75, clover_n));
-            tex_col *= clover_tint;
-            tex_col *= (1.0 + (n_med - 0.5) * 0.14 * detail_near + tuft * 0.26 * detail_near);
+            vec3 clover_tint = mix(vec3(0.92, 1.06, 0.86), vec3(1.10, 1.02, 0.82), smoothstep(0.35, 0.75, clover_n));
+            tex_col *= clover_tint * 1.26;
+            tex_col *= (1.0 + (n_med - 0.5) * 0.14 * detail_near + tuft * 0.24 * detail_near);
             tex_col *= mix(1.0, (0.89 + 0.20 * wind_wave) * (1.0 + horizon_blades * detail_near), far_grass_t);
-            bump_x = (n_fine - 0.5) * 0.22 * detail_near + cell_rnd * 0.07 * detail_mid;
-            bump_z = (n_micro - 0.5) * 0.22 * detail_near - cell_rnd * 0.07 * detail_mid;
+            if (tx_blend > 0.005) {
+                if (n.y > 0.5) {
+                    // Üst yüzey: belirgin 8x8 çim yaprağı texel kontrastı (sıcak uçlar + serin taban)
+                    vec3 texel_col = tex_col * mix(0.84, 1.24, tx_rnd);
+                    if (tx_rnd2 > 0.82) {
+                        texel_col *= vec3(1.12, 1.16, 0.86);
+                    }
+                    tex_col = mix(tex_col, texel_col, tx_blend);
+                } else if (abs(n.y) < 0.5) {
+                    // Yan yüzey: üst ~%35 organik zikzaklı sarkan yeşil çim kenarı, altı 8x8 dokulu toprak!
+                    float rim = 0.62 + 0.14 * sin(tx_cell.x * 1.85 + float(vox_cell.x + vox_cell.z) * 1.7);
+                    vec3 dirt_side = vec3(0.38, 0.28, 0.19) * mix(0.84, 1.20, tx_rnd);
+                    if (tx_rnd2 > 0.86) {
+                        dirt_side *= 1.18;
+                    }
+                    vec3 grass_rim = tex_col * mix(0.86, 1.18, tx_rnd);
+                    vec3 side_col = (face_uv.y >= rim) ? grass_rim : dirt_side;
+                    tex_col = mix(tex_col, side_col, tx_blend);
+                }
+            }
+            bump_x = (n_fine - 0.5) * 0.20 * detail_near + cell_rnd * 0.06 * detail_mid + (tx_rnd - 0.5) * 0.10 * tx_blend;
+            bump_z = (n_micro - 0.5) * 0.20 * detail_near - cell_rnd * 0.06 * detail_mid + (tx_rnd2 - 0.5) * 0.10 * tx_blend;
         } else if (is_dirt_mat) {
-            // Toprak / tundra zemini: organik turba tanesi, ağaç kabuğu veya bazalt çatlağı almaz
+            // Toprak / tundra zemini: 8x8 organik turba tanecikleri + aralarda açık çakıl/kök pikselleri
             float loam = (n_fine * 0.55 + n_micro * 0.45) - 0.5;
-            tex_col *= (1.0 + loam * 0.24 * detail_near + (n_macro - 0.5) * 0.16 * detail_mid);
-            bump_x = (n_fine - 0.5) * 0.20 * detail_near;
-            bump_z = (n_micro - 0.5) * 0.20 * detail_near;
+            tex_col *= 1.22 * (1.0 + loam * 0.22 * detail_near + (n_macro - 0.5) * 0.16 * detail_mid);
+            if (tx_blend > 0.005) {
+                vec3 dirt_tx = tex_col * mix(0.82, 1.20, tx_rnd);
+                if (tx_rnd2 > 0.85) {
+                    dirt_tx *= vec3(1.22, 1.18, 1.10);
+                }
+                tex_col = mix(tex_col, dirt_tx, tx_blend);
+            }
+            bump_x = (n_fine - 0.5) * 0.18 * detail_near + (tx_rnd - 0.5) * 0.10 * tx_blend;
+            bump_z = (n_micro - 0.5) * 0.18 * detail_near + (tx_rnd2 - 0.5) * 0.10 * tx_blend;
         } else if (is_snow_mat) {
             // Alp karı: rüzgar dalgası + soğuk mavi gölge kırılımı + keskin buz kristali parıltısı!
             float drift = sin(v_world_pos.x * 0.35 + v_world_pos.z * 0.22 + n_alpine * 4.0) * 0.5 + 0.5;
@@ -430,9 +472,12 @@ void main() {
             // Dik karlı yamaçlarda rüzgarın süpürdüğü kayalık doku benekleri (uzak zirvelerde ultra detay!)
             float rock_peek = smoothstep(0.68, 0.42, n.y) * smoothstep(0.46, 0.72, n_ridge_crag * 0.65 + n_ridge_detail * 0.35);
             tex_col = mix(tex_col, vec3(0.32, 0.35, 0.40), rock_peek * 0.68 * detail_far);
-            // İnce kar-kristal kabartması (hem yakında hem uzakta mikro-voksel taneli kar hissi)
+            // İnce kar-kristal kabartması + 8x8 kar tanesi parıltısı
             float grain_far = (n_ridge_detail - 0.5) * 0.16 * detail_far;
             tex_col *= (1.0 + grain_far);
+            if (tx_blend > 0.005) {
+                tex_col = mix(tex_col, tex_col * mix(0.93, 1.08, tx_rnd), tx_blend);
+            }
             float glint_n = do_detail_noise ? vnoise3(v_world_pos * 38.0 + view_dir * 3.0) : 0.0;
             sparkle = smoothstep(0.82, 0.95, glint_n) * detail_near * 1.15;
             bump_x = (drift - 0.5) * 0.14 * detail_near + (sastrugi - 0.5) * 0.08 * detail_near + (n_ridge_detail - 0.5) * 0.28 * detail_far;
@@ -454,6 +499,9 @@ void main() {
             float fine_ripple = sin(v_world_pos.x * 11.5 - v_world_pos.z * 3.2 + n_fine * 2.0) * 0.5 + 0.5;
             float wetness = smoothstep(66.5, 64.1, v_world_pos.y);
             tex_col *= (0.91 + 0.16 * mix(ripple, fine_ripple, 0.30) * detail_near) * (0.93 + 0.14 * n_micro * detail_near);
+            if (tx_blend > 0.005) {
+                tex_col = mix(tex_col, tex_col * mix(0.88, 1.12, tx_rnd), tx_blend);
+            }
             tex_col *= mix(1.0, 0.66, wetness);
             wet_spec = wetness * 0.44;
             float sand_glint = do_detail_noise ? vnoise3(v_world_pos * 44.0 + view_dir * 2.2) : 0.0;
@@ -462,10 +510,14 @@ void main() {
             bump_z = (n_micro - 0.5) * 0.10 * detail_near;
         } else if (is_wood_mat) {
             if (mat_id == 19u) {
-                // Huş gövdesi (`BIRCH_WOOD`): yatay koyu kabuk çizgileri & hafif pürüz (asla kar olmaz!)
+                // Huş gövdesi (`BIRCH_WOOD`): yatay koyu kabuk çizgileri + 8x8 siyah benekler
                 float h_band = noise2(vec2(v_tex_pos.y * 7.5 + n_macro * 1.6, (v_tex_pos.x + v_tex_pos.z) * 1.8));
                 float lenticel = smoothstep(0.68, 0.84, h_band) * (1.0 - abs(n.y) * 0.85);
                 tex_col = mix(tex_col, vec3(0.22, 0.21, 0.20), lenticel * 0.72 * detail_mid);
+                if (tx_blend > 0.005 && abs(n.y) < 0.5) {
+                    float b_fleck = step(0.84, hash21(vec2(floor(tx_cell.x * 0.5), tx_cell.y)));
+                    tex_col = mix(tex_col, vec3(0.18, 0.17, 0.16), b_fleck * 0.75 * tx_blend);
+                }
                 if (do_detail_noise) {
                     float bark_f = vnoise3(vec3(v_tex_pos.x * 16.0, v_tex_pos.y * 4.0, v_tex_pos.z * 16.0));
                     tex_col *= (0.92 + 0.16 * bark_f * detail_near);
@@ -473,12 +525,18 @@ void main() {
                     bump_z = (bark_f - 0.5) * 0.14 * detail_near;
                 }
             } else if (do_detail_noise) {
-                // Doğal ağaç kabuğu / işlenmiş ahşap damarı: dikey lifler + halka dokusu
+                // Doğal ağaç kabuğu / işlenmiş ahşap damarı: 8x8 dikey lif şeritleri + halka dokusu
                 float bark_streak = vnoise3(vec3(v_tex_pos.x * 10.5, v_tex_pos.y * 1.8, v_tex_pos.z * 10.5));
                 float fine_fiber = vnoise3(vec3(v_tex_pos.x * 26.0, v_tex_pos.y * 4.2, v_tex_pos.z * 26.0));
                 float ring_grain = sin(length(v_tex_pos.xz) * 14.0 + bark_streak * 4.5) * 0.5 + 0.5;
                 float grain = mix(bark_streak, ring_grain, abs(n.y) * 0.75);
-                tex_col *= (0.84 + 0.32 * grain * detail_near) * (0.92 + 0.16 * fine_fiber * detail_near);
+                tex_col *= (0.88 + 0.30 * grain * detail_near) * (0.94 + 0.14 * fine_fiber * detail_near);
+                if (tx_blend > 0.005) {
+                    float bark_col_v = (abs(n.y) < 0.5)
+                        ? hash21(vec2(tx_cell.x, floor(tx_cell.y * 0.35)))
+                        : tx_rnd;
+                    tex_col = mix(tex_col, tex_col * mix(0.80, 1.22, bark_col_v), tx_blend);
+                }
                 bump_x = (bark_streak - 0.5) * 0.24 * detail_near;
                 bump_z = (fine_fiber - 0.5) * 0.20 * detail_near;
             } else {
@@ -500,12 +558,23 @@ void main() {
             }
         } else {
             // Alp graniti, bazalt, yosunlu kaya (`MOSS_STONE=22`) ve kızıl kumtaşı (`RED_SANDSTONE=29`):
+            if (mat_id == 4u) {
+                tex_col = max(tex_col, vec3(0.22, 0.23, 0.26));
+            }
             float basalt_col = sin(v_world_pos.x * 2.6 + v_world_pos.z * 2.1 + n_macro * 2.4) * 0.5 + 0.5;
             float strata = sin(v_world_pos.y * (is_red_sandstone ? 0.95 : 0.42) + n_alpine * 4.2) * 0.5 + 0.5;
             float crack = smoothstep(0.14, 0.015, abs(n_fine - 0.5));
             float pebble = (n_micro - 0.5) * 0.32;
-            tex_col *= mix(1.0, 0.70 + 0.44 * mix(strata, n_ridge_crag, is_red_sandstone ? 0.30 : 0.55), 0.74 * detail_far);
+            tex_col *= mix(1.0, 0.74 + 0.44 * mix(strata, n_ridge_crag, is_red_sandstone ? 0.30 : 0.55), 0.74 * detail_far);
             tex_col *= (1.0 - crack * 0.30 * detail_near + pebble * detail_near);
+            if (tx_blend > 0.005) {
+                float vein = hash21(vec2(floor(tx_cell.x * 0.5), tx_cell.y));
+                vec3 rock_tx = tex_col * mix(0.82, 1.22, mix(tx_rnd, vein, 0.45));
+                if (tx_rnd2 > 0.88) {
+                    rock_tx *= 1.18;
+                }
+                tex_col = mix(tex_col, rock_tx, tx_blend);
+            }
             if (!is_red_sandstone) {
                 // Yüksek rakımlı (> 520 m) kayalık uçurumların çıkıntılarına ince kar tutunması
                 float alpine_snow_dust = smoothstep(500.0, 820.0, v_world_pos.y)
@@ -661,8 +730,8 @@ void main() {
     float ao_lin = pow(clamp(v_ao, 0.28, 1.0), 1.55);
 
     float hemi = n_lit.y * 0.5 + 0.5;
-    vec3 sky_amb = mix(vec3(0.012, 0.022, 0.052), vec3(0.24, 0.36, 0.58), day_t);
-    vec3 ground_amb = mix(vec3(0.005, 0.007, 0.014), vec3(0.14, 0.12, 0.085), day_t);
+    vec3 sky_amb = mix(vec3(0.012, 0.022, 0.052), vec3(0.24, 0.36, 0.58) * 1.15, day_t);
+    vec3 ground_amb = mix(vec3(0.005, 0.007, 0.014), vec3(0.14, 0.12, 0.085) * 1.25, day_t);
     vec3 ambient = mix(ground_amb, sky_amb, hemi) * mix(0.42, 0.68, day_t);
     float bounce = max(dot(n_lit, normalize(vec3(-light_dir.x, 0.32, -light_dir.z))), 0.0);
     ambient += light_col * bounce * (is_day ? 0.09 : 0.018);

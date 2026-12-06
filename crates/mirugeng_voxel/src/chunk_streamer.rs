@@ -408,8 +408,8 @@ impl InfiniteChunkStreamer {
         ));
         let (res_tx, res_rx) = mpsc::channel::<StreamedChunkResult>();
         let worker_count = thread::available_parallelism()
-            .map(|n| n.get().saturating_sub(1).clamp(2, 16))
-            .unwrap_or(4);
+            .map(|n| (n.get() / 2).clamp(2, 6))
+            .unwrap_or(3);
 
         let mut workers = Vec::with_capacity(worker_count);
         for _ in 0..worker_count {
@@ -783,7 +783,7 @@ impl InfiniteChunkStreamer {
         }
 
         // 3. Arka planda hazır olan chunk'ları topla (boş/menzil dışı eski sonuçlar bütçeyi yemez; 4 MiB/kare tavanı!)
-        const MAX_DRAIN_BYTES_PER_FRAME: usize = 4 * 1024 * 1024;
+        const MAX_DRAIN_BYTES_PER_FRAME: usize = 2 * 1024 * 1024;
         let mut added = Vec::with_capacity(max_drain_per_frame);
         let mut drained_non_empty = 0usize;
         let mut drained_bytes = 0usize;

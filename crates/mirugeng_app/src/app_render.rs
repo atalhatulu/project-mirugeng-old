@@ -214,56 +214,71 @@ impl MirugengApp {
             .pipeline
             .set_ambient_weather(self.weather.ambient_params());
 
-        // GPU-Instanced Biyom Bitki Örtüsü (24 m'lik sabit dünya ızgarasında veya yeni LOD 0 chunk akışında güncellenir)
-        if self.start_screen.is_none() && eye_f64.y < 1550.0 {
+        // GPU-Instanced Biyom Bitki Örtüsü (24 m'lik sabit dünya ızgarasında arka planda üretilir -> 0 ana-thread takılması)
+        if let Some(rx) = self.flora_rx.take() {
+            match rx.try_recv() {
+                Ok((req_seed, anchor, raw_lists)) => {
+                    if req_seed == self.seed {
+                        let ax = anchor.x as f32;
+                        let az = anchor.z as f32;
+                        let gpu_lists: [Vec<mirugeng_render::flora::FloraInstance>;
+                            mirugeng_render::flora::FLORA_SPECIES_COUNT] =
+                            std::array::from_fn(|sp| {
+                                let skip_solid_check = matches!(
+                                    sp,
+                                    mirugeng_render::flora::SPECIES_BIRD
+                                        | mirugeng_render::flora::SPECIES_FISH
+                                        | mirugeng_render::flora::SPECIES_FIREFLY
+                                        | mirugeng_render::flora::SPECIES_JUNGLE
+                                        | mirugeng_render::flora::SPECIES_CACTUS
+                                );
+                                raw_lists[sp]
+                                    .iter()
+                                    .filter(|r| {
+                                        if skip_solid_check
+                                            || (r.pos_scale[0] * r.pos_scale[0]
+                                                + r.pos_scale[2] * r.pos_scale[2])
+                                                >= 36.0 * 36.0
+                                        {
+                                            return true;
+                                        }
+                                        let wx = ax + r.pos_scale[0];
+                                        let wy = r.pos_scale[1] - 0.14;
+                                        let wz = az + r.pos_scale[2];
+                                        self.world.is_solid_at(Vec3::new(wx, wy, wz))
+                                    })
+                                    .map(|r| mirugeng_render::flora::FloraInstance {
+                                        pos_scale: r.pos_scale,
+                                        rot_color: r.rot_color,
+                                    })
+                                    .collect()
+                            });
+                        state.pipeline.update_flora_instances(anchor, &gpu_lists);
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.flora_rx = Some(rx);
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+
+        if self.start_screen.is_none() && eye_f64.y < 1550.0 && self.flora_rx.is_none() {
             let snap_x = (eye_f64.x / 24.0).floor() as i32;
             let snap_z = (eye_f64.z / 24.0).floor() as i32;
             let flora_key = (snap_x, snap_z, self.seed);
-            let lod0_gen = state.pipeline.lod0_upload_gen();
-            if lod0_gen < self.last_flora_lod0_gen {
-                self.last_flora_lod0_gen = lod0_gen;
-            }
-            let lod0_dirty = lod0_gen != self.last_flora_lod0_gen
-                && (self.stream_pending == 0
-                    || self.last_flora_refresh.elapsed().as_secs_f32() >= 0.25);
-            if self.last_flora_key != Some(flora_key) || lod0_dirty {
+            if self.last_flora_key != Some(flora_key) {
                 self.last_flora_key = Some(flora_key);
-                self.last_flora_lod0_gen = lod0_gen;
-                self.last_flora_refresh = now;
                 let ax = (snap_x as f64 + 0.5) * 24.0;
                 let az = (snap_z as f64 + 0.5) * 24.0;
-                let raw_lists = mirugeng_voxel::flora_gen::generate_flora_around(ax, az, self.seed);
-                let gpu_lists: [Vec<mirugeng_render::flora::FloraInstance>;
-                    mirugeng_render::flora::FLORA_SPECIES_COUNT] =
-                    std::array::from_fn(|sp| {
-                        let skip_solid_check = matches!(
-                            sp,
-                            mirugeng_render::flora::SPECIES_BIRD
-                                | mirugeng_render::flora::SPECIES_FISH
-                                | mirugeng_render::flora::SPECIES_FIREFLY
-                                | mirugeng_render::flora::SPECIES_JUNGLE
-                                | mirugeng_render::flora::SPECIES_CACTUS
-                        );
-                        raw_lists[sp]
-                            .iter()
-                            .filter(|r| {
-                                if skip_solid_check {
-                                    return true;
-                                }
-                                let wx = ax as f32 + r.pos_scale[0];
-                                let wy = r.pos_scale[1] - 0.14;
-                                let wz = az as f32 + r.pos_scale[2];
-                                self.world.is_solid_at(Vec3::new(wx, wy, wz))
-                            })
-                            .map(|r| mirugeng_render::flora::FloraInstance {
-                                pos_scale: r.pos_scale,
-                                rot_color: r.rot_color,
-                            })
-                            .collect()
-                    });
-                state
-                    .pipeline
-                    .update_flora_instances(DVec3::new(ax, 0.0, az), &gpu_lists);
+                let req_seed = self.seed;
+                let (tx, rx) = std::sync::mpsc::channel();
+                self.flora_rx = Some(rx);
+                std::thread::spawn(move || {
+                    let raw_lists =
+                        mirugeng_voxel::flora_gen::generate_flora_around(ax, az, req_seed);
+                    let _ = tx.send((req_seed, DVec3::new(ax, 0.0, az), raw_lists));
+                });
             }
         }
 
