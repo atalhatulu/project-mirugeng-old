@@ -38,6 +38,7 @@ layout(location = 5) flat out float v_voxel_m;
 layout(location = 6) flat out uint v_fade_raw;
 layout(location = 7) flat out float v_flash;
 layout(location = 8) out vec3 v_tex_pos;
+layout(location = 9) flat out uint v_chunk_hash;
 
 const vec3 NORMALS[6] = vec3[6](
     vec3( 1.0,  0.0,  0.0),
@@ -60,6 +61,7 @@ void main() {
     vec3 rel_pos;
     vec3 normal;
     float ao;
+    uint face_n_id = 2u;
 
     if (is_smooth) {
         float lx = float(in_packed0 & 0x3Fu);
@@ -85,8 +87,9 @@ void main() {
         float lz = float((in_packed0 >> 12u) & 0x3Fu);
         uint n_id = (in_packed0 >> 18u) & 0x7u;
         uint ao_i = (in_packed0 >> 21u) & 0x3u;
+        face_n_id = min(n_id, 5u);
         rel_pos = origin_scale.xyz + vec3(lx, ly, lz) * origin_scale.w;
-        normal = NORMALS[min(n_id, 5u)];
+        normal = NORMALS[face_n_id];
         ao = 0.48 + float(ao_i) * 0.173;
     }
 
@@ -153,19 +156,23 @@ void main() {
     uint mat_id = is_smooth
         ? SMOOTH_MAT_LUT[(in_color_rgba >> 28u) & 0xFu]
         : ((in_packed0 >> 23u) & 0xFFu);
-    v_flags = ((in_color_rgba >> 24u) & 0x0Fu) | ((mat_id & 0xFFu) << 8u);
+    v_flags = ((in_color_rgba >> 24u) & 0x0Fu) | ((mat_id & 0xFFu) << 8u) | ((face_n_id & 7u) << 16u);
 
     v_ao = ao;
     v_voxel_m = origin_scale.w;
     v_fade_raw = meta.flags.x;
     v_flash = float(meta.flags.y) / 65535.0;
-    if (meta.flags.z != 0u && !is_smooth) {
+    v_chunk_hash = meta.flags.w;
+    if (is_smooth) {
+        float lx = float(in_packed0 & 0x3Fu);
+        float lz = float((in_packed0 >> 6u) & 0x3Fu);
+        float ly = float((in_packed0 >> 12u) & 0x7FFu) * 0.0625;
+        v_tex_pos = vec3(lx, ly, lz);
+    } else {
         float lx = float(in_packed0 & 0x3Fu);
         float ly = float((in_packed0 >> 6u) & 0x3Fu);
         float lz = float((in_packed0 >> 12u) & 0x3Fu);
-        v_tex_pos = vec3(lx, ly, lz) * origin_scale.w;
-    } else {
-        v_tex_pos = v_rel_pos + scene.cam_pos_time.xyz;
+        v_tex_pos = vec3(lx, ly, lz);
     }
 
     gl_Position = scene.view_proj * vec4(curved_rel_pos, 1.0);

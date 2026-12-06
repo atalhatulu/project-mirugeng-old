@@ -9,6 +9,7 @@ layout(location = 5) flat in float v_voxel_m;
 layout(location = 6) flat in uint v_fade_raw;
 layout(location = 7) flat in float v_flash;
 layout(location = 8) in vec3 v_tex_pos;
+layout(location = 9) flat in uint v_chunk_hash;
 
 layout(std140, set = 0, binding = 0) uniform SceneUBO {
     mat4 view_proj;
@@ -329,9 +330,8 @@ void main() {
             // 2. Yüzey Normali RGB (X=Kırmızı, Y=Yeşil, Z=Mavi)
             dbg_rgb = abs(n);
         } else if (dbg_view == 13) {
-            // 3. Voksel İçi Yerel UV Izgarası
-            float v_sz_u = max(v_voxel_m, 0.125);
-            vec3 f_uv = fract((v_tex_pos - n * (v_sz_u * 0.01)) / v_sz_u);
+            // 3. Voksel İçi Yerel UV Izgarası (0..32 tam voksel birimi)
+            vec3 f_uv = fract(v_tex_pos);
             vec2 uv2 = (abs(n.x) > 0.5) ? f_uv.zy : ((abs(n.y) > 0.5) ? f_uv.xz : f_uv.xy);
             dbg_rgb = vec3(uv2.x, uv2.y, 0.0);
         } else {
@@ -347,8 +347,16 @@ void main() {
     bool is_smooth = (v_flags & 8u) != 0u;
 
     // Düz tek renk modu: her malzeme temiz katı rengiyle (v_color) çizilir; desen tekrarı/harelenme yok.
-    float uv_scale = max(v_voxel_m, 0.125);
-    vec3 sample_p = v_tex_pos - n * (uv_scale * 0.25);
+    const vec3 RAW_NORMALS[6] = vec3[6](
+        vec3( 1.0,  0.0,  0.0),
+        vec3(-1.0,  0.0,  0.0),
+        vec3( 0.0,  1.0,  0.0),
+        vec3( 0.0, -1.0,  0.0),
+        vec3( 0.0,  0.0,  1.0),
+        vec3( 0.0,  0.0, -1.0)
+    );
+    uint face_id_raw = (v_flags >> 16u) & 7u;
+    vec3 raw_n = RAW_NORMALS[min(face_id_raw, 5u)];
 
     float detail_near = exp(-dist * 0.016);
     bool do_detail_noise = (!is_water && !is_emissive && detail_near > 0.005);
@@ -357,11 +365,11 @@ void main() {
     float n_fine = 0.5;
     float n_micro = 0.5;
     if (!is_water && !is_emissive) {
-        n_macro = noise2(v_tex_pos.xz * 0.18 + vec2(v_tex_pos.y * 0.073, -v_tex_pos.y * 0.059));
+        n_macro = noise2(v_world_pos.xz * 0.18 + vec2(v_world_pos.y * 0.073, -v_world_pos.y * 0.059));
     }
     if (do_detail_noise) {
-        n_fine = vnoise3(v_tex_pos * 8.5);
-        n_micro = vnoise3(v_tex_pos * 24.0);
+        n_fine = vnoise3(v_rel_pos * 8.5);
+        n_micro = vnoise3(v_rel_pos * 24.0);
     }
 
     // Kesin mat_id tabanlı malzeme sınıflandırması (v_flags bit 8..15)
@@ -455,10 +463,17 @@ void main() {
 
     vec3 albedo_srgb = clamp(tex_col, 0.0, 1.0);
     if (dbg_view == 2 && !is_water) {
-        // RASTGELE BLOK + YÜZEY RENGİ MODU (`C` tuşu): her bloğa ve her 6 yüzüne ayrı rastgele renk!
-        ivec3 vox_cell = ivec3(floor(sample_p / uv_scale));
-        int face_id = (n.x > 0.5) ? 0 : ((n.x < -0.5) ? 1 : ((n.y > 0.5) ? 2 : ((n.y < -0.5) ? 3 : ((n.z > 0.5) ? 4 : 5))));
-        ivec3 f_off = ivec3(face_id * 73, face_id * 151, face_id * 283);
+        // RASTGELE BLOK + YÜZEY RENGİ MODU (`C` tuşu):
+        // Chunk-yerel 0..32 tam voksel koordinatı + eğriliksiz raw_n + chunk_hash -> 2.5M m uzakta bile sıfır kayma/testere!
+        ivec3 local_cell = ivec3(floor(v_tex_pos - raw_n * 0.25));
+        ivec3 chunk_off = ivec3(
+            int(v_chunk_hash & 0x3FFu),
+            int((v_chunk_hash >> 10u) & 0x3FFu),
+            int((v_chunk_hash >> 20u) & 0x3FFu)
+        );
+        ivec3 vox_cell = local_cell + chunk_off * 37;
+        int f_i = int(min(face_id_raw, 5u));
+        ivec3 f_off = ivec3(f_i * 73, f_i * 151, f_i * 283);
         float rr = hash31(vox_cell + f_off + ivec3(11, 29, 47)) * 0.5 + 0.5;
         float rg = hash31(vox_cell + f_off + ivec3(83, 13, 197)) * 0.5 + 0.5;
         float rb = hash31(vox_cell + f_off + ivec3(167, 211, 31)) * 0.5 + 0.5;
@@ -486,12 +501,11 @@ void main() {
         }
         // LOD rengi (flaşsız, temiz görünüm)
         // Her voksel hücresini net görebilmek için hafif voksel-içi ton + ince kenar çizgisi
-        float v_sz_d = max(v_voxel_m, 0.125);
-        ivec3 dbg_cell = ivec3(floor((v_world_pos - n * (v_sz_d * 0.12)) / v_sz_d));
+        ivec3 dbg_cell = ivec3(floor(v_tex_pos - raw_n * 0.25));
         float dbg_rnd = hash31(dbg_cell);
-        vec3 frac_d = fract((v_world_pos - n * (v_sz_d * 0.02)) / v_sz_d);
+        vec3 frac_d = fract(v_tex_pos);
         vec3 ed = min(frac_d, 1.0 - frac_d);
-        float min_ed = abs(n.y) > 0.5 ? min(ed.x, ed.z) : (abs(n.x) > 0.5 ? min(ed.y, ed.z) : min(ed.x, ed.y));
+        float min_ed = abs(raw_n.y) > 0.5 ? min(ed.x, ed.z) : (abs(raw_n.x) > 0.5 ? min(ed.y, ed.z) : min(ed.x, ed.y));
         float grid_line = mix(0.62, 1.0, smoothstep(0.0, 0.08, min_ed));
         // Ağaç, çiçek ve taş voksellerini ayırt etmek için malzeme dokunuşu koru
         float mat_mix = is_foliage ? 0.30 : 0.14;

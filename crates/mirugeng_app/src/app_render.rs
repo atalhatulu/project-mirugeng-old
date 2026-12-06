@@ -238,6 +238,8 @@ impl MirugengApp {
                                         | mirugeng_render::flora::SPECIES_FIREFLY
                                         | mirugeng_render::flora::SPECIES_JUNGLE
                                         | mirugeng_render::flora::SPECIES_CACTUS
+                                        | mirugeng_render::flora::SPECIES_DISTANT_TREE
+                                        | mirugeng_render::flora::SPECIES_DISTANT_PINE
                                 );
                                 raw_lists[sp]
                                     .iter()

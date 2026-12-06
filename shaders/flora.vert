@@ -48,10 +48,11 @@ void main() {
     // 0-50m tam yoğunluk, 50-160m instance_id tabanlı deterministik seyreltme, 160m+ arazi shader'ına devir
     // Kuşlar (tag -2.0) için 280m'ye kadar uzatılmış görünürlük!
     float tag = in_norm_ao.w;
-    bool is_creature = (tag < 0.0);
+    bool is_billboard = (tag >= 9.5);
+    bool is_creature = (!is_billboard && tag < 0.0);
     bool is_bird = (tag < -1.5 && tag >= -2.5);
     bool is_fish = (tag < -2.5 && tag >= -3.5);
-    bool is_firefly = (tag < -3.5);
+    bool is_firefly = (!is_billboard && tag < -3.5);
 
     vec3 base_rel = pc.anchor_fade.xyz + inst_pos_scale.xyz;
     float dist = length(base_rel);
@@ -60,11 +61,24 @@ void main() {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
     }
-    float fade_start = is_bird ? 140.0 : min(50.0, max_d * 0.45);
-    float density_falloff = 1.0 - smoothstep(fade_start, max_d, dist);
-    if (dist > fade_start && hash_inst(uint(gl_InstanceIndex)) > density_falloff) {
-        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-        return;
+    if (is_billboard) {
+        if (dist < 55.0) {
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            return;
+        }
+        float near_fade = smoothstep(55.0, 82.0, dist);
+        float far_fade = 1.0 - smoothstep(680.0, max_d, dist);
+        if (hash_inst(uint(gl_InstanceIndex)) > near_fade * far_fade) {
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            return;
+        }
+    } else {
+        float fade_start = is_bird ? 140.0 : min(50.0, max_d * 0.45);
+        float density_falloff = 1.0 - smoothstep(fade_start, max_d, dist);
+        if (dist > fade_start && hash_inst(uint(gl_InstanceIndex)) > density_falloff) {
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            return;
+        }
     }
 
     float inst_rnd = hash_inst(uint(gl_InstanceIndex) ^ 0x9E37u);
@@ -157,10 +171,16 @@ void main() {
         base_tint_rgb = vec3(0.92, 0.86, 0.78);
     }
     v_color = base_tint_rgb * mix(vec3(1.0), inst_hue, clamp(in_color_tint.a, 0.0, 1.0));
-    v_ao = is_firefly ? firefly_pulse : (is_creature ? 0.95 : in_norm_ao.w);
-    v_translucency = min(in_color_tint.a, 1.0);
-    float kind = is_firefly ? -4.0 : (is_fish ? -3.0 : (is_bird ? -2.0 : (is_creature ? -1.0 : ((in_color_tint.a > 1.5) ? 2.0 : ((in_color_tint.a > 0.75) ? 1.0 : 0.0)))));
-    v_uv_kind = vec3(clamp((in_pos_wind.x + 0.25) * 2.0, 0.0, 0.999), clamp(in_pos_wind.y * 2.0, 0.0, 0.999), kind);
+    v_ao = is_billboard ? 0.88 : (is_firefly ? firefly_pulse : (is_creature ? 0.95 : in_norm_ao.w));
+    v_translucency = is_billboard ? 0.25 : min(in_color_tint.a, 1.0);
+    if (is_billboard) {
+        float bb_v = (tag >= 11.5) ? clamp(tag - 12.0, 0.0, 1.0) : clamp(tag - 10.0, 0.0, 1.0);
+        float bb_kind = (tag >= 11.5) ? 11.0 : 10.0;
+        v_uv_kind = vec3(in_pos_wind.w, bb_v, bb_kind);
+    } else {
+        float kind = is_firefly ? -4.0 : (is_fish ? -3.0 : (is_bird ? -2.0 : (is_creature ? -1.0 : ((in_color_tint.a > 1.5) ? 2.0 : ((in_color_tint.a > 0.75) ? 1.0 : 0.0)))));
+        v_uv_kind = vec3(clamp((in_pos_wind.x + 0.25) * 2.0, 0.0, 0.999), clamp(in_pos_wind.y * 2.0, 0.0, 0.999), kind);
+    }
 
     gl_Position = scene.view_proj * vec4(rel_pos, 1.0);
 }

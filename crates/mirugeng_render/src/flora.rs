@@ -2,7 +2,7 @@
 
 use bytemuck::{Pod, Zeroable};
 
-pub const FLORA_SPECIES_COUNT: usize = 13;
+pub const FLORA_SPECIES_COUNT: usize = 15;
 
 pub const SPECIES_GRASS: usize = 0;
 pub const SPECIES_FLOWER: usize = 1;
@@ -17,6 +17,8 @@ pub const SPECIES_FISH: usize = 9;
 pub const SPECIES_FIREFLY: usize = 10;
 pub const SPECIES_KELP: usize = 11;
 pub const SPECIES_CORAL: usize = 12;
+pub const SPECIES_DISTANT_TREE: usize = 13;
+pub const SPECIES_DISTANT_PINE: usize = 14;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
@@ -403,6 +405,27 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         add_voxel_box(&mut verts, &mut idxs, base_v, 0.01, -0.09, 0.042, 0.042, 0.11, 0.33, 0.0, 0.0, 0.80, 1.0, tip_col, 2.0);
         finish_species(SPECIES_CORAL, vs, is, &idxs);
     }
+
+    // 13 & 14: UZAK CHUNK AĞAÇ BİLLBOARD KARTLARI (Çapraz çift-yüzlü 4+4 üçgen, 70..820 m arası sıfır yük!)
+    let mut add_crossed_billboard = |sp: usize, tag_base: f32, half_w: f32, h: f32| {
+        let vs = verts.len();
+        let is = idxs.len();
+        let base_v = vs as u32;
+        let col = [1.0f32, 1.0, 1.0];
+        let mut push_double_quad = |p0: [f32; 3], p1: [f32; 3], p2: [f32; 3], p3: [f32; 3]| {
+            // Ön yüz (u: 0->1, v: tag_base -> tag_base + 1)
+            push_tri(&mut verts, &mut idxs, base_v, p0, p1, p2, 0.0, 1.0, 1.0, tag_base, tag_base, tag_base + 1.0, col, 1.0);
+            push_tri(&mut verts, &mut idxs, base_v, p0, p2, p3, 0.0, 1.0, 0.0, tag_base, tag_base + 1.0, tag_base + 1.0, col, 1.0);
+            // Arka yüz (cull_mode=BACK iken her açıdan görünür)
+            push_tri(&mut verts, &mut idxs, base_v, p1, p0, p3, 1.0, 0.0, 0.0, tag_base, tag_base, tag_base + 1.0, col, 1.0);
+            push_tri(&mut verts, &mut idxs, base_v, p1, p3, p2, 1.0, 0.0, 1.0, tag_base, tag_base + 1.0, tag_base + 1.0, col, 1.0);
+        };
+        push_double_quad([-half_w, 0.0, 0.0], [half_w, 0.0, 0.0], [half_w, h, 0.0], [-half_w, h, 0.0]);
+        push_double_quad([0.0, 0.0, -half_w], [0.0, 0.0, half_w], [0.0, h, half_w], [0.0, h, -half_w]);
+        finish_species(sp, vs, is, &idxs);
+    };
+    add_crossed_billboard(SPECIES_DISTANT_TREE, 10.0, 0.45, 1.0);
+    add_crossed_billboard(SPECIES_DISTANT_PINE, 12.0, 0.42, 1.0);
 
     (verts, idxs, ranges)
 }

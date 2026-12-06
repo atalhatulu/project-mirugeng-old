@@ -17,6 +17,17 @@ use super::culling::{
 };
 use super::VoxelMeshPipeline;
 
+#[inline]
+fn chunk_key_hash(key: (u8, i32, i32, i32)) -> u32 {
+    let mut h = (key.1 as u32).wrapping_mul(73_856_093)
+        ^ (key.2 as u32).wrapping_mul(19_349_663)
+        ^ (key.3 as u32).wrapping_mul(83_492_791)
+        ^ (key.0 as u32).wrapping_mul(2_654_435_761);
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x7feb_352d);
+    h ^ (h >> 15)
+}
+
 impl VoxelMeshPipeline {
     /// 2-Kademeli CSM Gölge Geçişi + Kamera-Merkezli (RTE) Frustum Culling + Geçici Bayer Dithering LOD Geçişi + Dynamic Rendering.
     #[allow(clippy::too_many_arguments)]
@@ -430,7 +441,7 @@ impl VoxelMeshPipeline {
                 let meta_idx = chunk_metas.len() as u32;
                 chunk_metas.push(GpuChunkMeta {
                     origin_scale: [ro[0], ro[1], ro[2], ch.voxel_m],
-                    flags: [fade_u32, flash_u32, 0, 0],
+                    flags: [fade_u32, flash_u32, 0, chunk_key_hash(ch.key)],
                     aabb_min: [cmin[0], cmin[1], cmin[2], 0.0],
                     aabb_max: [cmax[0], cmax[1], cmax[2], 0.0],
                 });
@@ -511,7 +522,7 @@ impl VoxelMeshPipeline {
                 let is_phys = if dch.key.1 <= -900_000 { 1u32 } else { 0u32 };
                 chunk_metas.push(GpuChunkMeta {
                     origin_scale: [ro[0], ro[1], ro[2], dch.voxel_m],
-                    flags: [fade_u32, flash_u32, is_phys, 0],
+                    flags: [fade_u32, flash_u32, is_phys, chunk_key_hash(dch.key)],
                     aabb_min: [cmin[0], cmin[1], cmin[2], 0.0],
                     aabb_max: [cmax[0], cmax[1], cmax[2], 0.0],
                 });
