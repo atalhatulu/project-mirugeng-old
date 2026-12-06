@@ -288,9 +288,9 @@ pub fn generate_landscape_chunk_ex(
         }
     }
 
-    // Katı LOD ağacı: yalnızca yakın LOD 0..1 (<= 25 cm) 3B voksel ağaç üretir; uzaklar hafif billboard kartlarıyla çizilir
-    let sky_margin = if ENABLE_FLORA_AND_TREES && voxel_m <= 0.30 {
-        20.0
+    // Gerçek 3B voksel ağaçlar LOD 0..6 (<= 8.0 m voksel, ~1.5 km+ ufuk!) boyunca aktif; yakında 2D kart yok
+    let sky_margin = if ENABLE_FLORA_AND_TREES && voxel_m <= 8.5 {
+        22.0
     } else {
         voxel_m * 2.0
     };
@@ -490,8 +490,8 @@ pub fn generate_landscape_chunk_ex(
         }
     }
 
-    // 3. VoxelPrefab Ağaçlar & Kaya Kütleleri: yalnızca LOD 0..1 (<= 25 cm); uzak chunk'lar hafif billboard kart kullanır
-    if ENABLE_FLORA_AND_TREES && voxel_m <= 0.30 {
+    // 3. VoxelPrefab Ağaçlar & Kaya Kütleleri: LOD 0..6 (<= 8.0 m) boyunca gerçek 3B voksel ağaç silüetleri!
+    if ENABLE_FLORA_AND_TREES && voxel_m <= 8.5 {
         #[derive(Clone, Copy)]
         enum VoxelPrefab {
             Pine,
@@ -508,6 +508,9 @@ pub fn generate_landscape_chunk_ex(
 
         for tcz in min_tcz..=max_tcz {
             for tcx in min_tcx..=max_tcx {
+                if voxel_m > 2.05 && ((tcx & 1) != 0 || (tcz & 1) != 0) {
+                    continue;
+                }
                 let h0 = hash2_seed(tcx, tcz, seed ^ 0x7777);
                 if h0 < 0.36 {
                     continue;

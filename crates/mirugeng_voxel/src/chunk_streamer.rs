@@ -656,7 +656,7 @@ impl InfiniteChunkStreamer {
                             let (col_cy_min, col_cy_max, col_surf_min_h) = if smooth {
                                 (cy_min, cy_max, 0.0f32)
                             } else {
-                                let (col_min_h, col_max_h) = {
+                                let (col_min_h, col_max_h) = if lod < 2 {
                                     let mut mn = f32::MAX;
                                     let mut mx = LANDSCAPE_WATER_Y_M;
                                     for &(ox, oz) in &[
@@ -679,23 +679,31 @@ impl InfiniteChunkStreamer {
                                         }
                                     }
                                     (mn, mx)
+                                } else {
+                                    // LOD 2..9: geniş sütun içi vadi çöküntülerini kaçırmamak için 3×3 örnekleme
+                                    let mut mn = f32::MAX;
+                                    let mut mx = LANDSCAPE_WATER_Y_M;
+                                    for &oz in &[0.0f32, 0.5, 1.0] {
+                                        for &ox in &[0.0f32, 0.5, 1.0] {
+                                            let h = sample_landscape_height_m(
+                                                wx0 + ox * span,
+                                                wz0 + oz * span,
+                                                seed,
+                                            );
+                                            if h < mn {
+                                                mn = h;
+                                            }
+                                            if h > mx {
+                                                mx = h;
+                                            }
+                                        }
+                                    }
+                                    (mn, mx)
                                 };
 
                                 let vox_m = LOD_VOXEL_M[lod];
                                 if lod == 0 {
                                     let top = (((col_max_h + 28.0) / span).floor() as i32)
-                                        .min(cy_max);
-                                    let bot = if !player_underground {
-                                        (((col_min_h - 1.5) / span).floor() as i32)
-                                            .max(cy_min)
-                                            .min(top)
-                                    } else {
-                                        cy_min
-                                    };
-                                    (bot, top, col_min_h)
-                                } else if lod == 1 {
-                                    // Oyuncu yüzeydeyken derin görünmeyen mağara katmanlarını yükleme; yeraltına inince tam derinlik açılır
-                                    let top = (((col_max_h + 20.0) / span).floor() as i32)
                                         .min(cy_max);
                                     let bot = if !player_underground {
                                         (((col_min_h - 4.0) / span).floor() as i32)
@@ -705,12 +713,23 @@ impl InfiniteChunkStreamer {
                                         cy_min
                                     };
                                     (bot, top, col_min_h)
-                                } else if lod <= 3 {
-                                    // LOD 2..3: mağarasız; yüzeyde col_min_h - voxel_m * 2.0 altına sıkıştırılır
-                                    let top = (((col_max_h + 20.0) / span).floor() as i32)
+                                } else if lod == 1 {
+                                    let top = (((col_max_h + 24.0) / span).floor() as i32)
                                         .min(cy_max);
                                     let bot = if !player_underground {
-                                        (((col_min_h - vox_m * 2.0) / span).floor() as i32)
+                                        (((col_min_h - 8.0) / span).floor() as i32)
+                                            .max(cy_min)
+                                            .min(top)
+                                    } else {
+                                        cy_min
+                                    };
+                                    (bot, top, col_min_h)
+                                } else if lod <= 3 {
+                                    let top = (((col_max_h + 24.0) / span).floor() as i32)
+                                        .min(cy_max);
+                                    let bot = if !player_underground {
+                                        let m = 16.0f32.max(vox_m * 4.0);
+                                        (((col_min_h - m) / span).floor() as i32)
                                             .max(cy_min)
                                             .min(top)
                                     } else {
@@ -718,20 +737,20 @@ impl InfiniteChunkStreamer {
                                     };
                                     (bot, top, col_min_h)
                                 } else if lod <= 8 {
-                                    // LOD 4..8: mağarasız; col_min_h - voxel_m * 2.0 alt sınırı + üst gökyüzü tavanı kırpılır
                                     let top = (((col_max_h + span.max(128.0)) / span).floor()
                                         as i32)
                                         .min(cy_max);
-                                    let bot = (((col_min_h - vox_m * 2.0) / span).floor() as i32)
+                                    let m = 48.0f32.max(vox_m * 2.0);
+                                    let bot = (((col_min_h - m) / span).floor() as i32)
                                         .max(cy_min)
                                         .min(top);
                                     (bot, top, col_min_h)
                                 } else {
-                                    // LOD 9: mağarasız; ham cy_min=0 yerine col_min_h - voxel_m * 2.0 altına sıkıştırılır
                                     let top = (((col_max_h + 256.0) / span).floor() as i32)
                                         .max(cy_min)
                                         .min(cy_max);
-                                    let bot = (((col_min_h - vox_m * 2.0) / span).floor() as i32)
+                                    let m = 48.0f32.max(vox_m * 2.0);
+                                    let bot = (((col_min_h - m) / span).floor() as i32)
                                         .max(cy_min)
                                         .min(top);
                                     (bot, top, col_min_h)
@@ -1206,17 +1225,14 @@ mod tests {
                 let wx0 = cx as f32 * span;
                 let wz0 = cz as f32 * span;
                 let mut col_min_h = f32::MAX;
-                for &(ox, oz) in &[
-                    (0.0f32, 0.0f32),
-                    (1.0, 0.0),
-                    (0.0, 1.0),
-                    (1.0, 1.0),
-                    (0.5, 0.5),
-                ] {
-                    let h = sample_landscape_height_m(wx0 + ox * span, wz0 + oz * span, seed);
-                    col_min_h = col_min_h.min(h);
+                for &oz in &[0.0f32, 0.5, 1.0] {
+                    for &ox in &[0.0f32, 0.5, 1.0] {
+                        let h = sample_landscape_height_m(wx0 + ox * span, wz0 + oz * span, seed);
+                        col_min_h = col_min_h.min(h);
+                    }
                 }
-                let expected_min_cy = (((col_min_h - vox_m * 2.0) / span).floor() as i32).max(0);
+                let m = 48.0f32.max(vox_m * 2.0);
+                let expected_min_cy = (((col_min_h - m) / span).floor() as i32).max(0);
                 assert!(
                     cy >= expected_min_cy,
                     "LOD {lod} gomulu chunk kuyruga alinmamali: cy={cy} < expected_min_cy={expected_min_cy} (col_min_h={col_min_h})"
