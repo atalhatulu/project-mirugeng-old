@@ -339,13 +339,13 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.10, 0.22, 0.0, 0.14, 0.0, 0.0, -2.0, -2.0, body, 1.0);
         add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.24, 0.075, 0.075, 0.06, 0.19, 0.0, 0.0, -2.0, -2.0, body, 1.0);
         add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.34, 0.03, 0.045, 0.09, 0.14, 0.0, 0.0, -2.0, -2.0, beak, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.26, 0.07, 0.10, 0.06, 0.12, 0.15, 0.15, -2.0, -2.0, wing, 1.0);
-        // İç kanatlar
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.22, 0.02, 0.16, 0.11, 0.07, 0.12, 0.45, 0.45, -2.0, -2.0, wing, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, -0.22, 0.02, 0.16, 0.11, 0.07, 0.12, 0.45, 0.45, -2.0, -2.0, wing, 1.0);
-        // Dış kanat uçları (geniş çırpma ağırlığı = 1.0)
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.48, -0.02, 0.16, 0.085, 0.08, 0.12, 1.0, 1.0, -2.0, -2.0, wing, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, -0.48, -0.02, 0.16, 0.085, 0.08, 0.12, 1.0, 1.0, -2.0, -2.0, wing, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.25, 0.07, 0.10, 0.06, 0.12, 0.0, 0.0, -2.0, -2.0, wing, 1.0);
+        // İç kanatlar (gövdeyle x=0.08..0.10 arasında bindirmeli, omuzdan bütün çırpma)
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.22, 0.02, 0.14, 0.105, 0.07, 0.12, 1.0, 1.0, -2.0, -2.0, wing, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.22, 0.02, 0.14, 0.105, 0.07, 0.12, 1.0, 1.0, -2.0, -2.0, wing, 1.0);
+        // Dış kanat uçları (iç kanatlarla x=0.33..0.36 arasında bindirmeli, kopmaz)
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.46, -0.01, 0.13, 0.08, 0.075, 0.115, 1.0, 1.0, -2.0, -2.0, wing, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.46, -0.01, 0.13, 0.08, 0.075, 0.115, 1.0, 1.0, -2.0, -2.0, wing, 1.0);
         finish_species(SPECIES_BIRD, vs, is, &idxs);
     }
 

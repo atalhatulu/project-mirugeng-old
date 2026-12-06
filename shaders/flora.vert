@@ -80,21 +80,47 @@ void main() {
     float cy = cos(yaw);
     float sy = sin(yaw);
 
-    // Balık yüzme dalgası (yerel uzayda kuyruk esnemesi, dönüşten önce)
+    // Balık yüzme dalgası ve kuş/kelebek omuz menteşeli kanat dönüşü (yerel uzayda, dönüşten önce -> kanat kopmaz!)
+    vec3 n_loc = in_norm_ao.xyz;
     if (is_fish) {
         float swim_wave = sin(time * (8.0 + 3.0 * inst_rnd) + inst_rnd * 21.0 - local.z * 3.2);
         local.x += swim_wave * abs(in_pos_wind.w) * 0.24 * eff_scale;
+    } else if (is_bird && in_pos_wind.w > 0.5) {
+        float sgn = (in_pos_wind.x >= 0.0) ? 1.0 : -1.0;
+        float pivot_x = sgn * 0.09 * eff_scale;
+        float pivot_y = 0.095 * eff_scale;
+        float flap_ang = sin(time * (6.8 + 1.8 * inst_rnd) + inst_rnd * 19.0) * 0.58;
+        float ca = cos(flap_ang);
+        float sa = sin(flap_ang);
+        float dx = (local.x - pivot_x) * sgn;
+        float dy = local.y - pivot_y;
+        local.x = pivot_x + (dx * ca - dy * sa) * sgn;
+        local.y = pivot_y + (dx * sa + dy * ca);
+        float nx_s = n_loc.x * sgn;
+        n_loc.x = (nx_s * ca - n_loc.y * sa) * sgn;
+        n_loc.y = nx_s * sa + n_loc.y * ca;
+    } else if (is_creature && !is_bird && !is_fish && !is_firefly && in_pos_wind.w > 0.5) {
+        float sgn = (in_pos_wind.x >= 0.0) ? 1.0 : -1.0;
+        float pivot_x = sgn * 0.03 * eff_scale;
+        float pivot_y = 0.055 * eff_scale;
+        float flap_ang = sin(time * 22.0 + inst_rnd * 25.0) * 0.72;
+        float ca = cos(flap_ang);
+        float sa = sin(flap_ang);
+        float dx = (local.x - pivot_x) * sgn;
+        float dy = local.y - pivot_y;
+        local.x = pivot_x + (dx * ca - dy * sa) * sgn;
+        local.y = pivot_y + (dx * sa + dy * ca);
+        float nx_s = n_loc.x * sgn;
+        n_loc.x = (nx_s * ca - n_loc.y * sa) * sgn;
+        n_loc.y = nx_s * sa + n_loc.y * ca;
     }
 
     vec3 rot_p = vec3(local.x * cy - local.z * sy, local.y, local.x * sy + local.z * cy);
-    vec3 n_loc = in_norm_ao.xyz;
     vec3 rot_n = normalize(vec3(n_loc.x * cy - n_loc.z * sy, n_loc.y, n_loc.x * sy + n_loc.z * cy));
 
     float firefly_pulse = 0.95;
     if (is_bird) {
-        // Kuş: geniş ritmik kanat çırpma + gökyüzünde dairesel süzülme
-        float flap = sin(time * (6.8 + 1.8 * inst_rnd) + inst_rnd * 19.0) * 0.42 * eff_scale;
-        rot_p.y += abs(in_pos_wind.w) * flap;
+        // Kuş: gökyüzünde dairesel süzülme (kanat çırpma yukarıda omuz menteşesinden uygulandı)
         float glide_rad = 4.5 + 3.5 * inst_rnd;
         base_rel.x += cos(glide_ang) * glide_rad;
         base_rel.z += sin(glide_ang) * glide_rad;
@@ -112,9 +138,7 @@ void main() {
         base_rel.y += sin(time * 1.70 + inst_rnd * 19.0) * 0.42;
         firefly_pulse = pow(0.5 + 0.5 * sin(time * (2.6 + 2.2 * inst_rnd) + inst_rnd * 43.0), 1.6);
     } else if (is_creature) {
-        // Kelebek/böcek (tag -1.0): hızlı kanat çırpma + çiçek çevresinde süzülme
-        float flap = sin(time * 22.0 + inst_rnd * 25.0) * 0.14 * eff_scale;
-        rot_p.y += abs(in_pos_wind.w) * flap;
+        // Kelebek/böcek (tag -1.0): çiçek çevresinde süzülme
         base_rel.x += sin(time * 1.25 + inst_rnd * 19.0) * 0.75;
         base_rel.z += cos(time * 1.05 + inst_rnd * 23.0) * 0.75;
         base_rel.y += sin(time * 2.30 + inst_rnd * 11.0) * 0.24;

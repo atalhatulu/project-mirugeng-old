@@ -328,8 +328,8 @@ void main() {
         }
     }
     if (do_detail_noise) {
-        ivec3 fine_cell = ivec3(floor((v_tex_pos - n * 0.04) / 0.25));
-        fine_rnd = hash31(fine_cell);
+        ivec3 fine_cell = ivec3(floor(sample_p / sub_vox));
+        fine_rnd = hash31(fine_cell + ivec3(31, 17, 53));
         n_med = vnoise3(v_tex_pos * 1.45);
         n_fine = vnoise3(v_tex_pos * 8.5);
         n_micro = vnoise3(v_tex_pos * 24.0);
@@ -368,8 +368,8 @@ void main() {
 
         // Voksel başına ince değer + sıcak/soğuk ton varyasyonu (kübik mikro-voksel kimliğini belirginleştirir!)
         vec3 hue_tint = mix(vec3(0.96, 1.01, 1.03), vec3(1.04, 1.00, 0.95), lod_hue * 0.5 + 0.5);
-        tex_col *= hue_tint * (1.0 + lod_rnd * 0.095 * max(detail_far, 0.35));
-        tex_col *= (1.0 + cell_rnd * 0.08 * detail_mid + fine_rnd * 0.055 * exp(-dist * 0.004));
+        tex_col *= hue_tint * (1.0 + lod_rnd * 0.06 * max(detail_far, 0.35));
+        tex_col *= (1.0 + cell_rnd * 0.065 * detail_mid + fine_rnd * 0.025 * exp(-dist * 0.004));
 
         // Dik yan yüzlerde yatay jeolojik katmanlaşma (stratified voxel bands!)
         if (abs(n.y) < 0.5) {
@@ -520,11 +520,11 @@ void main() {
             float bevel_fade = smoothstep(260.0, 14.0, dist);
             float crease = smoothstep(0.0, 0.065, min_edge);
             float rim_hi = smoothstep(0.055, 0.11, min_edge) * (1.0 - smoothstep(0.11, 0.18, min_edge));
-            tex_col *= mix(0.84, 1.0, mix(1.0, crease, bevel_fade * 0.72));
-            tex_col *= (1.0 + rim_hi * 0.045 * bevel_fade);
-            // Kenar pahı boyunca normali hafifçe bükerek güneş ışığının kenarlarda parlamasını sağla
-            vec2 edge_uv = abs(n.y) > 0.5 ? frac_v.xz : (abs(n.x) > 0.5 ? frac_v.zy : frac_v.xy);
-            vec2 bevel_dir = (edge_uv - 0.5) * smoothstep(0.10, 0.0, min_edge) * bevel_fade * 0.18;
+            tex_col *= mix(0.92, 1.0, mix(1.0, crease, bevel_fade * 0.65));
+            tex_col *= (1.0 + rim_hi * 0.03 * bevel_fade);
+            // Kenar pahı boyunca normali eksen-uyumlu bükerek X/Y/Z yüzeylerde doğru ışık geçişi sağla
+            vec2 edge_uv = abs(n.y) > 0.5 ? frac_v.xz : (abs(n.x) > 0.5 ? frac_v.yz : frac_v.xy);
+            vec2 bevel_dir = (edge_uv - 0.5) * smoothstep(0.10, 0.0, min_edge) * bevel_fade * 0.09;
             bump_x += bevel_dir.x;
             bump_z += bevel_dir.y;
         }
@@ -551,10 +551,11 @@ void main() {
         float dyn_wet = scene.weather_params.z * (1.0 - snow_mask) * open_sky;
         if (dyn_wet > 0.01) {
             float puddle = smoothstep(0.45, 0.82, n.y) * smoothstep(0.42, 0.72, n_macro);
-            tex_col *= mix(1.0, 0.68, dyn_wet * (0.55 + 0.45 * puddle));
-            wet_spec = max(wet_spec, dyn_wet * (0.45 + 0.50 * puddle));
-            bump_x = mix(bump_x, 0.0, puddle * dyn_wet * 0.85);
-            bump_z = mix(bump_z, 0.0, puddle * dyn_wet * 0.85);
+            float wet_mat_scale = (is_grass_mat || is_leaf_mat) ? 0.12 : ((is_dirt_mat || is_wood_mat) ? 0.25 : 0.72);
+            tex_col *= mix(1.0, 0.84, dyn_wet * (0.45 + 0.35 * puddle));
+            wet_spec = max(wet_spec, dyn_wet * wet_mat_scale * (0.30 + 0.45 * puddle));
+            bump_x = mix(bump_x, 0.0, puddle * dyn_wet * 0.65);
+            bump_z = mix(bump_z, 0.0, puddle * dyn_wet * 0.65);
             float rain_i = scene.weather_params.x;
             if (rain_i > 0.05 && dist < 35.0 && puddle > 0.15) {
                 float r_fade = (1.0 - smoothstep(14.0, 35.0, dist)) * puddle * rain_i;
@@ -679,10 +680,11 @@ void main() {
         lit += light_col * m_sp * 0.28;
     }
     if (wet_spec > 0.001) {
+        float wet_overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
         vec3 half_w = normalize(light_dir + view_dir);
         float w_sp = pow(max(dot(n_lit, half_w), 0.0), 56.0) * wet_spec * active_int * shadow;
-        float w_fr = pow(1.0 - max(dot(n_lit, view_dir), 0.0), 3.0) * wet_spec * 0.28;
-        lit += light_col * w_sp * 0.72 + sky_gradient(reflect(-view_dir, n_lit), light_dir) * w_fr * mix(0.12, 0.85, day_t);
+        float w_fr = pow(1.0 - max(dot(n_lit, view_dir), 0.0), 4.0) * wet_spec * 0.11 * (1.0 - wet_overcast * 0.55);
+        lit += light_col * w_sp * 0.55 + sky_gradient(reflect(-view_dir, n_lit), light_dir) * w_fr * mix(0.12, 0.72, day_t);
     }
 
     bool cam_in_water = (scene.planet_seed_params.w < -0.5);
