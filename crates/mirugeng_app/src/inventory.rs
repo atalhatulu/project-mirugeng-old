@@ -148,18 +148,27 @@ impl ItemKind {
     }
 }
 
+pub const BUILD_SCALES: [f32; 4] = [1.0, 0.50, 0.25, 0.125];
+
 #[derive(Clone, Copy, Debug)]
 pub struct PlacedObject {
     pub kind: ItemKind,
     /// Nesnenin alt-orta dünya konumu (m).
     pub pos: DVec3,
     pub yaw: f32,
+    /// Ölçek (`1.0`, `0.5`, `0.25`, `0.125` m — 12.5 cm mikrovoksel inşa desteği!)
+    pub scale: f32,
 }
 
 impl PlacedObject {
     #[inline]
+    pub fn half_extents(&self) -> Vec3 {
+        self.kind.half_extents() * self.scale
+    }
+
+    #[inline]
     pub fn aabb(&self) -> (DVec3, DVec3) {
-        let he = self.kind.half_extents();
+        let he = self.half_extents();
         let min = DVec3::new(
             self.pos.x - he.x as f64,
             self.pos.y,
@@ -180,6 +189,7 @@ pub struct InventoryState {
     pub open: bool,
     pub hovered_item: Option<usize>,
     pub place_rot_steps: u8,
+    pub build_scale_idx: usize,
     pub drag_place_start: Option<DVec3>,
     pub drag_break_start: Option<DVec3>,
     pub objects: Vec<PlacedObject>,
@@ -210,6 +220,7 @@ impl InventoryState {
             open: false,
             hovered_item: None,
             place_rot_steps: 0,
+            build_scale_idx: 0,
             drag_place_start: None,
             drag_break_start: None,
             objects: Vec::new(),
@@ -235,24 +246,42 @@ impl InventoryState {
         self.hotbar[self.active_slot.min(8)] = item;
     }
 
-    pub fn place(&mut self, kind: ItemKind, pos: DVec3, yaw: f32) {
-        let final_yaw = if kind.species_idx() == SPECIES_OBJ_CUBE {
-            0.0
-        } else {
-            yaw
-        };
+    #[inline]
+    pub fn build_scale(&self) -> f32 {
+        BUILD_SCALES[self.build_scale_idx % BUILD_SCALES.len()]
+    }
+
+    pub fn cycle_build_scale(&mut self) {
+        self.build_scale_idx = (self.build_scale_idx + 1) % BUILD_SCALES.len();
+        self.drag_place_start = None;
+        self.drag_break_start = None;
+    }
+
+    pub fn build_scale_label(&self) -> &'static str {
+        match self.build_scale_idx % BUILD_SCALES.len() {
+            0 => "100CM",
+            1 => "50CM",
+            2 => "25CM",
+            _ => "12.5CM",
+        }
+    }
+
+    pub fn place(&mut self, kind: ItemKind, pos: DVec3, yaw: f32, scale: f32) {
+        let is_cube = kind.species_idx() == SPECIES_OBJ_CUBE;
+        let final_yaw = if is_cube { 0.0 } else { yaw };
+        let final_scale = if is_cube { scale.clamp(0.125, 1.0) } else { 1.0 };
         self.objects.push(PlacedObject {
             kind,
             pos,
             yaw: final_yaw,
+            scale: final_scale,
         });
         self.dirty_gpu = true;
     }
 
     /// Yeni konulacak nesnenin mevcut herhangi bir yerleştirilmiş nesneyle çakışıp çakışmadığını kontrol eder.
-    /// Komşu (yüz yüze değen) bloklara izin verir (`eps = 0.04 m`), iç içe geçmeyi engeller.
     pub fn overlaps_any(&self, pos: DVec3, he: Vec3) -> bool {
-        let eps = 0.04f64;
+        let eps = (he.x.min(he.y).min(he.z) as f64 * 0.12).clamp(0.005, 0.04);
         let amin = DVec3::new(pos.x - he.x as f64 + eps, pos.y + eps, pos.z - he.z as f64 + eps);
         let amax = DVec3::new(
             pos.x + he.x as f64 - eps,
@@ -267,6 +296,30 @@ impl InventoryState {
                 && amax.y > bmin.y
                 && amin.z < bmax.z
                 && amax.z > bmin.z
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Işık engelleme için ışık kaynağının kendisi hariç opak blok kontrolü.
+    fn is_solid_blocker_excluding(&self, p: Vec3, exclude_idx: usize) -> bool {
+        let pd = p.as_dvec3();
+        for (idx, obj) in self.objects.iter().enumerate() {
+            if idx == exclude_idx || obj.kind.species_idx() != SPECIES_OBJ_CUBE {
+                continue;
+            }
+            if obj.kind.is_emissive_cube() {
+                continue;
+            }
+            let (bmin, bmax) = obj.aabb();
+            if pd.x >= bmin.x
+                && pd.x <= bmax.x
+                && pd.y >= bmin.y
+                && pd.y <= bmax.y
+                && pd.z >= bmin.z
+                && pd.z <= bmax.z
             {
                 return true;
             }
@@ -315,41 +368,47 @@ impl InventoryState {
         self.dirty_gpu = true;
     }
 
-    /// Sürükle-inşa / sürükle-kır için başlangıç ve bitiş 1 m hücreleri arasındaki tüm 1 m konumları,
-    /// toplam kutu merkezini ve yarı-boyutlarını `(center, half_extents, cells)` döndürür.
+    /// Sürükle-inşa / sürükle-kır için seçili `step` (`1.0 / 0.5 / 0.25 / 0.125 m`) ölçeğinde
+    /// başlangıç ve bitiş hücreleri arasındaki tüm konumları, toplam kutu merkezini ve yarı-boyutlarını döndürür.
     pub fn compute_drag_cells(
         start: DVec3,
         end: DVec3,
+        step: f64,
         max_span: i32,
     ) -> (DVec3, Vec3, Vec<DVec3>) {
-        let sx = (start.x - 0.5).round() as i32;
-        let sy = start.y.round() as i32;
-        let sz = (start.z - 0.5).round() as i32;
-        let ex = ((end.x - 0.5).round() as i32).clamp(sx - max_span, sx + max_span);
-        let ey = (end.y.round() as i32).clamp(sy - max_span, sy + max_span);
-        let ez = ((end.z - 0.5).round() as i32).clamp(sz - max_span, sz + max_span);
+        let half = step * 0.5;
+        let sx = ((start.x - half) / step).round() as i32;
+        let sy = (start.y / step).round() as i32;
+        let sz = ((start.z - half) / step).round() as i32;
+        let ex = (((end.x - half) / step).round() as i32).clamp(sx - max_span, sx + max_span);
+        let ey = ((end.y / step).round() as i32).clamp(sy - max_span, sy + max_span);
+        let ez = (((end.z - half) / step).round() as i32).clamp(sz - max_span, sz + max_span);
 
         let (x0, x1) = (sx.min(ex), sx.max(ex));
         let (y0, y1) = (sy.min(ey), sy.max(ey));
         let (z0, z1) = (sz.min(ez), sz.max(ez));
 
-        let cx = (x0 + x1) as f64 * 0.5 + 0.5;
-        let cy = (y0 + y1) as f64 * 0.5 + 0.5;
-        let cz = (z0 + z1) as f64 * 0.5 + 0.5;
+        let cx = (x0 + x1) as f64 * 0.5 * step + half;
+        let cy = (y0 + y1) as f64 * 0.5 * step + half;
+        let cz = (z0 + z1) as f64 * 0.5 * step + half;
         let he = Vec3::new(
-            (x1 - x0 + 1) as f32 * 0.5,
-            (y1 - y0 + 1) as f32 * 0.5,
-            (z1 - z0 + 1) as f32 * 0.5,
+            ((x1 - x0 + 1) as f64 * half) as f32,
+            ((y1 - y0 + 1) as f64 * half) as f32,
+            ((z1 - z0 + 1) as f64 * half) as f32,
         );
 
         let mut cells = Vec::new();
         for y in y0..=y1 {
             for z in z0..=z1 {
                 for x in x0..=x1 {
-                    if cells.len() >= 256 {
+                    if cells.len() >= 512 {
                         return (DVec3::new(cx, cy, cz), he, cells);
                     }
-                    cells.push(DVec3::new(x as f64 + 0.5, y as f64, z as f64 + 0.5));
+                    cells.push(DVec3::new(
+                        x as f64 * step + half,
+                        y as f64 * step,
+                        z as f64 * step + half,
+                    ));
                 }
             }
         }
@@ -358,7 +417,7 @@ impl InventoryState {
 
     /// Verilen 3B kutu içindeki tüm yerleştirilmiş nesneleri tek hamlede kaldırır.
     pub fn remove_in_box(&mut self, center: DVec3, he: Vec3) -> usize {
-        let eps = 0.05f64;
+        let eps = 0.02f64;
         let bmin = DVec3::new(
             center.x - he.x as f64 - eps,
             center.y - he.y as f64 - eps,
@@ -371,7 +430,7 @@ impl InventoryState {
         );
         let before = self.objects.len();
         self.objects.retain(|obj| {
-            let ohe = obj.kind.half_extents();
+            let ohe = obj.half_extents();
             let c = DVec3::new(obj.pos.x, obj.pos.y + ohe.y as f64, obj.pos.z);
             !(c.x >= bmin.x
                 && c.x <= bmax.x
@@ -447,22 +506,34 @@ impl InventoryState {
         best
     }
 
-    /// Kameraya en yakın 32 dinamik nokta ışığı (`SceneUBO` için kamera-göreli konumlarla) paketler.
-    pub fn build_point_lights(
+    /// Kameraya en yakın 32 dinamik nokta ışığı ve her ışık için 6-yönlü duvar/engel mesafelerini paketler.
+    pub fn build_point_lights<F: Fn(Vec3) -> bool>(
         &self,
         cam_pos: DVec3,
         time: f32,
+        world_solid: F,
     ) -> (
         [f32; 4],
         [[f32; 4]; MAX_POINT_LIGHTS],
         [[f32; 4]; MAX_POINT_LIGHTS],
+        [[f32; 4]; MAX_POINT_LIGHTS],
+        [[f32; 4]; MAX_POINT_LIGHTS],
     ) {
-        let mut cands: Vec<(f64, [f32; 4], [f32; 4])> = Vec::new();
+        const DIRS6: [Vec3; 6] = [
+            Vec3::X,
+            Vec3::Y,
+            Vec3::Z,
+            Vec3::NEG_X,
+            Vec3::NEG_Y,
+            Vec3::NEG_Z,
+        ];
+        let mut cands: Vec<(f64, [f32; 4], [f32; 4], [f32; 4], [f32; 4])> = Vec::new();
         for (i, obj) in self.objects.iter().enumerate() {
             let Some((radius, col, base_int, y_off, flicker)) = obj.kind.point_light() else {
                 continue;
             };
-            let world_p = DVec3::new(obj.pos.x, obj.pos.y + y_off as f64, obj.pos.z);
+            let eff_y_off = y_off * obj.scale;
+            let world_p = DVec3::new(obj.pos.x, obj.pos.y + eff_y_off as f64, obj.pos.z);
             let rel = world_p - cam_pos;
             let d2 = rel.length_squared();
             let max_cull = (radius as f64 + 64.0).powi(2);
@@ -475,21 +546,42 @@ impl InventoryState {
             } else {
                 1.0
             };
+            let ohe = obj.half_extents();
+            let wp_f = world_p.as_vec3();
+            let mut occ_d = [radius; 6];
+            for (di, &dir) in DIRS6.iter().enumerate() {
+                let start_t = (dir.x.abs() * ohe.x + dir.y.abs() * ohe.y + dir.z.abs() * ohe.z) + 0.08;
+                let mut t = start_t;
+                while t < radius {
+                    let sp = wp_f + dir * t;
+                    if world_solid(sp) || self.is_solid_blocker_excluding(sp, i) {
+                        occ_d[di] = t;
+                        break;
+                    }
+                    t += 0.25;
+                }
+            }
             cands.push((
                 d2,
                 [rel.x as f32, rel.y as f32, rel.z as f32, radius],
                 [col[0], col[1], col[2], base_int * flick],
+                [occ_d[0], occ_d[1], occ_d[2], occ_d[3]],
+                [occ_d[4], occ_d[5], 0.0, 0.0],
             ));
         }
         cands.sort_by(|a, b| a.0.total_cmp(&b.0));
         let count = cands.len().min(MAX_POINT_LIGHTS);
         let mut pos_rad = [[0.0f32; 4]; MAX_POINT_LIGHTS];
         let mut col_int = [[0.0f32; 4]; MAX_POINT_LIGHTS];
+        let mut occ_a = [[0.0f32; 4]; MAX_POINT_LIGHTS];
+        let mut occ_b = [[0.0f32; 4]; MAX_POINT_LIGHTS];
         for i in 0..count {
             pos_rad[i] = cands[i].1;
             col_int[i] = cands[i].2;
+            occ_a[i] = cands[i].3;
+            occ_b[i] = cands[i].4;
         }
-        ([count as f32, 0.0, 0.0, 0.0], pos_rad, col_int)
+        ([count as f32, 0.0, 0.0, 0.0], pos_rad, col_int, occ_a, occ_b)
     }
 
     /// Yerleştirilen nesneleri `flora` GPU instancing tamponu için 4 nesne slotuna paketler.
@@ -503,7 +595,11 @@ impl InventoryState {
             let rel = obj.pos - anchor;
             let rgb = obj.kind.rgb();
             // Negatif ölçek = `flora.vert`'te tam-blok emissive (HDR parlayan ışık bloğu) işareti!
-            let scale_signed = if obj.kind.is_emissive_cube() { -1.0 } else { 1.0 };
+            let scale_signed = if obj.kind.is_emissive_cube() {
+                -obj.scale
+            } else {
+                obj.scale
+            };
             lists[sp].push(FloraInstance {
                 pos_scale: [rel.x as f32, obj.pos.y as f32, rel.z as f32, scale_signed],
                 rot_color: [obj.yaw, rgb[0], rgb[1], rgb[2]],
@@ -520,8 +616,9 @@ pub fn draw_hotbar_strip(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
     let x0 = (HUD_WIDTH - total_w) / 2;
     let y0 = HUD_HEIGHT - 56;
 
-    canvas.fill_rect(x0 - 4, y0 - 20, 220, 15, HUD_BG);
-    canvas.draw_text_at(x0, y0 - 16, inv.active_item().label(), HUD_GOLD, 1);
+    let title = format!("{} [{}] (B:OLCEK)", inv.active_item().label(), inv.build_scale_label());
+    canvas.fill_rect(x0 - 4, y0 - 20, 310, 15, HUD_BG);
+    canvas.draw_text_at(x0, y0 - 16, &title, HUD_GOLD, 1);
     canvas.fill_rect(x0 - 4, y0 - 4, total_w + 8, 50, HUD_BG);
     canvas.draw_rect_border(x0 - 4, y0 - 4, total_w + 8, 50, 1, HUD_BORDER);
 
@@ -647,7 +744,7 @@ mod tests {
     #[test]
     fn test_placed_object_raycast_place_and_single_break() {
         let mut inv = InventoryState::new();
-        inv.place(ItemKind::WarmLightBlock, DVec3::new(0.0, 64.0, -5.0), 0.0);
+        inv.place(ItemKind::WarmLightBlock, DVec3::new(0.0, 64.0, -5.0), 0.0, 1.0);
         let hit = inv.raycast_objects(DVec3::new(0.0, 64.5, 0.0), Vec3::NEG_Z, 12.0);
         let (idx, dist, norm) = hit.expect("Yerlestirilen 1m isik bloguna isin carpmali");
         assert_eq!(idx, 0);
@@ -655,13 +752,14 @@ mod tests {
         assert_eq!(norm, Vec3::Z);
 
         // Işık listesinde 1 dinamik nokta ışık oluşmalı
-        let (meta, _, _) = inv.build_point_lights(DVec3::new(0.0, 65.0, 0.0), 1.0);
+        let (meta, _, _, _, _) = inv.build_point_lights(DVec3::new(0.0, 65.0, 0.0), 1.0, |_| false);
         assert_eq!(meta[0] as usize, 1);
 
         // Tek kırma ile tüm atomik nesne ve ışığı silinmeli
         assert!(inv.remove(idx).is_some());
         assert!(inv.objects.is_empty());
-        let (meta_after, _, _) = inv.build_point_lights(DVec3::new(0.0, 65.0, 0.0), 1.0);
+        let (meta_after, _, _, _, _) =
+            inv.build_point_lights(DVec3::new(0.0, 65.0, 0.0), 1.0, |_| false);
         assert_eq!(meta_after[0] as usize, 0);
     }
 
@@ -669,7 +767,7 @@ mod tests {
     fn test_1m_build_grid_locks_axis_blocks_overlap_and_collides() {
         let mut inv = InventoryState::new();
         // Rastgele açı verilse bile 1 m küp her zaman yaw = 0.0 (eksen hizalı) olmalı
-        inv.place(ItemKind::StoneBlock, DVec3::new(0.5, 64.0, 0.5), 1.234);
+        inv.place(ItemKind::StoneBlock, DVec3::new(0.5, 64.0, 0.5), 1.234, 1.0);
         assert_eq!(inv.objects[0].yaw, 0.0);
         // Aynı hücre çakışma vermeli, tam bitişik komşu (1.5, 64.0, 0.5) çakışmamalı
         let he = ItemKind::StoneBlock.half_extents();
@@ -686,17 +784,56 @@ mod tests {
         let (center, he, cells) = InventoryState::compute_drag_cells(
             DVec3::new(0.5, 64.0, 0.5),
             DVec3::new(3.5, 65.0, 0.5),
+            1.0,
             12,
         );
         assert_eq!(cells.len(), 8); // 4 × 2 × 1 duvar
         assert_eq!(he, Vec3::new(2.0, 1.0, 0.5));
         assert!((center - DVec3::new(2.0, 65.0, 0.5)).length() < 1e-4);
         for c in cells {
-            inv.place(ItemKind::StoneBlock, c, 0.0);
+            inv.place(ItemKind::StoneBlock, c, 0.0, 1.0);
         }
         assert_eq!(inv.objects.len(), 8);
         let removed = inv.remove_in_box(center, he);
         assert_eq!(removed, 8);
         assert!(inv.objects.is_empty());
+
+        // 12.5 cm mikro-voksel sürükleme testi: 0.125 m adımla 4×2×1 = 8 mikro blok
+        let (_, he_micro, cells_micro) = InventoryState::compute_drag_cells(
+            DVec3::new(0.0625, 64.0, 0.0625),
+            DVec3::new(0.4375, 64.125, 0.0625),
+            0.125,
+            16,
+        );
+        assert_eq!(cells_micro.len(), 8);
+        assert!((he_micro - Vec3::new(0.25, 0.125, 0.0625)).length() < 1e-4);
+    }
+
+    #[test]
+    fn test_enclosed_point_light_blocks_light_leak_on_all_6_sides() {
+        let mut inv = InventoryState::new();
+        // Merkeze ışık bloğu koy ve 6 yüzünü taş bloklarla tamamen kapat
+        inv.place(ItemKind::CoolLightBlock, DVec3::new(0.5, 65.0, 0.5), 0.0, 1.0);
+        for offset in [
+            DVec3::new(1.0, 0.0, 0.0),
+            DVec3::new(-1.0, 0.0, 0.0),
+            DVec3::new(0.0, 1.0, 0.0),
+            DVec3::new(0.0, -1.0, 0.0),
+            DVec3::new(0.0, 0.0, 1.0),
+            DVec3::new(0.0, 0.0, -1.0),
+        ] {
+            inv.place(
+                ItemKind::StoneBlock,
+                DVec3::new(0.5, 65.0, 0.5) + offset,
+                0.0,
+                1.0,
+            );
+        }
+        let (_, _, _, occ_a, occ_b) =
+            inv.build_point_lights(DVec3::new(0.5, 65.5, 5.0), 0.0, |_| false);
+        // 6 yönün tamamında duvar mesafesi < 0.8 m olmalı (dışarı ışık sızması engellenir!)
+        for d in [occ_a[0][0], occ_a[0][1], occ_a[0][2], occ_a[0][3], occ_b[0][0], occ_b[0][1]] {
+            assert!(d < 0.85, "Kapali kutuda isik mesafesi < 0.85m olmali, gelen: {d}");
+        }
     }
 }

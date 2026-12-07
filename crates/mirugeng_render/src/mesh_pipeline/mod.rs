@@ -82,6 +82,10 @@ pub struct MeshSceneUniforms {
     pub point_lights_pos_rad: [[f32; 4]; MAX_POINT_LIGHTS],
     /// `rgb`: lineer ışık rengi, `w`: parlaklık şiddeti
     pub point_lights_col_int: [[f32; 4]; MAX_POINT_LIGHTS],
+    /// 6-yönlü duvar/engel mesafeleri (m): `xyz = (+X, +Y, +Z)`, `w = -X`
+    pub point_lights_occ_a: [[f32; 4]; MAX_POINT_LIGHTS],
+    /// 6-yönlü duvar/engel mesafeleri (m): `x = -Y`, `y = -Z`, `zw = 0`
+    pub point_lights_occ_b: [[f32; 4]; MAX_POINT_LIGHTS],
 }
 
 #[repr(C)]

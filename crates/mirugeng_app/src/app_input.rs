@@ -448,6 +448,10 @@ impl MirugengApp {
                                         self.inventory.select_slot(8);
                                         self.menu_dirty = true;
                                     }
+                                    KeyCode::KeyB => {
+                                        self.inventory.cycle_build_scale();
+                                        self.menu_dirty = true;
+                                    }
                                     KeyCode::KeyQ => {
                                         self.inventory.place_rot_steps =
                                             (self.inventory.place_rot_steps + 1) & 3;
@@ -680,7 +684,10 @@ impl MirugengApp {
             .raycast_objects(eye, fwd, 24.0)
             .map(|(idx, _, _)| self.inventory.objects[idx].pos)
             .unwrap_or(start);
-        let (center, he, _) = crate::inventory::InventoryState::compute_drag_cells(start, end, 12);
+        let step = self.inventory.build_scale() as f64;
+        let max_span = if step <= 0.25 { 16 } else { 12 };
+        let (center, he, _) =
+            crate::inventory::InventoryState::compute_drag_cells(start, end, step, max_span);
         self.inventory.remove_in_box(center, he);
     }
 
@@ -689,17 +696,25 @@ impl MirugengApp {
             return;
         };
         let end = self.compute_place_target().map(|(p, _)| p).unwrap_or(start);
-        let (_, _, cells) = crate::inventory::InventoryState::compute_drag_cells(start, end, 12);
+        let scale = self.inventory.build_scale();
+        let step = scale as f64;
+        let max_span = if scale <= 0.25 { 16 } else { 12 };
+        let (_, _, cells) =
+            crate::inventory::InventoryState::compute_drag_cells(start, end, step, max_span);
         let item = self.inventory.active_item();
-        let he = item.half_extents();
+        let he = item.half_extents() * scale;
         let pf = self.player.feet_pos;
         let pr = 0.30f64;
         for pos in cells {
             if self.inventory.overlaps_any(pos, he) {
                 continue;
             }
-            let bmin = glam::DVec3::new(pos.x - 0.5, pos.y, pos.z - 0.5);
-            let bmax = glam::DVec3::new(pos.x + 0.5, pos.y + 1.0, pos.z + 0.5);
+            let bmin = glam::DVec3::new(pos.x - he.x as f64, pos.y, pos.z - he.z as f64);
+            let bmax = glam::DVec3::new(
+                pos.x + he.x as f64,
+                pos.y + (he.y * 2.0) as f64,
+                pos.z + he.z as f64,
+            );
             if pf.x + pr > bmin.x
                 && pf.x - pr < bmax.x
                 && pf.y + 1.75 > bmin.y
@@ -709,12 +724,14 @@ impl MirugengApp {
             {
                 continue;
             }
-            self.inventory.place(item, pos, 0.0);
+            self.inventory.place(item, pos, 0.0, scale);
         }
     }
 
     /// Aktif önizleme / sürükleme kutusunun `(merkez, yarı_boyutlar, kırma_modu_mu)` bilgisini döndürür.
     pub(crate) fn compute_active_outline(&self) -> Option<(glam::DVec3, glam::Vec3, bool)> {
+        let step = self.inventory.build_scale() as f64;
+        let max_span = if step <= 0.25 { 16 } else { 12 };
         if let Some(start) = self.inventory.drag_break_start {
             let eye = self.player.eye_position_f64();
             let (fwd, _, _) = self.player.basis();
@@ -723,12 +740,14 @@ impl MirugengApp {
                 .raycast_objects(eye, fwd, 24.0)
                 .map(|(idx, _, _)| self.inventory.objects[idx].pos)
                 .unwrap_or(start);
-            let (center, he, _) = crate::inventory::InventoryState::compute_drag_cells(start, end, 12);
+            let (center, he, _) =
+                crate::inventory::InventoryState::compute_drag_cells(start, end, step, max_span);
             return Some((center, he, true));
         }
         if let Some(start) = self.inventory.drag_place_start {
             let end = self.compute_place_target().map(|(p, _)| p).unwrap_or(start);
-            let (center, he, _) = crate::inventory::InventoryState::compute_drag_cells(start, end, 12);
+            let (center, he, _) =
+                crate::inventory::InventoryState::compute_drag_cells(start, end, step, max_span);
             return Some((center, he, false));
         }
         self.compute_place_target()
@@ -740,7 +759,11 @@ impl MirugengApp {
         let eye = self.player.eye_position_f64();
         let (fwd, _, _) = self.player.basis();
         let item = self.inventory.active_item();
-        let he = item.half_extents();
+        let is_cube = item.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE;
+        let scale = if is_cube { self.inventory.build_scale() } else { 1.0 };
+        let step_d = scale as f64;
+        let half_d = step_d * 0.5;
+        let he = item.half_extents() * scale;
 
         // 1. Önce yerleştirilmiş mevcut atomik nesnelere çarpma kontrolü
         let obj_hit = self.inventory.raycast_objects(eye, fwd, 24.0);
@@ -748,9 +771,9 @@ impl MirugengApp {
         // 2. Arazi voksellerine (12.5 cm hassasiyetli adım) ışın taraması
         let mut terrain_hit: Option<(f32, glam::DVec3, glam::Vec3)> = None;
         let max_t = obj_hit.map_or(24.0f32, |(_, d, _)| d);
-        let step = 0.08f32;
-        let mut t = 0.5f32;
-        let mut prev_p = eye + fwd.as_dvec3() * 0.42;
+        let ray_step = 0.06f32;
+        let mut t = 0.4f32;
+        let mut prev_p = eye + fwd.as_dvec3() * 0.34;
         while t < max_t {
             let p = eye + fwd.as_dvec3() * t as f64;
             if self.world.is_solid_at(p.as_vec3()) {
@@ -766,37 +789,40 @@ impl MirugengApp {
                 break;
             }
             prev_p = p;
-            t += step;
+            t += ray_step;
         }
 
-        let is_cube = item.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE;
         let place_pos = if let Some((_, hit_p, norm)) = terrain_hit {
-            let raw = hit_p + norm.as_dvec3() * 0.04;
+            let raw = hit_p + norm.as_dvec3() * 0.02;
             let raw_cx = raw.x + (norm.x * he.x) as f64;
             let raw_cz = raw.z + (norm.z * he.z) as f64;
             let (cx, cz) = if is_cube {
-                // Tam 1.0 m dünya ızgarası: merkezler `..., -0.5, 0.5, 1.5, ...` -> tüm bloklar kusursuz kenetlenir!
-                (raw_cx.floor() + 0.5, raw_cz.floor() + 0.5)
+                // Seçili ölçek (1.0 / 0.5 / 0.25 / 0.125 m) dünya ızgarasına milimetrik kilit!
+                (
+                    (raw_cx / step_d).floor() * step_d + half_d,
+                    (raw_cz / step_d).floor() * step_d + half_d,
+                )
             } else {
                 (raw_cx, raw_cz)
             };
 
             let bottom_y = if norm.y < -0.5 {
                 if is_cube {
-                    raw.y.floor() - 1.0
+                    (raw.y / step_d).floor() * step_d - step_d
                 } else {
                     (raw.y / 0.125).floor() * 0.125 - (he.y * 2.0) as f64
                 }
             } else if is_cube {
-                let mut by = raw.y.floor();
-                for _ in 0..4 {
-                    if !self
-                        .world
-                        .is_solid_at(glam::Vec3::new(cx as f32, (by + 0.25) as f32, cz as f32))
-                    {
+                let mut by = (raw.y / step_d).floor() * step_d;
+                for _ in 0..8 {
+                    if !self.world.is_solid_at(glam::Vec3::new(
+                        cx as f32,
+                        (by + half_d * 0.5) as f32,
+                        cz as f32,
+                    )) {
                         break;
                     }
-                    by += 1.0;
+                    by += step_d;
                 }
                 by
             } else {
@@ -815,7 +841,7 @@ impl MirugengApp {
             glam::DVec3::new(cx, bottom_y, cz)
         } else if let Some((idx, _, norm)) = obj_hit {
             let target = self.inventory.objects[idx];
-            let the = target.kind.half_extents();
+            let the = target.half_extents();
             let nx = target.pos.x + norm.x as f64 * (the.x + he.x) as f64;
             let nz = target.pos.z + norm.z as f64 * (the.z + he.z) as f64;
             let ny = if norm.y > 0.5 {
@@ -825,7 +851,15 @@ impl MirugengApp {
             } else {
                 target.pos.y
             };
-            glam::DVec3::new(nx, ny, nz)
+            if is_cube {
+                glam::DVec3::new(
+                    ((nx - half_d) / step_d).round() * step_d + half_d,
+                    (ny / step_d).round() * step_d,
+                    ((nz - half_d) / step_d).round() * step_d + half_d,
+                )
+            } else {
+                glam::DVec3::new(nx, ny, nz)
+            }
         } else {
             return None;
         };
@@ -837,8 +871,12 @@ impl MirugengApp {
         if is_cube {
             let pf = self.player.feet_pos;
             let pr = 0.30f64;
-            let bmin = glam::DVec3::new(place_pos.x - 0.5, place_pos.y, place_pos.z - 0.5);
-            let bmax = glam::DVec3::new(place_pos.x + 0.5, place_pos.y + 1.0, place_pos.z + 0.5);
+            let bmin = glam::DVec3::new(place_pos.x - he.x as f64, place_pos.y, place_pos.z - he.z as f64);
+            let bmax = glam::DVec3::new(
+                place_pos.x + he.x as f64,
+                place_pos.y + (he.y * 2.0) as f64,
+                place_pos.z + he.z as f64,
+            );
             if pf.x + pr > bmin.x
                 && pf.x - pr < bmax.x
                 && pf.y + 1.75 > bmin.y
@@ -856,12 +894,17 @@ impl MirugengApp {
     fn try_place_active_item(&mut self) {
         if let Some((place_pos, _)) = self.compute_place_target() {
             let item = self.inventory.active_item();
+            let scale = if item.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE {
+                self.inventory.build_scale()
+            } else {
+                1.0
+            };
             let yaw = if item.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE {
                 0.0
             } else {
                 self.inventory.place_rot_steps as f32 * std::f32::consts::FRAC_PI_2
             };
-            self.inventory.place(item, place_pos, yaw);
+            self.inventory.place(item, place_pos, yaw, scale);
         }
     }
 }

@@ -24,6 +24,8 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 point_light_meta;
     vec4 point_lights_pos_rad[32];
     vec4 point_lights_col_int[32];
+    vec4 point_lights_occ_a[32];
+    vec4 point_lights_occ_b[32];
 } scene;
 
 layout(set = 0, binding = 2) uniform sampler2DArrayShadow shadow_map;
@@ -266,8 +268,20 @@ void main() {
             }
             float d = sqrt(max(d2, 1e-4));
             vec3 ldir = to_l / d;
+            // 6-yönlü engel/duvar sızma engellemesi (etrafı kapatılan ışık dışarıdaki bitki/bloklara sızmaz!)
+            vec3 from_l = -ldir;
+            vec3 dw = from_l * from_l;
+            vec4 oa = scene.point_lights_occ_a[li];
+            vec4 ob = scene.point_lights_occ_b[li];
+            float max_d_dir = dw.x * ((from_l.x >= 0.0) ? oa.x : oa.w)
+                            + dw.y * ((from_l.y >= 0.0) ? oa.y : ob.x)
+                            + dw.z * ((from_l.z >= 0.0) ? oa.z : ob.y);
+            float occ = 1.0 - smoothstep(max_d_dir - 0.10, max_d_dir + 0.35, d);
+            if (occ <= 0.002) {
+                continue;
+            }
             float att_win = clamp(1.0 - d2 / (rad * rad), 0.0, 1.0);
-            float att = (att_win * att_win) / (1.0 + 0.14 * d2);
+            float att = ((att_win * att_win) / (1.0 + 0.14 * d2)) * occ;
             vec4 ci = scene.point_lights_col_int[li];
             float ndl = max(dot(n, ldir), 0.18);
             pl_acc += eff_col * ci.rgb * (ci.w * att * ndl);

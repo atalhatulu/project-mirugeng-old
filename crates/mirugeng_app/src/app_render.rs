@@ -199,8 +199,15 @@ impl MirugengApp {
             (cam_surf_y - eye.y).max(0.0)
         };
 
-        let (mut point_light_meta, point_lights_pos_rad, point_lights_col_int) =
-            self.inventory.build_point_lights(eye_f64, elapsed);
+        let (
+            mut point_light_meta,
+            point_lights_pos_rad,
+            point_lights_col_int,
+            point_lights_occ_a,
+            point_lights_occ_b,
+        ) = self
+            .inventory
+            .build_point_lights(eye_f64, elapsed, |p| self.world.is_solid_at(p));
         point_light_meta[1] = preview_he[0];
         point_light_meta[2] = preview_he[1];
         point_light_meta[3] = preview_he[2];
@@ -246,6 +253,8 @@ impl MirugengApp {
             point_light_meta,
             point_lights_pos_rad,
             point_lights_col_int,
+            point_lights_occ_a,
+            point_lights_occ_b,
         };
         state.pipeline.update_scene(&state.ctx, &ubo);
         state
