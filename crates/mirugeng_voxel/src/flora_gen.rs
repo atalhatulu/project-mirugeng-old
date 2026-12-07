@@ -484,34 +484,40 @@ pub fn generate_flora_around(
                         rot_color: [yaw, tint[0], tint[1], tint[2]],
                     });
                 } else {
-                    let v = 0.85 + rand_u64(&mut h_rng) * 0.32;
+                    let v = 0.82 + rand_u64(&mut h_rng) * 0.36;
                     let tint = if moist < 0.42 && temp > 0.46 {
-                        [1.34 * v, 1.10 * v, 0.64 * v]
+                        [1.26 * v, 1.04 * v, 0.62 * v]
                     } else if temp < 0.30 {
-                        [0.78 * v, 0.94 * v, 0.74 * v]
+                        [0.78 * v, 0.90 * v, 0.70 * v]
                     } else if temp > 0.62 && moist > 0.56 {
-                        [0.72 * v, 1.08 * v, 0.76 * v]
+                        [0.74 * v, 1.00 * v, 0.68 * v]
                     } else {
-                        [0.94 * v, 1.06 * v, 0.86 * v]
+                        [0.92 * v, 0.98 * v, 0.72 * v]
                     };
-                    let scale = 0.62 + rand_u64(&mut h_rng) * 0.82;
+                    let scale = 0.62 + rand_u64(&mut h_rng) * 0.88;
                     lists[SPECIES_GRASS].push(FloraInstanceRaw {
                         pos_scale: [rx, ground_y, rz, scale],
                         rot_color: [yaw, tint[0], tint[1], tint[2]],
                     });
-                    // Gür çayırlarda yakın mesafede ekstra yoğun çimen tutamı
-                    if grove > 0.56 && (rx * rx + rz * rz) < 42.0 * 42.0 {
-                        let ox = (rand_u64(&mut h_rng) - 0.5) * 0.95;
-                        let oz = (rand_u64(&mut h_rng) - 0.5) * 0.95;
-                        let (sub_h, _, sub_water_y) =
-                            sample_landscape_full_m(wx_f + ox, wz_f + oz, seed);
-                        if sub_h >= sub_water_y - 0.15 {
-                            let sub_ground_y = exact_voxel_top_12_5cm(sub_h);
-                            let sub_yaw = rand_u64(&mut h_rng) * std::f32::consts::TAU;
-                            lists[SPECIES_GRASS].push(FloraInstanceRaw {
-                                pos_scale: [rx + ox, sub_ground_y, rz + oz, scale * 0.88],
-                                rot_color: [sub_yaw, tint[0], tint[1], tint[2]],
-                            });
+                    // Yakın mesafede (< 36 m) gür, kümelenmiş ve çok boylu çayır örtüsü (2-3 ekstra tutam)
+                    let dist2_g = rx * rx + rz * rz;
+                    if dist2_g < 36.0 * 36.0 {
+                        let extra_tufts = if dist2_g < 22.0 * 22.0 { 3 } else { 2 };
+                        for _ in 0..extra_tufts {
+                            let ox = (rand_u64(&mut h_rng) - 0.5) * 1.45;
+                            let oz = (rand_u64(&mut h_rng) - 0.5) * 1.45;
+                            let (sub_h, _, sub_water_y) =
+                                sample_landscape_full_m(wx_f + ox, wz_f + oz, seed);
+                            if sub_h >= sub_water_y + 0.55 {
+                                let sub_ground_y = exact_voxel_top_12_5cm(sub_h);
+                                let sub_yaw = rand_u64(&mut h_rng) * std::f32::consts::TAU;
+                                let sub_scale = 0.55 + rand_u64(&mut h_rng) * 0.95;
+                                let sv = 0.82 + rand_u64(&mut h_rng) * 0.34;
+                                lists[SPECIES_GRASS].push(FloraInstanceRaw {
+                                    pos_scale: [rx + ox, sub_ground_y, rz + oz, sub_scale],
+                                    rot_color: [sub_yaw, tint[0] * sv, tint[1] * sv, tint[2] * sv],
+                                });
+                            }
                         }
                     }
                 }

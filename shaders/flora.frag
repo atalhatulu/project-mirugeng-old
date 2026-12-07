@@ -176,8 +176,8 @@ void main() {
     vec3 rd = v_rel_pos / max(dist, 0.001);
 
     float ndotl = max(dot(n, light_dir), 0.0);
-    // Yaprak ve çimenlerden arkadan güneş süzülmesi (subsurface translucency!)
-    float back_lit = pow(clamp(dot(rd, light_dir), 0.0, 1.0), 3.0) * v_translucency * 0.42;
+    // Yaprak ve çimenlerden arkadan güneş süzülmesi (güçlü sıcak backlit translucency!)
+    float back_lit = pow(clamp(dot(rd, light_dir), 0.0, 1.0), 2.6) * v_translucency * 0.78;
 
     float csm = sample_csm_flora(v_rel_pos, n, light_dir, dist);
     float cld = (ndotl > 0.001 || back_lit > 0.001)
@@ -221,12 +221,12 @@ void main() {
     bool in_underwater_flora = (v_world_pos.y < 64.0)
         || (cam_in_water && v_world_pos.y < scene.cam_pos_time.y + 8.0);
 
-    // Çimen/Çalı/Sazlık Kök Gölgelemesi: su altı (KELP/CORAL), canlılar (kind < 0) ve mantar/çiçek (kind >= 2) hariç!
-    vec3 root_soil = mix(vec3(0.025, 0.022, 0.018), vec3(0.14, 0.11, 0.07), day_t);
+    // Çimen/Çalı/Sazlık Kök Gölgelemesi: doğal yumuşak geçiş (kapkara dip oluşmaz!)
+    vec3 root_soil = mix(vec3(0.030, 0.026, 0.020), vec3(0.20, 0.16, 0.10), day_t);
     bool use_root_soil = (v_uv_kind.z > 0.5 && v_uv_kind.z < 1.5 && v_world_pos.y >= 63.8 && !in_underwater_flora);
     float root_h = use_root_soil ? clamp(v_uv_kind.y, 0.0, 1.0) : 1.0;
-    vec3 grounded_col = mix(root_soil, base_col, smoothstep(0.0, 0.52, root_h));
-    float root_ao = mix(0.42, 1.0, smoothstep(0.0, 0.65, root_h)) * v_ao;
+    vec3 grounded_col = mix(root_soil, base_col, smoothstep(0.0, 0.45, root_h));
+    float root_ao = mix(0.58, 1.0, smoothstep(0.0, 0.60, root_h)) * max(v_ao, 0.52);
 
     // Dinamik kar örtüsü ve yağmur ıslaklığı (su üstü sabit bitki/kaya türleri için)
     float dyn_wet = 0.0;
@@ -251,7 +251,8 @@ void main() {
     vec3 eff_col = mix(night_col, albedo_lin, day_t);
 
     float lightning = scene.wind_params.w * smoothstep(0.35, 0.75, v_ao);
-    vec3 lit = eff_col * (hemi_amb * root_ao + direct_col * (ndotl * 0.95 + back_lit) * vis + vec3(0.55, 0.72, 1.0) * lightning * (0.35 + 0.65 * max(n.y, 0.15)));
+    vec3 back_col = mix(direct_col, vec3(1.18, 0.92, 0.44) * active_int, 0.45);
+    vec3 lit = eff_col * (hemi_amb * root_ao + direct_col * (ndotl * 0.95) * vis + back_col * back_lit * max(vis, 0.25) + vec3(0.55, 0.72, 1.0) * lightning * (0.35 + 0.65 * max(n.y, 0.15)));
     // Fresnel kenar ışığı (rim light) + yumuşak yansıma: canlılar, ağaçlar ve 1. şahıs el/aletler arka plandan ayrışır!
     float ndotv_f = max(dot(n, -rd), 0.0);
     float rim = pow(1.0 - ndotv_f, 3.4) * smoothstep(-0.2, 0.65, n.y) * root_ao;

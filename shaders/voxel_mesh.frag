@@ -443,7 +443,28 @@ void main() {
             wet_spec = wetness * 0.42;
         } else if (is_ice_mat) {
             mat_spec = 0.38;
-        } else if (!is_grass_mat && !is_dirt_mat && !is_wood_mat && !is_leaf_mat) {
+        } else if (is_grass_mat) {
+            // Doğal çayır kırılımı: ham neon yeşili sıcak zeytin/yosun tonuna çeker,
+            // organik kahverengi toprak yamaları ve 12.5 cm voksel-başı ton çeşitliliği ekler.
+            vec2 gp = v_world_pos.xz;
+            float macro_g = noise2(gp * 0.09) * 0.60 + noise2(gp * 0.27) * 0.40;
+            float soil_n = noise2(gp * 0.16 + vec2(17.3, -9.1)) * 0.58
+                         + noise2(gp * 0.48 - vec2(4.7, 13.2)) * 0.42;
+            ivec3 vc = ivec3(floor(v_world_pos * 8.0));
+            float v_rnd = hash31(vc);
+            // Çimen tonunu doğal zeytin/yosun/sarımsı çayır aralığına çek
+            vec3 meadow_olive = tex_col * vec3(0.92, 0.84, 0.68);
+            vec3 meadow_deep  = tex_col * vec3(0.74, 0.78, 0.58);
+            vec3 meadow_warm  = tex_col * vec3(1.02, 0.90, 0.62);
+            tex_col = mix(meadow_deep, meadow_olive, smoothstep(0.25, 0.75, macro_g));
+            tex_col = mix(tex_col, meadow_warm, smoothstep(0.62, 0.88, macro_g) * 0.45);
+            // Organik toprak / patika yamaları (düz/hafif eğimli zeminde)
+            float dirt_mask = smoothstep(0.60, 0.74, soil_n + (v_rnd - 0.5) * 0.12) * smoothstep(0.55, 0.85, n.y);
+            vec3 forest_soil = mix(vec3(0.32, 0.20, 0.11), vec3(0.46, 0.30, 0.16), v_rnd);
+            tex_col = mix(tex_col, forest_soil, dirt_mask * 0.86);
+            // Her 12.5 cm vokselde hafif doku/parlaklık kırılımı
+            tex_col *= (0.89 + 0.22 * v_rnd);
+        } else if (!is_dirt_mat && !is_wood_mat && !is_leaf_mat) {
             mat_spec = 0.06 * detail_near;
         }
     }
@@ -577,8 +598,8 @@ void main() {
         ? sun_int * 0.80 * smoothstep(0.0, 0.14, sun_dir.y)
         : 0.135 * smoothstep(0.0, 0.18, -sun_dir.y);
 
-    // Per-vertex Voxel AO temas gölgeleri + yakın mesafe 12.5 cm mikro-voksel kenar pahı (Teardown/MagicaVoxel derinliği!)
-    float ao_lin = pow(clamp(v_ao, 0.24, 1.0), 1.65);
+    // Per-vertex Voxel AO temas gölgeleri + yakın mesafe 12.5 cm mikro-voksel kenar pahı
+    float ao_lin = pow(clamp(v_ao, 0.34, 1.0), 1.38);
     float bevel_fade = (1.0 - smoothstep(10.0, 26.0, dist)) * (1.0 - smoothstep(0.18, 0.40, v_voxel_m));
     float bevel_edge = 0.0;
     if (bevel_fade > 0.01 && !is_water && !is_emissive) {

@@ -34,30 +34,49 @@ vec3 apply_stylized_grade(vec3 tm) {
     float max_c = max(tm.r, max(tm.g, tm.b));
     float min_c = min(tm.r, min(tm.g, tm.b));
     float sat = max_c - min_c;
-    float sat_scale = mix(1.06, 0.88, smoothstep(0.32, 0.78, sat));
+    float sat_scale = mix(1.06, 0.86, smoothstep(0.30, 0.75, sat));
     vec3 c = mix(vec3(luma), tm, sat_scale);
 
-    // Gölge / parlak alan ayrımı (split-toning): gölgelere serin gökyüzü, parlaklara sıcak güneş
+    // Gölge / parlak alan ayrımı (split-toning): gölgelere serin gökyüzü, parlaklara sıcak altın saat
     float sh_w = (1.0 - smoothstep(0.02, 0.36, luma)) * pc.sun_screen.w;
-    float hi_w = smoothstep(0.48, 0.95, luma) * pc.sun_screen.w;
-    c *= mix(vec3(1.0), vec3(0.92, 0.97, 1.07), sh_w * 0.45);
-    c *= mix(vec3(1.0), vec3(1.05, 1.01, 0.94), hi_w * 0.42);
+    float hi_w = smoothstep(0.44, 0.95, luma) * pc.sun_screen.w;
+    c *= mix(vec3(1.0), vec3(0.93, 0.97, 1.06), sh_w * 0.42);
+    c *= mix(vec3(1.0), vec3(1.09, 1.01, 0.90), hi_w * 0.48);
 
     // Hafif filmik S-eğrisi kontrastı
     vec3 s_curve = c * c * (3.0 - 2.0 * c);
     return clamp(mix(c, s_curve, 0.16), 0.0, 1.0);
 }
 
-vec3 sample_ldr(vec2 uv, vec3 bloom_val, float exposure) {
-    vec3 hdr = max(texture(src_tex, uv).rgb, vec3(0.0)) * exposure + bloom_val;
-    // Su üstünde güneşe bakarken yumuşak atmosferik güneş halesi (aerial glow)
-    if (pc.sun_screen.z > 0.02 && pc.sun_screen.w > 0.04 && pc.underwater.x >= -0.5) {
-        float aspect = pc.texel_fxaa.y / max(pc.texel_fxaa.x, 1e-6);
-        vec2 d_sun = (uv - pc.sun_screen.xy) * vec2(aspect, 1.0);
-        float sd = length(d_sun);
-        float halo = exp(-sd * 2.8) * 0.11 + exp(-sd * 9.5) * 0.08;
-        hdr += vec3(1.00, 0.86, 0.62) * halo * pc.sun_screen.z * pc.sun_screen.w;
+// Su üstünde ağaç dallarından süzülen 12-adımlı ekran-uzayı radyal güneş ışınları (Volumetric God Rays)
+vec3 above_water_god_rays(vec2 uv) {
+    if (pc.sun_screen.z <= 0.02 || pc.sun_screen.w <= 0.04 || pc.underwater.x < -0.5) {
+        return vec3(0.0);
     }
+    vec2 sun_uv = pc.sun_screen.xy;
+    float aspect = pc.texel_fxaa.y / max(pc.texel_fxaa.x, 1e-6);
+    float sd = length((uv - sun_uv) * vec2(aspect, 1.0));
+    if (sd > 1.35) {
+        return vec3(0.0);
+    }
+    vec2 delta = (sun_uv - uv) * (0.72 / 12.0);
+    vec2 cur = uv;
+    float decay = 1.0;
+    vec3 shafts = vec3(0.0);
+    for (int i = 0; i < 12; ++i) {
+        cur = clamp(cur + delta, vec2(0.002), vec2(0.998));
+        vec3 s = max(texture(aux_tex, cur).rgb, vec3(0.0));
+        shafts += s * decay;
+        decay *= 0.88;
+    }
+    float radial = exp(-sd * 1.9) * smoothstep(1.35, 0.05, sd);
+    float halo = exp(-sd * 3.0) * 0.12 + exp(-sd * 9.0) * 0.09;
+    vec3 warm_sun = vec3(1.05, 0.84, 0.54);
+    return (shafts * (0.095 * radial) + warm_sun * halo) * pc.sun_screen.z * pc.sun_screen.w;
+}
+
+vec3 sample_ldr(vec2 uv, vec3 bloom_val, float exposure) {
+    vec3 hdr = max(texture(src_tex, uv).rgb, vec3(0.0)) * exposure + bloom_val + above_water_god_rays(uv);
     vec3 tm = aces_tonemap(hdr);
     vec3 graded = apply_stylized_grade(tm);
     return pow(graded, vec3(1.0 / 2.2));

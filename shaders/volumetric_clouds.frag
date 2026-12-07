@@ -525,10 +525,10 @@ void main() {
                 shaft_accum += vis_terrain * beam_contrast * alt_density * r_dt;
             }
             float shaft_vis = smoothstep(0.04, 0.14, light_dir.y);
-            float shaft_strength = (shaft_accum / 950.0) * shaft_phase * (is_day ? 0.85 : 0.24) * shaft_vis;
-            shaft_strength *= (1.0 - overcast * 0.82);
-            vec3 shaft_col = is_day ? mix(vec3(1.00, 0.84, 0.56), vec3(1.00, 0.64, 0.36), sunset_t) : vec3(0.42, 0.56, 0.88);
-            god_rays = shaft_col * clamp(shaft_strength, 0.0, 0.55);
+            float shaft_strength = (shaft_accum / 780.0) * shaft_phase * (is_day ? 1.15 : 0.24) * shaft_vis;
+            shaft_strength *= (1.0 - overcast * 0.80);
+            vec3 shaft_col = is_day ? mix(vec3(1.04, 0.85, 0.54), vec3(1.06, 0.66, 0.34), sunset_t) : vec3(0.42, 0.56, 0.88);
+            god_rays = shaft_col * clamp(shaft_strength, 0.0, 0.68);
         }
     }
 
