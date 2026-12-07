@@ -231,6 +231,185 @@ fn emit_tree(
     }
 }
 
+/// `PaddedChunk` 2B sütun yükseklik, nehir ve su haritası (dikey `cy` chunk'ları arasında paylaşılır).
+struct CachedColumnMap {
+    key: (u64, i32, i32, u32),
+    heights: [f32; PADDED_SIZE * PADDED_SIZE],
+    river_factors: [f32; PADDED_SIZE * PADDED_SIZE],
+    water_ys: [f32; PADDED_SIZE * PADDED_SIZE],
+    max_h: f32,
+    min_h: f32,
+    max_water_y: f32,
+    min_water_y: f32,
+}
+
+impl CachedColumnMap {
+    fn empty() -> Self {
+        Self {
+            key: (0, i32::MIN, i32::MIN, 0),
+            heights: [0.0; PADDED_SIZE * PADDED_SIZE],
+            river_factors: [0.0; PADDED_SIZE * PADDED_SIZE],
+            water_ys: [LANDSCAPE_WATER_Y_M; PADDED_SIZE * PADDED_SIZE],
+            max_h: LANDSCAPE_WATER_Y_M,
+            min_h: f32::MAX,
+            max_water_y: LANDSCAPE_WATER_Y_M,
+            min_water_y: f32::MAX,
+        }
+    }
+}
+
+struct ColumnCacheRing {
+    slots: Vec<CachedColumnMap>,
+    next_evict: usize,
+}
+
+impl ColumnCacheRing {
+    fn new() -> Self {
+        let mut slots = Vec::with_capacity(4);
+        for _ in 0..4 {
+            slots.push(CachedColumnMap::empty());
+        }
+        Self {
+            slots,
+            next_evict: 0,
+        }
+    }
+}
+
+thread_local! {
+    static COL_HEIGHT_CACHE: std::cell::RefCell<ColumnCacheRing> =
+        std::cell::RefCell::new(ColumnCacheRing::new());
+}
+
+/// Dünya hizalı kaba ızgaradan bilineer yukarı-örnekleme (`LOD 0`: step=4 -> 10x10, `LOD 1`: step=2 -> 18x18).
+/// Komşu chunk sınırları (`lx=32/33` ile `lx'=0/1`) aynı dünya düğümlerini paylaştığı için sıfır dikiş garantilidir.
+fn compute_column_map(
+    dst: &mut CachedColumnMap,
+    cx: i32,
+    cz: i32,
+    voxel_m: f32,
+    seed: u64,
+) {
+    let chunk_m = GREEDY_CHUNK_SIZE as f32 * voxel_m;
+    let base_x = cx as f32 * chunk_m;
+    let base_z = cz as f32 * chunk_m;
+    dst.key = (seed, cx, cz, voxel_m.to_bits());
+    let mut max_h = LANDSCAPE_WATER_Y_M;
+    let mut max_water_y = LANDSCAPE_WATER_Y_M;
+    let mut min_water_y = f32::MAX;
+    let mut min_h = f32::MAX;
+
+    let step: usize = if voxel_m <= 0.15 {
+        4
+    } else if voxel_m <= 0.30 {
+        2
+    } else {
+        1
+    };
+
+    if step == 1 {
+        for lz in 0..PADDED_SIZE {
+            let wz = base_z + (lz as f32 - 0.5) * voxel_m;
+            for lx in 0..PADDED_SIZE {
+                let wx = base_x + (lx as f32 - 0.5) * voxel_m;
+                let (h, rf, wy_local) = sample_landscape_full_m(wx, wz, seed);
+                let idx = lx + lz * PADDED_SIZE;
+                dst.heights[idx] = h;
+                dst.river_factors[idx] = rf;
+                dst.water_ys[idx] = wy_local;
+                if h > max_h {
+                    max_h = h;
+                }
+                if wy_local > max_water_y {
+                    max_water_y = wy_local;
+                }
+                if wy_local < min_water_y {
+                    min_water_y = wy_local;
+                }
+                if h < min_h {
+                    min_h = h;
+                }
+            }
+        }
+    } else {
+        // Düğüm indeksleri: k0 = 1 - step (-3 veya -1), her adımda +step -> son düğüm 33 (tam 1+32 hizalı)
+        let knots = GREEDY_CHUNK_SIZE / step + 2; // step=4 -> 10, step=2 -> 18
+        let mut kh = [0.0f32; 18 * 18];
+        let mut krf = [0.0f32; 18 * 18];
+        let mut kwy = [LANDSCAPE_WATER_Y_M; 18 * 18];
+        let k0 = 1isize - step as isize;
+        for kz in 0..knots {
+            let lz_f = (k0 + (kz * step) as isize) as f32;
+            let wz = base_z + (lz_f - 0.5) * voxel_m;
+            for kx in 0..knots {
+                let lx_f = (k0 + (kx * step) as isize) as f32;
+                let wx = base_x + (lx_f - 0.5) * voxel_m;
+                let (h, rf, wy_local) = sample_landscape_full_m(wx, wz, seed);
+                let ki = kx + kz * knots;
+                kh[ki] = h;
+                krf[ki] = rf;
+                kwy[ki] = wy_local;
+            }
+        }
+
+        let inv_step = 1.0 / step as f32;
+        for lz in 0..PADDED_SIZE {
+            let rel_z = (lz as isize - k0) as usize;
+            let cz_i = (rel_z / step).min(knots - 2);
+            let tz = (rel_z - cz_i * step) as f32 * inv_step;
+            let nz_near = if tz >= 0.5 { cz_i + 1 } else { cz_i };
+            for lx in 0..PADDED_SIZE {
+                let rel_x = (lx as isize - k0) as usize;
+                let cx_i = (rel_x / step).min(knots - 2);
+                let tx = (rel_x - cx_i * step) as f32 * inv_step;
+                let nx_near = if tx >= 0.5 { cx_i + 1 } else { cx_i };
+
+                let i00 = cx_i + cz_i * knots;
+                let i10 = i00 + 1;
+                let i01 = i00 + knots;
+                let i11 = i01 + 1;
+
+                let h0 = kh[i00] + (kh[i10] - kh[i00]) * tx;
+                let h1 = kh[i01] + (kh[i11] - kh[i01]) * tx;
+                let h = h0 + (h1 - h0) * tz;
+
+                let r0 = krf[i00] + (krf[i10] - krf[i00]) * tx;
+                let r1 = krf[i01] + (krf[i11] - krf[i01]) * tx;
+                let rf = r0 + (r1 - r0) * tz;
+
+                let w00 = kwy[i00];
+                let wy_local = if w00 == kwy[i10] && w00 == kwy[i01] && w00 == kwy[i11] {
+                    w00
+                } else {
+                    kwy[nx_near + nz_near * knots]
+                };
+
+                let idx = lx + lz * PADDED_SIZE;
+                dst.heights[idx] = h;
+                dst.river_factors[idx] = rf;
+                dst.water_ys[idx] = wy_local;
+                if h > max_h {
+                    max_h = h;
+                }
+                if wy_local > max_water_y {
+                    max_water_y = wy_local;
+                }
+                if wy_local < min_water_y {
+                    min_water_y = wy_local;
+                }
+                if h < min_h {
+                    min_h = h;
+                }
+            }
+        }
+    }
+
+    dst.max_h = max_h;
+    dst.min_h = min_h;
+    dst.max_water_y = max_water_y;
+    dst.min_water_y = min_water_y;
+}
+
 /// Bir `(cx, cy, cz)` chunk'ını verilen `voxel_m` ölçeğinde üretir (yakın 12.5cm + orta 50cm + uzak 2m).
 pub fn generate_landscape_chunk(
     cx: i32,
@@ -259,36 +438,28 @@ pub fn generate_landscape_chunk_ex(
     let base_y = cy as f32 * chunk_m;
     let base_z = cz as f32 * chunk_m;
 
-    // 1. Önce 34x34 yükseklik, nehir ve yerel su seviyesi haritasını hesapla; tamamen hava veya yeraltı chunk'larını erken atla!
+    // 1. Önce 34x34 yükseklik, nehir ve yerel su haritasını önbellekten al (veya kaba ızgaradan yukarı-örnekle);
+    // tamamen hava veya yeraltı chunk'larını erken atla!
+    let col_key = (seed, cx, cz, voxel_m.to_bits());
     let mut heights = [0.0f32; PADDED_SIZE * PADDED_SIZE];
     let mut river_factors = [0.0f32; PADDED_SIZE * PADDED_SIZE];
     let mut water_ys = [LANDSCAPE_WATER_Y_M; PADDED_SIZE * PADDED_SIZE];
-    let mut max_h = LANDSCAPE_WATER_Y_M;
-    let mut max_water_y = LANDSCAPE_WATER_Y_M;
-    let mut min_water_y = f32::MAX;
-    let mut min_h = f32::MAX;
-    for lz in 0..PADDED_SIZE {
-        let wz = base_z + (lz as f32 - 0.5) * voxel_m;
-        for lx in 0..PADDED_SIZE {
-            let wx = base_x + (lx as f32 - 0.5) * voxel_m;
-            let (h, rf, wy_local) = sample_landscape_full_m(wx, wz, seed);
-            heights[lx + lz * PADDED_SIZE] = h;
-            river_factors[lx + lz * PADDED_SIZE] = rf;
-            water_ys[lx + lz * PADDED_SIZE] = wy_local;
-            if h > max_h {
-                max_h = h;
-            }
-            if wy_local > max_water_y {
-                max_water_y = wy_local;
-            }
-            if wy_local < min_water_y {
-                min_water_y = wy_local;
-            }
-            if h < min_h {
-                min_h = h;
-            }
-        }
-    }
+    let (max_h, min_h, max_water_y, min_water_y) = COL_HEIGHT_CACHE.with(|cell| {
+        let mut ring = cell.borrow_mut();
+        let slot_idx = if let Some(pos) = ring.slots.iter().position(|s| s.key == col_key) {
+            pos
+        } else {
+            let idx = ring.next_evict;
+            ring.next_evict = (ring.next_evict + 1) % ring.slots.len();
+            compute_column_map(&mut ring.slots[idx], cx, cz, voxel_m, seed);
+            idx
+        };
+        let slot = &ring.slots[slot_idx];
+        heights.copy_from_slice(&slot.heights);
+        river_factors.copy_from_slice(&slot.river_factors);
+        water_ys.copy_from_slice(&slot.water_ys);
+        (slot.max_h, slot.min_h, slot.max_water_y, slot.min_water_y)
+    });
 
     // Gerçek 3B voksel ağaçlar LOD 0..6 (<= 8.0 m voksel, ~1.5 km+ ufuk!) boyunca aktif; yakında 2D kart yok
     let sky_margin = if ENABLE_FLORA_AND_TREES && voxel_m <= 8.5 {
@@ -322,8 +493,26 @@ pub fn generate_landscape_chunk_ex(
 
     // 2. Saf arazi, kaya katmanları, sahil, su ve 3B mağaralar/kristal grottolar
     if base_y - voxel_m <= max_h.max(max_water_y) {
+        // LOD 0..4 (<= 64 m chunk): iklim alanını dünya hizalı 4 köşeden örnekleyip bilineer ara değerle (289x daha az atlas araması!)
+        let use_corner_climate = voxel_m <= 2.05;
+        let corner_clim = if use_corner_climate {
+            let wx_a = base_x + 0.5 * voxel_m;
+            let wx_b = base_x + (GREEDY_CHUNK_SIZE as f32 + 0.5) * voxel_m;
+            let wz_a = base_z + 0.5 * voxel_m;
+            let wz_b = base_z + (GREEDY_CHUNK_SIZE as f32 + 0.5) * voxel_m;
+            let c00 = sample_planet_climate(wx_a, wz_a, LANDSCAPE_WATER_Y_M, seed);
+            let c10 = sample_planet_climate(wx_b, wz_a, LANDSCAPE_WATER_Y_M, seed);
+            let c01 = sample_planet_climate(wx_a, wz_b, LANDSCAPE_WATER_Y_M, seed);
+            let c11 = sample_planet_climate(wx_b, wz_b, LANDSCAPE_WATER_Y_M, seed);
+            [(c00.0, c00.1, c00.2), (c10.0, c10.1, c10.2), (c01.0, c01.1, c01.2), (c11.0, c11.1, c11.2)]
+        } else {
+            [(0.0, 0.0, 0.0); 4]
+        };
+        let inv_chunk_cells = 1.0 / GREEDY_CHUNK_SIZE as f32;
+
         for lz in 0..PADDED_SIZE {
             let wz = base_z + (lz as f32 - 0.5) * voxel_m;
+            let tz_c = (lz as f32 - 1.0) * inv_chunk_cells;
             for lx in 0..PADDED_SIZE {
                 let wx = base_x + (lx as f32 - 0.5) * voxel_m;
                 let surf_h = heights[lx + lz * PADDED_SIZE];
@@ -339,7 +528,26 @@ pub fn generate_landscape_chunk_ex(
                 let slope = ((hx - surf_h).abs() + (hz - surf_h).abs()) / voxel_m;
 
                 let _ = flora_on;
-                let (abs_lat_c, temp_c, moist_c, _) = sample_planet_climate(wx, wz, surf_h, seed);
+                let (abs_lat_c, temp_c, moist_c) = if use_corner_climate {
+                    let tx_c = (lx as f32 - 1.0) * inv_chunk_cells;
+                    let lat0 = corner_clim[0].0 + (corner_clim[1].0 - corner_clim[0].0) * tx_c;
+                    let lat1 = corner_clim[2].0 + (corner_clim[3].0 - corner_clim[2].0) * tx_c;
+                    let lat = (lat0 + (lat1 - lat0) * tz_c).clamp(0.0, 1.0);
+
+                    let tb0 = corner_clim[0].1 + (corner_clim[1].1 - corner_clim[0].1) * tx_c;
+                    let tb1 = corner_clim[2].1 + (corner_clim[3].1 - corner_clim[2].1) * tx_c;
+                    let tb = tb0 + (tb1 - tb0) * tz_c;
+                    let alt_above = (surf_h - LANDSCAPE_WATER_Y_M).max(0.0);
+                    let temp = (tb - alt_above / 2600.0).clamp(0.0, 1.0);
+
+                    let m0 = corner_clim[0].2 + (corner_clim[1].2 - corner_clim[0].2) * tx_c;
+                    let m1 = corner_clim[2].2 + (corner_clim[3].2 - corner_clim[2].2) * tx_c;
+                    let moist = (m0 + (m1 - m0) * tz_c).clamp(0.0, 1.0);
+                    (lat, temp, moist)
+                } else {
+                    let (a, t, m, _) = sample_planet_climate(wx, wz, surf_h, seed);
+                    (a, t, m)
+                };
                 let biome_c =
                     crate::biome_gen::classify_biome_dithered(abs_lat_c, temp_c, moist_c, wx, wz, seed);
                 let river_f = river_factors[lx + lz * PADDED_SIZE];
@@ -361,13 +569,17 @@ pub fn generate_landscape_chunk_ex(
                 };
                 let rock_moss_patch =
                     ((wx * 0.17).sin() * (wz * 0.19).cos() + (wx * 0.07 - wz * 0.11).sin()) * 0.5;
+                // Yüzey modunda eğimsiz sütunlarda 3B mağara gürültüsünü tamamen atla (faded_cave_field=0)
+                let col_caves_possible = caves_enabled
+                    && (caves_allowed || slope > 0.35)
+                    && surf_h > local_water_y + 5.0;
 
                 let max_ly = (((col_top - base_y) / voxel_m + 0.5).floor() as isize + 1)
                     .clamp(0, PADDED_SIZE as isize - 1) as usize;
                 for ly in 0..=max_ly {
                     let wy = base_y + (ly as f32 - 0.5) * voxel_m;
                     if wy <= surf_h {
-                        if caves_enabled {
+                        if col_caves_possible {
                             if let Some(cave_mat) = sample_cave_override_with_water(
                                 wx,
                                 wy,
@@ -880,6 +1092,31 @@ mod tests {
                 c_emit.voxels, c_proc.voxels,
                 "voxel_m={vox_m} icin emit_tree prosedurel agacla birebir ayni olmali"
             );
+        }
+    }
+
+    #[test]
+    fn test_upsampled_column_heightmap_is_seamless_across_chunk_borders() {
+        let seed = 421337u64;
+        for &vox_m in &[0.125f32, 0.25] {
+            let mut left = CachedColumnMap::empty();
+            let mut right = CachedColumnMap::empty();
+            compute_column_map(&mut left, 10, -4, vox_m, seed);
+            compute_column_map(&mut right, 11, -4, vox_m, seed);
+            for lz in 0..PADDED_SIZE {
+                let l_inner = left.heights[32 + lz * PADDED_SIZE];
+                let r_pad = right.heights[0 + lz * PADDED_SIZE];
+                assert!(
+                    (l_inner - r_pad).abs() < 1e-4,
+                    "vox_m={vox_m} lz={lz} sinir (32 vs 0) uyusmali: {l_inner} vs {r_pad}"
+                );
+                let l_pad = left.heights[33 + lz * PADDED_SIZE];
+                let r_inner = right.heights[1 + lz * PADDED_SIZE];
+                assert!(
+                    (l_pad - r_inner).abs() < 1e-4,
+                    "vox_m={vox_m} lz={lz} sinir (33 vs 1) uyusmali: {l_pad} vs {r_inner}"
+                );
+            }
         }
     }
 }
