@@ -822,6 +822,12 @@ void main() {
             } else if (code == 13u) {
                 out_color = vec4(0.04, 0.06, 0.10, 0.98);
                 return;
+            } else if (code == 14u) {
+                out_color = vec4(0.68, 0.48, 0.28, 1.0);
+                return;
+            } else if (code == 15u) {
+                out_color = vec4(0.38, 0.24, 0.14, 1.0);
+                return;
             } else if (code >= 16u && code <= 35u) {
                 // 2B Dünya Haritası (M tuşu + 4 Aşamalı Oluşum) kartografik & tektonik palet
                 const vec3 MAP_PAL[20] = vec3[20](
@@ -847,6 +853,25 @@ void main() {
                     vec3(0.68, 0.26, 0.78)  // 35: Yüksek volkanik / aşırı nem (mor)
                 );
                 out_color = vec4(MAP_PAL[code - 16u], 1.0);
+                return;
+            } else if (code >= 40u && code <= 52u) {
+                // Envanter 12x12 voksel piksel-sanat eşya ikon paleti (MAP_PAL 16..35 ile çakışmaz)
+                const vec3 ICON_PAL[13] = vec3[13](
+                    vec3(0.68, 0.48, 0.28), // 40: wood plank
+                    vec3(0.38, 0.24, 0.14), // 41: dark bark
+                    vec3(0.58, 0.60, 0.64), // 42: stone grey
+                    vec3(0.38, 0.40, 0.44), // 43: stone dark
+                    vec3(0.30, 0.72, 0.28), // 44: grass green
+                    vec3(0.88, 0.78, 0.52), // 45: sand gold
+                    vec3(0.24, 0.25, 0.30), // 46: basalt dark
+                    vec3(0.92, 0.96, 1.00), // 47: snow white
+                    vec3(1.00, 0.56, 0.14), // 48: flame orange
+                    vec3(1.00, 0.92, 0.38), // 49: flame yellow
+                    vec3(0.26, 0.94, 0.56), // 50: emerald glow
+                    vec3(0.32, 0.76, 1.00), // 51: cool crystal
+                    vec3(0.76, 0.80, 0.86)  // 52: iron/tool steel
+                );
+                out_color = vec4(ICON_PAL[code - 40u], 1.0);
                 return;
             }
         }
@@ -918,6 +943,25 @@ void main() {
                 return;
             } else if (code == 13u) {
                 out_color = vec4(0.03, 0.05, 0.09, 0.94);
+                return;
+            } else if ((code >= 40u && code <= 52u) || (code >= 14u && code <= 26u)) {
+                const vec3 ICON_PAL[13] = vec3[13](
+                    vec3(0.68, 0.48, 0.28), // wood plank
+                    vec3(0.38, 0.24, 0.14), // dark bark
+                    vec3(0.58, 0.60, 0.64), // stone grey
+                    vec3(0.38, 0.40, 0.44), // stone dark
+                    vec3(0.30, 0.72, 0.28), // grass green
+                    vec3(0.88, 0.78, 0.52), // sand gold
+                    vec3(0.24, 0.25, 0.30), // basalt dark
+                    vec3(0.92, 0.96, 1.00), // snow white
+                    vec3(1.00, 0.56, 0.14), // flame orange
+                    vec3(1.00, 0.92, 0.38), // flame yellow
+                    vec3(0.26, 0.94, 0.56), // emerald glow
+                    vec3(0.32, 0.76, 1.00), // cool crystal
+                    vec3(0.76, 0.80, 0.86)  // iron/tool steel
+                );
+                uint ci = (code >= 40u) ? (code - 40u) : (code - 14u);
+                out_color = vec4(ICON_PAL[ci], 1.0);
                 return;
             }
         }

@@ -8,10 +8,13 @@ use glam::{DVec3, Vec3};
 use mirugeng_render::flora::{
     FloraInstance, SPECIES_OBJ_CAMPFIRE, SPECIES_OBJ_CUBE, SPECIES_OBJ_LAMP, SPECIES_OBJ_TORCH,
 };
-use mirugeng_render::hud::HUD_BTN_HOVER;
+use mirugeng_render::hud::{HUD_BTN_HOVER, HUD_SHADOW};
 use mirugeng_render::{
     DebugHudCanvas, HUD_BG, HUD_BORDER, HUD_CYAN, HUD_GOLD, HUD_GREEN, HUD_HEADER, HUD_HEIGHT,
-    HUD_MUTED, HUD_RED, HUD_WHITE, HUD_WIDTH, MAX_POINT_LIGHTS,
+    HUD_ICON_BARK, HUD_ICON_BASALT, HUD_ICON_CRYSTAL, HUD_ICON_EMERALD, HUD_ICON_FLAME,
+    HUD_ICON_GRASS, HUD_ICON_SAND, HUD_ICON_SNOW, HUD_ICON_STEEL, HUD_ICON_STONE,
+    HUD_ICON_STONE_DARK, HUD_ICON_WOOD, HUD_ICON_YELLOW, HUD_MUTED, HUD_RED, HUD_WHITE, HUD_WIDTH,
+    MAX_POINT_LIGHTS,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -214,21 +217,6 @@ impl ItemKind {
             Self::Lantern => Vec3::new(0.24, 0.37, 0.24),
             Self::Campfire => Vec3::new(0.46, 0.25, 0.46),
             _ => Vec3::new(0.50, 0.50, 0.50), // Tam 1 m × 1 m × 1 m tek parça blok
-        }
-    }
-
-    pub const fn hud_swatch_color(self) -> u8 {
-        match self {
-            Self::WarmLightBlock
-            | Self::Torch
-            | Self::Lantern
-            | Self::Campfire
-            | Self::WoodAxe
-            | Self::WoodPickaxe => HUD_GOLD,
-            Self::CoolLightBlock | Self::StoneAxe | Self::StonePickaxe => HUD_CYAN,
-            Self::EmeraldLightBlock | Self::GrassBlock => HUD_GREEN,
-            Self::SnowBlock => HUD_WHITE,
-            _ => HUD_MUTED,
         }
     }
 }
@@ -487,6 +475,14 @@ impl SurvivalVitals {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DragSource {
+    Bag(usize),
+    Hotbar(usize),
+    Tray(usize),
+    Catalog,
+}
+
 pub struct InventoryState {
     pub hotbar: [Option<ItemKind>; 9],
     pub active_slot: usize,
@@ -494,6 +490,8 @@ pub struct InventoryState {
     pub hovered_item: Option<usize>,
     pub hovered_tray: Option<usize>,
     pub hovered_recipe: Option<usize>,
+    pub dragging: Option<(DragSource, ItemKind, u32)>,
+    pub drag_cursor_hud: Option<(usize, usize)>,
     pub survival_mode: bool,
     pub vitals: SurvivalVitals,
     pub counts: [u32; ALL_ITEMS.len()],
@@ -529,6 +527,8 @@ impl InventoryState {
             hovered_item: None,
             hovered_tray: None,
             hovered_recipe: None,
+            dragging: None,
+            drag_cursor_hud: None,
             survival_mode: true,
             vitals: SurvivalVitals::full(),
             counts: Self::empty_counts(),
@@ -712,6 +712,8 @@ impl InventoryState {
 
     /// Birleştirme Tezgahı'ndaki tüm eşyaları çantaya iade eder (`E` menüsü kapanırken kayıp olmaması için).
     pub fn return_all_tray_items(&mut self) {
+        self.dragging = None;
+        self.drag_cursor_hud = None;
         for slot in 0..self.craft_tray.len() {
             self.return_tray_slot(slot);
         }
@@ -802,6 +804,7 @@ impl InventoryState {
     }
 
     pub fn toggle_survival_mode(&mut self) {
+        self.dragging = None;
         if self.survival_mode {
             self.return_all_tray_items();
         }
@@ -821,6 +824,8 @@ impl InventoryState {
         self.hovered_item = None;
         self.hovered_tray = None;
         self.hovered_recipe = None;
+        self.dragging = None;
+        self.drag_cursor_hud = None;
         self.survival_mode = true;
         self.vitals = SurvivalVitals::full();
         self.open = false;
@@ -828,6 +833,136 @@ impl InventoryState {
         self.drag_break_start = None;
         self.drag_extra_y = 0;
         self.drag_dims = None;
+    }
+
+    /// `E` envanterinde sol tuş basıldığında sürükleme işlemini başlatır (veya üretim satırını anında üretir).
+    pub fn begin_ui_drag(&mut self, hit: InventoryHit) {
+        self.dragging = None;
+        match hit {
+            InventoryHit::BagSlot(slot) => {
+                if let Some(item) = self.bag_item_at(slot) {
+                    let qty = self.count_of(item);
+                    if qty > 0 {
+                        self.dragging = Some((DragSource::Bag(slot), item, qty));
+                    }
+                }
+            }
+            InventoryHit::HotbarSlot(slot) => {
+                if slot < self.hotbar.len() {
+                    if let Some(item) = self.hotbar[slot] {
+                        let qty = if self.survival_mode {
+                            self.count_of(item)
+                        } else {
+                            1
+                        };
+                        if !self.survival_mode || qty > 0 {
+                            self.dragging = Some((DragSource::Hotbar(slot), item, qty));
+                        } else {
+                            self.select_slot(slot);
+                        }
+                    } else {
+                        self.select_slot(slot);
+                    }
+                }
+            }
+            InventoryHit::TraySlot(slot) => {
+                if slot < self.craft_tray.len() {
+                    if let Some((item, qty)) = self.craft_tray[slot] {
+                        self.dragging = Some((DragSource::Tray(slot), item, qty));
+                    }
+                }
+            }
+            InventoryHit::CatalogItem(item) => {
+                self.dragging = Some((DragSource::Catalog, item, 1));
+            }
+            InventoryHit::TrayCraft(row_idx) => {
+                self.craft_from_tray_row(row_idx);
+            }
+            InventoryHit::BagArea | InventoryHit::TrayArea => {}
+        }
+    }
+
+    /// Sürüklenen eşyanın HUD-yerel `(lx, ly)` imleç konumunu günceller.
+    pub fn update_ui_drag_cursor(&mut self, px: f32, py: f32, ext_w: u32, ext_h: u32) {
+        let ox = (ext_w as i32 - HUD_WIDTH as i32) / 2;
+        let oy = (ext_h as i32 - HUD_HEIGHT as i32) / 2;
+        let lx = (px as i32 - ox).clamp(0, HUD_WIDTH.saturating_sub(1) as i32) as usize;
+        let ly = (py as i32 - oy).clamp(0, HUD_HEIGHT.saturating_sub(1) as i32) as usize;
+        self.drag_cursor_hud = Some((lx, ly));
+    }
+
+    /// `E` envanterinde sol tuş bırakıldığında sürükle-bırak veya hızlı tıklama eylemini tamamlar.
+    pub fn finish_ui_drag(&mut self, drop_hit: Option<InventoryHit>) {
+        let Some((source, item, _qty)) = self.dragging.take() else {
+            return;
+        };
+        match source {
+            DragSource::Bag(src_slot) => match drop_hit {
+                Some(InventoryHit::TraySlot(_)) | Some(InventoryHit::TrayArea) => {
+                    self.move_to_tray(item);
+                }
+                Some(InventoryHit::HotbarSlot(dst)) if dst < self.hotbar.len() => {
+                    self.hotbar[dst] = Some(item);
+                    self.active_slot = dst;
+                }
+                Some(InventoryHit::BagSlot(dst)) if dst == src_slot => {
+                    // Hızlı tıklama: Çanta -> Tezgah
+                    self.move_to_tray(item);
+                }
+                _ => {}
+            },
+            DragSource::Hotbar(src_slot) => match drop_hit {
+                Some(InventoryHit::TraySlot(_)) | Some(InventoryHit::TrayArea) => {
+                    if self.survival_mode {
+                        self.move_to_tray(item);
+                    }
+                }
+                Some(InventoryHit::HotbarSlot(dst)) if dst < self.hotbar.len() => {
+                    if dst == src_slot {
+                        // Hızlı tıklama: Hotbar slotunu seç
+                        self.select_slot(dst);
+                    } else if src_slot < self.hotbar.len() {
+                        self.hotbar.swap(src_slot, dst);
+                        self.active_slot = dst;
+                    }
+                }
+                _ => {}
+            },
+            DragSource::Tray(src_tray) => match drop_hit {
+                Some(InventoryHit::TraySlot(dst_tray)) if dst_tray == src_tray => {
+                    // Hızlı tıklama: Tezgah -> Çantaya iade
+                    self.return_tray_slot(src_tray);
+                }
+                Some(InventoryHit::TraySlot(dst_tray)) if dst_tray < self.craft_tray.len() => {
+                    if src_tray < self.craft_tray.len() {
+                        self.craft_tray.swap(src_tray, dst_tray);
+                    }
+                }
+                Some(InventoryHit::TrayArea) => {}
+                Some(InventoryHit::HotbarSlot(dst)) if dst < self.hotbar.len() => {
+                    self.return_tray_slot(src_tray);
+                    if !self.survival_mode || self.count_of(item) > 0 {
+                        self.hotbar[dst] = Some(item);
+                        self.active_slot = dst;
+                    }
+                }
+                _ => {
+                    // Çanta alanına veya tezgah dışına bırakıldı -> iade et
+                    self.return_tray_slot(src_tray);
+                }
+            },
+            DragSource::Catalog => match drop_hit {
+                Some(InventoryHit::HotbarSlot(dst)) if dst < self.hotbar.len() => {
+                    self.hotbar[dst] = Some(item);
+                    self.active_slot = dst;
+                }
+                Some(InventoryHit::CatalogItem(dst_item)) if dst_item == item => {
+                    // Hızlı tıklama: Katalog -> Aktif hotbar slotu
+                    self.assign_item_to_active(item);
+                }
+                _ => {}
+            },
+        }
     }
 
     #[inline]
@@ -1311,6 +1446,360 @@ impl InventoryState {
     }
 }
 
+fn blit_sprite_14x14(
+    canvas: &mut DebugHudCanvas,
+    x: usize,
+    y: usize,
+    rows: [&str; 14],
+    palette: impl Fn(u8) -> u8,
+) {
+    for (dy, row) in rows.iter().enumerate() {
+        for (dx, b) in row.bytes().enumerate().take(14) {
+            if b == b'.' {
+                continue;
+            }
+            let col = palette(b);
+            if col != 0 {
+                canvas.set_pixel(x + dx, y + dy, col);
+            }
+        }
+    }
+}
+
+/// 18 `ItemKind` varyantının tamamı için 14×14 prosedürel voksel piksel-sanat ikonu çizer.
+pub fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, item: ItemKind) {
+    const CUBE_STD: [&str; 14] = [
+        ".....____.....",
+        "...__TTTT__...",
+        ".._TTtTTTtT_..",
+        "._TTTtTTtTTT_.",
+        "._LLTTTTTTRR_.",
+        "._LLlLLLLRrR_.",
+        "._LLLLLLRRRR_.",
+        "._LlLLLLLRrR_.",
+        "._LLLLLLRRRR_.",
+        "._LLlLLLLRrR_.",
+        "._LLLLLLRRRR_.",
+        ".._LLLLRRRR_..",
+        "...__LLRR__...",
+        ".....____.....",
+    ];
+    const CUBE_PLANK: [&str; 14] = [
+        ".....____.....",
+        "...__TTTT__...",
+        ".._TTtTTTtT_..",
+        "._TTTTTTTTTT_.",
+        "._LLTTTTTTRR_.",
+        "._LLLLLLRRRR_.",
+        "._llllllrrrr_.",
+        "._LLLLLLRRRR_.",
+        "._LLLLLLRRRR_.",
+        "._llllllrrrr_.",
+        "._LLLLLLRRRR_.",
+        ".._LLLLRRRR_..",
+        "...__LLRR__...",
+        ".....____.....",
+    ];
+    const CUBE_LOG: [&str; 14] = [
+        ".....____.....",
+        "...__TTTT__...",
+        ".._TTbbbbTT_..",
+        "._TTbTTTTbTT_.",
+        "._LLbTTTTbRR_.",
+        "._LlLlLlRrRr_.",
+        "._LlLlLlRrRr_.",
+        "._LlLlLlRrRr_.",
+        "._LlLlLlRrRr_.",
+        "._LlLlLlRrRr_.",
+        "._LlLlLlRrRr_.",
+        ".._LlLLRrRR_..",
+        "...__LLRR__...",
+        ".....____.....",
+    ];
+    const CUBE_GRASS: [&str; 14] = [
+        ".....____.....",
+        "...__GGGG__...",
+        ".._GGgGGGgG_..",
+        "._GGGGGGGGGG_.",
+        "._GGgGGGGgGG_.",
+        "._GGGgGGgGGG_.",
+        "._LLGgLLrGRR_.",
+        "._LLLLLLRRRR_.",
+        "._LlLLLLLRrR_.",
+        "._LLLLLLRRRR_.",
+        "._LLlLLLLRrR_.",
+        ".._LLLLRRRR_..",
+        "...__LLRR__...",
+        ".....____.....",
+    ];
+    const CUBE_GLOW: [&str; 14] = [
+        ".....____.....",
+        "...__TTTT__...",
+        ".._TTWWWWTT_..",
+        "._TTWWWWWWTT_.",
+        "._LLTTWWTTTR_.",
+        "._LLWWLLWWRR_.",
+        "._LLWWLLWWRR_.",
+        "._LLWWLLWWRR_.",
+        "._LLLLLLRRRR_.",
+        "._LLLLLLRRRR_.",
+        "._LLLLLLRRRR_.",
+        ".._LLLLRRRR_..",
+        "...__LLRR__...",
+        ".....____.....",
+    ];
+    const SPRITE_TORCH: [&str; 14] = [
+        "......FF......",
+        ".....FYYF.....",
+        "....FFYWFF....",
+        "....FYWWYF....",
+        ".....FYYF.....",
+        "......FF......",
+        "......BB......",
+        "......WB......",
+        "......WB......",
+        "......WB......",
+        "......WB......",
+        "......WB......",
+        "......BB......",
+        "..............",
+    ];
+    const SPRITE_LANTERN: [&str; 14] = [
+        ".....SSSS.....",
+        "....S....S....",
+        "...BBBBBBBB...",
+        "..BBSSSSSSBB..",
+        "..BSSFYYFSSB..",
+        "..BSSYWWYSSB..",
+        "..BSSYWWYSSB..",
+        "..BSSYWWYSSB..",
+        "..BSSFYYFSSB..",
+        "..BBSSSSSSBB..",
+        "...BBBBBBBB...",
+        "....BBBBBB....",
+        "..............",
+        "..............",
+    ];
+    const SPRITE_CAMPFIRE: [&str; 14] = [
+        "......FF......",
+        ".....FYYF.....",
+        "....FFYWFF....",
+        "...FFYWWYFF...",
+        "....FYYYYF....",
+        ".....FYYF.....",
+        "..BB..FF..BB..",
+        ".BWWBBBBBBWWB.",
+        "..BBBBBBBBBB..",
+        ".BWWBBBBBBWWB.",
+        ".SSBBBBBBBBSS.",
+        "..SSSSSSSSSS..",
+        "..............",
+        "..............",
+    ];
+    const SPRITE_STICK: [&str; 14] = [
+        "...........SS.",
+        "..........SWS.",
+        ".........SWB..",
+        "........SWB...",
+        ".......SWB....",
+        "......SWB.....",
+        ".....SWB......",
+        "....SWB.......",
+        "...SWB........",
+        "..SWB.........",
+        ".SWB..........",
+        ".BB...........",
+        "..............",
+        "..............",
+    ];
+    const SPRITE_AXE: [&str; 14] = [
+        "......HHHHH...",
+        ".....HhhhhhH..",
+        "....HhhhhhHWW.",
+        "....HhhhhHWWB.",
+        "....HhhhHWWB..",
+        ".....HHHWWB...",
+        ".......WWB....",
+        "......WWB.....",
+        ".....WWB......",
+        "....WWB.......",
+        "...WWB........",
+        "..WWB.........",
+        "..BB..........",
+        "..............",
+    ];
+    const SPRITE_PICKAXE: [&str; 14] = [
+        "....HHHHHHH...",
+        "...HhhhhhhhH..",
+        "..HhhH...HhhH.",
+        ".HhhH...WWHhhH",
+        ".HHH...WWB.Hhh",
+        "......WWB...HH",
+        ".....WWB......",
+        "....WWB.......",
+        "...WWB........",
+        "..WWB.........",
+        ".WWB..........",
+        ".BB...........",
+        "..............",
+        "..............",
+    ];
+
+    match item {
+        ItemKind::StoneBlock => blit_sprite_14x14(canvas, x, y, CUBE_STD, |b| match b {
+            b'_' => HUD_SHADOW,
+            b'T' => HUD_ICON_STEEL,
+            b't' => HUD_ICON_STONE,
+            b'L' => HUD_ICON_STONE,
+            b'l' => HUD_ICON_STEEL,
+            b'R' => HUD_ICON_STONE_DARK,
+            b'r' => HUD_ICON_BASALT,
+            _ => 0,
+        }),
+        ItemKind::WoodBlock => blit_sprite_14x14(canvas, x, y, CUBE_PLANK, |b| match b {
+            b'_' => HUD_SHADOW,
+            b'T' => HUD_ICON_SAND,
+            b't' => HUD_ICON_WOOD,
+            b'L' => HUD_ICON_WOOD,
+            b'l' => HUD_ICON_BARK,
+            b'R' => HUD_ICON_BARK,
+            b'r' => HUD_SHADOW,
+            _ => 0,
+        }),
+        ItemKind::Log => blit_sprite_14x14(canvas, x, y, CUBE_LOG, |b| match b {
+            b'_' => HUD_SHADOW,
+            b'T' => HUD_ICON_SAND,
+            b'b' => HUD_ICON_WOOD,
+            b'L' => HUD_ICON_BARK,
+            b'l' => HUD_ICON_WOOD,
+            b'R' => HUD_ICON_BARK,
+            b'r' => HUD_SHADOW,
+            _ => 0,
+        }),
+        ItemKind::SandstoneBlock => blit_sprite_14x14(canvas, x, y, CUBE_PLANK, |b| match b {
+            b'_' => HUD_SHADOW,
+            b'T' => HUD_ICON_YELLOW,
+            b't' => HUD_ICON_SAND,
+            b'L' => HUD_ICON_SAND,
+            b'l' => HUD_ICON_WOOD,
+            b'R' => HUD_ICON_WOOD,
+            b'r' => HUD_ICON_BARK,
+            _ => 0,
+        }),
+        ItemKind::BasaltBlock => blit_sprite_14x14(canvas, x, y, CUBE_STD, |b| match b {
+            b'_' => HUD_SHADOW,
+            b'T' => HUD_ICON_STONE_DARK,
+            b't' => HUD_ICON_STONE,
+            b'L' => HUD_ICON_BASALT,
+            b'l' => HUD_ICON_STONE_DARK,
+            b'R' => HUD_SHADOW,
+            b'r' => HUD_ICON_BASALT,
+            _ => 0,
+        }),
+        ItemKind::GrassBlock => blit_sprite_14x14(canvas, x, y, CUBE_GRASS, |b| match b {
+            b'_' => HUD_SHADOW,
+            b'G' => HUD_ICON_GRASS,
+            b'g' => HUD_ICON_EMERALD,
+            b'L' => HUD_ICON_WOOD,
+            b'l' => HUD_ICON_BARK,
+            b'R' => HUD_ICON_BARK,
+            b'r' => HUD_ICON_GRASS,
+            _ => 0,
+        }),
+        ItemKind::SnowBlock => blit_sprite_14x14(canvas, x, y, CUBE_STD, |b| match b {
+            b'_' => HUD_SHADOW,
+            b'T' => HUD_WHITE,
+            b't' => HUD_ICON_SNOW,
+            b'L' => HUD_ICON_SNOW,
+            b'l' => HUD_WHITE,
+            b'R' => HUD_ICON_STEEL,
+            b'r' => HUD_ICON_CRYSTAL,
+            _ => 0,
+        }),
+        ItemKind::WarmLightBlock => blit_sprite_14x14(canvas, x, y, CUBE_GLOW, |b| match b {
+            b'_' => HUD_ICON_BARK,
+            b'W' => HUD_WHITE,
+            b'T' => HUD_ICON_YELLOW,
+            b'L' => HUD_ICON_YELLOW,
+            b'R' => HUD_ICON_FLAME,
+            _ => 0,
+        }),
+        ItemKind::CoolLightBlock => blit_sprite_14x14(canvas, x, y, CUBE_GLOW, |b| match b {
+            b'_' => HUD_ICON_BASALT,
+            b'W' => HUD_WHITE,
+            b'T' => HUD_ICON_SNOW,
+            b'L' => HUD_ICON_CRYSTAL,
+            b'R' => HUD_CYAN,
+            _ => 0,
+        }),
+        ItemKind::EmeraldLightBlock => blit_sprite_14x14(canvas, x, y, CUBE_GLOW, |b| match b {
+            b'_' => HUD_SHADOW,
+            b'W' => HUD_WHITE,
+            b'T' => HUD_ICON_EMERALD,
+            b'L' => HUD_ICON_EMERALD,
+            b'R' => HUD_ICON_GRASS,
+            _ => 0,
+        }),
+        ItemKind::Torch => blit_sprite_14x14(canvas, x, y, SPRITE_TORCH, |b| match b {
+            b'F' => HUD_ICON_FLAME,
+            b'Y' => HUD_ICON_YELLOW,
+            b'W' => HUD_WHITE,
+            b'B' => HUD_ICON_BARK,
+            _ => 0,
+        }),
+        ItemKind::Lantern => blit_sprite_14x14(canvas, x, y, SPRITE_LANTERN, |b| match b {
+            b'S' => HUD_ICON_STEEL,
+            b'B' => HUD_ICON_BASALT,
+            b'F' => HUD_ICON_FLAME,
+            b'Y' => HUD_ICON_YELLOW,
+            b'W' => HUD_WHITE,
+            _ => 0,
+        }),
+        ItemKind::Campfire => blit_sprite_14x14(canvas, x, y, SPRITE_CAMPFIRE, |b| match b {
+            b'F' => HUD_ICON_FLAME,
+            b'Y' => HUD_ICON_YELLOW,
+            b'W' => HUD_WHITE,
+            b'B' => HUD_ICON_BARK,
+            b'S' => HUD_ICON_STONE_DARK,
+            _ => 0,
+        }),
+        ItemKind::Stick => blit_sprite_14x14(canvas, x, y, SPRITE_STICK, |b| match b {
+            b'S' => HUD_ICON_SAND,
+            b'W' => HUD_ICON_WOOD,
+            b'B' => HUD_ICON_BARK,
+            _ => 0,
+        }),
+        ItemKind::WoodAxe => blit_sprite_14x14(canvas, x, y, SPRITE_AXE, |b| match b {
+            b'H' => HUD_ICON_BARK,
+            b'h' => HUD_ICON_WOOD,
+            b'W' => HUD_ICON_SAND,
+            b'B' => HUD_ICON_BARK,
+            _ => 0,
+        }),
+        ItemKind::StoneAxe => blit_sprite_14x14(canvas, x, y, SPRITE_AXE, |b| match b {
+            b'H' => HUD_ICON_STONE_DARK,
+            b'h' => HUD_ICON_STEEL,
+            b'W' => HUD_ICON_WOOD,
+            b'B' => HUD_ICON_BARK,
+            _ => 0,
+        }),
+        ItemKind::WoodPickaxe => blit_sprite_14x14(canvas, x, y, SPRITE_PICKAXE, |b| match b {
+            b'H' => HUD_ICON_BARK,
+            b'h' => HUD_ICON_WOOD,
+            b'W' => HUD_ICON_SAND,
+            b'B' => HUD_ICON_BARK,
+            _ => 0,
+        }),
+        ItemKind::StonePickaxe => blit_sprite_14x14(canvas, x, y, SPRITE_PICKAXE, |b| match b {
+            b'H' => HUD_ICON_STONE_DARK,
+            b'h' => HUD_ICON_STEEL,
+            b'W' => HUD_ICON_WOOD,
+            b'B' => HUD_ICON_BARK,
+            _ => 0,
+        }),
+    }
+}
+
 fn draw_vital_bar(
     canvas: &mut DebugHudCanvas,
     x: usize,
@@ -1416,35 +1905,57 @@ pub fn draw_hotbar_strip(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
             mode_tag
         )
     };
+    let dragging_to_hotbar = inv.dragging.is_some();
     canvas.fill_rect(x0 - 4, y0 - 18, total_w + 8, 14, HUD_BG);
     canvas.draw_text_at(x0, y0 - 14, &title, HUD_GOLD, 1);
     canvas.fill_rect(x0 - 4, y0 - 4, total_w + 8, 48, HUD_BG);
-    canvas.draw_rect_border(x0 - 4, y0 - 4, total_w + 8, 48, 1, HUD_BORDER);
+    canvas.draw_rect_border(
+        x0 - 4,
+        y0 - 4,
+        total_w + 8,
+        48,
+        1,
+        if dragging_to_hotbar { HUD_CYAN } else { HUD_BORDER },
+    );
 
     for i in 0..9 {
         let sx = x0 + i * (slot_w + gap);
         let active = i == inv.active_slot;
+        let being_dragged = matches!(inv.dragging, Some((DragSource::Hotbar(s), _, _)) if s == i);
         let bg = if active { HUD_BTN_HOVER } else { HUD_HEADER };
-        let border = if active { HUD_GOLD } else { HUD_BORDER };
+        let border = if being_dragged {
+            HUD_CYAN
+        } else if active {
+            HUD_GOLD
+        } else {
+            HUD_BORDER
+        };
         canvas.fill_rect(sx, y0, slot_w, 40, bg);
-        canvas.draw_rect_border(sx, y0, slot_w, 40, if active { 2 } else { 1 }, border);
+        canvas.draw_rect_border(
+            sx,
+            y0,
+            slot_w,
+            40,
+            if active || being_dragged { 2 } else { 1 },
+            border,
+        );
 
         let num = format!("{}", i + 1);
-        canvas.draw_text_at(sx + 4, y0 + 3, &num, if active { HUD_GOLD } else { HUD_MUTED }, 1);
+        canvas.draw_text_at(sx + 3, y0 + 2, &num, if active { HUD_GOLD } else { HUD_MUTED }, 1);
 
         if let Some(item) = inv.hotbar[i] {
             let count = inv.count_of(item);
             if !inv.survival_mode || count > 0 {
-                canvas.fill_rect(sx + slot_w - 14, y0 + 4, 9, 9, item.hud_swatch_color());
-                canvas.draw_text_at(sx + 4, y0 + 16, item.short_label(), HUD_WHITE, 1);
+                draw_item_icon(canvas, sx + slot_w - 17, y0 + 2, item);
+                canvas.draw_text_at(sx + 3, y0 + 18, item.short_label(), HUD_WHITE, 1);
                 let qty = if inv.survival_mode {
                     format!("X{}", count)
                 } else {
                     "INF".to_string()
                 };
                 canvas.draw_text_at(
-                    sx + 4,
-                    y0 + 28,
+                    sx + 3,
+                    y0 + 29,
                     &qty,
                     if inv.survival_mode { HUD_CYAN } else { HUD_GOLD },
                     1,
@@ -1462,6 +1973,11 @@ const CREATIVE_GAP_Y: usize = 6;
 const CREATIVE_START_X: usize = 18;
 const CREATIVE_START_Y: usize = 74;
 
+const BAG_BOX_X: usize = 12;
+const BAG_BOX_Y: usize = 60;
+const BAG_BOX_W: usize = 488;
+const BAG_BOX_H: usize = 144;
+
 const BAG_COLS: usize = 6;
 const BAG_SLOTS: usize = 18;
 const BAG_CARD_W: usize = 75;
@@ -1469,22 +1985,84 @@ const BAG_CARD_H: usize = 38;
 const BAG_GAP_X: usize = 5;
 const BAG_GAP_Y: usize = 4;
 const BAG_START_X: usize = 18;
-const BAG_START_Y: usize = 80;
+const BAG_START_Y: usize = 78;
+
+const TRAY_BOX_X: usize = 12;
+const TRAY_BOX_Y: usize = 208;
+const TRAY_BOX_W: usize = 214;
+const TRAY_BOX_H: usize = 166;
 
 const TRAY_COLS: usize = 2;
 const TRAY_CARD_W: usize = 98;
 const TRAY_CARD_H: usize = 54;
-const TRAY_GAP_X: usize = 8;
+const TRAY_GAP_X: usize = 6;
 const TRAY_GAP_Y: usize = 8;
 const TRAY_START_X: usize = 18;
 const TRAY_START_Y: usize = 228;
 
-const TRAY_RECIPE_X: usize = 232;
+const RECIPE_BOX_X: usize = 230;
+const RECIPE_BOX_Y: usize = 208;
+const RECIPE_BOX_W: usize = 270;
+const RECIPE_BOX_H: usize = 166;
+
+const TRAY_RECIPE_X: usize = 236;
 const TRAY_RECIPE_Y: usize = 228;
-const TRAY_RECIPE_W: usize = 261;
-const TRAY_RECIPE_H: usize = 28;
+const TRAY_RECIPE_W: usize = 258;
+const TRAY_RECIPE_H: usize = 26;
 const TRAY_RECIPE_GAP_Y: usize = 2;
 pub const MAX_TRAY_RECIPE_ROWS: usize = 5;
+
+fn draw_section_box(
+    canvas: &mut DebugHudCanvas,
+    x: usize,
+    y: usize,
+    w: usize,
+    h: usize,
+    title: &str,
+    title_col: u8,
+    border_col: u8,
+) {
+    canvas.fill_rect(x, y, w, h, HUD_BG);
+    canvas.fill_rect(x + 1, y + 1, w.saturating_sub(2), 14, HUD_HEADER);
+    // İnce iç gölge çerçevesi (derinlik hissi)
+    canvas.fill_rect(x + 1, y + h.saturating_sub(2), w.saturating_sub(2), 1, HUD_SHADOW);
+    canvas.fill_rect(x + w.saturating_sub(2), y + 16, 1, h.saturating_sub(17), HUD_SHADOW);
+    canvas.draw_rect_border(x, y, w, h, 1, border_col);
+    canvas.fill_rect(x + 1, y + 15, w.saturating_sub(2), 1, border_col);
+    // Sol başlık vurgu çubuğu (pill)
+    canvas.fill_rect(x + 3, y + 3, 3, 10, title_col);
+    canvas.draw_text_at(x + 9, y + 4, title, title_col, 1);
+}
+
+fn draw_drag_ghost(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
+    let Some((_, item, qty)) = inv.dragging else {
+        return;
+    };
+    let Some((cx, cy)) = inv.drag_cursor_hud else {
+        return;
+    };
+    let w = 68usize;
+    let h = 24usize;
+    let fx = cx.saturating_sub(w / 2).min(HUD_WIDTH.saturating_sub(w + 2));
+    let fy = cy.saturating_sub(h / 2).min(HUD_HEIGHT.saturating_sub(h + 2));
+    canvas.fill_rect(fx + 2, fy + 2, w, h, HUD_SHADOW);
+    canvas.fill_rect(fx, fy, w, h, HUD_BTN_HOVER);
+    canvas.draw_rect_border(fx, fy, w, h, 1, HUD_GOLD);
+    draw_item_icon(canvas, fx + 3, fy + 5, item);
+    canvas.draw_text_at(fx + 20, fy + 4, item.short_label(), HUD_WHITE, 1);
+    let badge = if inv.survival_mode {
+        format!("X{}", qty)
+    } else {
+        "INF".to_string()
+    };
+    canvas.draw_text_at(
+        fx + 20,
+        fy + 14,
+        &badge,
+        if inv.survival_mode { HUD_CYAN } else { HUD_GOLD },
+        1,
+    );
+}
 
 /// `E` tuşu ile açılan Envanter ve Birleştirme Tezgahı (Crafting) menüsünü çizer.
 pub fn draw_inventory_overlay(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
@@ -1495,13 +2073,23 @@ pub fn draw_inventory_overlay(canvas: &mut DebugHudCanvas, inv: &InventoryState)
         "ENVANTER (E) - YARATICI MOD (SINIRSIZ)"
     };
     let subtitle = if inv.survival_mode {
-        "SOL: TEZGAH/URET | SAG: HOTBAR | H: MOD | E: KAPAT"
+        "SURUKLE-BIRAK | SOL: TEZGAH/URET | SAG: HOTBAR | H: MOD"
     } else {
-        "TIKLA: AKTIF HOTBAR SLOTUNA ATA | H: MOD | E: KAPAT"
+        "SURUKLE VEYA TIKLA: HOTBARA ATA | H: MOD | E: KAPAT"
     };
     canvas.draw_panel_frame(header, Some(subtitle));
 
     if !inv.survival_mode {
+        draw_section_box(
+            canvas,
+            12,
+            60,
+            488,
+            170,
+            "YARATICI KATALOG (SURUKLE -> HOTBAR)",
+            HUD_GOLD,
+            HUD_BORDER,
+        );
         // Yaratıcı Mod: Tüm 18 eşya 6x3 ızgarada (SINIRSIZ)
         for (idx, &item) in ALL_ITEMS.iter().enumerate() {
             let col = idx % CREATIVE_COLS;
@@ -1527,40 +2115,49 @@ pub fn draw_inventory_overlay(canvas: &mut DebugHudCanvas, inv: &InventoryState)
                 if selected || hovered { 2 } else { 1 },
                 border,
             );
-            canvas.fill_rect(x + 5, y + 7, 8, 8, item.hud_swatch_color());
-            canvas.draw_text_at(x + 16, y + 7, item.short_label(), HUD_WHITE, 1);
-            canvas.draw_text_at(x + 5, y + 26, "SINIRSIZ", HUD_GOLD, 1);
+            draw_item_icon(canvas, x + 3, y + 5, item);
+            canvas.draw_text_at(x + 20, y + 7, item.short_label(), HUD_WHITE, 1);
+            canvas.draw_text_at(x + 5, y + 29, "SINIRSIZ", HUD_GOLD, 1);
         }
 
-        canvas.fill_rect(18, 240, 475, 42, HUD_BG);
-        canvas.draw_rect_border(18, 240, 475, 42, 1, HUD_BORDER);
+        canvas.fill_rect(12, 240, 488, 42, HUD_BG);
+        canvas.draw_rect_border(12, 240, 488, 42, 1, HUD_BORDER);
         canvas.draw_text_at(
-            26,
+            22,
             249,
-            "YARATICI MOD: HERHANGI BIR ESYAYA TIKLA -> AKTIF SLOTA AL",
+            "YARATICI MOD: ESYAYI HOTBAR SLOTUNA SURUKLE VEYA TIKLA",
             HUD_CYAN,
             1,
         );
         canvas.draw_text_at(
-            26,
+            22,
             265,
             "HAYATTA KALMA VE BIRLESTIRME TEZGAHI ICIN 'H' TUSUNA BAS",
             HUD_MUTED,
             1,
         );
         draw_hotbar_strip(canvas, inv);
+        draw_drag_ghost(canvas, inv);
         return;
     }
 
-    // Hayatta Kalma Modu:
-    // 1. Üst Bölüm (y=68..204): CANTA (18 slot, 6x3) - yalnızca sahip olunan (count > 0) eşyalar
+    let dragging_to_tray = matches!(
+        inv.dragging,
+        Some((DragSource::Bag(_) | DragSource::Hotbar(_), _, _))
+    );
+    let dragging_to_bag = matches!(inv.dragging, Some((DragSource::Tray(_), _, _)));
+
+    // 1. Üst Bölüm: CANTA (18 slot, 6x3) - yalnızca sahip olunan (count > 0) eşyalar
     let owned = inv.owned_bag_items();
-    canvas.draw_text_at(
-        18,
-        68,
-        "CANTA (SOL TIK: TEZGAHA KOY | SAG TIK: HOTBAR)",
+    draw_section_box(
+        canvas,
+        BAG_BOX_X,
+        BAG_BOX_Y,
+        BAG_BOX_W,
+        BAG_BOX_H,
+        "CANTA (SURUKLE -> TEZGAH/HOTBAR | TIKLA: TEZGAH)",
         HUD_GOLD,
-        1,
+        if dragging_to_bag { HUD_GOLD } else { HUD_BORDER },
     );
 
     for slot in 0..BAG_SLOTS {
@@ -1569,11 +2166,14 @@ pub fn draw_inventory_overlay(canvas: &mut DebugHudCanvas, inv: &InventoryState)
         let x = BAG_START_X + col * (BAG_CARD_W + BAG_GAP_X);
         let y = BAG_START_Y + row * (BAG_CARD_H + BAG_GAP_Y);
         let hovered = inv.hovered_item == Some(slot);
+        let being_dragged = matches!(inv.dragging, Some((DragSource::Bag(s), _, _)) if s == slot);
 
         if let Some(&(item, count)) = owned.get(slot) {
             let selected = inv.active_item() == Some(item);
             let bg = if hovered { HUD_BTN_HOVER } else { HUD_HEADER };
-            let border = if selected {
+            let border = if being_dragged {
+                HUD_CYAN
+            } else if selected {
                 HUD_GOLD
             } else if hovered {
                 HUD_CYAN
@@ -1586,22 +2186,30 @@ pub fn draw_inventory_overlay(canvas: &mut DebugHudCanvas, inv: &InventoryState)
                 y,
                 BAG_CARD_W,
                 BAG_CARD_H,
-                if selected || hovered { 2 } else { 1 },
+                if selected || hovered || being_dragged { 2 } else { 1 },
                 border,
             );
-            canvas.fill_rect(x + 5, y + 6, 8, 8, item.hud_swatch_color());
-            canvas.draw_text_at(x + 16, y + 6, item.short_label(), HUD_WHITE, 1);
+            draw_item_icon(canvas, x + 3, y + 4, item);
+            canvas.draw_text_at(x + 20, y + 6, item.short_label(), HUD_WHITE, 1);
             let qty = format!("X{}", count);
-            canvas.draw_text_at(x + 5, y + 23, &qty, HUD_CYAN, 1);
+            canvas.draw_text_at(x + 20, y + 23, &qty, HUD_CYAN, 1);
         } else {
             canvas.fill_rect(x, y, BAG_CARD_W, BAG_CARD_H, HUD_BG);
             canvas.draw_rect_border(x, y, BAG_CARD_W, BAG_CARD_H, 1, HUD_BORDER);
         }
     }
 
-    // 2. Orta Bölüm (y=212..378): BIRLESTIRME TEZGAHI (Sol: 4 tezgah slotu | Sağ: URETILEBILENLER)
-    canvas.draw_text_at(18, 212, "BIRLESTIRME TEZGAHI", HUD_GOLD, 1);
-    canvas.draw_text_at(TRAY_RECIPE_X, 212, "URETILEBILENLER", HUD_CYAN, 1);
+    // 2. Orta Bölüm Sol: BIRLESTIRME TEZGAHI (4 tezgah slotu)
+    draw_section_box(
+        canvas,
+        TRAY_BOX_X,
+        TRAY_BOX_Y,
+        TRAY_BOX_W,
+        TRAY_BOX_H,
+        "BIRLESTIRME TEZGAHI",
+        HUD_GOLD,
+        if dragging_to_tray { HUD_GOLD } else { HUD_BORDER },
+    );
 
     for slot in 0..inv.craft_tray.len() {
         let col = slot % TRAY_COLS;
@@ -1609,48 +2217,74 @@ pub fn draw_inventory_overlay(canvas: &mut DebugHudCanvas, inv: &InventoryState)
         let x = TRAY_START_X + col * (TRAY_CARD_W + TRAY_GAP_X);
         let y = TRAY_START_Y + row * (TRAY_CARD_H + TRAY_GAP_Y);
         let hovered = inv.hovered_tray == Some(slot);
+        let being_dragged = matches!(inv.dragging, Some((DragSource::Tray(s), _, _)) if s == slot);
 
         if let Some((item, qty)) = inv.craft_tray[slot] {
             let bg = if hovered { HUD_BTN_HOVER } else { HUD_HEADER };
-            let border = if hovered { HUD_GOLD } else { HUD_CYAN };
+            let border = if hovered || being_dragged {
+                HUD_GOLD
+            } else {
+                HUD_CYAN
+            };
             canvas.fill_rect(x, y, TRAY_CARD_W, TRAY_CARD_H, bg);
             canvas.draw_rect_border(x, y, TRAY_CARD_W, TRAY_CARD_H, 2, border);
-            canvas.fill_rect(x + 7, y + 9, 9, 9, item.hud_swatch_color());
-            canvas.draw_text_at(x + 20, y + 10, item.short_label(), HUD_WHITE, 1);
+            draw_item_icon(canvas, x + 5, y + 8, item);
+            canvas.draw_text_at(x + 22, y + 10, item.short_label(), HUD_WHITE, 1);
             let qty_txt = format!("X{}", qty);
-            canvas.draw_text_at(x + 7, y + 32, &qty_txt, HUD_GOLD, 1);
+            canvas.draw_text_at(x + 22, y + 32, &qty_txt, HUD_GOLD, 1);
         } else {
             canvas.fill_rect(x, y, TRAY_CARD_W, TRAY_CARD_H, HUD_BG);
-            canvas.draw_rect_border(x, y, TRAY_CARD_W, TRAY_CARD_H, 1, HUD_BORDER);
+            canvas.draw_rect_border(
+                x,
+                y,
+                TRAY_CARD_W,
+                TRAY_CARD_H,
+                1,
+                if dragging_to_tray && hovered {
+                    HUD_GOLD
+                } else {
+                    HUD_BORDER
+                },
+            );
             let slot_lbl = format!("SLOT {}", slot + 1);
             canvas.draw_text_at(x + 26, y + 23, &slot_lbl, HUD_MUTED, 1);
         }
     }
-    canvas.draw_text_at(18, 352, "TEZGAHA TIKLA: CANTAYA IADE", HUD_MUTED, 1);
+    canvas.draw_text_at(18, 356, "SURUKLE/TIKLA: CANTAYA IADE", HUD_MUTED, 1);
+
+    // 3. Orta Bölüm Sağ: URETILEBILENLER
+    draw_section_box(
+        canvas,
+        RECIPE_BOX_X,
+        RECIPE_BOX_Y,
+        RECIPE_BOX_W,
+        RECIPE_BOX_H,
+        "URETILEBILENLER",
+        HUD_CYAN,
+        HUD_BORDER,
+    );
 
     let matching = inv.matching_tray_recipes();
     let tray_empty = inv.craft_tray.iter().all(|s| s.is_none());
     if matching.is_empty() {
-        canvas.fill_rect(TRAY_RECIPE_X, TRAY_RECIPE_Y, TRAY_RECIPE_W, 116, HUD_BG);
-        canvas.draw_rect_border(TRAY_RECIPE_X, TRAY_RECIPE_Y, TRAY_RECIPE_W, 116, 1, HUD_BORDER);
         if tray_empty {
             canvas.draw_text_at(
-                TRAY_RECIPE_X + 10,
-                TRAY_RECIPE_Y + 46,
-                "CANTADAN ESYA TIKLA -> BURAYA KOY",
+                TRAY_RECIPE_X + 8,
+                TRAY_RECIPE_Y + 48,
+                "CANTADAN ESYA SURUKLE -> TEZGAH",
                 HUD_MUTED,
                 1,
             );
         } else {
             canvas.draw_text_at(
-                TRAY_RECIPE_X + 10,
+                TRAY_RECIPE_X + 8,
                 TRAY_RECIPE_Y + 40,
                 "UYGUN TARIF BULUNAMADI",
                 HUD_MUTED,
                 1,
             );
             canvas.draw_text_at(
-                TRAY_RECIPE_X + 10,
+                TRAY_RECIPE_X + 8,
                 TRAY_RECIPE_Y + 58,
                 "FARKLI MALZEME EKLE VEYA IADE ET",
                 HUD_MUTED,
@@ -1666,22 +2300,32 @@ pub fn draw_inventory_overlay(canvas: &mut DebugHudCanvas, inv: &InventoryState)
             let bg = if hovered { HUD_BTN_HOVER } else { HUD_HEADER };
             let border = if hovered { HUD_GOLD } else { HUD_CYAN };
             canvas.fill_rect(x, y, TRAY_RECIPE_W, TRAY_RECIPE_H, bg);
-            canvas.draw_rect_border(x, y, TRAY_RECIPE_W, TRAY_RECIPE_H, if hovered { 2 } else { 1 }, border);
-            canvas.fill_rect(x + 6, y + 5, 8, 8, recipe.output.hud_swatch_color());
+            canvas.draw_rect_border(
+                x,
+                y,
+                TRAY_RECIPE_W,
+                TRAY_RECIPE_H,
+                if hovered { 2 } else { 1 },
+                border,
+            );
+            draw_item_icon(canvas, x + 4, y + 6, recipe.output);
             let title = format!("{} X{}", recipe.output.label(), recipe.output_qty);
-            canvas.draw_text_at(x + 18, y + 5, &title, HUD_WHITE, 1);
-            canvas.draw_text_at(x + 6, y + 17, recipe.summary, HUD_GOLD, 1);
+            canvas.draw_text_at(x + 21, y + 4, &title, HUD_WHITE, 1);
+            canvas.draw_text_at(x + 21, y + 15, recipe.summary, HUD_GOLD, 1);
         }
     }
 
     draw_hotbar_strip(canvas, inv);
+    draw_drag_ghost(canvas, inv);
 }
 
-/// `E` menüsünde tıklanan öğe, tezgah slotu, dinamik üretim satırı veya alt hotbar slotunu döndürür.
+/// `E` menüsünde tıklanan veya üzerine bırakılan öğe, bölge, tezgah slotu, dinamik üretim satırı veya alt hotbar slotunu döndürür.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InventoryHit {
     BagSlot(usize),
+    BagArea,
     TraySlot(usize),
+    TrayArea,
     TrayCraft(usize),
     CatalogItem(ItemKind),
     HotbarSlot(usize),
@@ -1740,7 +2384,8 @@ pub fn inventory_hit_test(
         // 3. Dinamik üretilebilenler listesi (sağ kolon, en fazla MAX_TRAY_RECIPE_ROWS satır)
         for row_idx in 0..MAX_TRAY_RECIPE_ROWS {
             let x = TRAY_RECIPE_X as i32;
-            let y = TRAY_RECIPE_Y as i32 + row_idx as i32 * (TRAY_RECIPE_H + TRAY_RECIPE_GAP_Y) as i32;
+            let y =
+                TRAY_RECIPE_Y as i32 + row_idx as i32 * (TRAY_RECIPE_H + TRAY_RECIPE_GAP_Y) as i32;
             if lx >= x
                 && lx < x + TRAY_RECIPE_W as i32
                 && ly >= y
@@ -1748,6 +2393,22 @@ pub fn inventory_hit_test(
             {
                 return Some(InventoryHit::TrayCraft(row_idx));
             }
+        }
+
+        // 4. Yumuşak sürükle-bırak bölge yakalaması (Çanta kutusu / Tezgah kutusu içi)
+        if lx >= BAG_BOX_X as i32
+            && lx < (BAG_BOX_X + BAG_BOX_W) as i32
+            && ly >= BAG_BOX_Y as i32
+            && ly < (BAG_BOX_Y + BAG_BOX_H) as i32
+        {
+            return Some(InventoryHit::BagArea);
+        }
+        if lx >= TRAY_BOX_X as i32
+            && lx < (TRAY_BOX_X + TRAY_BOX_W) as i32
+            && ly >= TRAY_BOX_Y as i32
+            && ly < (TRAY_BOX_Y + TRAY_BOX_H) as i32
+        {
+            return Some(InventoryHit::TrayArea);
         }
     }
 
@@ -2036,5 +2697,88 @@ mod tests {
             inventory_hit_test(25.0, 90.0, HUD_WIDTH as u32, HUD_HEIGHT as u32, false),
             Some(InventoryHit::CatalogItem(ItemKind::WarmLightBlock))
         );
+    }
+
+    #[test]
+    fn test_ui_drag_and_drop_bag_tray_hotbar() {
+        let mut inv = InventoryState::new();
+        inv.add_item(ItemKind::Log, 4);
+        inv.add_item(ItemKind::StoneBlock, 6);
+        assert_eq!(inv.hotbar[0], Some(ItemKind::Log));
+        assert_eq!(inv.hotbar[1], Some(ItemKind::StoneBlock));
+
+        // 1. Hotbar(0) <-> Hotbar(3) sürükle-bırak takas
+        inv.begin_ui_drag(InventoryHit::HotbarSlot(0));
+        assert_eq!(inv.dragging, Some((DragSource::Hotbar(0), ItemKind::Log, 4)));
+        inv.update_ui_drag_cursor(180.0, 440.0, HUD_WIDTH as u32, HUD_HEIGHT as u32);
+        assert_eq!(inv.drag_cursor_hud, Some((180, 440)));
+        inv.finish_ui_drag(Some(InventoryHit::HotbarSlot(3)));
+        assert_eq!(inv.dragging, None);
+        assert_eq!(inv.hotbar[0], None);
+        assert_eq!(inv.hotbar[3], Some(ItemKind::Log));
+        assert_eq!(inv.active_slot, 3);
+
+        // 2. Çanta -> Tezgah alanı sürükle-bırak (Log çantada 1. veya 2. sıradadır)
+        let log_bag_slot = inv
+            .owned_bag_items()
+            .iter()
+            .position(|&(k, _)| k == ItemKind::Log)
+            .expect("Log cantada bulunmali");
+        inv.begin_ui_drag(InventoryHit::BagSlot(log_bag_slot));
+        assert_eq!(
+            inv.dragging,
+            Some((DragSource::Bag(log_bag_slot), ItemKind::Log, 4))
+        );
+        inv.finish_ui_drag(Some(InventoryHit::TrayArea));
+        assert_eq!(inv.count_of(ItemKind::Log), 0);
+        assert_eq!(inv.tray_count_of(ItemKind::Log), 4);
+        assert_eq!(inv.hotbar[3], None);
+
+        // 3. Tezgah(0) -> Çanta alanı sürükle-bırak iade
+        inv.begin_ui_drag(InventoryHit::TraySlot(0));
+        assert_eq!(inv.dragging, Some((DragSource::Tray(0), ItemKind::Log, 4)));
+        inv.finish_ui_drag(Some(InventoryHit::BagArea));
+        assert_eq!(inv.tray_count_of(ItemKind::Log), 0);
+        assert_eq!(inv.count_of(ItemKind::Log), 4);
+
+        // 4. Çanta -> Hotbar(5) sürükle-bırak atama
+        let stone_bag_slot = inv
+            .owned_bag_items()
+            .iter()
+            .position(|&(k, _)| k == ItemKind::StoneBlock)
+            .expect("StoneBlock cantada bulunmali");
+        inv.begin_ui_drag(InventoryHit::BagSlot(stone_bag_slot));
+        inv.finish_ui_drag(Some(InventoryHit::HotbarSlot(5)));
+        assert_eq!(inv.hotbar[5], Some(ItemKind::StoneBlock));
+        assert_eq!(inv.active_slot, 5);
+
+        // 5. return_all_tray_items aktif sürüklemeyi temizlemeli
+        inv.begin_ui_drag(InventoryHit::HotbarSlot(5));
+        assert!(inv.dragging.is_some());
+        inv.return_all_tray_items();
+        assert_eq!(inv.dragging, None);
+        assert_eq!(inv.drag_cursor_hud, None);
+
+        // 6. BagArea / TrayArea hit_test doğrulaması + 18/18 14x14 ikon çizimi
+        assert_eq!(
+            inventory_hit_test(20.0, 66.0, HUD_WIDTH as u32, HUD_HEIGHT as u32, true),
+            Some(InventoryHit::BagArea)
+        );
+        assert_eq!(
+            inventory_hit_test(20.0, 214.0, HUD_WIDTH as u32, HUD_HEIGHT as u32, true),
+            Some(InventoryHit::TrayArea)
+        );
+        let mut canvas = DebugHudCanvas::new();
+        for &item in &ALL_ITEMS {
+            canvas.clear();
+            draw_item_icon(&mut canvas, 16, 16, item);
+            let non_zero = canvas.as_bytes().iter().filter(|&&p| p != 0).count();
+            assert!(
+                non_zero >= 20,
+                "14x14 ikon bos olmamali ({item:?}): {non_zero} piksel"
+            );
+        }
+        draw_inventory_overlay(&mut canvas, &inv);
+        assert!(canvas.as_bytes().iter().any(|&p| p >= HUD_ICON_WOOD));
     }
 }

@@ -23,7 +23,9 @@ pub const SPECIES_OBJ_BASE: usize =
 pub const SPECIES_CREATURE_BASE: usize = SPECIES_OBJ_BASE + 4;
 pub const SPECIES_LILYPAD: usize = SPECIES_CREATURE_BASE + 5;
 pub const SPECIES_TULIP_CLUSTER: usize = SPECIES_CREATURE_BASE + 6;
-pub const FLORA_SPECIES_COUNT: usize = SPECIES_CREATURE_BASE + 7;
+pub const SPECIES_VM_BASE: usize = SPECIES_CREATURE_BASE + 7;
+pub const SPECIES_TOOL_BASE: usize = SPECIES_VM_BASE;
+pub const FLORA_SPECIES_COUNT: usize = SPECIES_CREATURE_BASE + 7 + 6;
 /// Çevresel canlıları (kuş, balık, kelebek, yusufçuk, ateşböceği) aç/kapat.
 pub const ENABLE_LIVING_CREATURES: bool = true;
 

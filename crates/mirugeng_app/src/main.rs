@@ -11,6 +11,7 @@ mod app_ui;
 mod app_world;
 mod console;
 mod creatures;
+mod drops;
 mod inventory;
 mod player;
 mod spawn;
@@ -142,6 +143,8 @@ pub(crate) struct MirugengApp {
     pub(crate) creatures: creatures::CreatureSystem,
     pub(crate) trees: tree_harvest::TreeHarvestState,
     pub(crate) inventory: inventory::InventoryState,
+    pub(crate) effects: drops::WorldEffects,
+    pub(crate) last_vm_state: (Option<inventory::ItemKind>, bool),
     pub(crate) console: console::ConsoleState,
     pub(crate) cursor_pos: (f32, f32),
     pub(crate) hovered_menu_idx: Option<usize>,
@@ -348,6 +351,8 @@ impl MirugengApp {
             creatures: creatures::CreatureSystem::new(seed),
             trees: tree_harvest::TreeHarvestState::new(),
             inventory: inventory::InventoryState::new(),
+            effects: drops::WorldEffects::new(),
+            last_vm_state: (None, false),
             console: console::ConsoleState::new(),
             cursor_pos: (0.0, 0.0),
             hovered_menu_idx: None,

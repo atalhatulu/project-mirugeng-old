@@ -71,6 +71,12 @@ impl MirugengApp {
                 if self.inventory.open {
                     if let Some(state) = self.render.as_ref() {
                         let ext = state.ctx.swapchain.extent;
+                        self.inventory.update_ui_drag_cursor(
+                            self.cursor_pos.0,
+                            self.cursor_pos.1,
+                            ext.width,
+                            ext.height,
+                        );
                         let hit = crate::inventory::inventory_hit_test(
                             self.cursor_pos.0,
                             self.cursor_pos.1,
@@ -98,6 +104,7 @@ impl MirugengApp {
                         if hover_idx != self.inventory.hovered_item
                             || hover_tray != self.inventory.hovered_tray
                             || hover_recipe != self.inventory.hovered_recipe
+                            || self.inventory.dragging.is_some()
                         {
                             self.inventory.hovered_item = hover_idx;
                             self.inventory.hovered_tray = hover_tray;
@@ -319,6 +326,8 @@ impl MirugengApp {
                             if code == KeyCode::Escape {
                                 if !event.repeat {
                                     if self.inventory.open {
+                                        self.inventory.dragging = None;
+                                        self.inventory.drag_cursor_hud = None;
                                         self.inventory.return_all_tray_items();
                                         self.inventory.open = false;
                                         self.menu_dirty = true;
@@ -511,6 +520,8 @@ impl MirugengApp {
                                             self.map_open = false;
                                             self.set_cursor_lock(false);
                                         } else {
+                                            self.inventory.dragging = None;
+                                            self.inventory.drag_cursor_hud = None;
                                             self.inventory.return_all_tray_items();
                                             self.set_cursor_lock(true);
                                         }
@@ -667,7 +678,9 @@ impl MirugengApp {
                                             self.inventory.select_slot(slot);
                                             self.menu_dirty = true;
                                         }
-                                        crate::inventory::InventoryHit::TrayCraft(_) => {}
+                                        crate::inventory::InventoryHit::TrayCraft(_)
+                                        | crate::inventory::InventoryHit::BagArea
+                                        | crate::inventory::InventoryHit::TrayArea => {}
                                     }
                                 }
                             }
@@ -729,49 +742,31 @@ impl MirugengApp {
                         return;
                     }
                     if self.inventory.open {
-                        if state == ElementState::Pressed {
-                            if let Some(st) = self.render.as_ref() {
-                                let ext = st.ctx.swapchain.extent;
-                                if let Some(hit) = crate::inventory::inventory_hit_test(
+                        if let Some(st) = self.render.as_ref() {
+                            let ext = st.ctx.swapchain.extent;
+                            let hit = crate::inventory::inventory_hit_test(
+                                self.cursor_pos.0,
+                                self.cursor_pos.1,
+                                ext.width,
+                                ext.height,
+                                self.inventory.survival_mode,
+                            );
+                            if state == ElementState::Pressed {
+                                self.inventory.update_ui_drag_cursor(
                                     self.cursor_pos.0,
                                     self.cursor_pos.1,
                                     ext.width,
                                     ext.height,
-                                    self.inventory.survival_mode,
-                                ) {
-                                    match hit {
-                                        crate::inventory::InventoryHit::BagSlot(slot) => {
-                                            if let Some(item) = self.inventory.bag_item_at(slot) {
-                                                self.inventory.move_to_tray(item);
-                                                self.menu_dirty = true;
-                                            }
-                                        }
-                                        crate::inventory::InventoryHit::CatalogItem(item) => {
-                                            self.inventory.assign_item_to_active(item);
-                                            self.menu_dirty = true;
-                                        }
-                                        crate::inventory::InventoryHit::TraySlot(slot) => {
-                                            self.inventory.return_tray_slot(slot);
-                                            self.menu_dirty = true;
-                                        }
-                                        crate::inventory::InventoryHit::TrayCraft(row_idx) => {
-                                            self.inventory.craft_from_tray_row(row_idx);
-                                            self.menu_dirty = true;
-                                        }
-                                        crate::inventory::InventoryHit::HotbarSlot(slot) => {
-                                            if self.inventory.survival_mode
-                                                && slot == self.inventory.active_slot
-                                            {
-                                                if let Some(item) = self.inventory.hotbar[slot] {
-                                                    self.inventory.move_to_tray(item);
-                                                }
-                                            } else {
-                                                self.inventory.select_slot(slot);
-                                            }
-                                            self.menu_dirty = true;
-                                        }
-                                    }
+                                );
+                                if let Some(h) = hit {
+                                    self.inventory.begin_ui_drag(h);
+                                    self.menu_dirty = true;
                                 }
+                            } else if state == ElementState::Released
+                                && self.inventory.dragging.is_some()
+                            {
+                                self.inventory.finish_ui_drag(hit);
+                                self.menu_dirty = true;
                             }
                         }
                         return;
@@ -841,14 +836,17 @@ impl MirugengApp {
             if obj.kind.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE {
                 self.inventory.drag_break_start = Some(obj.pos);
             } else if let Some(removed) = self.inventory.remove(idx) {
+                let drop_pos = removed.pos
+                    + glam::DVec3::new(0.0, removed.half_extents().y as f64, 0.0);
+                self.effects.trigger_swing();
+                self.effects
+                    .spawn_break_burst(drop_pos, removed.kind.rgb(), 12);
                 if self.inventory.survival_mode {
-                    self.inventory.add_item(removed.kind, 1);
-                    self.inventory
-                        .set_toast(format!("+1 {}", removed.kind.short_label()));
-                    self.menu_dirty = true;
+                    self.effects.spawn_drop(removed.kind, 1, drop_pos);
                 }
+                self.menu_dirty = true;
             }
-        } else if let Some((key, _dist)) = crate::tree_harvest::raycast_tree_trunk(
+        } else if let Some((key, dist)) = crate::tree_harvest::raycast_tree_trunk(
             eye,
             fwd,
             6.5,
@@ -856,16 +854,25 @@ impl MirugengApp {
             &self.cached_base_flora,
             &self.trees.chopped,
         ) {
+            let tree_hit_pos = eye + fwd.as_dvec3() * dist as f64;
+            self.effects.trigger_swing();
             let power = self
                 .inventory
                 .active_item()
                 .map_or(1, |k| k.tree_chop_power());
             let (dmg, felled) = self.trees.hit_tree(key, power);
             if felled {
-                self.inventory.add_item(crate::inventory::ItemKind::Log, 3);
+                self.effects
+                    .spawn_break_burst(tree_hit_pos, [0.42, 0.26, 0.14], 14);
+                for _ in 0..3 {
+                    self.effects
+                        .spawn_drop(crate::inventory::ItemKind::Log, 1, tree_hit_pos);
+                }
                 self.inventory.dirty_gpu = true;
-                self.inventory.set_toast("+3 KUTUK");
+                self.inventory.set_toast("AGAC KESILDI! (3 KUTUK DUSTU)");
             } else {
+                self.effects
+                    .spawn_break_burst(tree_hit_pos, [0.42, 0.26, 0.14], 10);
                 self.inventory.set_toast(format!("AGAC [{}/4]", dmg));
             }
             self.menu_dirty = true;
@@ -874,10 +881,11 @@ impl MirugengApp {
         }
     }
 
-    /// Doğal araziye sol tıklandığında bakılan voksel malzemesine göre kaynak toplar.
+    /// Doğal araziye sol tıklandığında bakılan voksel malzemesine göre kırılma parçacığı ve fiziksel eşya düşürür.
     fn try_gather_terrain_resource(&mut self) {
         let eye = self.player.eye_position_f64();
         let (fwd, _, _) = self.player.basis();
+        self.effects.trigger_swing();
         let mut t = 0.4f32;
         while t < 9.0 {
             let p = eye + fwd.as_dvec3() * t as f64;
@@ -886,6 +894,7 @@ impl MirugengApp {
                 let vy = (p.y / 0.125).floor() as i32;
                 let vz = (p.z / 0.125).floor() as i32;
                 let mat = self.world.get_voxel(vx, vy, vz);
+                let drop_pos = p - fwd.as_dvec3() * 0.15 + glam::DVec3::new(0.0, 0.25, 0.0);
                 use crate::inventory::ItemKind;
                 use mirugeng_voxel::material;
                 let can_mine_stone = !self.inventory.survival_mode
@@ -899,45 +908,83 @@ impl MirugengApp {
                     | material::LEAVES
                     | material::BIRCH_LEAVES
                     | material::AUTUMN_LEAVES => {
-                        self.inventory.add_item(ItemKind::Log, 2);
-                        self.inventory.set_toast("+2 KUTUK");
+                        self.effects
+                            .spawn_break_burst(drop_pos, ItemKind::Log.rgb(), 12);
+                        if self.inventory.survival_mode {
+                            for _ in 0..2 {
+                                self.effects.spawn_drop(ItemKind::Log, 1, drop_pos);
+                            }
+                        }
                     }
                     material::STONE | material::MOSS_STONE | material::WET_GRAVEL => {
                         if !can_mine_stone {
+                            self.effects
+                                .spawn_break_burst(drop_pos, ItemKind::StoneBlock.rgb(), 8);
                             self.inventory.set_toast("TAS ICIN KAZMA GEREKLI!");
                         } else {
-                            self.inventory.add_item(ItemKind::StoneBlock, 2);
-                            self.inventory.set_toast("+2 TAS");
+                            self.effects
+                                .spawn_break_burst(drop_pos, ItemKind::StoneBlock.rgb(), 12);
+                            if self.inventory.survival_mode {
+                                for _ in 0..2 {
+                                    self.effects.spawn_drop(ItemKind::StoneBlock, 1, drop_pos);
+                                }
+                            }
                         }
                     }
                     material::BASALT | material::VOLCANIC_SAND => {
                         if !can_mine_stone {
+                            self.effects
+                                .spawn_break_burst(drop_pos, ItemKind::BasaltBlock.rgb(), 8);
                             self.inventory.set_toast("TAS ICIN KAZMA GEREKLI!");
                         } else {
-                            self.inventory.add_item(ItemKind::BasaltBlock, 2);
-                            self.inventory.set_toast("+2 BAZALT");
+                            self.effects
+                                .spawn_break_burst(drop_pos, ItemKind::BasaltBlock.rgb(), 12);
+                            if self.inventory.survival_mode {
+                                for _ in 0..2 {
+                                    self.effects.spawn_drop(ItemKind::BasaltBlock, 1, drop_pos);
+                                }
+                            }
                         }
                     }
                     material::SAND => {
-                        self.inventory.add_item(ItemKind::SandstoneBlock, 2);
-                        self.inventory.set_toast("+2 KUMTASI");
+                        self.effects
+                            .spawn_break_burst(drop_pos, ItemKind::SandstoneBlock.rgb(), 12);
+                        if self.inventory.survival_mode {
+                            for _ in 0..2 {
+                                self.effects.spawn_drop(ItemKind::SandstoneBlock, 1, drop_pos);
+                            }
+                        }
                     }
                     material::SNOW => {
-                        self.inventory.add_item(ItemKind::SnowBlock, 2);
-                        self.inventory.set_toast("+2 KAR");
+                        self.effects
+                            .spawn_break_burst(drop_pos, ItemKind::SnowBlock.rgb(), 12);
+                        if self.inventory.survival_mode {
+                            for _ in 0..2 {
+                                self.effects.spawn_drop(ItemKind::SnowBlock, 1, drop_pos);
+                            }
+                        }
                     }
                     material::CRYSTAL => {
                         if !can_mine_stone {
+                            self.effects
+                                .spawn_break_burst(drop_pos, ItemKind::CoolLightBlock.rgb(), 8);
                             self.inventory.set_toast("TAS ICIN KAZMA GEREKLI!");
                         } else {
-                            self.inventory.add_item(ItemKind::CoolLightBlock, 1);
-                            self.inventory.set_toast("+1 MAVI ISIK");
+                            self.effects
+                                .spawn_break_burst(drop_pos, ItemKind::CoolLightBlock.rgb(), 12);
+                            if self.inventory.survival_mode {
+                                self.effects.spawn_drop(ItemKind::CoolLightBlock, 1, drop_pos);
+                            }
                         }
                     }
                     _ => {
-                        self.inventory.add_item(ItemKind::GrassBlock, 1);
+                        self.effects
+                            .spawn_break_burst(drop_pos, ItemKind::GrassBlock.rgb(), 10);
+                        if self.inventory.survival_mode {
+                            self.effects.spawn_drop(ItemKind::GrassBlock, 1, drop_pos);
+                        }
                         self.inventory.vitals.feed(6.0, 1.5);
-                        self.inventory.set_toast("+1 CIMEN (+ACLIK)");
+                        self.inventory.set_toast("+ACLIK");
                     }
                 }
                 self.menu_dirty = true;
@@ -962,7 +1009,62 @@ impl MirugengApp {
         let max_span = if step <= 0.25 { 16 } else { 12 };
         let (center, he, _) =
             crate::inventory::InventoryState::compute_drag_cells(start, end, step, max_span);
-        self.inventory.remove_in_box(center, he);
+        let eps = 0.02f64;
+        let bmin = glam::DVec3::new(
+            center.x - he.x as f64 - eps,
+            center.y - he.y as f64 - eps,
+            center.z - he.z as f64 - eps,
+        );
+        let bmax = glam::DVec3::new(
+            center.x + he.x as f64 + eps,
+            center.y + he.y as f64 + eps,
+            center.z + he.z as f64 + eps,
+        );
+        let mut broken = Vec::new();
+        for obj in &self.inventory.objects {
+            let ohe = obj.half_extents();
+            let c = glam::DVec3::new(obj.pos.x, obj.pos.y + ohe.y as f64, obj.pos.z);
+            if c.x >= bmin.x
+                && c.x <= bmax.x
+                && c.y >= bmin.y
+                && c.y <= bmax.y
+                && c.z >= bmin.z
+                && c.z <= bmax.z
+            {
+                broken.push((obj.kind, c));
+            }
+        }
+        let was_survival = self.inventory.survival_mode;
+        self.inventory.survival_mode = false;
+        let removed = self.inventory.remove_in_box(center, he);
+        self.inventory.survival_mode = was_survival;
+        if removed > 0 {
+            self.effects.trigger_swing();
+            let burst_per = if broken.len() <= 3 { 12 } else { 4 };
+            let bulk = broken.len() > 4;
+            let mut grouped: Vec<(crate::inventory::ItemKind, u32, glam::DVec3)> = Vec::new();
+            for (idx, (kind, pos)) in broken.into_iter().enumerate() {
+                if idx < 14 {
+                    self.effects.spawn_break_burst(pos, kind.rgb(), burst_per);
+                }
+                if was_survival {
+                    if bulk {
+                        if let Some(entry) = grouped.iter_mut().find(|(k, _, _)| *k == kind) {
+                            entry.1 += 1;
+                            entry.2 += pos;
+                        } else {
+                            grouped.push((kind, 1, pos));
+                        }
+                    } else {
+                        self.effects.spawn_drop(kind, 1, pos);
+                    }
+                }
+            }
+            for (kind, count, sum_pos) in grouped {
+                self.effects
+                    .spawn_drop(kind, count, sum_pos / count as f64);
+            }
+        }
     }
 
     fn compute_drag_place_end(&self, start: glam::DVec3) -> glam::DVec3 {
@@ -1004,6 +1106,7 @@ impl MirugengApp {
         let he = item.half_extents() * scale;
         let pf = self.player.feet_pos;
         let pr = 0.30f64;
+        let mut placed_any = false;
         for pos in cells {
             if self.inventory.overlaps_any(pos, he) {
                 continue;
@@ -1030,6 +1133,10 @@ impl MirugengApp {
                 break;
             }
             self.inventory.place(item, pos, 0.0, scale);
+            placed_any = true;
+        }
+        if placed_any {
+            self.effects.trigger_swing();
         }
     }
 
@@ -1221,6 +1328,7 @@ impl MirugengApp {
                 return;
             }
             self.inventory.place(item, place_pos, yaw, scale);
+            self.effects.trigger_swing();
             self.menu_dirty = true;
         }
     }

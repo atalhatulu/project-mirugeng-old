@@ -45,6 +45,53 @@ float hash_inst(uint id) {
 }
 
 void main() {
+    // 1. Şahıs Viewmodel (el + tutulan araç/blok): inst_pos_scale.w < -10.0 -> mesafe/seyreltme yok, duvarlara girmez!
+    if (inst_pos_scale.w < -10.0) {
+        float eff_scale = (-inst_pos_scale.w) - 10.0;
+        vec3 local = in_pos_wind.xyz * eff_scale;
+        vec3 n_loc = in_norm_ao.xyz;
+
+        // Salınım açısı (inst_rot_color.x rad): X ekseni etrafında öne/aşağı doğru balta/kazma vuruş yayı
+        float swing = inst_rot_color.x;
+        float cs = cos(swing);
+        float ss = sin(swing);
+        vec3 swung = vec3(
+            local.x,
+            local.y * cs - local.z * ss,
+            local.y * ss + local.z * cs
+        );
+        vec3 swung_n = vec3(
+            n_loc.x,
+            n_loc.y * cs - n_loc.z * ss,
+            n_loc.y * ss + n_loc.z * cs
+        );
+
+        vec4 p_c = scene.inv_view_proj * vec4(0.0, 0.0, 0.5, 1.0);
+        vec3 cam_fwd = normalize(p_c.xyz / p_c.w);
+        vec3 up_ref = (abs(cam_fwd.y) < 0.985) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        vec3 cam_right = normalize(cross(cam_fwd, up_ref));
+        vec3 cam_up = normalize(cross(cam_right, cam_fwd));
+
+        vec3 rel_pos = cam_right * (inst_pos_scale.x + swung.x)
+                     + cam_up    * (inst_pos_scale.y + swung.y)
+                     + cam_fwd   * (inst_pos_scale.z + swung.z);
+        vec3 world_pos = scene.cam_pos_time.xyz + rel_pos;
+        vec3 rot_n = normalize(cam_right * swung_n.x + cam_up * swung_n.y + cam_fwd * swung_n.z);
+
+        v_rel_pos = rel_pos;
+        v_world_pos = world_pos;
+        v_normal = rot_n;
+        v_color = in_color_tint.rgb * mix(vec3(1.0), inst_rot_color.yzw, clamp(in_color_tint.a, 0.0, 1.0));
+        v_ao = clamp(in_norm_ao.w, 0.55, 1.0);
+        v_translucency = 0.0;
+        bool is_emissive_vm = (in_color_tint.a > 2.5);
+        v_uv_kind = vec3(0.5, 1.0, is_emissive_vm ? 5.0 : -1.5);
+
+        gl_Position = scene.view_proj * vec4(rel_pos, 1.0);
+        gl_Position.z *= 0.12;
+        return;
+    }
+
     // 0-50m tam yoğunluk, 50-160m instance_id tabanlı deterministik seyreltme, 160m+ arazi shader'ına devir
     // Kuşlar (tag -2.0) için 280m'ye kadar uzatılmış görünürlük!
     float tag = in_norm_ao.w;

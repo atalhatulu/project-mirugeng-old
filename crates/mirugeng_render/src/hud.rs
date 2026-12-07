@@ -22,6 +22,21 @@ pub const HUD_CYAN: u8 = 11;
 pub const HUD_MUTED: u8 = 12;
 pub const HUD_INPUT_BG: u8 = 13;
 
+// Envanter / Hotbar 12x12 voksel piksel-sanat ikon palet kodları (sky_hud.frag 40..52 ile birebir eşleşir; MAP_PAL 16..35 ile çakışmaz)
+pub const HUD_ICON_WOOD: u8 = 40;
+pub const HUD_ICON_BARK: u8 = 41;
+pub const HUD_ICON_STONE: u8 = 42;
+pub const HUD_ICON_STONE_DARK: u8 = 43;
+pub const HUD_ICON_GRASS: u8 = 44;
+pub const HUD_ICON_SAND: u8 = 45;
+pub const HUD_ICON_BASALT: u8 = 46;
+pub const HUD_ICON_SNOW: u8 = 47;
+pub const HUD_ICON_FLAME: u8 = 48;
+pub const HUD_ICON_YELLOW: u8 = 49;
+pub const HUD_ICON_EMERALD: u8 = 50;
+pub const HUD_ICON_CRYSTAL: u8 = 51;
+pub const HUD_ICON_STEEL: u8 = 52;
+
 // 2B Dünya Haritası (M tuşu) kartografik biyom renk kodları (sky_hud.frag MAP_PAL ile birebir eşleşir)
 pub const MAP_DEEP_OCEAN: u8 = 16;
 pub const MAP_SHALLOW_OCEAN: u8 = 17;
@@ -244,11 +259,15 @@ impl DebugHudCanvas {
         self.draw_rect_border(0, 0, HUD_WIDTH, HUD_HEIGHT, 2, HUD_BORDER);
         self.fill_rect(16, 55, HUD_WIDTH - 32, 2, HUD_BORDER);
 
-        // Köşe vurguları
+        // Köşe vurguları (4 köşe)
         self.fill_rect(4, 4, 10, 2, HUD_CYAN);
         self.fill_rect(4, 4, 2, 10, HUD_CYAN);
         self.fill_rect(HUD_WIDTH - 14, 4, 10, 2, HUD_CYAN);
         self.fill_rect(HUD_WIDTH - 6, 4, 2, 10, HUD_CYAN);
+        self.fill_rect(4, HUD_HEIGHT - 6, 10, 2, HUD_CYAN);
+        self.fill_rect(4, HUD_HEIGHT - 14, 2, 10, HUD_CYAN);
+        self.fill_rect(HUD_WIDTH - 14, HUD_HEIGHT - 6, 10, 2, HUD_CYAN);
+        self.fill_rect(HUD_WIDTH - 6, HUD_HEIGHT - 14, 2, 10, HUD_CYAN);
 
         let title_x = HUD_WIDTH.saturating_sub(title.chars().count() * 12) / 2;
         self.draw_text_at(title_x, 14, title, HUD_GOLD, 2);
@@ -310,6 +329,9 @@ fn glyph_5x7(c: char) -> [u8; 7] {
         ']' => [0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E],
         '|' => [0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
         '%' => [0x19, 0x1A, 0x02, 0x04, 0x08, 0x0B, 0x13],
+        '>' => [0x10, 0x08, 0x04, 0x02, 0x04, 0x08, 0x10],
+        '<' => [0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02],
+        '&' => [0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D],
         _ => [0x00; 7],
     }
 }

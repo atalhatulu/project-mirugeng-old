@@ -7,7 +7,7 @@ use glam::DVec3;
 use crate::context::VulkanContext;
 use crate::flora::{
     FLORA_SPECIES_COUNT, SPECIES_CREATURE_BASE, SPECIES_OBJ_BASE, SPECIES_TREE_BASE,
-    TREE_LOD_COUNT,
+    SPECIES_VM_BASE, TREE_LOD_COUNT,
 };
 
 use super::culling::MeshFrameStats;
@@ -211,11 +211,14 @@ impl VoxelMeshPipeline {
                     if rng.index_count == 0 {
                         continue;
                     }
-                    let is_creature_extra = sp >= SPECIES_CREATURE_BASE;
-                    let is_obj = sp >= SPECIES_OBJ_BASE && !is_creature_extra;
+                    let is_vm = sp >= SPECIES_VM_BASE;
+                    let is_creature_extra = sp >= SPECIES_CREATURE_BASE && !is_vm;
+                    let is_obj = sp >= SPECIES_OBJ_BASE && sp < SPECIES_CREATURE_BASE;
                     let is_tree = sp >= SPECIES_TREE_BASE && sp < SPECIES_OBJ_BASE;
                     let fade_dist = if is_obj {
                         1200.0
+                    } else if is_vm {
+                        120.0
                     } else if is_creature_extra {
                         180.0
                     } else if is_tree {
@@ -228,7 +231,7 @@ impl VoxelMeshPipeline {
                     } else {
                         0u32
                     };
-                    let kind_flag = if is_obj {
+                    let kind_flag = if is_obj || is_vm {
                         2u32
                     } else if is_tree {
                         1u32

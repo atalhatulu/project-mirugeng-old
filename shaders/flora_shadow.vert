@@ -35,6 +35,10 @@ float hash_inst(uint id) {
 }
 
 void main() {
+    if (inst_pos_scale.w < -10.0) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        return;
+    }
     vec3 base_rel = pc.anchor_fade.xyz + inst_pos_scale.xyz;
     float dist = length(base_rel);
     float max_d = (pc.anchor_fade.w > 1.0) ? pc.anchor_fade.w : 160.0;

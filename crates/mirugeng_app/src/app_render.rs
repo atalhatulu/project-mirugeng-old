@@ -104,6 +104,32 @@ impl MirugengApp {
             let eye = self.player.eye_position();
             self.weather.update(dt, eye.x, eye.y, eye.z, self.seed);
         }
+        let moving_for_fx = !ui_blocking
+            && (self.pressed_keys.contains(&KeyCode::KeyW)
+                || self.pressed_keys.contains(&KeyCode::KeyA)
+                || self.pressed_keys.contains(&KeyCode::KeyS)
+                || self.pressed_keys.contains(&KeyCode::KeyD));
+        let sprinting_for_fx = moving_for_fx
+            && (self.pressed_keys.contains(&KeyCode::ShiftLeft)
+                || self.pressed_keys.contains(&KeyCode::ShiftRight));
+        let effects_was_active = self.effects.has_active_fx();
+        let player_center = self.player.feet_pos + DVec3::new(0.0, 0.85, 0.0);
+        let collected_any = if self.start_screen.is_none() {
+            self.effects.update(
+                dt,
+                player_center,
+                moving_for_fx,
+                sprinting_for_fx,
+                self.seed,
+                &mut self.inventory,
+            )
+        } else {
+            false
+        };
+        if collected_any {
+            self.menu_dirty = true;
+            self.inventory.dirty_gpu = true;
+        }
         self.pump_infinite_streaming();
 
         if self.auto_sun {
@@ -402,8 +428,15 @@ impl MirugengApp {
             false
         };
 
-        if self.inventory.dirty_gpu || creatures_dirty {
+        let show_viewmodel = !overlay_open && !self.console.open;
+        let active_item = self.inventory.active_item();
+        let vm_state = (active_item, show_viewmodel);
+        let effects_dirty =
+            effects_was_active || self.effects.has_active_fx() || self.last_vm_state != vm_state;
+
+        if self.inventory.dirty_gpu || creatures_dirty || effects_dirty {
             self.inventory.dirty_gpu = false;
+            self.last_vm_state = vm_state;
             let anchor = self.cached_flora_anchor;
             for sp in 0..mirugeng_render::flora::FLORA_SPECIES_COUNT {
                 self.merged_flora_scratch[sp].clear();
@@ -427,6 +460,12 @@ impl MirugengApp {
                 .append_flora_instances(anchor, &mut self.merged_flora_scratch);
             self.creatures
                 .append_flora_instances(anchor, &mut self.merged_flora_scratch);
+            self.effects.append_flora_instances(
+                anchor,
+                active_item,
+                show_viewmodel,
+                &mut self.merged_flora_scratch,
+            );
             state
                 .pipeline
                 .update_flora_instances(anchor, &self.merged_flora_scratch);

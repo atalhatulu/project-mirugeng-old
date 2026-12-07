@@ -152,6 +152,8 @@ impl MirugengApp {
         self.cached_base_flora = std::array::from_fn(|_| Vec::new());
         self.creatures.clear(new_seed);
         self.trees.clear();
+        self.effects.clear();
+        self.last_vm_state = (None, false);
         self.inventory.reset_for_new_world();
         self.set_cursor_lock(false);
 
