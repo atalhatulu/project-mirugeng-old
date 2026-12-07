@@ -448,6 +448,10 @@ impl MirugengApp {
                                         self.inventory.select_slot(8);
                                         self.menu_dirty = true;
                                     }
+                                    KeyCode::KeyQ => {
+                                        self.inventory.place_rot_steps =
+                                            (self.inventory.place_rot_steps + 1) & 3;
+                                    }
                                     KeyCode::KeyT => self.auto_sun = !self.auto_sun,
                                     KeyCode::KeyV => self.debug_lod_colors = !self.debug_lod_colors,
                                     KeyCode::KeyC => {
@@ -682,23 +686,38 @@ impl MirugengApp {
             t += step;
         }
 
+        let is_cube = item.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE;
         let place_pos = if let Some((_, hit_p, norm)) = terrain_hit {
             let raw = hit_p + norm.as_dvec3() * 0.04;
             let raw_cx = raw.x + (norm.x * he.x) as f64;
             let raw_cz = raw.z + (norm.z * he.z) as f64;
-            let (cx, cz) = if item.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE {
-                ((raw_cx * 2.0).round() * 0.5, (raw_cz * 2.0).round() * 0.5)
+            let (cx, cz) = if is_cube {
+                // Tam 1.0 m dünya ızgarası: merkezler `..., -0.5, 0.5, 1.5, ...` -> tüm bloklar kusursuz kenetlenir!
+                (raw_cx.floor() + 0.5, raw_cz.floor() + 0.5)
             } else {
                 (raw_cx, raw_cz)
             };
 
             let bottom_y = if norm.y < -0.5 {
-                // Tavan altına yasla (üst yüz tavana değsin)
-                (raw.y / 0.125).floor() * 0.125 - (he.y * 2.0) as f64
+                if is_cube {
+                    raw.y.floor() - 1.0
+                } else {
+                    (raw.y / 0.125).floor() * 0.125 - (he.y * 2.0) as f64
+                }
+            } else if is_cube {
+                let mut by = raw.y.floor();
+                for _ in 0..4 {
+                    if !self
+                        .world
+                        .is_solid_at(glam::Vec3::new(cx as f32, (by + 0.25) as f32, cz as f32))
+                    {
+                        break;
+                    }
+                    by += 1.0;
+                }
+                by
             } else {
-                // Zemin veya eğimli basamak yan yüzü: taban (pos.y) asla yerin altına girmesin!
                 let mut by = (raw.y / 0.125).ceil() * 0.125;
-                // Merkez noktada katı zeminin içindeyse tam yüzey üstüne kadar yukarı çıkar
                 for _ in 0..16 {
                     if !self
                         .world
@@ -721,7 +740,6 @@ impl MirugengApp {
             } else if norm.y < -0.5 {
                 target.pos.y - (he.y * 2.0) as f64
             } else {
-                // Yan yüze koyarken hedef bloğun tabanıyla tam hizala (yerin altına kaymasın)
                 target.pos.y
             };
             glam::DVec3::new(nx, ny, nz)
@@ -729,13 +747,38 @@ impl MirugengApp {
             return None;
         };
 
+        // Çakışma koruması: zaten dolu hücreye veya oyuncunun kendi gövdesine blok koyulmaz
+        if self.inventory.overlaps_any(place_pos, he) {
+            return None;
+        }
+        if is_cube {
+            let pf = self.player.feet_pos;
+            let pr = 0.30f64;
+            let bmin = glam::DVec3::new(place_pos.x - 0.5, place_pos.y, place_pos.z - 0.5);
+            let bmax = glam::DVec3::new(place_pos.x + 0.5, place_pos.y + 1.0, place_pos.z + 0.5);
+            if pf.x + pr > bmin.x
+                && pf.x - pr < bmax.x
+                && pf.y + 1.75 > bmin.y
+                && pf.y < bmax.y
+                && pf.z + pr > bmin.z
+                && pf.z - pr < bmax.z
+            {
+                return None;
+            }
+        }
+
         Some((place_pos, he))
     }
 
     fn try_place_active_item(&mut self) {
         if let Some((place_pos, _)) = self.compute_place_target() {
             let item = self.inventory.active_item();
-            self.inventory.place(item, place_pos, -self.player.yaw);
+            let yaw = if item.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE {
+                0.0
+            } else {
+                self.inventory.place_rot_steps as f32 * std::f32::consts::FRAC_PI_2
+            };
+            self.inventory.place(item, place_pos, yaw);
         }
     }
 }

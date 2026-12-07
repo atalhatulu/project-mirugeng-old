@@ -242,6 +242,7 @@ impl PlayerController {
         }
     }
 
+    #[allow(dead_code)]
     pub fn update(&mut self, dt: f32, keys: &HashSet<KeyCode>, world: &EditableMicroWorld) {
         let seed = world.seed();
         self.update_with_terrain_queries(

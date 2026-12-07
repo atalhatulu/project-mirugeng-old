@@ -179,6 +179,7 @@ pub struct InventoryState {
     pub active_slot: usize,
     pub open: bool,
     pub hovered_item: Option<usize>,
+    pub place_rot_steps: u8,
     pub objects: Vec<PlacedObject>,
     pub dirty_gpu: bool,
 }
@@ -206,6 +207,7 @@ impl InventoryState {
             active_slot: 0,
             open: false,
             hovered_item: None,
+            place_rot_steps: 0,
             objects: Vec::new(),
             dirty_gpu: true,
         }
@@ -230,8 +232,67 @@ impl InventoryState {
     }
 
     pub fn place(&mut self, kind: ItemKind, pos: DVec3, yaw: f32) {
-        self.objects.push(PlacedObject { kind, pos, yaw });
+        let final_yaw = if kind.species_idx() == SPECIES_OBJ_CUBE {
+            0.0
+        } else {
+            yaw
+        };
+        self.objects.push(PlacedObject {
+            kind,
+            pos,
+            yaw: final_yaw,
+        });
         self.dirty_gpu = true;
+    }
+
+    /// Yeni konulacak nesnenin mevcut herhangi bir yerleştirilmiş nesneyle çakışıp çakışmadığını kontrol eder.
+    /// Komşu (yüz yüze değen) bloklara izin verir (`eps = 0.04 m`), iç içe geçmeyi engeller.
+    pub fn overlaps_any(&self, pos: DVec3, he: Vec3) -> bool {
+        let eps = 0.04f64;
+        let amin = DVec3::new(pos.x - he.x as f64 + eps, pos.y + eps, pos.z - he.z as f64 + eps);
+        let amax = DVec3::new(
+            pos.x + he.x as f64 - eps,
+            pos.y + (he.y * 2.0) as f64 - eps,
+            pos.z + he.z as f64 - eps,
+        );
+        for obj in &self.objects {
+            let (bmin, bmax) = obj.aabb();
+            if amin.x < bmax.x
+                && amax.x > bmin.x
+                && amin.y < bmax.y
+                && amax.y > bmin.y
+                && amin.z < bmax.z
+                && amax.z > bmin.z
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Oyuncu çarpışması için yerleştirilen 1 m blokların katılık kontrolü (üstüne çıkıp yürünebilir!).
+    #[inline]
+    pub fn is_solid_at(&self, p: Vec3) -> bool {
+        if self.objects.is_empty() {
+            return false;
+        }
+        let pd = p.as_dvec3();
+        for obj in &self.objects {
+            if obj.kind.species_idx() != SPECIES_OBJ_CUBE {
+                continue;
+            }
+            let (bmin, bmax) = obj.aabb();
+            if pd.x >= bmin.x
+                && pd.x <= bmax.x
+                && pd.y >= bmin.y
+                && pd.y <= bmax.y
+                && pd.z >= bmin.z
+                && pd.z <= bmax.z
+            {
+                return true;
+            }
+        }
+        false
     }
 
     pub fn remove(&mut self, idx: usize) -> Option<PlacedObject> {
@@ -524,5 +585,20 @@ mod tests {
         assert!(inv.objects.is_empty());
         let (meta_after, _, _) = inv.build_point_lights(DVec3::new(0.0, 65.0, 0.0), 1.0);
         assert_eq!(meta_after[0] as usize, 0);
+    }
+
+    #[test]
+    fn test_1m_build_grid_locks_axis_blocks_overlap_and_collides() {
+        let mut inv = InventoryState::new();
+        // Rastgele açı verilse bile 1 m küp her zaman yaw = 0.0 (eksen hizalı) olmalı
+        inv.place(ItemKind::StoneBlock, DVec3::new(0.5, 64.0, 0.5), 1.234);
+        assert_eq!(inv.objects[0].yaw, 0.0);
+        // Aynı hücre çakışma vermeli, tam bitişik komşu (1.5, 64.0, 0.5) çakışmamalı
+        let he = ItemKind::StoneBlock.half_extents();
+        assert!(inv.overlaps_any(DVec3::new(0.5, 64.0, 0.5), he));
+        assert!(!inv.overlaps_any(DVec3::new(1.5, 64.0, 0.5), he));
+        // Oyuncu çarpışma sorgusu blok içini katı saymalı
+        assert!(inv.is_solid_at(Vec3::new(0.5, 64.5, 0.5)));
+        assert!(!inv.is_solid_at(Vec3::new(1.5, 64.5, 0.5)));
     }
 }

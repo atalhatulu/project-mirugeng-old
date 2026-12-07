@@ -15,7 +15,7 @@ use crate::{hash3_f32, material};
 pub const TREE_KIND_COUNT: usize = 7;
 pub const TREE_LOD_COUNT: usize = 3;
 pub const TREE_ATLAS_SLOTS: usize = TREE_KIND_COUNT * TREE_LOD_COUNT;
-pub const TREE_LOD_VOXEL_M: [f32; TREE_LOD_COUNT] = [0.20, 0.40, 0.80];
+pub const TREE_LOD_VOXEL_M: [f32; TREE_LOD_COUNT] = [0.25, 0.50, 1.00];
 
 pub const ALL_TREE_KINDS: [ProcTreeKind; TREE_KIND_COUNT] = [
     ProcTreeKind::Oak,
@@ -863,62 +863,160 @@ pub fn bake_procedural_tree_lod_meshes() -> BakedTreeAtlas {
             let base_i = indices.len() as u32;
             let inv_h = 1.0 / skel.total_height.max(1.0);
 
-            for iz in 0..nz {
-                let gz = iz as i32 - r_cells;
-                for iy in 0..ny {
-                    let gy = iy as i32 + y_min_c;
-                    let h_frac = ((gy as f32 * vox_m) * inv_h).clamp(0.0, 1.0);
-                    for ix in 0..nx {
-                        let mat = grid[ix + (iy * nz + iz) * nx];
-                        if mat == material::AIR {
-                            continue;
-                        }
-                        let gx = ix as i32 - r_cells;
-                        let is_wood = mat == skel.trunk_mat;
-                        let tint_mask = if is_wood { 0.0 } else { 1.0 };
+            // 6 yön için 2B Greedy Meshing: aynı malzemeli komşu eş-düzlemli yüzleri tek dörtgende birleştirir (~4x daha az üçgen!)
+            let mut emit_quad = |face_id: u32,
+                                 mat: u8,
+                                 axis: usize,
+                                 d_idx: usize,
+                                 u0: usize,
+                                 v0: usize,
+                                 w: usize,
+                                 h: usize| {
+                let is_wood = mat == skel.trunk_mat;
+                let tint_mask = if is_wood { 0.0 } else { 1.0 };
+                let rgba = crate::greedy_mesher::material_color_rgba(mat, 80.0, face_id);
+                let col = [
+                    rgba[0] as f32 / 255.0,
+                    rgba[1] as f32 / 255.0,
+                    rgba[2] as f32 / 255.0,
+                ];
+                let norm = FACE_DIRS[face_id as usize].1;
+                let dir_ao = match face_id {
+                    2 => 1.0,
+                    3 => 0.62,
+                    _ => 0.82,
+                };
+                // Dört köşeyi dünya yerel koordinatına (metre) çevir
+                let (c0, c1, c2, c3, y_mid) = match face_id {
+                    0 => {
+                        // +X: d=x+1, u=y, v=z
+                        let x = ((d_idx as i32 - r_cells) + 1) as f32 * vox_m;
+                        let y0 = (u0 as i32 + y_min_c) as f32 * vox_m;
+                        let y1 = ((u0 + w) as i32 + y_min_c) as f32 * vox_m;
+                        let z0 = (v0 as i32 - r_cells) as f32 * vox_m;
+                        let z1 = ((v0 + h) as i32 - r_cells) as f32 * vox_m;
+                        ([x, y0, z0], [x, y1, z0], [x, y1, z1], [x, y0, z1], (y0 + y1) * 0.5)
+                    }
+                    1 => {
+                        // -X: d=x, u=y, v=z
+                        let x = (d_idx as i32 - r_cells) as f32 * vox_m;
+                        let y0 = (u0 as i32 + y_min_c) as f32 * vox_m;
+                        let y1 = ((u0 + w) as i32 + y_min_c) as f32 * vox_m;
+                        let z0 = (v0 as i32 - r_cells) as f32 * vox_m;
+                        let z1 = ((v0 + h) as i32 - r_cells) as f32 * vox_m;
+                        ([x, y0, z1], [x, y1, z1], [x, y1, z0], [x, y0, z0], (y0 + y1) * 0.5)
+                    }
+                    2 => {
+                        // +Y: d=y+1, u=x, v=z
+                        let y = ((d_idx as i32 + y_min_c) + 1) as f32 * vox_m;
+                        let x0 = (u0 as i32 - r_cells) as f32 * vox_m;
+                        let x1 = ((u0 + w) as i32 - r_cells) as f32 * vox_m;
+                        let z0 = (v0 as i32 - r_cells) as f32 * vox_m;
+                        let z1 = ((v0 + h) as i32 - r_cells) as f32 * vox_m;
+                        ([x0, y, z0], [x0, y, z1], [x1, y, z1], [x1, y, z0], y)
+                    }
+                    3 => {
+                        // -Y: d=y, u=x, v=z
+                        let y = (d_idx as i32 + y_min_c) as f32 * vox_m;
+                        let x0 = (u0 as i32 - r_cells) as f32 * vox_m;
+                        let x1 = ((u0 + w) as i32 - r_cells) as f32 * vox_m;
+                        let z0 = (v0 as i32 - r_cells) as f32 * vox_m;
+                        let z1 = ((v0 + h) as i32 - r_cells) as f32 * vox_m;
+                        ([x0, y, z1], [x0, y, z0], [x1, y, z0], [x1, y, z1], y)
+                    }
+                    4 => {
+                        // +Z: d=z+1, u=x, v=y
+                        let z = ((d_idx as i32 - r_cells) + 1) as f32 * vox_m;
+                        let x0 = (u0 as i32 - r_cells) as f32 * vox_m;
+                        let x1 = ((u0 + w) as i32 - r_cells) as f32 * vox_m;
+                        let y0 = (v0 as i32 + y_min_c) as f32 * vox_m;
+                        let y1 = ((v0 + h) as i32 + y_min_c) as f32 * vox_m;
+                        ([x1, y0, z], [x1, y1, z], [x0, y1, z], [x0, y0, z], (y0 + y1) * 0.5)
+                    }
+                    _ => {
+                        // -Z: d=z, u=x, v=y
+                        let z = (d_idx as i32 - r_cells) as f32 * vox_m;
+                        let x0 = (u0 as i32 - r_cells) as f32 * vox_m;
+                        let x1 = ((u0 + w) as i32 - r_cells) as f32 * vox_m;
+                        let y0 = (v0 as i32 + y_min_c) as f32 * vox_m;
+                        let y1 = ((v0 + h) as i32 + y_min_c) as f32 * vox_m;
+                        ([x0, y0, z], [x0, y1, z], [x1, y1, z], [x1, y0, z], (y0 + y1) * 0.5)
+                    }
+                };
+                let _ = axis;
+                let h_frac = (y_mid * inv_h).clamp(0.0, 1.0);
+                let ao = (dir_ao * (0.74 + 0.26 * h_frac)).clamp(0.50, 1.0);
+                let v_base = (vertices.len() as u32) - base_v;
+                for c in [c0, c1, c2, c3] {
+                    vertices.push(BakedTreeVertex {
+                        pos_wind: [c[0], c[1], c[2], 0.0],
+                        norm_ao: [norm[0], norm[1], norm[2], ao],
+                        color_tint: [col[0], col[1], col[2], tint_mask],
+                    });
+                }
+                indices.extend_from_slice(&[v_base, v_base + 1, v_base + 2, v_base, v_base + 2, v_base + 3]);
+            };
 
-                        for &(d, norm, corners, face_id) in &FACE_DIRS {
-                            let nix = ix as i32 + d[0];
-                            let niy = iy as i32 + d[1];
-                            let niz = iz as i32 + d[2];
-                            let solid_n = nix >= 0
-                                && (nix as usize) < nx
-                                && niy >= 0
-                                && (niy as usize) < ny
-                                && niz >= 0
-                                && (niz as usize) < nz
-                                && grid[nix as usize + (niy as usize * nz + niz as usize) * nx]
-                                    != material::AIR;
-                            if solid_n {
+            let get_mat = |ix: i32, iy: i32, iz: i32| -> u8 {
+                if ix < 0 || ix as usize >= nx || iy < 0 || iy as usize >= ny || iz < 0 || iz as usize >= nz {
+                    material::AIR
+                } else {
+                    grid[ix as usize + (iy as usize * nz + iz as usize) * nx]
+                }
+            };
+
+            for face_id in 0..6u32 {
+                let d_vec = FACE_DIRS[face_id as usize].0;
+                let (d_len, u_len, v_len) = match face_id {
+                    0 | 1 => (nx, ny, nz),
+                    2 | 3 => (ny, nx, nz),
+                    _ => (nz, nx, ny),
+                };
+                let mut mask = vec![material::AIR; u_len * v_len];
+                for d_idx in 0..d_len {
+                    mask.fill(material::AIR);
+                    for v in 0..v_len {
+                        for u in 0..u_len {
+                            let (ix, iy, iz) = match face_id {
+                                0 | 1 => (d_idx as i32, u as i32, v as i32),
+                                2 | 3 => (u as i32, d_idx as i32, v as i32),
+                                _ => (u as i32, v as i32, d_idx as i32),
+                            };
+                            let m = get_mat(ix, iy, iz);
+                            if m != material::AIR && get_mat(ix + d_vec[0], iy + d_vec[1], iz + d_vec[2]) == material::AIR {
+                                mask[u + v * u_len] = m;
+                            }
+                        }
+                    }
+                    // 2B Greedy dörtgen birleştirme
+                    for v in 0..v_len {
+                        let mut u = 0usize;
+                        while u < u_len {
+                            let m = mask[u + v * u_len];
+                            if m == material::AIR {
+                                u += 1;
                                 continue;
                             }
-                            let rgba =
-                                crate::greedy_mesher::material_color_rgba(mat, 80.0, face_id);
-                            let col = [
-                                rgba[0] as f32 / 255.0,
-                                rgba[1] as f32 / 255.0,
-                                rgba[2] as f32 / 255.0,
-                            ];
-                            let dir_ao = match face_id {
-                                2 => 1.0,
-                                3 => 0.62,
-                                _ => 0.82,
-                            };
-                            let ao = (dir_ao * (0.74 + 0.26 * h_frac)).clamp(0.50, 1.0);
-                            let v0 = (vertices.len() as u32) - base_v;
-                            for c in corners {
-                                vertices.push(BakedTreeVertex {
-                                    pos_wind: [
-                                        (gx as f32 + c[0]) * vox_m,
-                                        (gy as f32 + c[1]) * vox_m,
-                                        (gz as f32 + c[2]) * vox_m,
-                                        0.0,
-                                    ],
-                                    norm_ao: [norm[0], norm[1], norm[2], ao],
-                                    color_tint: [col[0], col[1], col[2], tint_mask],
-                                });
+                            let mut w = 1usize;
+                            while u + w < u_len && mask[(u + w) + v * u_len] == m {
+                                w += 1;
                             }
-                            indices.extend_from_slice(&[v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3]);
+                            let mut h = 1usize;
+                            'grow_h: while v + h < v_len {
+                                for du in 0..w {
+                                    if mask[(u + du) + (v + h) * u_len] != m {
+                                        break 'grow_h;
+                                    }
+                                }
+                                h += 1;
+                            }
+                            emit_quad(face_id, m, (face_id / 2) as usize, d_idx, u, v, w, h);
+                            for dv in 0..h {
+                                for du in 0..w {
+                                    mask[(u + du) + (v + dv) * u_len] = material::AIR;
+                                }
+                            }
+                            u += w;
                         }
                     }
                 }

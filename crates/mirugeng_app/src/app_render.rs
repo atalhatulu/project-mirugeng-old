@@ -20,9 +20,19 @@ impl MirugengApp {
 
         self.poll_async_world_load();
 
-        let ui_blocking = self.menu_open || self.map_open || self.start_screen.is_some();
+        let ui_blocking =
+            self.menu_open || self.map_open || self.inventory.open || self.start_screen.is_some();
         if !ui_blocking {
-            self.player.update(dt, &self.pressed_keys, &self.world);
+            let world_ref = &self.world;
+            let inv_ref = &self.inventory;
+            let seed = self.seed;
+            self.player.update_with_terrain_queries(
+                dt,
+                &self.pressed_keys,
+                |p| world_ref.is_solid_at(p) || inv_ref.is_solid_at(p),
+                |p| world_ref.is_water_at(p),
+                |x, z| sample_landscape_height_m(x, z, seed),
+            );
         }
         {
             let eye = self.player.eye_position();

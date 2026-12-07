@@ -7,7 +7,7 @@ use glam::DVec3;
 use crate::context::VulkanContext;
 use crate::flora::{
     FLORA_SPECIES_COUNT, SPECIES_BIRD, SPECIES_BUSH, SPECIES_CACTUS, SPECIES_FIREFLY, SPECIES_FISH,
-    SPECIES_JUNGLE,
+    SPECIES_JUNGLE, SPECIES_OBJ_BASE, SPECIES_TREE_BASE, TREE_LOD_COUNT,
 };
 
 use super::{MeshPushConstants, VoxelMeshPipeline, SHADOW_MAP_RES};
@@ -168,7 +168,20 @@ impl VoxelMeshPipeline {
                             if cnt == 0 {
                                 continue;
                             }
-                            let rng = self.flora_ranges[sp];
+                            // Bağımsız ağaç gölge optimizasyonu: gölge haritasında yüksek poligonlu LOD 0 yerine
+                            // kaba LOD 1/2 gölge silüeti kullanılır (Cascade 0'da uzak LOD 2 atlanır -> ~15x hızlı gölge!)
+                            let rng = if sp >= SPECIES_TREE_BASE && sp < SPECIES_OBJ_BASE {
+                                let rel = sp - SPECIES_TREE_BASE;
+                                let kind_base = SPECIES_TREE_BASE + (rel / TREE_LOD_COUNT) * TREE_LOD_COUNT;
+                                let lod_idx = rel % TREE_LOD_COUNT;
+                                if ci == 0 && lod_idx >= 2 {
+                                    continue;
+                                }
+                                let shadow_lod = if ci == 0 { lod_idx.max(1) } else { TREE_LOD_COUNT - 1 };
+                                self.flora_ranges[kind_base + shadow_lod]
+                            } else {
+                                self.flora_ranges[sp]
+                            };
                             if rng.index_count == 0 {
                                 continue;
                             }

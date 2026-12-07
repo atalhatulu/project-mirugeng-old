@@ -532,7 +532,7 @@ pub fn generate_flora_around(
         use crate::procedural_trees::{tree_kind_index, ProcTreeKind};
 
         let tree_cell = 10.5f64;
-        let tree_rad = 54i32; // ~567 m yarıçap
+        let tree_rad = 48i32; // ~504 m yarıçap
         let tcx0 = (anchor_x / tree_cell).floor() as i32;
         let tcz0 = (anchor_z / tree_cell).floor() as i32;
         for dz in -tree_rad..=tree_rad {
@@ -621,9 +621,9 @@ pub fn generate_flora_around(
                     }
                 };
 
-                let lod_idx = if dist2 < 75.0 * 75.0 {
+                let lod_idx = if dist2 < 52.0 * 52.0 {
                     0usize
-                } else if dist2 < 200.0 * 200.0 {
+                } else if dist2 < 155.0 * 155.0 {
                     1usize
                 } else {
                     2usize
