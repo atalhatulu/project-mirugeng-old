@@ -72,6 +72,7 @@ pub struct FallingTree {
     pub fall_dir: Vec2,
     pub scale: f32,
     /// Ağacın LOD 0 tür indeksi (`SPECIES_TREE_BASE..SPECIES_OBJ_BASE`).
+    #[allow(dead_code)]
     pub species_idx: usize,
     #[allow(dead_code)]
     pub tint: [f32; 3],
@@ -91,6 +92,7 @@ pub struct RollingLog {
     pub axis_dir: Vec2,
     pub length: f32,
     pub radius: f32,
+    #[allow(dead_code)]
     pub species_idx: usize,
     #[allow(dead_code)]
     pub tint: [f32; 3],
@@ -111,6 +113,7 @@ pub struct TreeTrunkHit {
     pub base_pos: DVec3,
     pub yaw: f32,
     pub scale: f32,
+    #[allow(dead_code)]
     pub species_idx: usize,
     #[allow(dead_code)]
     pub tint: [f32; 3],
@@ -121,6 +124,7 @@ pub struct TreeTrunkHit {
 pub struct ActiveVoxelTree {
     pub base_pos: DVec3,
     pub scale: f32,
+    #[allow(dead_code)]
     pub species_idx: usize,
     pub voxels: Vec<(i32, i32, i32)>,
     pub carved_wood: usize,
@@ -195,8 +199,29 @@ impl TreeHarvestState {
         }
     }
 
+    /// Kesik noktasına en yakın aktif voksel ağacın indeksini bulur.
+    pub fn find_active_voxel_tree_near(&self, hit_pos: DVec3) -> Option<usize> {
+        let mut best_idx: Option<usize> = None;
+        let mut best_d2 = 3.6 * 3.6;
+        for (i, t) in self.active_voxel_trees.iter().enumerate() {
+            let dx = t.base_pos.x - hit_pos.x;
+            let dz = t.base_pos.z - hit_pos.z;
+            let d2 = dx * dx + dz * dz;
+            if d2 < best_d2 {
+                best_d2 = d2;
+                best_idx = Some(i);
+            }
+        }
+        best_idx
+    }
+
+    pub fn take_active_voxel_tree(&mut self, idx: usize) -> ActiveVoxelTree {
+        self.active_voxel_trees.swap_remove(idx)
+    }
+
     /// Parça parça oyulan odun voksellerini yakındaki aktif voksel ağaca işler;
     /// gövde kopma eşiğine ulaştıysa tüm üst ağacın çökmesi için `Some(tree)` döndürür.
+    #[allow(dead_code)]
     pub fn add_carved_wood_near(
         &mut self,
         hit_pos: DVec3,

@@ -1011,7 +1011,7 @@ impl MirugengApp {
             return;
         }
 
-        // 4. Öncelik: Dikili ağaç gövdesine ilk vuruş -> gerçek 12.5 cm voksellere dönüştür + ilk ısırığı oy!
+        // 4. Öncelik: Dikili ağaç gövdesine ilk vuruş -> gerçek 12.5 cm voksellere dönüştür + ilk yatay kesiği aç!
         if let Some(hit) = crate::tree_harvest::raycast_tree_trunk(
             eye,
             fwd,
@@ -1021,8 +1021,6 @@ impl MirugengApp {
             &self.trees.chopped,
         ) {
             let tree_hit_pos = eye + fwd.as_dvec3() * hit.dist as f64;
-            let (bark_rgb, leaf_rgb) = crate::tree_harvest::tree_species_colors(hit.species_idx);
-            let inner_wood = [0.76, 0.60, 0.38];
             self.effects.trigger_swing_styled(style);
             // Statik GPU örneğini gizle, yerine birebir aynı konum/açı/ölçekte 12.5 cm düzenlenebilir vokselleri bas!
             self.trees.chopped.insert(hit.key);
@@ -1036,72 +1034,72 @@ impl MirugengApp {
                 hit.scale,
                 kind_idx,
             );
-            let bite_r = if self
+            let cut_r = if self
                 .inventory
                 .active_item()
                 .is_some_and(|k| k.tree_chop_power() >= 2)
             {
-                0.48
+                0.38
             } else {
-                0.36
+                0.28
             };
+            // Yatay testere/balta kesiği: dikey ince (~25 cm), yatay net çentik (ekstra sahte parçacık spami yok!)
             let carve_res = self
                 .world
-                .carve_sphere(tree_hit_pos.as_vec3(), bite_r, true);
+                .carve_horizontal_cut(tree_hit_pos.as_vec3(), cut_r, 0.14);
             self.upload_carved_chunks(&stamp_dirty);
             self.upload_carved_chunks(&carve_res.dirty_chunks);
-            self.effects
-                .spawn_layered_burst(tree_hit_pos, bark_rgb, inner_wood, 22);
-            self.effects.spawn_break_burst(
-                tree_hit_pos + glam::DVec3::new(0.0, 1.4, 0.0),
-                leaf_rgb,
-                8,
-            );
             self.inventory.dirty_gpu = true;
-            if let Some(collapsed) = self.trees.register_voxel_tree(
-                hit.base_pos,
-                hit.scale,
-                hit.species_idx,
-                stamped,
-                carve_res.carved_voxels,
-            ) {
-                self.collapse_voxel_tree(collapsed);
+
+            let rem_slice = self.world.count_wood_in_slice(
+                hit.base_pos.x as f32,
+                hit.base_pos.z as f32,
+                tree_hit_pos.y as f32,
+                1.65 * hit.scale,
+            );
+            if rem_slice == 0 {
+                let tree = crate::tree_harvest::ActiveVoxelTree {
+                    base_pos: hit.base_pos,
+                    scale: hit.scale,
+                    species_idx: hit.species_idx,
+                    voxels: stamped,
+                    carved_wood: carve_res.carved_voxels,
+                    sever_threshold: 1,
+                };
+                self.collapse_voxel_tree(tree);
             } else {
-                self.inventory.set_toast("AGAC OYULUYOR (PARCA PARCA KES)");
+                let _ = self.trees.register_voxel_tree(
+                    hit.base_pos,
+                    hit.scale,
+                    hit.species_idx,
+                    stamped,
+                    carve_res.carved_voxels,
+                );
+                self.inventory
+                    .set_toast(format!("YATAY KESIK (KALAN KESIT: {})", rem_slice));
             }
             self.menu_dirty = true;
         } else {
-            // 5. Öncelik: Doğal araziyi veya vokselleştirilmiş ağaç gövdesini küresel parçalama
+            // 5. Öncelik: Doğal araziyi veya vokselleştirilmiş ağaç gövdesini oyma
             self.try_gather_terrain_resource();
         }
     }
 
-    /// Gövdesi parça parça oyularak koparılan voksel ağacı Hytale tarzı patlatır:
-    /// havada kalan tüm vokselleri temizler, tepeye kadar parçacık saçar ve fiziksel kütük + çubuk düşürür.
+    /// Yatay kesikle gövdesi tamamen koparılan voksel ağacı temizler ve fiziksel 3B kütük + çubuk düşürür.
     fn collapse_voxel_tree(&mut self, tree: crate::tree_harvest::ActiveVoxelTree) {
         let (_, clear_dirty) = self.world.clear_voxels(&tree.voxels);
         self.upload_carved_chunks(&clear_dirty);
-        let (bark_rgb, leaf_rgb) = crate::tree_harvest::tree_species_colors(tree.species_idx);
-        let inner_wood = [0.76, 0.60, 0.38];
-        for (i, &h) in [1.2f64, 2.6, 4.2, 5.8, 7.4].iter().enumerate() {
-            let p = tree.base_pos + glam::DVec3::new(0.0, h * tree.scale as f64, 0.0);
-            if i < 2 {
-                self.effects.spawn_layered_burst(p, bark_rgb, inner_wood, 18);
-            } else {
-                self.effects.spawn_layered_burst(p, leaf_rgb, bark_rgb, 20);
-            }
-        }
-        for &h in &[1.0f64, 2.1, 3.2, 4.3] {
+        for &h in &[0.9f64, 1.9, 2.9, 3.9] {
             let dp = tree.base_pos + glam::DVec3::new(0.0, h * tree.scale as f64, 0.0);
             self.effects
                 .spawn_drop(crate::inventory::ItemKind::Log, 1, dp);
         }
-        for &h in &[3.6f64, 5.0] {
+        for &h in &[3.2f64, 4.4] {
             let dp = tree.base_pos + glam::DVec3::new(0.0, h * tree.scale as f64, 0.0);
             self.effects
                 .spawn_drop(crate::inventory::ItemKind::Stick, 1, dp);
         }
-        self.inventory.set_toast("AGAC PARCALANDI! (+4 KUTUK)");
+        self.inventory.set_toast("AGAC KESILDI! (+4 KUTUK)");
         self.menu_dirty = true;
     }
 
@@ -1160,47 +1158,42 @@ impl MirugengApp {
                         | material::BIRCH_LEAVES
                         | material::AUTUMN_LEAVES
                 );
-                let carve_r = if is_wood_hit {
-                    if self
+                let res = if is_wood_hit {
+                    let cut_r = if self
                         .inventory
                         .active_item()
                         .is_some_and(|k| k.tree_chop_power() >= 2)
                     {
-                        0.48
+                        0.38
                     } else {
-                        0.36
-                    }
+                        0.28
+                    };
+                    // Ağaç gövdesinde yatay testere/balta kesiği (~25 cm ince yatay şerit, sahte parçacık yok!)
+                    self.world.carve_horizontal_cut(p.as_vec3(), cut_r, 0.14)
                 } else {
-                    0.55
+                    self.world.carve_sphere(p.as_vec3(), 0.55, can_mine_stone)
                 };
-                let res = self.world.carve_sphere(p.as_vec3(), carve_r, can_mine_stone);
                 if res.carved_voxels > 0 {
                     self.upload_carved_chunks(&res.dirty_chunks);
+                    if is_wood_hit {
+                        if let Some(t_idx) = self.trees.find_active_voxel_tree_near(p) {
+                            let (bx, bz, sc) = {
+                                let tr = &self.trees.active_voxel_trees[t_idx];
+                                (tr.base_pos.x as f32, tr.base_pos.z as f32, tr.scale)
+                            };
+                            let rem = self.world.count_wood_in_slice(bx, bz, p.y as f32, 1.65 * sc);
+                            if rem == 0 {
+                                let collapsed = self.trees.take_active_voxel_tree(t_idx);
+                                self.collapse_voxel_tree(collapsed);
+                            } else {
+                                self.inventory
+                                    .set_toast(format!("YATAY KESIK (KALAN KESIT: {})", rem));
+                                self.menu_dirty = true;
+                            }
+                        }
+                        return;
+                    }
                     let (drop_item, drop_count, pri_rgb, sec_rgb) = match res.dominant_material {
-                        material::BIRCH_WOOD => (
-                            ItemKind::Log,
-                            1,
-                            [0.88, 0.85, 0.78],
-                            [0.76, 0.60, 0.38],
-                        ),
-                        material::WOOD => (
-                            ItemKind::Log,
-                            1,
-                            [0.42, 0.27, 0.15],
-                            [0.76, 0.60, 0.38],
-                        ),
-                        material::LEAVES | material::BIRCH_LEAVES => (
-                            ItemKind::Stick,
-                            1,
-                            [0.24, 0.56, 0.18],
-                            [0.42, 0.27, 0.15],
-                        ),
-                        material::AUTUMN_LEAVES => (
-                            ItemKind::Stick,
-                            1,
-                            [0.86, 0.42, 0.12],
-                            [0.42, 0.27, 0.15],
-                        ),
                         material::STONE | material::MOSS_STONE | material::WET_GRAVEL => (
                             ItemKind::StoneBlock,
                             1,
@@ -1239,16 +1232,8 @@ impl MirugengApp {
                         ),
                     };
                     self.effects
-                        .spawn_layered_burst(drop_pos, pri_rgb, sec_rgb, 24);
-                    // Aktif vokselleştirilmiş ağacın gövdesi kopma eşiğine ulaştıysa Hytale çöküşünü tetikle!
-                    if matches!(res.dominant_material, material::WOOD | material::BIRCH_WOOD) {
-                        if let Some(collapsed) =
-                            self.trees.add_carved_wood_near(p, res.carved_voxels)
-                        {
-                            self.collapse_voxel_tree(collapsed);
-                            return;
-                        }
-                    } else if self.inventory.survival_mode {
+                        .spawn_layered_burst(drop_pos, pri_rgb, sec_rgb, 14);
+                    if self.inventory.survival_mode {
                         for _ in 0..drop_count {
                             self.effects.spawn_drop(drop_item, 1, drop_pos);
                         }

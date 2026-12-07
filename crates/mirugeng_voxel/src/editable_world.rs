@@ -265,6 +265,111 @@ impl EditableMicroWorld {
         }
     }
 
+    /// Ağaç gövdesini yatay testere/balta kesiği gibi (ince dikey `2*half_y` şerit, yatay `half_xz` derinlik)
+    /// yalnızca odun/yaprak voksellerinden oyar.
+    pub fn carve_horizontal_cut(
+        &mut self,
+        center: Vec3,
+        half_xz: f32,
+        half_y: f32,
+    ) -> CarveResult {
+        let inv_vox = 1.0 / MICRO_VOXEL_M;
+        let min_vx = ((center.x - half_xz) * inv_vox).floor() as i32;
+        let max_vx = ((center.x + half_xz) * inv_vox).ceil() as i32;
+        let min_vy = ((center.y - half_y) * inv_vox).floor() as i32;
+        let max_vy = ((center.y + half_y) * inv_vox).ceil() as i32;
+        let min_vz = ((center.z - half_xz) * inv_vox).floor() as i32;
+        let max_vz = ((center.z + half_xz) * inv_vox).ceil() as i32;
+        let r2 = half_xz * half_xz;
+
+        let mut dirty_keys: std::collections::HashSet<(i32, i32, i32)> =
+            std::collections::HashSet::new();
+        let mut mat_counts = [0usize; 64];
+        let mut carved_voxels = 0usize;
+
+        for vz in min_vz..=max_vz {
+            let dz = (vz as f32 + 0.5) * MICRO_VOXEL_M - center.z;
+            for vx in min_vx..=max_vx {
+                let dx = (vx as f32 + 0.5) * MICRO_VOXEL_M - center.x;
+                if dx * dx + dz * dz > r2 {
+                    continue;
+                }
+                for vy in min_vy..=max_vy {
+                    let dy = ((vy as f32 + 0.5) * MICRO_VOXEL_M - center.y).abs();
+                    if dy > half_y {
+                        continue;
+                    }
+                    let m = self.get_voxel(vx, vy, vz);
+                    let is_tree_mat = matches!(
+                        m,
+                        material::WOOD
+                            | material::BIRCH_WOOD
+                            | material::LEAVES
+                            | material::BIRCH_LEAVES
+                            | material::AUTUMN_LEAVES
+                    );
+                    if !is_tree_mat {
+                        continue;
+                    }
+                    if self.set_voxel_and_padding(vx, vy, vz, material::AIR, false, &mut dirty_keys)
+                    {
+                        if (m as usize) < mat_counts.len() {
+                            mat_counts[m as usize] += 1;
+                        }
+                        carved_voxels += 1;
+                    }
+                }
+            }
+        }
+
+        let mut dominant_material = material::WOOD;
+        let mut best_cnt = 0usize;
+        for (m, &cnt) in mat_counts.iter().enumerate() {
+            if m != material::AIR as usize && cnt > best_cnt {
+                best_cnt = cnt;
+                dominant_material = m as u8;
+            }
+        }
+
+        let chunk_m = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
+        let mut dirty_chunks = Vec::with_capacity(dirty_keys.len());
+        for (cx, cy, cz) in dirty_keys {
+            if let Some(ch) = self.chunks.get(&(cx, cy, cz)) {
+                let origin = [cx as f32 * chunk_m, cy as f32 * chunk_m, cz as f32 * chunk_m];
+                let mesh = greedy_mesh_chunk(ch, origin[1], MICRO_VOXEL_M);
+                dirty_chunks.push(((0u8, cx, cy, cz), origin, mesh));
+            }
+        }
+
+        CarveResult {
+            carved_voxels,
+            dominant_material,
+            hit_hard_rock: false,
+            dirty_chunks,
+        }
+    }
+
+    /// Belirli kesik yüksekliğinde (`cut_y`) ağaç gövdesi kesitinde kalan odun voksel sayısını ölçer.
+    /// `0` döndürdüğünde gövde yatay kesikle tamamen koparılmış demektir!
+    pub fn count_wood_in_slice(&self, base_x: f32, base_z: f32, cut_y: f32, radius_m: f32) -> usize {
+        let inv_vox = 1.0 / MICRO_VOXEL_M;
+        let min_vx = ((base_x - radius_m) * inv_vox).floor() as i32;
+        let max_vx = ((base_x + radius_m) * inv_vox).ceil() as i32;
+        let min_vz = ((base_z - radius_m) * inv_vox).floor() as i32;
+        let max_vz = ((base_z + radius_m) * inv_vox).ceil() as i32;
+        let vy_mid = (cut_y * inv_vox).floor() as i32;
+        let mut count = 0usize;
+        for vz in min_vz..=max_vz {
+            for vx in min_vx..=max_vx {
+                let m = self.get_voxel(vx, vy_mid, vz);
+                if matches!(m, material::WOOD | material::BIRCH_WOOD) {
+                    count += 1;
+                }
+            }
+        }
+        count
+    }
+
     fn set_voxel_and_padding(
         &mut self,
         vx: i32,
@@ -553,10 +658,14 @@ mod tests {
         let (coords, dirty) = world.stamp_tree_voxels(base, 0.3, 1.0, 0);
         assert!(coords.len() > 200, "agac vokselleri basilmali: {}", coords.len());
         assert!(!dirty.is_empty());
-        // Gövde ortasını küreyle oy
+        // Gövde ortasını yatay testere kesiğiyle oy
         let cut = base + Vec3::new(0.0, 1.5, 0.0);
-        let res = world.carve_sphere(cut, 0.45, true);
-        assert!(res.carved_voxels > 5, "agac govdesi parca parca oyulmali");
+        let before_wood = world.count_wood_in_slice(base.x, base.z, cut.y, 1.5);
+        assert!(before_wood > 0, "kesik yuksekliginde odun olmali");
+        let res = world.carve_horizontal_cut(cut, 0.95, 0.16);
+        assert!(res.carved_voxels > 5, "yatay kesik odun voksellerini oymali");
+        let after_wood = world.count_wood_in_slice(base.x, base.z, cut.y, 1.5);
+        assert_eq!(after_wood, 0, "tam yatay kesik govdeyi koparmali");
         // Kalan ağaç voksellerini temizle
         let (cleared, _) = world.clear_voxels(&coords);
         assert!(cleared > 100);
