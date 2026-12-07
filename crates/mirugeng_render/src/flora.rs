@@ -2,6 +2,8 @@
 
 use bytemuck::{Pod, Zeroable};
 
+use crate::vox_loader::{load_vox_file, mesh_vox_to_flora, VoxMeshConfig, VoxModel};
+
 pub const SPECIES_TREE_BASE: usize = 15;
 pub const TREE_KIND_COUNT: usize = 7;
 pub const TREE_LOD_COUNT: usize = 3;
@@ -158,11 +160,53 @@ fn add_voxel_box(
     push_quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], w0, w0, w0, w0, ao0, ao0, ao0, ao0);
 }
 
+fn try_load_vox(filename: &str) -> Option<VoxModel> {
+    let candidates = [
+        std::path::PathBuf::from("assets/models").join(filename),
+        std::path::PathBuf::from("../../assets/models").join(filename),
+    ];
+    for p in candidates {
+        if p.exists() {
+            if let Ok(m) = load_vox_file(&p) {
+                return Some(m);
+            }
+        }
+    }
+    None
+}
+
+fn fox_limb_wind(_cidx: u8, x: f32, y: f32, z: f32) -> f32 {
+    if y < 0.24 {
+        if (x > 0.0) == (z > 0.0) {
+            1.0
+        } else {
+            -1.0
+        }
+    } else if z < -0.22 {
+        0.5
+    } else {
+        0.0
+    }
+}
+
+fn rabbit_limb_wind(_cidx: u8, _x: f32, y: f32, z: f32) -> f32 {
+    if y >= 0.36 {
+        1.0
+    } else if y < 0.12 && z > 0.04 {
+        1.0
+    } else if y < 0.12 && z < -0.02 {
+        -1.0
+    } else {
+        0.0
+    }
+}
+
 /// 8 biyom bitki/ağaç/kaya türünü tek statik GPU Vertex+Index atlasında üretir.
 pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange; FLORA_SPECIES_COUNT]) {
-    let mut verts = Vec::with_capacity(2048);
-    let mut idxs = Vec::with_capacity(4096);
+    let mut verts = Vec::with_capacity(4096);
+    let mut idxs = Vec::with_capacity(8192);
     let mut ranges = [FloraMeshRange::default(); FLORA_SPECIES_COUNT];
+    let mut vox_loaded_count = 0usize;
 
     let mut finish_species = |sp: usize, v_start: usize, i_start: usize, idxs: &Vec<u32>| {
         ranges[sp] = FloraMeshRange {
@@ -486,14 +530,28 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        let wood = [0.42, 0.26, 0.13];
-        let band = [0.22, 0.20, 0.19];
-        let flame = [1.0, 0.88, 0.55];
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.075, 0.075, 0.0, 0.62, 0.0, 0.0, 0.72, 0.92, wood, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.095, 0.095, 0.56, 0.65, 0.0, 0.0, 0.80, 0.95, band, 0.0);
-        // Parlayan alev (tint_mask = 3.0 -> HDR emissive)
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.09, 0.09, 0.65, 0.84, 0.0, 0.0, 1.0, 1.0, flame, 3.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.05, 0.05, 0.84, 0.94, 0.0, 0.0, 1.0, 1.0, [1.0, 0.96, 0.78], 3.0);
+        if let Some(vox) = try_load_vox("torch.vox") {
+            mesh_vox_to_flora(
+                &vox,
+                VoxMeshConfig {
+                    voxel_size: 0.055,
+                    ..VoxMeshConfig::default()
+                },
+                &mut verts,
+                &mut idxs,
+                base_v,
+            );
+            vox_loaded_count += 1;
+        } else {
+            let wood = [0.42, 0.26, 0.13];
+            let band = [0.22, 0.20, 0.19];
+            let flame = [1.0, 0.88, 0.55];
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.075, 0.075, 0.0, 0.62, 0.0, 0.0, 0.72, 0.92, wood, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.095, 0.095, 0.56, 0.65, 0.0, 0.0, 0.80, 0.95, band, 0.0);
+            // Parlayan alev (tint_mask = 3.0 -> HDR emissive)
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.09, 0.09, 0.65, 0.84, 0.0, 0.0, 1.0, 1.0, flame, 3.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.05, 0.05, 0.84, 0.94, 0.0, 0.0, 1.0, 1.0, [1.0, 0.96, 0.78], 3.0);
+        }
         finish_species(SPECIES_OBJ_TORCH, vs, is, &idxs);
     }
 
@@ -502,12 +560,26 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        let iron = [0.18, 0.20, 0.24];
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.24, 0.24, 0.0, 0.09, 0.0, 0.0, 0.72, 0.88, iron, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.24, 0.24, 0.54, 0.64, 0.0, 0.0, 0.85, 0.95, iron, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.14, 0.14, 0.64, 0.74, 0.0, 0.0, 0.90, 1.0, iron, 0.0);
-        // Parlayan cam çekirdek (tint_mask = 3.0 -> inst_rot_color.yzw ile renklendirilen HDR parıltı)
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.19, 0.19, 0.09, 0.54, 0.0, 0.0, 1.0, 1.0, [1.0, 1.0, 1.0], 3.0);
+        if let Some(vox) = try_load_vox("lantern.vox") {
+            mesh_vox_to_flora(
+                &vox,
+                VoxMeshConfig {
+                    voxel_size: 0.058,
+                    ..VoxMeshConfig::default()
+                },
+                &mut verts,
+                &mut idxs,
+                base_v,
+            );
+            vox_loaded_count += 1;
+        } else {
+            let iron = [0.18, 0.20, 0.24];
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.24, 0.24, 0.0, 0.09, 0.0, 0.0, 0.72, 0.88, iron, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.24, 0.24, 0.54, 0.64, 0.0, 0.0, 0.85, 0.95, iron, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.14, 0.14, 0.64, 0.74, 0.0, 0.0, 0.90, 1.0, iron, 0.0);
+            // Parlayan cam çekirdek (tint_mask = 3.0 -> inst_rot_color.yzw ile renklendirilen HDR parıltı)
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.19, 0.19, 0.09, 0.54, 0.0, 0.0, 1.0, 1.0, [1.0, 1.0, 1.0], 3.0);
+        }
         finish_species(SPECIES_OBJ_LAMP, vs, is, &idxs);
     }
 
@@ -555,28 +627,44 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        let fur = [0.95, 0.92, 0.88];
-        let belly = [0.98, 0.96, 0.94];
-        let ear_in = [0.94, 0.66, 0.68];
-        let eye = [0.10, 0.08, 0.08];
-        // Gövde (+Z öne bakar)
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.02, 0.125, 0.175, 0.0625, 0.275, 0.0, 0.0, -5.0, -5.0, fur, 1.0);
-        // Kafa
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.17, 0.095, 0.105, 0.16, 0.34, 0.0, 0.0, -5.0, -5.0, fur, 1.0);
-        // Pembe burun & gözler
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.28, 0.030, 0.024, 0.21, 0.25, 0.0, 0.0, -5.0, -5.0, ear_in, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.092, 0.21, 0.015, 0.025, 0.25, 0.29, 0.0, 0.0, -5.0, -5.0, eye, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, -0.092, 0.21, 0.015, 0.025, 0.25, 0.29, 0.0, 0.0, -5.0, -5.0, eye, 0.0);
-        // Uzun kulaklar (wind = 1.0 -> hafif kulak sallanması)
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.055, 0.14, 0.028, 0.032, 0.34, 0.52, 0.0, 1.0, -5.0, -5.0, fur, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, -0.055, 0.14, 0.028, 0.032, 0.34, 0.52, 0.0, 1.0, -5.0, -5.0, fur, 1.0);
-        // Pamuk kuyruk
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.22, 0.055, 0.055, 0.12, 0.23, 0.0, 0.0, -5.0, -5.0, belly, 0.0);
-        // Ön patiler (wind = 1.0) & arka ayaklar (wind = -1.0)
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.075, 0.11, 0.036, 0.045, 0.0, 0.08, 1.0, 1.0, -5.0, -5.0, fur, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, -0.075, 0.11, 0.036, 0.045, 0.0, 0.08, 1.0, 1.0, -5.0, -5.0, fur, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.09, -0.10, 0.045, 0.075, 0.0, 0.11, -1.0, -1.0, -5.0, -5.0, fur, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, -0.09, -0.10, 0.045, 0.075, 0.0, 0.11, -1.0, -1.0, -5.0, -5.0, fur, 1.0);
+        if let Some(vox) = try_load_vox("rabbit.vox") {
+            mesh_vox_to_flora(
+                &vox,
+                VoxMeshConfig {
+                    voxel_size: 0.044,
+                    ao_override: Some(-5.0),
+                    wind_fn: Some(rabbit_limb_wind),
+                    ..VoxMeshConfig::default()
+                },
+                &mut verts,
+                &mut idxs,
+                base_v,
+            );
+            vox_loaded_count += 1;
+        } else {
+            let fur = [0.95, 0.92, 0.88];
+            let belly = [0.98, 0.96, 0.94];
+            let ear_in = [0.94, 0.66, 0.68];
+            let eye = [0.10, 0.08, 0.08];
+            // Gövde (+Z öne bakar)
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.02, 0.125, 0.175, 0.0625, 0.275, 0.0, 0.0, -5.0, -5.0, fur, 1.0);
+            // Kafa
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.17, 0.095, 0.105, 0.16, 0.34, 0.0, 0.0, -5.0, -5.0, fur, 1.0);
+            // Pembe burun & gözler
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.28, 0.030, 0.024, 0.21, 0.25, 0.0, 0.0, -5.0, -5.0, ear_in, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.092, 0.21, 0.015, 0.025, 0.25, 0.29, 0.0, 0.0, -5.0, -5.0, eye, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, -0.092, 0.21, 0.015, 0.025, 0.25, 0.29, 0.0, 0.0, -5.0, -5.0, eye, 0.0);
+            // Uzun kulaklar (wind = 1.0 -> hafif kulak sallanması)
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.055, 0.14, 0.028, 0.032, 0.34, 0.52, 0.0, 1.0, -5.0, -5.0, fur, 1.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, -0.055, 0.14, 0.028, 0.032, 0.34, 0.52, 0.0, 1.0, -5.0, -5.0, fur, 1.0);
+            // Pamuk kuyruk
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.22, 0.055, 0.055, 0.12, 0.23, 0.0, 0.0, -5.0, -5.0, belly, 0.0);
+            // Ön patiler (wind = 1.0) & arka ayaklar (wind = -1.0)
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.075, 0.11, 0.036, 0.045, 0.0, 0.08, 1.0, 1.0, -5.0, -5.0, fur, 1.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, -0.075, 0.11, 0.036, 0.045, 0.0, 0.08, 1.0, 1.0, -5.0, -5.0, fur, 1.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.09, -0.10, 0.045, 0.075, 0.0, 0.11, -1.0, -1.0, -5.0, -5.0, fur, 1.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, -0.09, -0.10, 0.045, 0.075, 0.0, 0.11, -1.0, -1.0, -5.0, -5.0, fur, 1.0);
+        }
         finish_species(SPECIES_RABBIT, vs, is, &idxs);
     }
 
@@ -585,28 +673,44 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        let orange = [0.92, 0.42, 0.14];
-        let cream = [0.96, 0.92, 0.86];
-        let dark = [0.16, 0.13, 0.12];
-        // Gövde + krem göğüs
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.145, 0.28, 0.22, 0.48, 0.0, 0.0, -6.0, -6.0, orange, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.22, 0.115, 0.08, 0.22, 0.42, 0.0, 0.0, -6.0, -6.0, cream, 0.0);
-        // Kafa + sivri burun + gözler + dik kulaklar
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.34, 0.125, 0.13, 0.34, 0.56, 0.0, 0.0, -6.0, -6.0, orange, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.49, 0.062, 0.075, 0.35, 0.45, 0.0, 0.0, -6.0, -6.0, cream, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.56, 0.032, 0.025, 0.40, 0.45, 0.0, 0.0, -6.0, -6.0, dark, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.12, 0.41, 0.015, 0.026, 0.45, 0.49, 0.0, 0.0, -6.0, -6.0, dark, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, -0.12, 0.41, 0.015, 0.026, 0.45, 0.49, 0.0, 0.0, -6.0, -6.0, dark, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.08, 0.31, 0.035, 0.035, 0.56, 0.67, 0.0, 0.0, -6.0, -6.0, dark, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, -0.08, 0.31, 0.035, 0.035, 0.56, 0.67, 0.0, 0.0, -6.0, -6.0, dark, 0.0);
-        // Gür kuyruk + beyaz uç (wind = 0.5 -> yatay kuyruk sallama)
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.38, 0.075, 0.16, 0.28, 0.42, 0.5, 0.5, -6.0, -6.0, orange, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.56, 0.068, 0.085, 0.30, 0.42, 0.5, 0.5, -6.0, -6.0, cream, 0.0);
-        // 4 bacak (çapraz faz: wind = 1.0 ve -1.0)
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.09, 0.18, 0.042, 0.042, 0.0, 0.24, 1.0, 1.0, -6.0, -6.0, dark, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, -0.09, -0.18, 0.042, 0.042, 0.0, 0.24, 1.0, 1.0, -6.0, -6.0, dark, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, -0.09, 0.18, 0.042, 0.042, 0.0, 0.24, -1.0, -1.0, -6.0, -6.0, dark, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.09, -0.18, 0.042, 0.042, 0.0, 0.24, -1.0, -1.0, -6.0, -6.0, dark, 0.0);
+        if let Some(vox) = try_load_vox("fox.vox") {
+            mesh_vox_to_flora(
+                &vox,
+                VoxMeshConfig {
+                    voxel_size: 0.048,
+                    ao_override: Some(-6.0),
+                    wind_fn: Some(fox_limb_wind),
+                    ..VoxMeshConfig::default()
+                },
+                &mut verts,
+                &mut idxs,
+                base_v,
+            );
+            vox_loaded_count += 1;
+        } else {
+            let orange = [0.92, 0.42, 0.14];
+            let cream = [0.96, 0.92, 0.86];
+            let dark = [0.16, 0.13, 0.12];
+            // Gövde + krem göğüs
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.145, 0.28, 0.22, 0.48, 0.0, 0.0, -6.0, -6.0, orange, 1.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.22, 0.115, 0.08, 0.22, 0.42, 0.0, 0.0, -6.0, -6.0, cream, 0.0);
+            // Kafa + sivri burun + gözler + dik kulaklar
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.34, 0.125, 0.13, 0.34, 0.56, 0.0, 0.0, -6.0, -6.0, orange, 1.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.49, 0.062, 0.075, 0.35, 0.45, 0.0, 0.0, -6.0, -6.0, cream, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.56, 0.032, 0.025, 0.40, 0.45, 0.0, 0.0, -6.0, -6.0, dark, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.12, 0.41, 0.015, 0.026, 0.45, 0.49, 0.0, 0.0, -6.0, -6.0, dark, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, -0.12, 0.41, 0.015, 0.026, 0.45, 0.49, 0.0, 0.0, -6.0, -6.0, dark, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.08, 0.31, 0.035, 0.035, 0.56, 0.67, 0.0, 0.0, -6.0, -6.0, dark, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, -0.08, 0.31, 0.035, 0.035, 0.56, 0.67, 0.0, 0.0, -6.0, -6.0, dark, 0.0);
+            // Gür kuyruk + beyaz uç (wind = 0.5 -> yatay kuyruk sallama)
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.38, 0.075, 0.16, 0.28, 0.42, 0.5, 0.5, -6.0, -6.0, orange, 1.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.56, 0.068, 0.085, 0.30, 0.42, 0.5, 0.5, -6.0, -6.0, cream, 0.0);
+            // 4 bacak (çapraz faz: wind = 1.0 ve -1.0)
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.09, 0.18, 0.042, 0.042, 0.0, 0.24, 1.0, 1.0, -6.0, -6.0, dark, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, -0.09, -0.18, 0.042, 0.042, 0.0, 0.24, 1.0, 1.0, -6.0, -6.0, dark, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, -0.09, 0.18, 0.042, 0.042, 0.0, 0.24, -1.0, -1.0, -6.0, -6.0, dark, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.09, -0.18, 0.042, 0.042, 0.0, 0.24, -1.0, -1.0, -6.0, -6.0, dark, 0.0);
+        }
         finish_species(SPECIES_FOX, vs, is, &idxs);
     }
 
@@ -740,66 +844,87 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_VM_HAND, vs, is, &idxs);
     }
 
-    // 48: 3B MİKRO-VOKSEL BALTA (`SPECIES_VM_AXE`: +Y ergonomik sap, deri kabza, kelepçe ve keskin balta ağzı)
+    // 48: 3B MİKRO-VOKSEL BALTA (`SPECIES_VM_AXE`: `axe.vox` veya yordamsal yedek)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        let handle = [0.58, 0.37, 0.18];
-        let handle_hi = [0.68, 0.45, 0.24];
-        let leather = [0.28, 0.17, 0.10];
-        let binding = [0.38, 0.34, 0.30];
-        let head_back = [0.76, 0.76, 0.80];
-        let head_mid = [0.92, 0.92, 0.94];
-        let head_edge = [1.00, 1.00, 1.00];
-        // Ergonomik kademeli ahşap sap + alt kabza topuzu
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.036, 0.042, 0.02, 0.68, 0.0, 0.0, 0.92, 0.98, handle, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.012, 0.014, 0.024, 0.024, 0.22, 0.56, 0.0, 0.0, 0.95, 1.0, handle_hi, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.01, 0.048, 0.054, -0.03, 0.05, 0.0, 0.0, 0.91, 0.96, leather, 0.0);
-        // Deri kabza sargıları
-        for g in 0..3 {
-            let gy = 0.07 + g as f32 * 0.065;
-            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.043, 0.048, gy, gy + 0.038, 0.0, 0.0, 0.92, 0.97, leather, 0.0);
+        if let Some(vox) = try_load_vox("axe.vox") {
+            mesh_vox_to_flora(
+                &vox,
+                VoxMeshConfig {
+                    voxel_size: 0.040,
+                    ..VoxMeshConfig::default()
+                },
+                &mut verts,
+                &mut idxs,
+                base_v,
+            );
+            vox_loaded_count += 1;
+        } else {
+            let handle = [0.58, 0.37, 0.18];
+            let handle_hi = [0.68, 0.45, 0.24];
+            let leather = [0.28, 0.17, 0.10];
+            let binding = [0.38, 0.34, 0.30];
+            let head_back = [0.76, 0.76, 0.80];
+            let head_mid = [0.92, 0.92, 0.94];
+            let head_edge = [1.00, 1.00, 1.00];
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.036, 0.042, 0.02, 0.68, 0.0, 0.0, 0.92, 0.98, handle, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.012, 0.014, 0.024, 0.024, 0.22, 0.56, 0.0, 0.0, 0.95, 1.0, handle_hi, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.01, 0.048, 0.054, -0.03, 0.05, 0.0, 0.0, 0.91, 0.96, leather, 0.0);
+            for g in 0..3 {
+                let gy = 0.07 + g as f32 * 0.065;
+                add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.043, 0.048, gy, gy + 0.038, 0.0, 0.0, 0.92, 0.97, leather, 0.0);
+            }
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.052, 0.056, 0.50, 0.69, 0.0, 0.0, 0.93, 0.99, binding, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.075, 0.044, 0.042, 0.54, 0.67, 0.0, 0.0, 0.92, 0.98, head_back, 1.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.065, 0.052, 0.075, 0.50, 0.69, 0.0, 0.0, 0.94, 1.0, head_mid, 1.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.145, 0.038, 0.058, 0.45, 0.72, 0.0, 0.0, 0.95, 1.0, head_mid, 1.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.205, 0.024, 0.042, 0.41, 0.74, 0.0, 0.0, 0.96, 1.0, head_edge, 1.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.245, 0.012, 0.028, 0.39, 0.73, 0.0, 0.0, 0.98, 1.0, head_edge, 1.0);
         }
-        // Üst soket kelepçesi
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.052, 0.056, 0.50, 0.69, 0.0, 0.0, 0.93, 0.99, binding, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.075, 0.044, 0.042, 0.54, 0.67, 0.0, 0.0, 0.92, 0.98, head_back, 1.0);
-        // Çok katmanlı keskin balta başı (tint_mask=1.0 -> WoodAxe ahşap, StoneAxe taş grisi)
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.065, 0.052, 0.075, 0.50, 0.69, 0.0, 0.0, 0.94, 1.0, head_mid, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.145, 0.038, 0.058, 0.45, 0.72, 0.0, 0.0, 0.95, 1.0, head_mid, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.205, 0.024, 0.042, 0.41, 0.74, 0.0, 0.0, 0.96, 1.0, head_edge, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.245, 0.012, 0.028, 0.39, 0.73, 0.0, 0.0, 0.98, 1.0, head_edge, 1.0);
         finish_species(SPECIES_VM_AXE, vs, is, &idxs);
     }
 
-    // 49: 3B MİKRO-VOKSEL KAZMA (`SPECIES_VM_PICKAXE`: +Y ahşap sap, kabza sargısı ve simetrik sivri kavisli kazma başı)
+    // 49: 3B MİKRO-VOKSEL KAZMA (`SPECIES_VM_PICKAXE`: `pickaxe.vox` veya yordamsal yedek)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        let handle = [0.58, 0.37, 0.18];
-        let handle_hi = [0.68, 0.45, 0.24];
-        let leather = [0.28, 0.17, 0.10];
-        let binding = [0.38, 0.34, 0.30];
-        let head_mid = [0.91, 0.91, 0.94];
-        let head_tip = [1.00, 1.00, 1.00];
-        // Ahşap sap + kabza topuzu + sargı
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.036, 0.040, 0.02, 0.68, 0.0, 0.0, 0.92, 0.98, handle, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.012, 0.012, 0.022, 0.022, 0.24, 0.56, 0.0, 0.0, 0.95, 1.0, handle_hi, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.046, 0.050, -0.02, 0.05, 0.0, 0.0, 0.91, 0.96, leather, 0.0);
-        for g in 0..3 {
-            let gy = 0.07 + g as f32 * 0.065;
-            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.042, 0.046, gy, gy + 0.036, 0.0, 0.0, 0.92, 0.97, leather, 0.0);
-        }
-        // Orta güçlendirilmiş kelepçe & başlık gövdesi
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.056, 0.062, 0.54, 0.69, 0.0, 0.0, 0.93, 0.99, binding, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.052, 0.080, 0.58, 0.71, 0.0, 0.0, 0.94, 1.0, head_mid, 1.0);
-        // Ön & arka 4 kademeli kavisli sivri uçlar (tint_mask=1.0)
-        for sgn in [1.0f32, -1.0f32] {
-            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, sgn * 0.125, 0.042, 0.058, 0.56, 0.68, 0.0, 0.0, 0.94, 1.0, head_mid, 1.0);
-            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, sgn * 0.215, 0.030, 0.050, 0.50, 0.62, 0.0, 0.0, 0.95, 1.0, head_mid, 1.0);
-            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, sgn * 0.285, 0.020, 0.038, 0.44, 0.55, 0.0, 0.0, 0.96, 1.0, head_tip, 1.0);
-            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, sgn * 0.340, 0.012, 0.024, 0.38, 0.47, 0.0, 0.0, 0.98, 1.0, head_tip, 1.0);
+        if let Some(vox) = try_load_vox("pickaxe.vox") {
+            mesh_vox_to_flora(
+                &vox,
+                VoxMeshConfig {
+                    voxel_size: 0.040,
+                    ..VoxMeshConfig::default()
+                },
+                &mut verts,
+                &mut idxs,
+                base_v,
+            );
+            vox_loaded_count += 1;
+        } else {
+            let handle = [0.58, 0.37, 0.18];
+            let handle_hi = [0.68, 0.45, 0.24];
+            let leather = [0.28, 0.17, 0.10];
+            let binding = [0.38, 0.34, 0.30];
+            let head_mid = [0.91, 0.91, 0.94];
+            let head_tip = [1.00, 1.00, 1.00];
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.036, 0.040, 0.02, 0.68, 0.0, 0.0, 0.92, 0.98, handle, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.012, 0.012, 0.022, 0.022, 0.24, 0.56, 0.0, 0.0, 0.95, 1.0, handle_hi, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.046, 0.050, -0.02, 0.05, 0.0, 0.0, 0.91, 0.96, leather, 0.0);
+            for g in 0..3 {
+                let gy = 0.07 + g as f32 * 0.065;
+                add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.042, 0.046, gy, gy + 0.036, 0.0, 0.0, 0.92, 0.97, leather, 0.0);
+            }
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.056, 0.062, 0.54, 0.69, 0.0, 0.0, 0.93, 0.99, binding, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.052, 0.080, 0.58, 0.71, 0.0, 0.0, 0.94, 1.0, head_mid, 1.0);
+            for sgn in [1.0f32, -1.0f32] {
+                add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, sgn * 0.125, 0.042, 0.058, 0.56, 0.68, 0.0, 0.0, 0.94, 1.0, head_mid, 1.0);
+                add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, sgn * 0.215, 0.030, 0.050, 0.50, 0.62, 0.0, 0.0, 0.95, 1.0, head_mid, 1.0);
+                add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, sgn * 0.285, 0.020, 0.038, 0.44, 0.55, 0.0, 0.0, 0.96, 1.0, head_tip, 1.0);
+                add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, sgn * 0.340, 0.012, 0.024, 0.38, 0.47, 0.0, 0.0, 0.98, 1.0, head_tip, 1.0);
+            }
         }
         finish_species(SPECIES_VM_PICKAXE, vs, is, &idxs);
     }
@@ -818,27 +943,39 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_VM_STICK, vs, is, &idxs);
     }
 
-    // 51: 3B MİKRO-VOKSEL KÜTÜK (`SPECIES_VM_LOG`: koyu kabuk dış yüzey + sıcak krem yaş halkalı üst/alt kesit)
+    // 51: 3B MİKRO-VOKSEL KÜTÜK (`SPECIES_VM_LOG`: `log.vox` veya yordamsal yedek)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        let bark = [0.36, 0.23, 0.13];
-        let bark_dark = [0.28, 0.17, 0.10];
-        let ring_cream = [0.84, 0.68, 0.44];
-        let ring_mid = [0.66, 0.48, 0.26];
-        let ring_core = [0.88, 0.74, 0.50];
-        // Koyu kabuk dış gövde + 4 yan kabuk çıkıntısı
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.30, 0.30, 0.04, 0.80, 0.0, 0.0, 0.92, 0.98, bark, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.30, 0.0, 0.035, 0.18, 0.04, 0.80, 0.0, 0.0, 0.92, 0.97, bark_dark, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, -0.30, 0.0, 0.035, 0.18, 0.04, 0.80, 0.0, 0.0, 0.92, 0.97, bark_dark, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.30, 0.18, 0.035, 0.04, 0.80, 0.0, 0.0, 0.92, 0.97, bark_dark, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.30, 0.18, 0.035, 0.04, 0.80, 0.0, 0.0, 0.92, 0.97, bark_dark, 0.0);
-        // Sıcak krem yaş halkalı üst ve alt ahşap kesitleri
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.25, 0.25, 0.79, 0.84, 0.0, 0.0, 0.95, 1.0, ring_cream, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.14, 0.14, 0.835, 0.855, 0.0, 0.0, 0.96, 1.0, ring_mid, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.06, 0.06, 0.85, 0.865, 0.0, 0.0, 0.98, 1.0, ring_core, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.25, 0.25, 0.0, 0.05, 0.0, 0.0, 0.92, 0.98, ring_cream, 0.0);
+        if let Some(vox) = try_load_vox("log.vox") {
+            mesh_vox_to_flora(
+                &vox,
+                VoxMeshConfig {
+                    voxel_size: 0.06,
+                    ..VoxMeshConfig::default()
+                },
+                &mut verts,
+                &mut idxs,
+                base_v,
+            );
+            vox_loaded_count += 1;
+        } else {
+            let bark = [0.36, 0.23, 0.13];
+            let bark_dark = [0.28, 0.17, 0.10];
+            let ring_cream = [0.84, 0.68, 0.44];
+            let ring_mid = [0.66, 0.48, 0.26];
+            let ring_core = [0.88, 0.74, 0.50];
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.30, 0.30, 0.04, 0.80, 0.0, 0.0, 0.92, 0.98, bark, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.30, 0.0, 0.035, 0.18, 0.04, 0.80, 0.0, 0.0, 0.92, 0.97, bark_dark, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, -0.30, 0.0, 0.035, 0.18, 0.04, 0.80, 0.0, 0.0, 0.92, 0.97, bark_dark, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.30, 0.18, 0.035, 0.04, 0.80, 0.0, 0.0, 0.92, 0.97, bark_dark, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.30, 0.18, 0.035, 0.04, 0.80, 0.0, 0.0, 0.92, 0.97, bark_dark, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.25, 0.25, 0.79, 0.84, 0.0, 0.0, 0.95, 1.0, ring_cream, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.14, 0.14, 0.835, 0.855, 0.0, 0.0, 0.96, 1.0, ring_mid, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.06, 0.06, 0.85, 0.865, 0.0, 0.0, 0.98, 1.0, ring_core, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.25, 0.25, 0.0, 0.05, 0.0, 0.0, 0.92, 0.98, ring_cream, 0.0);
+        }
         finish_species(SPECIES_VM_LOG, vs, is, &idxs);
     }
 
@@ -867,5 +1004,32 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_PARTICLE_CUBE, vs, is, &idxs);
     }
 
+    if vox_loaded_count > 0 {
+        println!("[Mirugeng] {} adet .vox modeli yuklendi (assets/models/)", vox_loaded_count);
+    }
+
     (verts, idxs, ranges)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_flora_atlas_loads_starter_vox_models() {
+        let (_verts, _idxs, ranges) = build_flora_mesh_atlas();
+        for sp in [
+            SPECIES_OBJ_LAMP,
+            SPECIES_RABBIT,
+            SPECIES_FOX,
+            SPECIES_VM_AXE,
+            SPECIES_VM_PICKAXE,
+            SPECIES_VM_LOG,
+        ] {
+            assert!(
+                ranges[sp].index_count > 0,
+                "tur {sp} icin gecerli .vox mesh uretilmeli"
+            );
+        }
+    }
 }
