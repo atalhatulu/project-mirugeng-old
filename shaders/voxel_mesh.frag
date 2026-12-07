@@ -450,8 +450,14 @@ void main() {
             float macro_g = noise2(gp * 0.09) * 0.60 + noise2(gp * 0.27) * 0.40;
             float soil_n = noise2(gp * 0.16 + vec2(17.3, -9.1)) * 0.58
                          + noise2(gp * 0.48 - vec2(4.7, 13.2)) * 0.42;
-            ivec3 vc = ivec3(floor(v_world_pos * 8.0));
-            float v_rnd = hash31(vc);
+            // Chunk-yerel tam voksel hücresi (`v_tex_pos - raw_n * 0.25`): yüz sınırında float kayması/titreme SIFIR!
+            ivec3 local_vc = ivec3(floor(v_tex_pos - raw_n * 0.25));
+            ivec3 chunk_vc = ivec3(
+                int(v_chunk_hash & 0x3FFu),
+                int((v_chunk_hash >> 10u) & 0x3FFu),
+                int((v_chunk_hash >> 20u) & 0x3FFu)
+            );
+            float v_rnd = hash31(local_vc + chunk_vc * 37);
             // Çimen tonunu doğal zeytin/yosun/sarımsı çayır aralığına çek
             vec3 meadow_olive = tex_col * vec3(0.92, 0.84, 0.68);
             vec3 meadow_deep  = tex_col * vec3(0.74, 0.78, 0.58);
