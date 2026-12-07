@@ -27,7 +27,7 @@ pub struct SavedWorld {
     pub fly_mode: bool,
     pub updated_epoch: u64,
     pub survival_mode: bool,
-    pub hotbar: Vec<usize>,
+    pub hotbar: Vec<i32>,
     pub counts: Vec<u32>,
     pub objects: Vec<SavedObject>,
 }
@@ -105,7 +105,7 @@ impl SavedWorld {
                 "hotbar" => {
                     hotbar = v
                         .split(',')
-                        .filter_map(|s| s.trim().parse::<usize>().ok())
+                        .filter_map(|s| s.trim().parse::<i32>().ok())
                         .collect();
                 }
                 "counts" => {
@@ -238,7 +238,7 @@ mod tests {
             fly_mode: false,
             updated_epoch: 100,
             survival_mode: true,
-            hotbar: vec![7, 6, 3, 5, 4, 8, 10, 0, 1],
+            hotbar: vec![7, 6, -1, -1, -1, -1, -1, -1, -1],
             counts: vec![0, 0, 0, 4, 1, 1, 12, 16, 6, 0, 6, 0],
             objects: vec![SavedObject {
                 kind_idx: 6,

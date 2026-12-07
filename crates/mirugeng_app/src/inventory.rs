@@ -11,7 +11,7 @@ use mirugeng_render::flora::{
 use mirugeng_render::hud::HUD_BTN_HOVER;
 use mirugeng_render::{
     DebugHudCanvas, HUD_BG, HUD_BORDER, HUD_CYAN, HUD_GOLD, HUD_GREEN, HUD_HEADER, HUD_HEIGHT,
-    HUD_MUTED, HUD_WHITE, HUD_WIDTH, MAX_POINT_LIGHTS,
+    HUD_MUTED, HUD_RED, HUD_WHITE, HUD_WIDTH, MAX_POINT_LIGHTS,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -292,13 +292,113 @@ pub const CRAFTING_RECIPES: [CraftingRecipe; 6] = [
     },
 ];
 
+#[derive(Clone, Copy, Debug)]
+pub struct SurvivalVitals {
+    pub health: f32,
+    pub hunger: f32,
+    pub energy: f32,
+    pub oxygen: f32,
+    pub underwater: bool,
+}
+
+impl Default for SurvivalVitals {
+    fn default() -> Self {
+        Self::full()
+    }
+}
+
+impl SurvivalVitals {
+    pub const fn full() -> Self {
+        Self {
+            health: 100.0,
+            hunger: 100.0,
+            energy: 100.0,
+            oxygen: 100.0,
+            underwater: false,
+        }
+    }
+
+    pub fn restore_all(&mut self) {
+        self.health = 100.0;
+        self.hunger = 100.0;
+        self.energy = 100.0;
+        self.oxygen = 100.0;
+    }
+
+    pub fn feed(&mut self, hunger_gain: f32, hp_gain: f32) {
+        self.hunger = (self.hunger + hunger_gain).clamp(0.0, 100.0);
+        self.health = (self.health + hp_gain).clamp(0.0, 100.0);
+    }
+
+    pub fn apply_fall_damage(&mut self, impact_speed_y: f32) -> f32 {
+        if impact_speed_y > 10.5 {
+            let dmg = ((impact_speed_y - 10.5) * 6.5).min(100.0);
+            self.health = (self.health - dmg).max(0.0);
+            dmg
+        } else {
+            0.0
+        }
+    }
+
+    /// Hayatta kalma vitallerini günceller; can 0'a düşerse `true` (bayılma/yeniden doğma) döndürür.
+    pub fn update(
+        &mut self,
+        dt: f32,
+        sprinting: bool,
+        moving: bool,
+        underwater: bool,
+        near_campfire: bool,
+    ) -> bool {
+        let dt = dt.clamp(0.0, 0.1);
+        self.underwater = underwater;
+
+        // Enerji (Stamina): koşarken harcanır, yürürken/dururken dolar
+        if sprinting && moving {
+            self.energy = (self.energy - 22.0 * dt).max(0.0);
+        } else {
+            let regen = if moving { 14.0 } else { 26.0 } * if self.hunger < 20.0 { 0.5 } else { 1.0 };
+            self.energy = (self.energy + regen * dt).min(100.0);
+        }
+
+        // Açlık: harekete göre yavaş azalır
+        let hunger_drain = if sprinting && moving {
+            1.25
+        } else if moving {
+            0.55
+        } else {
+            0.18
+        };
+        self.hunger = (self.hunger - hunger_drain * dt).max(0.0);
+
+        // Su altı nefes (O2)
+        if underwater {
+            self.oxygen = (self.oxygen - 12.5 * dt).max(0.0);
+        } else {
+            self.oxygen = (self.oxygen + 35.0 * dt).min(100.0);
+        }
+
+        // Can (HP): boğulma / açlık hasarı veya tokken / kamp ateşi yanında yenilenme
+        if underwater && self.oxygen <= 0.01 {
+            self.health = (self.health - 10.0 * dt).max(0.0);
+        } else if self.hunger <= 0.01 {
+            self.health = (self.health - 2.5 * dt).max(0.0);
+        } else if self.hunger >= 70.0 && self.health < 100.0 {
+            let hp_regen = if near_campfire { 5.0 } else { 1.8 };
+            self.health = (self.health + hp_regen * dt).min(100.0);
+        }
+
+        self.health <= 0.01
+    }
+}
+
 pub struct InventoryState {
-    pub hotbar: [ItemKind; 9],
+    pub hotbar: [Option<ItemKind>; 9],
     pub active_slot: usize,
     pub open: bool,
     pub hovered_item: Option<usize>,
     pub hovered_recipe: Option<usize>,
     pub survival_mode: bool,
+    pub vitals: SurvivalVitals,
     pub counts: [u32; ALL_ITEMS.len()],
     pub toast: Option<(String, std::time::Instant)>,
     pub place_rot_steps: u8,
@@ -319,36 +419,20 @@ impl Default for InventoryState {
 }
 
 impl InventoryState {
-    pub fn starter_counts() -> [u32; ALL_ITEMS.len()] {
-        let mut c = [0u32; ALL_ITEMS.len()];
-        c[ItemKind::WoodBlock.index()] = 16;
-        c[ItemKind::StoneBlock.index()] = 12;
-        c[ItemKind::SandstoneBlock.index()] = 6;
-        c[ItemKind::GrassBlock.index()] = 6;
-        c[ItemKind::Torch.index()] = 4;
-        c[ItemKind::Campfire.index()] = 1;
-        c
+    pub fn empty_counts() -> [u32; ALL_ITEMS.len()] {
+        [0u32; ALL_ITEMS.len()]
     }
 
     pub fn new() -> Self {
         Self {
-            hotbar: [
-                ItemKind::WoodBlock,
-                ItemKind::StoneBlock,
-                ItemKind::Torch,
-                ItemKind::Campfire,
-                ItemKind::Lantern,
-                ItemKind::SandstoneBlock,
-                ItemKind::GrassBlock,
-                ItemKind::WarmLightBlock,
-                ItemKind::CoolLightBlock,
-            ],
+            hotbar: [None; 9],
             active_slot: 0,
             open: false,
             hovered_item: None,
             hovered_recipe: None,
             survival_mode: true,
-            counts: Self::starter_counts(),
+            vitals: SurvivalVitals::full(),
+            counts: Self::empty_counts(),
             toast: None,
             place_rot_steps: 0,
             build_scale_idx: 0,
@@ -382,8 +466,17 @@ impl InventoryState {
     }
 
     pub fn add_item(&mut self, item: ItemKind, amount: u32) {
+        if amount == 0 {
+            return;
+        }
         let idx = item.index();
         self.counts[idx] = self.counts[idx].saturating_add(amount).min(999);
+        // Hotbar'da henüz yoksa ilk boş slota otomatik yerleştir (Minecraft akışı)
+        if !self.hotbar.contains(&Some(item)) {
+            if let Some(empty) = self.hotbar.iter_mut().find(|s| s.is_none()) {
+                *empty = Some(item);
+            }
+        }
     }
 
     pub fn consume_item(&mut self, item: ItemKind, amount: u32) -> bool {
@@ -393,6 +486,13 @@ impl InventoryState {
         let idx = item.index();
         if self.counts[idx] >= amount {
             self.counts[idx] -= amount;
+            if self.counts[idx] == 0 {
+                for slot in &mut self.hotbar {
+                    if *slot == Some(item) {
+                        *slot = None;
+                    }
+                }
+            }
             true
         } else {
             false
@@ -444,8 +544,10 @@ impl InventoryState {
 
     pub fn reset_for_new_world(&mut self) {
         self.clear_objects();
-        self.counts = Self::starter_counts();
+        self.counts = Self::empty_counts();
+        self.hotbar = [None; 9];
         self.survival_mode = true;
+        self.vitals = SurvivalVitals::full();
         self.open = false;
         self.drag_place_start = None;
         self.drag_break_start = None;
@@ -454,8 +556,13 @@ impl InventoryState {
     }
 
     #[inline]
-    pub fn active_item(&self) -> ItemKind {
-        self.hotbar[self.active_slot.min(8)]
+    pub fn active_item(&self) -> Option<ItemKind> {
+        let item = self.hotbar[self.active_slot.min(8)]?;
+        if self.survival_mode && self.count_of(item) == 0 {
+            None
+        } else {
+            Some(item)
+        }
     }
 
     pub fn select_slot(&mut self, slot: usize) {
@@ -468,7 +575,17 @@ impl InventoryState {
     }
 
     pub fn assign_item_to_active(&mut self, item: ItemKind) {
-        self.hotbar[self.active_slot.min(8)] = item;
+        if self.survival_mode && self.count_of(item) == 0 {
+            self.set_toast("ENVANTERDE YOK");
+            return;
+        }
+        self.hotbar[self.active_slot.min(8)] = Some(item);
+    }
+
+    pub fn is_near_campfire(&self, pos: DVec3) -> bool {
+        self.objects.iter().any(|o| {
+            o.kind == ItemKind::Campfire && o.pos.distance_squared(pos) <= 36.0
+        })
     }
 
     #[inline]
@@ -919,20 +1036,85 @@ impl InventoryState {
     }
 }
 
-/// Ekranın altında 9-slotlu hotbar'ı çizer (`HUD_WIDTH=512, HUD_HEIGHT=512` üzerine hizalı).
+fn draw_vital_bar(
+    canvas: &mut DebugHudCanvas,
+    x: usize,
+    y: usize,
+    w: usize,
+    h: usize,
+    pct: f32,
+    fill_col: u8,
+    label: &str,
+) {
+    canvas.fill_rect(x, y, w, h, HUD_BG);
+    let inner_w = w.saturating_sub(2);
+    let fill_w = ((inner_w as f32) * (pct / 100.0).clamp(0.0, 1.0)).round() as usize;
+    if fill_w > 0 {
+        canvas.fill_rect(x + 1, y + 1, fill_w, h.saturating_sub(2), fill_col);
+    }
+    canvas.draw_rect_border(x, y, w, h, 1, HUD_BORDER);
+    canvas.draw_text_at(x + 4, y + 2, label, HUD_WHITE, 1);
+}
+
+/// Ekranın altında 9-slotlu hotbar'ı ve hayatta kalma barlarını çizer (`sky_hud.frag` satır `380..480`).
 pub fn draw_hotbar_strip(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
     let slot_w = 50usize;
     let gap = 4usize;
     let total_w = 9 * slot_w + 8 * gap; // 482 px
     let x0 = (HUD_WIDTH - total_w) / 2;
-    let y0 = HUD_HEIGHT - 56;
+    let y0 = HUD_HEIGHT - 50; // 430..472 (slotlar)
 
     if let Some(toast) = inv.active_toast() {
         let tw = (toast.len() * 6 + 16).clamp(120, 320);
         let tx = (HUD_WIDTH - tw) / 2;
-        canvas.fill_rect(tx, y0 - 40, tw, 16, HUD_BG);
-        canvas.draw_rect_border(tx, y0 - 40, tw, 16, 1, HUD_CYAN);
-        canvas.draw_text_at(tx + 8, y0 - 36, toast, HUD_CYAN, 1);
+        canvas.fill_rect(tx, 381, tw, 15, HUD_BG);
+        canvas.draw_rect_border(tx, 381, tw, 15, 1, HUD_CYAN);
+        canvas.draw_text_at(tx + 8, 385, toast, HUD_CYAN, 1);
+    }
+
+    // Hayatta kalma modunda: CAN, ACLIK ve ENERJI (su altinda NEFES) barları
+    if inv.survival_mode {
+        let bar_y = 398usize;
+        let bar_h = 11usize;
+        let bar_w = 156usize;
+        let hp_lbl = format!("CAN {}", inv.vitals.health.ceil() as i32);
+        let hu_lbl = format!("ACLIK {}", inv.vitals.hunger.ceil() as i32);
+        draw_vital_bar(canvas, x0 - 4, bar_y, bar_w, bar_h, inv.vitals.health, HUD_RED, &hp_lbl);
+        draw_vital_bar(
+            canvas,
+            x0 - 4 + bar_w + 11,
+            bar_y,
+            bar_w,
+            bar_h,
+            inv.vitals.hunger,
+            HUD_GOLD,
+            &hu_lbl,
+        );
+        if inv.vitals.underwater || inv.vitals.oxygen < 99.0 {
+            let o2_lbl = format!("NEFES {}", inv.vitals.oxygen.ceil() as i32);
+            draw_vital_bar(
+                canvas,
+                x0 - 4 + (bar_w + 11) * 2,
+                bar_y,
+                bar_w,
+                bar_h,
+                inv.vitals.oxygen,
+                HUD_CYAN,
+                &o2_lbl,
+            );
+        } else {
+            let en_lbl = format!("ENERJI {}", inv.vitals.energy.ceil() as i32);
+            draw_vital_bar(
+                canvas,
+                x0 - 4 + (bar_w + 11) * 2,
+                bar_y,
+                bar_w,
+                bar_h,
+                inv.vitals.energy,
+                HUD_GREEN,
+                &en_lbl,
+            );
+        }
     }
 
     let mode_tag = if inv.survival_mode { "HK" } else { "YR" };
@@ -945,60 +1127,55 @@ pub fn draw_hotbar_strip(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
             inv.build_scale_label(),
             inv.build_axis.label()
         )
-    } else {
+    } else if let Some(item) = inv.active_item() {
         format!(
-            "[{}] {} [{}] X:{} (H/B/X)",
+            "[{}] {} [{}] X:{} (ENTER:KOMUT)",
             mode_tag,
-            inv.active_item().label(),
+            item.label(),
             inv.build_scale_label(),
             inv.build_axis.label()
         )
+    } else {
+        format!(
+            "[{}] BOS SLOT (SOL TIK: TOPLA | E: ENVANTER | ENTER: KOMUT)",
+            mode_tag
+        )
     };
-    canvas.fill_rect(x0 - 4, y0 - 20, total_w + 8, 15, HUD_BG);
-    canvas.draw_text_at(x0, y0 - 16, &title, HUD_GOLD, 1);
-    canvas.fill_rect(x0 - 4, y0 - 4, total_w + 8, 50, HUD_BG);
-    canvas.draw_rect_border(x0 - 4, y0 - 4, total_w + 8, 50, 1, HUD_BORDER);
+    canvas.fill_rect(x0 - 4, y0 - 18, total_w + 8, 14, HUD_BG);
+    canvas.draw_text_at(x0, y0 - 14, &title, HUD_GOLD, 1);
+    canvas.fill_rect(x0 - 4, y0 - 4, total_w + 8, 48, HUD_BG);
+    canvas.draw_rect_border(x0 - 4, y0 - 4, total_w + 8, 48, 1, HUD_BORDER);
 
     for i in 0..9 {
         let sx = x0 + i * (slot_w + gap);
         let active = i == inv.active_slot;
-        let item = inv.hotbar[i];
-        let count = inv.count_of(item);
-        let empty_in_surv = inv.survival_mode && count == 0;
         let bg = if active { HUD_BTN_HOVER } else { HUD_HEADER };
         let border = if active { HUD_GOLD } else { HUD_BORDER };
-        canvas.fill_rect(sx, y0, slot_w, 42, bg);
-        canvas.draw_rect_border(sx, y0, slot_w, 42, if active { 2 } else { 1 }, border);
+        canvas.fill_rect(sx, y0, slot_w, 40, bg);
+        canvas.draw_rect_border(sx, y0, slot_w, 40, if active { 2 } else { 1 }, border);
 
-        // Slot numarası + renk örneği
         let num = format!("{}", i + 1);
-        canvas.draw_text_at(sx + 4, y0 + 4, &num, if active { HUD_GOLD } else { HUD_MUTED }, 1);
-        canvas.fill_rect(sx + slot_w - 14, y0 + 5, 9, 9, item.hud_swatch_color());
-        canvas.draw_text_at(
-            sx + 4,
-            y0 + 18,
-            item.short_label(),
-            if empty_in_surv { HUD_MUTED } else { HUD_WHITE },
-            1,
-        );
-        let qty = if inv.survival_mode {
-            format!("X{}", count)
-        } else {
-            "INF".to_string()
-        };
-        canvas.draw_text_at(
-            sx + 4,
-            y0 + 30,
-            &qty,
-            if empty_in_surv {
-                HUD_MUTED
-            } else if inv.survival_mode {
-                HUD_CYAN
-            } else {
-                HUD_GOLD
-            },
-            1,
-        );
+        canvas.draw_text_at(sx + 4, y0 + 3, &num, if active { HUD_GOLD } else { HUD_MUTED }, 1);
+
+        if let Some(item) = inv.hotbar[i] {
+            let count = inv.count_of(item);
+            if !inv.survival_mode || count > 0 {
+                canvas.fill_rect(sx + slot_w - 14, y0 + 4, 9, 9, item.hud_swatch_color());
+                canvas.draw_text_at(sx + 4, y0 + 16, item.short_label(), HUD_WHITE, 1);
+                let qty = if inv.survival_mode {
+                    format!("X{}", count)
+                } else {
+                    "INF".to_string()
+                };
+                canvas.draw_text_at(
+                    sx + 4,
+                    y0 + 28,
+                    &qty,
+                    if inv.survival_mode { HUD_CYAN } else { HUD_GOLD },
+                    1,
+                );
+            }
+        }
     }
 }
 
@@ -1030,7 +1207,7 @@ pub fn draw_inventory_overlay(canvas: &mut DebugHudCanvas, inv: &InventoryState)
         let x = start_x + col * (card_w + gap_x);
         let y = start_y + row * (card_h + gap_y);
         let hovered = inv.hovered_item == Some(idx);
-        let selected = inv.active_item() == item;
+        let selected = inv.active_item() == Some(item);
         let count = inv.count_of(item);
         let empty = inv.survival_mode && count == 0;
         let bg = if hovered { HUD_BTN_HOVER } else { HUD_HEADER };
@@ -1321,16 +1498,24 @@ mod tests {
     fn test_survival_crafting_consumption_and_refund() {
         let mut inv = InventoryState::new();
         assert!(inv.survival_mode);
-        let start_wood = inv.count_of(ItemKind::WoodBlock);
-        let start_stone = inv.count_of(ItemKind::StoneBlock);
-        let start_torch = inv.count_of(ItemKind::Torch);
+        // Hayatta kalma modunda envanter ve hotbar boş başlar
+        assert!(inv.hotbar.iter().all(|s| s.is_none()));
+        assert_eq!(inv.count_of(ItemKind::WoodBlock), 0);
+        assert_eq!(inv.active_item(), None);
+
+        // Kaynak toplanınca ilk boş hotbar slotlarına otomatik yerleşir
+        inv.add_item(ItemKind::WoodBlock, 4);
+        inv.add_item(ItemKind::StoneBlock, 4);
+        assert_eq!(inv.hotbar[0], Some(ItemKind::WoodBlock));
+        assert_eq!(inv.hotbar[1], Some(ItemKind::StoneBlock));
 
         // Tarif 0: 1 AHSAP + 1 TAS -> 2 MESALE
         assert!(inv.can_craft(0));
         assert!(inv.craft(0));
-        assert_eq!(inv.count_of(ItemKind::WoodBlock), start_wood - 1);
-        assert_eq!(inv.count_of(ItemKind::StoneBlock), start_stone - 1);
-        assert_eq!(inv.count_of(ItemKind::Torch), start_torch + 2);
+        assert_eq!(inv.count_of(ItemKind::WoodBlock), 3);
+        assert_eq!(inv.count_of(ItemKind::StoneBlock), 3);
+        assert_eq!(inv.count_of(ItemKind::Torch), 2);
+        assert_eq!(inv.hotbar[2], Some(ItemKind::Torch));
 
         // Yerleştir + kır -> iade edildiğini doğrula
         assert!(inv.consume_item(ItemKind::StoneBlock, 1));
@@ -1340,8 +1525,16 @@ mod tests {
         assert_eq!(removed, 1);
         assert_eq!(inv.count_of(ItemKind::StoneBlock), after_place + 1);
 
+        // Vitaller testi: koşma enerji/açlık harcar, su altı nefes azaltır, düşme hasar verir
+        let mut vitals = SurvivalVitals::full();
+        assert!(!vitals.update(1.0, true, true, true, false));
+        assert!(vitals.energy < 100.0);
+        assert!(vitals.hunger < 100.0);
+        assert!(vitals.oxygen < 100.0);
+        assert!(vitals.apply_fall_damage(16.0) > 20.0);
+        assert!(vitals.health < 80.0);
+
         // Yaratıcı modda malzeme 0 olsa bile tüketim başarılı olmalı
-        inv.counts[ItemKind::Lantern.index()] = 0;
         assert!(!inv.consume_item(ItemKind::Lantern, 1));
         inv.toggle_survival_mode();
         assert!(!inv.survival_mode);

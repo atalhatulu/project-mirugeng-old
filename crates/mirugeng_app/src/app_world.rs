@@ -35,7 +35,12 @@ impl MirugengApp {
             fly_mode: self.player.fly_mode,
             updated_epoch: SavedWorld::now_epoch(),
             survival_mode: self.inventory.survival_mode,
-            hotbar: self.inventory.hotbar.iter().map(|k| k.index()).collect(),
+            hotbar: self
+                .inventory
+                .hotbar
+                .iter()
+                .map(|slot| slot.map_or(-1, |k| k.index() as i32))
+                .collect(),
             counts: self.inventory.counts.to_vec(),
             objects: self
                 .inventory
@@ -97,9 +102,11 @@ impl MirugengApp {
         self.start_async_world_load(w.seed, true, false);
         self.inventory.survival_mode = saved_survival;
         for (i, &kidx) in saved_hotbar.iter().take(9).enumerate() {
-            if let Some(kind) = crate::inventory::ItemKind::from_index(kidx) {
-                self.inventory.hotbar[i] = kind;
-            }
+            self.inventory.hotbar[i] = if kidx >= 0 {
+                crate::inventory::ItemKind::from_index(kidx as usize)
+            } else {
+                None
+            };
         }
         if saved_counts.len() == self.inventory.counts.len() {
             self.inventory.counts.copy_from_slice(&saved_counts);

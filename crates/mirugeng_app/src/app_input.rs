@@ -259,6 +259,11 @@ impl MirugengApp {
                                             self.console.backspace();
                                             self.menu_dirty = true;
                                         }
+                                        KeyCode::Tab => {
+                                            if self.console.autocomplete() {
+                                                self.menu_dirty = true;
+                                            }
+                                        }
                                         KeyCode::ArrowUp => {
                                             self.console.history_up();
                                             self.menu_dirty = true;
@@ -622,15 +627,16 @@ impl MirugengApp {
                         && !self.inventory.open
                     {
                         if state == ElementState::Pressed {
-                            let item = self.inventory.active_item();
-                            if item.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE {
-                                if let Some((pos, _)) = self.compute_place_target() {
-                                    self.inventory.drag_place_start = Some(pos);
-                                    self.inventory.drag_extra_y = 0;
-                                    self.menu_dirty = true;
+                            if let Some(item) = self.inventory.active_item() {
+                                if item.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE {
+                                    if let Some((pos, _)) = self.compute_place_target() {
+                                        self.inventory.drag_place_start = Some(pos);
+                                        self.inventory.drag_extra_y = 0;
+                                        self.menu_dirty = true;
+                                    }
+                                } else {
+                                    self.try_place_active_item();
                                 }
-                            } else {
-                                self.try_place_active_item();
                             }
                         } else if state == ElementState::Released {
                             self.finish_drag_place();
@@ -817,7 +823,8 @@ impl MirugengApp {
                     _ => {
                         self.inventory.add_item(ItemKind::WoodBlock, 1);
                         self.inventory.add_item(ItemKind::GrassBlock, 1);
-                        self.inventory.set_toast("+1 AHSAP +1 CIMEN");
+                        self.inventory.vitals.feed(8.0, 2.0);
+                        self.inventory.set_toast("+1 AHSAP +1 CIMEN (+ACLIK)");
                     }
                 }
                 self.menu_dirty = true;
@@ -878,7 +885,9 @@ impl MirugengApp {
         let max_span = if scale <= 0.25 { 16 } else { 12 };
         let (_, _, cells) =
             crate::inventory::InventoryState::compute_drag_cells(start, end, step, max_span);
-        let item = self.inventory.active_item();
+        let Some(item) = self.inventory.active_item() else {
+            return;
+        };
         let he = item.half_extents() * scale;
         let pf = self.player.feet_pos;
         let pr = 0.30f64;
@@ -941,7 +950,7 @@ impl MirugengApp {
     pub(crate) fn compute_place_target(&self) -> Option<(glam::DVec3, glam::Vec3)> {
         let eye = self.player.eye_position_f64();
         let (fwd, _, _) = self.player.basis();
-        let item = self.inventory.active_item();
+        let item = self.inventory.active_item()?;
         let is_cube = item.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE;
         let scale = if is_cube { self.inventory.build_scale() } else { 1.0 };
         let step_d = scale as f64;
@@ -1076,7 +1085,9 @@ impl MirugengApp {
 
     fn try_place_active_item(&mut self) {
         if let Some((place_pos, _)) = self.compute_place_target() {
-            let item = self.inventory.active_item();
+            let Some(item) = self.inventory.active_item() else {
+                return;
+            };
             let scale = if item.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE {
                 self.inventory.build_scale()
             } else {
@@ -1160,6 +1171,12 @@ impl MirugengApp {
                     },
                     false,
                 );
+            }
+            ConsoleAction::Heal => {
+                self.inventory.vitals.restore_all();
+                self.console
+                    .push_log("CAN, ACLIK VE ENERJI FULLENDI", false);
+                self.inventory.set_toast("CAN + ACLIK + ENERJI FULL");
             }
             ConsoleAction::ClearLog => {
                 self.console.log.clear();

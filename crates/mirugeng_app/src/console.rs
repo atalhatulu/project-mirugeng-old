@@ -28,6 +28,7 @@ pub enum ConsoleAction {
     GiveItem { item: Option<ItemKind>, count: u32 },
     Teleport(f64, f64, f64),
     ToggleFly,
+    Heal,
     ClearLog,
     Help,
     Chat(String),
@@ -47,6 +48,27 @@ impl Default for ConsoleState {
         Self::new()
     }
 }
+
+pub const COMMAND_SUGGESTIONS: &[(&str, &str)] = &[
+    ("gamemode creative", "YARATICI MOD (SINIRSIZ)"),
+    ("gamemode survival", "HAYATTA KALMA MODU"),
+    ("gm c", "KISAYOL: YARATICI MOD"),
+    ("gm s", "KISAYOL: HAYATTA KALMA"),
+    ("give tas 64", "TAS BLOK VER"),
+    ("give ahsap 64", "AHSAP BLOK VER"),
+    ("give fener 4", "FENER VER"),
+    ("give all 64", "TUM ESYALARDAN 64 VER"),
+    ("heal", "CAN + ACLIK + ENERJI FULL"),
+    ("time day", "SAATI GUNDUZ YAP"),
+    ("time night", "SAATI GECE YAP"),
+    ("weather clear", "HAVAYI ACIK YAP"),
+    ("weather rain", "YAGMURU BASLAT"),
+    ("weather snow", "KAR YAGDIR"),
+    ("fly", "UCUS MODU AC/KAPAT"),
+    ("tp 0 80 0", "KOORDINATA ISINLAN"),
+    ("clear", "SOHBETI TEMIZLE"),
+    ("help", "KOMUT LISTESI"),
+];
 
 impl ConsoleState {
     pub fn new() -> Self {
@@ -121,6 +143,47 @@ impl ConsoleState {
             let drop_n = self.log.len() - MAX_LOG_LINES;
             self.log.drain(0..drop_n);
         }
+    }
+
+    pub fn suggestions(&self) -> Vec<(&'static str, &'static str)> {
+        let raw = self.input.trim();
+        let q = raw.strip_prefix('/').unwrap_or(raw).to_ascii_lowercase();
+        if q.is_empty() {
+            return COMMAND_SUGGESTIONS.iter().take(6).copied().collect();
+        }
+        let mut out: Vec<(&'static str, &'static str)> = Vec::new();
+        for &(cmd, desc) in COMMAND_SUGGESTIONS {
+            if cmd.starts_with(&q) {
+                out.push((cmd, desc));
+                if out.len() >= 6 {
+                    return out;
+                }
+            }
+        }
+        for &(cmd, desc) in COMMAND_SUGGESTIONS {
+            if !cmd.starts_with(&q) && cmd.contains(&q) {
+                out.push((cmd, desc));
+                if out.len() >= 6 {
+                    break;
+                }
+            }
+        }
+        out
+    }
+
+    pub fn autocomplete(&mut self) -> bool {
+        let list = self.suggestions();
+        let Some((cmd, _)) = list.first() else {
+            return false;
+        };
+        let keep_slash = self.input.trim_start().starts_with('/');
+        self.input.clear();
+        if keep_slash {
+            self.input.push('/');
+        }
+        self.input.push_str(cmd);
+        self.history_idx = None;
+        true
     }
 
     pub fn submit(&mut self) -> Option<ConsoleAction> {
@@ -247,6 +310,7 @@ pub fn parse_command(raw: &str) -> ConsoleAction {
             ConsoleAction::Error("KULLANIM: TP <X> <Y> <Z>".to_string())
         }
         "fly" => ConsoleAction::ToggleFly,
+        "heal" | "iyilestir" => ConsoleAction::Heal,
         "clear" => ConsoleAction::ClearLog,
         "help" | "?" => ConsoleAction::Help,
         other => {
@@ -266,25 +330,61 @@ pub fn draw_console_overlay(canvas: &mut DebugHudCanvas, console: &ConsoleState)
     let box_w = HUD_WIDTH - 8; // 504 px
     let input_y = 344usize; // 344..368 (24 px giriş kutusu)
 
-    // 1. Yakın mesaj geçmişi (konsol kapalıyken son 7 sn görünür, açıkken hepsi görünür)
-    let visible: Vec<&ConsoleMessage> = console
-        .log
-        .iter()
-        .filter(|m| console.open || m.created.elapsed().as_secs_f32() < 7.0)
-        .collect();
-    if !visible.is_empty() {
-        let line_h = 14usize;
-        let log_h = visible.len() * line_h + 6;
-        let log_y = input_y.saturating_sub(log_h + 4).max(202);
-        canvas.fill_rect(x0, log_y, box_w, log_h, HUD_BG);
-        for (i, msg) in visible.iter().enumerate() {
-            let col = if msg.is_error { HUD_RED } else { HUD_WHITE };
-            let shown = if msg.text.len() > 78 {
-                &msg.text[..78]
-            } else {
-                msg.text.as_str()
-            };
-            canvas.draw_text_at(x0 + 6, log_y + 4 + i * line_h, shown, col, 1);
+    // 1. Konsol açıkken: canlı komut tamamlama önerileri (TAB ile tamamla!)
+    //    Konsol kapalıyken: son 7 sn sohbet/komut çıktıları
+    if console.open {
+        let sugs = console.suggestions();
+        if !sugs.is_empty() {
+            let line_h = 14usize;
+            let header_h = 15usize;
+            let panel_h = header_h + sugs.len() * line_h + 6;
+            let panel_y = input_y.saturating_sub(panel_h + 4).max(202);
+            canvas.fill_rect(x0, panel_y, box_w, panel_h, HUD_BG);
+            canvas.draw_rect_border(x0, panel_y, box_w, panel_h, 1, HUD_CYAN);
+            canvas.draw_text_at(
+                x0 + 6,
+                panel_y + 4,
+                "KOMUT ONERILERI (TAB: TAMAMLA | ENTER: CALISTIR)",
+                HUD_GOLD,
+                1,
+            );
+            for (i, (cmd, desc)) in sugs.iter().enumerate() {
+                let row_y = panel_y + header_h + 2 + i * line_h;
+                let cmd_txt = format!(
+                    "{}{}",
+                    if i == 0 { "> " } else { "  " },
+                    cmd.to_ascii_uppercase()
+                );
+                canvas.draw_text_at(
+                    x0 + 6,
+                    row_y,
+                    &cmd_txt,
+                    if i == 0 { HUD_CYAN } else { HUD_WHITE },
+                    1,
+                );
+                canvas.draw_text_at(x0 + 188, row_y, desc, HUD_MUTED, 1);
+            }
+        }
+    } else {
+        let visible: Vec<&ConsoleMessage> = console
+            .log
+            .iter()
+            .filter(|m| m.created.elapsed().as_secs_f32() < 7.0)
+            .collect();
+        if !visible.is_empty() {
+            let line_h = 14usize;
+            let log_h = visible.len() * line_h + 6;
+            let log_y = input_y.saturating_sub(log_h + 4).max(202);
+            canvas.fill_rect(x0, log_y, box_w, log_h, HUD_BG);
+            for (i, msg) in visible.iter().enumerate() {
+                let col = if msg.is_error { HUD_RED } else { HUD_WHITE };
+                let shown = if msg.text.len() > 78 {
+                    &msg.text[..78]
+                } else {
+                    msg.text.as_str()
+                };
+                canvas.draw_text_at(x0 + 6, log_y + 4 + i * line_h, shown, col, 1);
+            }
         }
     }
 
@@ -368,5 +468,12 @@ mod tests {
         c.open_with("");
         c.history_up();
         assert_eq!(c.input, "/gm c");
+
+        // Canlı tamamlama önerisi ve Tab tamamlama testi
+        c.open_with("gam");
+        let sugs = c.suggestions();
+        assert!(sugs.iter().any(|(cmd, _)| *cmd == "gamemode creative"));
+        assert!(c.autocomplete());
+        assert_eq!(c.input, "gamemode creative");
     }
 }

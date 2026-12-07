@@ -20,19 +20,85 @@ impl MirugengApp {
 
         self.poll_async_world_load();
 
-        let ui_blocking =
-            self.menu_open || self.map_open || self.inventory.open || self.start_screen.is_some();
+        let ui_blocking = self.menu_open
+            || self.map_open
+            || self.inventory.open
+            || self.console.open
+            || self.start_screen.is_some();
         if !ui_blocking {
+            let prev_grounded = self.player.grounded;
+            let prev_vel_y = self.player.vel_y;
             let world_ref = &self.world;
             let inv_ref = &self.inventory;
             let seed = self.seed;
+            // Hayatta kalma modunda enerji 0 iken Shift sprint'i geçici olarak durdurulur
+            let exhaust_block =
+                self.inventory.survival_mode && self.inventory.vitals.energy <= 1.0 && !self.player.fly_mode;
+            let move_keys_owned;
+            let keys_ref = if exhaust_block
+                && (self.pressed_keys.contains(&KeyCode::ShiftLeft)
+                    || self.pressed_keys.contains(&KeyCode::ShiftRight))
+            {
+                move_keys_owned = self
+                    .pressed_keys
+                    .iter()
+                    .copied()
+                    .filter(|k| !matches!(k, KeyCode::ShiftLeft | KeyCode::ShiftRight))
+                    .collect();
+                &move_keys_owned
+            } else {
+                &self.pressed_keys
+            };
             self.player.update_with_terrain_queries(
                 dt,
-                &self.pressed_keys,
+                keys_ref,
                 |p| world_ref.is_solid_at(p) || inv_ref.is_solid_at(p),
                 |p| world_ref.is_water_at(p),
                 |x, z| sample_landscape_height_m(x, z, seed),
             );
+
+            if self.inventory.survival_mode && !self.player.fly_mode {
+                if !prev_grounded
+                    && self.player.grounded
+                    && !self.world.is_water_at(self.player.feet_position_f32())
+                    && prev_vel_y < -10.5
+                {
+                    let dmg = self.inventory.vitals.apply_fall_damage(-prev_vel_y);
+                    if dmg >= 1.0 {
+                        self.inventory
+                            .set_toast(format!("-{} CAN (DUSME)", dmg.round() as i32));
+                        self.menu_dirty = true;
+                    }
+                }
+                let moving = self.pressed_keys.contains(&KeyCode::KeyW)
+                    || self.pressed_keys.contains(&KeyCode::KeyA)
+                    || self.pressed_keys.contains(&KeyCode::KeyS)
+                    || self.pressed_keys.contains(&KeyCode::KeyD);
+                let sprinting = !exhaust_block
+                    && (self.pressed_keys.contains(&KeyCode::ShiftLeft)
+                        || self.pressed_keys.contains(&KeyCode::ShiftRight));
+                let eye = self.player.eye_position();
+                let underwater = self.world.is_water_at(eye);
+                let near_camp = self.inventory.is_near_campfire(self.player.feet_pos);
+                let died = self.inventory.vitals.update(
+                    dt,
+                    sprinting,
+                    moving,
+                    underwater,
+                    near_camp,
+                );
+                if died {
+                    let fx = self.player.feet_pos.x as f32;
+                    let fz = self.player.feet_pos.z as f32;
+                    let safe_y = sample_landscape_height_m(fx, fz, self.seed)
+                        .max(mirugeng_voxel::LANDSCAPE_WATER_Y_M + 1.5);
+                    self.player.feet_pos.y = safe_y as f64 + 1.0;
+                    self.player.vel_y = 0.0;
+                    self.inventory.vitals.restore_all();
+                    self.inventory.set_toast("BAYILDIN - YENIDEN DOGDUN");
+                    self.menu_dirty = true;
+                }
+            }
         }
         {
             let eye = self.player.eye_position();
