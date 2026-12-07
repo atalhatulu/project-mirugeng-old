@@ -44,6 +44,18 @@ float hash_inst(uint id) {
     return float(h & 0xFFFFFFu) / 16777216.0;
 }
 
+vec3 rotate_vm_euler(vec3 v, float pitch, float yaw, float roll) {
+    float cr = cos(roll);
+    float sr = sin(roll);
+    vec3 r = vec3(v.x * cr - v.y * sr, v.x * sr + v.y * cr, v.z);
+    float cp = cos(pitch);
+    float sp = sin(pitch);
+    vec3 p = vec3(r.x, r.y * cp - r.z * sp, r.y * sp + r.z * cp);
+    float cy = cos(yaw);
+    float sy = sin(yaw);
+    return vec3(p.x * cy - p.z * sy, p.y, p.x * sy + p.z * cy);
+}
+
 void main() {
     // 1. Şahıs Viewmodel (el + tutulan araç/blok): inst_pos_scale.w < -10.0 -> mesafe/seyreltme yok, duvarlara girmez!
     if (inst_pos_scale.w < -10.0) {
@@ -51,20 +63,21 @@ void main() {
         vec3 local = in_pos_wind.xyz * eff_scale;
         vec3 n_loc = in_norm_ao.xyz;
 
-        // Salınım açısı (inst_rot_color.x rad): X ekseni etrafında öne/aşağı doğru balta/kazma vuruş yayı
-        float swing = inst_rot_color.x;
-        float cs = cos(swing);
-        float ss = sin(swing);
-        vec3 swung = vec3(
-            local.x,
-            local.y * cs - local.z * ss,
-            local.y * ss + local.z * cs
-        );
-        vec3 swung_n = vec3(
-            n_loc.x,
-            n_loc.y * cs - n_loc.z * ss,
-            n_loc.y * ss + n_loc.z * cs
-        );
+        // 3 eksenli kamera-uzayı Euler dönüşü: `0x20000000 | p(10b) | y(10b) | r(8b)` veya düz pitch
+        uint packed = floatBitsToUint(inst_rot_color.x);
+        float pitch;
+        float yaw = 0.0;
+        float roll = 0.0;
+        if ((packed & 0xF0000000u) == 0x20000000u) {
+            const float PI_VAL = 3.14159265;
+            pitch = (float(packed & 1023u) / 1023.0 * 2.0 - 1.0) * PI_VAL;
+            yaw   = (float((packed >> 10u) & 1023u) / 1023.0 * 2.0 - 1.0) * PI_VAL;
+            roll  = (float((packed >> 20u) & 255u) / 255.0 * 2.0 - 1.0) * PI_VAL;
+        } else {
+            pitch = inst_rot_color.x;
+        }
+        vec3 swung = rotate_vm_euler(local, pitch, yaw, roll);
+        vec3 swung_n = normalize(rotate_vm_euler(n_loc, pitch, yaw, roll));
 
         vec4 p_c = scene.inv_view_proj * vec4(0.0, 0.0, 0.5, 1.0);
         vec3 cam_fwd = normalize(p_c.xyz / p_c.w);

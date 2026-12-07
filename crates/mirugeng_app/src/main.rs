@@ -155,6 +155,8 @@ pub(crate) struct MirugengApp {
     pub(crate) pressed_keys: HashSet<KeyCode>,
     pub(crate) last_space_press: Option<Instant>,
     pub(crate) right_mouse_looking: bool,
+    pub(crate) left_mouse_held: bool,
+    pub(crate) hold_chop_cooldown: f32,
     pub(crate) cursor_locked: bool,
     pub(crate) saw_raw_motion: bool,
     pub(crate) ignore_next_warp: bool,
@@ -363,6 +365,8 @@ impl MirugengApp {
             pressed_keys: HashSet::new(),
             last_space_press: None,
             right_mouse_looking: false,
+            left_mouse_held: false,
+            hold_chop_cooldown: 0.0,
             cursor_locked: false,
             saw_raw_motion: false,
             ignore_next_warp: false,
@@ -408,6 +412,7 @@ impl MirugengApp {
             let _ = state.window.set_cursor_grab(CursorGrabMode::None);
             state.window.set_cursor_visible(true);
             self.cursor_locked = false;
+            self.left_mouse_held = false;
         }
     }
 

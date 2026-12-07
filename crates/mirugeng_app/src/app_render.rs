@@ -113,6 +113,19 @@ impl MirugengApp {
             && (self.pressed_keys.contains(&KeyCode::ShiftLeft)
                 || self.pressed_keys.contains(&KeyCode::ShiftRight));
         let effects_was_active = self.effects.has_active_fx();
+        if self.left_mouse_held
+            && self.cursor_locked
+            && !ui_blocking
+            && self.inventory.drag_break_start.is_none()
+        {
+            self.hold_chop_cooldown -= dt;
+            if self.hold_chop_cooldown <= 0.0 {
+                self.hold_chop_cooldown = 0.34;
+                self.perform_hold_harvest();
+            }
+        } else {
+            self.hold_chop_cooldown = 0.0;
+        }
         let player_center = self.player.feet_pos + DVec3::new(0.0, 0.85, 0.0);
         let collected_any = if self.start_screen.is_none() {
             self.effects.update(

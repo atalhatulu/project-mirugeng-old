@@ -800,10 +800,15 @@ impl MirugengApp {
                             self.inventory.drag_dims = None;
                             self.menu_dirty = true;
                         } else {
+                            self.left_mouse_held = true;
+                            self.hold_chop_cooldown = 0.34;
                             self.begin_drag_break();
                         }
-                    } else if state == ElementState::Released && self.cursor_locked {
-                        self.finish_drag_break();
+                    } else if state == ElementState::Released {
+                        self.left_mouse_held = false;
+                        if self.cursor_locked {
+                            self.finish_drag_break();
+                        }
                     }
                 }
                 _ => {}
@@ -824,29 +829,28 @@ impl MirugengApp {
             {
                 self.saw_raw_motion = true;
                 self.player.rotate(dx as f32, dy as f32);
+                self.effects.viewmodel.add_sway(dx as f32, dy as f32);
             }
         }
     }
 
-    fn begin_drag_break(&mut self) {
+    fn current_swing_style(&self) -> crate::drops::SwingStyle {
+        match self.inventory.active_item() {
+            Some(
+                crate::inventory::ItemKind::WoodAxe
+                | crate::inventory::ItemKind::StoneAxe
+                | crate::inventory::ItemKind::WoodPickaxe
+                | crate::inventory::ItemKind::StonePickaxe
+                | crate::inventory::ItemKind::Stick,
+            ) => crate::drops::SwingStyle::ToolChop,
+            Some(_) | None => crate::drops::SwingStyle::BarePunch,
+        }
+    }
+
+    pub(crate) fn perform_hold_harvest(&mut self) {
         let eye = self.player.eye_position_f64();
         let (fwd, _, _) = self.player.basis();
-        if let Some((idx, _, _)) = self.inventory.raycast_objects(eye, fwd, 24.0) {
-            let obj = self.inventory.objects[idx];
-            if obj.kind.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE {
-                self.inventory.drag_break_start = Some(obj.pos);
-            } else if let Some(removed) = self.inventory.remove(idx) {
-                let drop_pos = removed.pos
-                    + glam::DVec3::new(0.0, removed.half_extents().y as f64, 0.0);
-                self.effects.trigger_swing();
-                self.effects
-                    .spawn_break_burst(drop_pos, removed.kind.rgb(), 12);
-                if self.inventory.survival_mode {
-                    self.effects.spawn_drop(removed.kind, 1, drop_pos);
-                }
-                self.menu_dirty = true;
-            }
-        } else if let Some((key, dist)) = crate::tree_harvest::raycast_tree_trunk(
+        if let Some((key, dist)) = crate::tree_harvest::raycast_tree_trunk(
             eye,
             fwd,
             6.5,
@@ -855,7 +859,8 @@ impl MirugengApp {
             &self.trees.chopped,
         ) {
             let tree_hit_pos = eye + fwd.as_dvec3() * dist as f64;
-            self.effects.trigger_swing();
+            let style = self.current_swing_style();
+            self.effects.trigger_swing_styled(style);
             let power = self
                 .inventory
                 .active_item()
@@ -881,11 +886,36 @@ impl MirugengApp {
         }
     }
 
+    fn begin_drag_break(&mut self) {
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        if let Some((idx, _, _)) = self.inventory.raycast_objects(eye, fwd, 24.0) {
+            let obj = self.inventory.objects[idx];
+            if obj.kind.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE {
+                self.inventory.drag_break_start = Some(obj.pos);
+            } else if let Some(removed) = self.inventory.remove(idx) {
+                let drop_pos = removed.pos
+                    + glam::DVec3::new(0.0, removed.half_extents().y as f64, 0.0);
+                let style = self.current_swing_style();
+                self.effects.trigger_swing_styled(style);
+                self.effects
+                    .spawn_break_burst(drop_pos, removed.kind.rgb(), 12);
+                if self.inventory.survival_mode {
+                    self.effects.spawn_drop(removed.kind, 1, drop_pos);
+                }
+                self.menu_dirty = true;
+            }
+        } else {
+            self.perform_hold_harvest();
+        }
+    }
+
     /// Doğal araziye sol tıklandığında bakılan voksel malzemesine göre kırılma parçacığı ve fiziksel eşya düşürür.
     fn try_gather_terrain_resource(&mut self) {
         let eye = self.player.eye_position_f64();
         let (fwd, _, _) = self.player.basis();
-        self.effects.trigger_swing();
+        let style = self.current_swing_style();
+        self.effects.trigger_swing_styled(style);
         let mut t = 0.4f32;
         while t < 9.0 {
             let p = eye + fwd.as_dvec3() * t as f64;
@@ -1136,7 +1166,8 @@ impl MirugengApp {
             placed_any = true;
         }
         if placed_any {
-            self.effects.trigger_swing();
+            self.effects
+                .trigger_swing_styled(crate::drops::SwingStyle::PlaceBlock);
         }
     }
 
@@ -1328,7 +1359,8 @@ impl MirugengApp {
                 return;
             }
             self.inventory.place(item, place_pos, yaw, scale);
-            self.effects.trigger_swing();
+            self.effects
+                .trigger_swing_styled(crate::drops::SwingStyle::PlaceBlock);
             self.menu_dirty = true;
         }
     }

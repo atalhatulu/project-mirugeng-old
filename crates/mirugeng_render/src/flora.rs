@@ -702,67 +702,105 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_TULIP_CLUSTER, vs, is, &idxs);
     }
 
-    // 47: 1. ŞAHIS MİKRO-VOKSEL SAĞ ÖN KOL + EL (`SPECIES_VM_HAND`, +Z ileri bakar, kök orijinde)
+    // 47: 1. ŞAHIS MİKRO-VOKSEL SAĞ ÖN KOL + EL (`SPECIES_VM_HAND`, +Z ileri bakar, kök bilekte)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        let skin = [0.88, 0.70, 0.56];
-        let skin_hi = [0.92, 0.75, 0.61];
-        let sleeve = [0.22, 0.34, 0.48];
-        let cuff = [0.16, 0.26, 0.38];
-        // Koyu mavi/yeşil kol yen / manşet
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.10, 0.095, 0.14, -0.095, 0.095, 0.0, 0.0, 0.92, 0.98, sleeve, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.04, 0.100, 0.03, -0.100, 0.100, 0.0, 0.0, 0.93, 0.99, cuff, 0.0);
-        // Sıcak ten rengi ön kol (+Z ileri)
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.19, 0.080, 0.14, -0.080, 0.080, 0.0, 0.0, 0.94, 1.0, skin, 0.0);
-        // El / yumruk + başparmak detayı
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.38, 0.088, 0.085, -0.085, 0.085, 0.0, 0.0, 0.95, 1.0, skin_hi, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, -0.085, 0.36, 0.032, 0.048, 0.01, 0.095, 0.0, 0.0, 0.94, 1.0, skin, 0.0);
+        let skin = [0.89, 0.71, 0.56];
+        let skin_shade = [0.78, 0.59, 0.45];
+        let skin_hi = [0.94, 0.77, 0.63];
+        let sleeve = [0.20, 0.34, 0.49];
+        let sleeve_hi = [0.27, 0.43, 0.59];
+        let cuff = [0.14, 0.24, 0.36];
+        let bracer = [0.42, 0.26, 0.14];
+        let buckle = [0.78, 0.64, 0.32];
+        // Katmanlı gömlek kolu & dikişli manşet
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.14, 0.098, 0.15, -0.098, 0.098, 0.0, 0.0, 0.90, 0.96, sleeve, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.04, -0.14, 0.045, 0.145, 0.075, 0.104, 0.0, 0.0, 0.94, 0.99, sleeve_hi, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.015, 0.105, 0.032, -0.105, 0.105, 0.0, 0.0, 0.92, 0.98, cuff, 0.0);
+        // Deri bileklik & pirinç toka
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.075, 0.088, 0.034, -0.088, 0.088, 0.0, 0.0, 0.92, 0.98, bracer, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.085, 0.075, 0.012, 0.018, -0.022, 0.022, 0.0, 0.0, 0.96, 1.0, buckle, 0.0);
+        // Önkol (üst tonlu + alt gölgeli kas kütlesi)
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.21, 0.080, 0.115, -0.040, 0.082, 0.0, 0.0, 0.94, 1.0, skin, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.20, 0.078, 0.115, -0.082, -0.038, 0.0, 0.0, 0.90, 0.95, skin_shade, 0.0);
+        // Avuç içi & eklem sırtı
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.365, 0.088, 0.068, -0.072, 0.078, 0.0, 0.0, 0.95, 1.0, skin_hi, 0.0);
+        // 4 katmanlı parmak boğumu (kavrama pozu için öne + hafif içe kıvrık)
+        for fi in 0..4 {
+            let fy = 0.056 - (fi as f32) * 0.038;
+            let fz = 0.445 - (fi as f32) * 0.005;
+            add_voxel_box(&mut verts, &mut idxs, base_v, -0.01, fz, 0.068, 0.028, fy - 0.016, fy + 0.016, 0.0, 0.0, 0.94, 1.0, skin, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, -0.062, fz - 0.015, 0.022, 0.022, fy - 0.014, fy + 0.014, 0.0, 0.0, 0.91, 0.96, skin_shade, 0.0);
+        }
+        // Belirgin başparmak + tırnak
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.090, 0.355, 0.030, 0.052, 0.028, 0.095, 0.0, 0.0, 0.95, 1.0, skin_hi, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.092, 0.398, 0.024, 0.018, 0.068, 0.098, 0.0, 0.0, 0.96, 1.0, skin_shade, 0.0);
         finish_species(SPECIES_VM_HAND, vs, is, &idxs);
     }
 
-    // 48: 3B MİKRO-VOKSEL BALTA (`SPECIES_VM_AXE`: +Y ahşap sap + tint_mask=1.0 keskin balta başı)
+    // 48: 3B MİKRO-VOKSEL BALTA (`SPECIES_VM_AXE`: +Y ergonomik sap, deri kabza, kelepçe ve keskin balta ağzı)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        let handle = [0.56, 0.36, 0.18];
-        let grip = [0.34, 0.22, 0.12];
+        let handle = [0.58, 0.37, 0.18];
+        let handle_hi = [0.68, 0.45, 0.24];
+        let leather = [0.28, 0.17, 0.10];
+        let binding = [0.38, 0.34, 0.30];
+        let head_back = [0.76, 0.76, 0.80];
         let head_mid = [0.92, 0.92, 0.94];
         let head_edge = [1.00, 1.00, 1.00];
-        // Uzun ahşap sap (+Y) + alt kabza + üst bağlama
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.036, 0.036, 0.0, 0.66, 0.0, 0.0, 0.92, 0.98, handle, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.044, 0.044, 0.0, 0.12, 0.0, 0.0, 0.92, 0.96, grip, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.046, 0.046, 0.52, 0.68, 0.0, 0.0, 0.93, 0.98, grip, 0.0);
-        // Eğimli kademeli 3B voksel balta başı (tint_mask=1.0 -> WoodAxe kahverengi, StoneAxe gri tonlanır!)
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.06, 0.044, 0.04, 0.55, 0.66, 0.0, 0.0, 0.93, 0.99, head_mid, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.06, 0.052, 0.08, 0.52, 0.68, 0.0, 0.0, 0.94, 1.0, head_mid, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.15, 0.034, 0.06, 0.46, 0.71, 0.0, 0.0, 0.95, 1.0, head_mid, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.22, 0.018, 0.04, 0.42, 0.72, 0.0, 0.0, 0.96, 1.0, head_edge, 1.0);
+        // Ergonomik kademeli ahşap sap + alt kabza topuzu
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.036, 0.042, 0.02, 0.68, 0.0, 0.0, 0.92, 0.98, handle, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.012, 0.014, 0.024, 0.024, 0.22, 0.56, 0.0, 0.0, 0.95, 1.0, handle_hi, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.01, 0.048, 0.054, -0.03, 0.05, 0.0, 0.0, 0.91, 0.96, leather, 0.0);
+        // Deri kabza sargıları
+        for g in 0..3 {
+            let gy = 0.07 + g as f32 * 0.065;
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.043, 0.048, gy, gy + 0.038, 0.0, 0.0, 0.92, 0.97, leather, 0.0);
+        }
+        // Üst soket kelepçesi
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.052, 0.056, 0.50, 0.69, 0.0, 0.0, 0.93, 0.99, binding, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.075, 0.044, 0.042, 0.54, 0.67, 0.0, 0.0, 0.92, 0.98, head_back, 1.0);
+        // Çok katmanlı keskin balta başı (tint_mask=1.0 -> WoodAxe ahşap, StoneAxe taş grisi)
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.065, 0.052, 0.075, 0.50, 0.69, 0.0, 0.0, 0.94, 1.0, head_mid, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.145, 0.038, 0.058, 0.45, 0.72, 0.0, 0.0, 0.95, 1.0, head_mid, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.205, 0.024, 0.042, 0.41, 0.74, 0.0, 0.0, 0.96, 1.0, head_edge, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.245, 0.012, 0.028, 0.39, 0.73, 0.0, 0.0, 0.98, 1.0, head_edge, 1.0);
         finish_species(SPECIES_VM_AXE, vs, is, &idxs);
     }
 
-    // 49: 3B MİKRO-VOKSEL KAZMA (`SPECIES_VM_PICKAXE`: +Y ahşap sap + çift uçlu kavisli kazma başı, tint_mask=1.0)
+    // 49: 3B MİKRO-VOKSEL KAZMA (`SPECIES_VM_PICKAXE`: +Y ahşap sap, kabza sargısı ve simetrik sivri kavisli kazma başı)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        let handle = [0.56, 0.36, 0.18];
-        let grip = [0.34, 0.22, 0.12];
-        let head_mid = [0.92, 0.92, 0.94];
+        let handle = [0.58, 0.37, 0.18];
+        let handle_hi = [0.68, 0.45, 0.24];
+        let leather = [0.28, 0.17, 0.10];
+        let binding = [0.38, 0.34, 0.30];
+        let head_mid = [0.91, 0.91, 0.94];
         let head_tip = [1.00, 1.00, 1.00];
-        // Ahşap sap (+Y) + kabza
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.036, 0.036, 0.0, 0.66, 0.0, 0.0, 0.92, 0.98, handle, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.044, 0.044, 0.0, 0.12, 0.0, 0.0, 0.92, 0.96, grip, 0.0);
-        // Çift uçlu kavisli voksel kazma başı (tint_mask=1.0)
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.054, 0.075, 0.56, 0.69, 0.0, 0.0, 0.94, 1.0, head_mid, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.13, 0.038, 0.065, 0.54, 0.66, 0.0, 0.0, 0.94, 1.0, head_mid, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.23, 0.024, 0.055, 0.47, 0.59, 0.0, 0.0, 0.95, 1.0, head_tip, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.30, 0.016, 0.032, 0.41, 0.51, 0.0, 0.0, 0.96, 1.0, head_tip, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.13, 0.038, 0.065, 0.54, 0.66, 0.0, 0.0, 0.94, 1.0, head_mid, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.23, 0.024, 0.055, 0.47, 0.59, 0.0, 0.0, 0.95, 1.0, head_tip, 1.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.30, 0.016, 0.032, 0.41, 0.51, 0.0, 0.0, 0.96, 1.0, head_tip, 1.0);
+        // Ahşap sap + kabza topuzu + sargı
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.036, 0.040, 0.02, 0.68, 0.0, 0.0, 0.92, 0.98, handle, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.012, 0.012, 0.022, 0.022, 0.24, 0.56, 0.0, 0.0, 0.95, 1.0, handle_hi, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.046, 0.050, -0.02, 0.05, 0.0, 0.0, 0.91, 0.96, leather, 0.0);
+        for g in 0..3 {
+            let gy = 0.07 + g as f32 * 0.065;
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.042, 0.046, gy, gy + 0.036, 0.0, 0.0, 0.92, 0.97, leather, 0.0);
+        }
+        // Orta güçlendirilmiş kelepçe & başlık gövdesi
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.056, 0.062, 0.54, 0.69, 0.0, 0.0, 0.93, 0.99, binding, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.052, 0.080, 0.58, 0.71, 0.0, 0.0, 0.94, 1.0, head_mid, 1.0);
+        // Ön & arka 4 kademeli kavisli sivri uçlar (tint_mask=1.0)
+        for sgn in [1.0f32, -1.0f32] {
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, sgn * 0.125, 0.042, 0.058, 0.56, 0.68, 0.0, 0.0, 0.94, 1.0, head_mid, 1.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, sgn * 0.215, 0.030, 0.050, 0.50, 0.62, 0.0, 0.0, 0.95, 1.0, head_mid, 1.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, sgn * 0.285, 0.020, 0.038, 0.44, 0.55, 0.0, 0.0, 0.96, 1.0, head_tip, 1.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, sgn * 0.340, 0.012, 0.024, 0.38, 0.47, 0.0, 0.0, 0.98, 1.0, head_tip, 1.0);
+        }
         finish_species(SPECIES_VM_PICKAXE, vs, is, &idxs);
     }
 

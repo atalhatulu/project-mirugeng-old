@@ -12,14 +12,65 @@ use mirugeng_voxel::sample_landscape_height_m;
 
 use crate::inventory::{InventoryState, ItemKind};
 
-pub const SWING_DURATION: f32 = 0.26;
+pub const SWING_DURATION: f32 = 0.30;
 pub const DROP_PICKUP_DELAY: f32 = 0.35;
+const EQUIP_RAISE_DURATION: f32 = 0.20;
 const DROP_GROUND_OFFSET: f64 = 0.18;
 const DROP_MAGNET_RADIUS: f64 = 2.8;
 const DROP_COLLECT_RADIUS: f64 = 1.25;
 const DROP_MAX_AGE: f32 = 300.0;
 const MAX_DROPS: usize = 128;
 const MAX_PARTICLES: usize = 256;
+
+/// Kamera uzayı viewmodeli için 3 eksenli Euler açılarını (`[-PI, +PI]`) IEEE-754 normal `f32` içine paketler.
+/// `shaders/flora.vert` içindeki `(packed & 0xF0000000u) == 0x20000000u` çözücüsü ile birebir eşleşir.
+#[inline]
+pub fn pack_vm_euler(pitch: f32, yaw: f32, roll: f32) -> f32 {
+    let q = |a: f32, max_v: u32| -> u32 {
+        let norm = (a.clamp(-PI, PI) / PI) * 0.5 + 0.5;
+        (norm * max_v as f32).round().clamp(0.0, max_v as f32) as u32
+    };
+    let pq = q(pitch, 1023);
+    let yq = q(yaw, 1023);
+    let rq = q(roll, 255);
+    f32::from_bits(0x2000_0000u32 | pq | (yq << 10) | (rq << 20))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SwingStyle {
+    #[default]
+    ToolChop,
+    BarePunch,
+    PlaceBlock,
+}
+
+/// 3 fazlı ağırlıklı vuruş eğrisi: `(hazırlık_çekme, ana_vuruş_yayı, darbe_tepmesi)`.
+#[inline]
+pub fn swing_phases(t: f32) -> (f32, f32, f32) {
+    let t = t.clamp(0.0, 1.0);
+    let windup = if t < 0.22 {
+        (t / 0.22 * PI).sin()
+    } else {
+        0.0
+    };
+    let strike = if t < 0.20 {
+        0.0
+    } else if t < 0.54 {
+        let u = (t - 0.20) / 0.34;
+        // Hızlı ivmelenen kesme inişi (ease-out quad)
+        1.0 - (1.0 - u) * (1.0 - u)
+    } else {
+        let u = (t - 0.54) / 0.46;
+        (1.0 - u) * (1.0 - u)
+    };
+    let recoil = if (0.50..0.82).contains(&t) {
+        let u = (t - 0.50) / 0.32;
+        (u * PI).sin() * (1.0 - u)
+    } else {
+        0.0
+    };
+    (windup, strike, recoil)
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct WorldDrop {
@@ -45,11 +96,18 @@ pub struct BreakParticle {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ViewmodelState {
-    /// `0.0` = boşta, `trigger_swing()` ile `0.0 -> 1.0` arası `SWING_DURATION` (0.26 sn) boyunca ilerler.
+    /// `0.0` = boşta, `trigger_swing()` ile `0.0 -> 1.0` arası `SWING_DURATION` boyunca ilerler.
     pub swing_t: f32,
     swing_active: bool,
+    pub swing_style: SwingStyle,
     pub bob_phase: f32,
     bob_blend: f32,
+    pub sway_x: f32,
+    pub sway_y: f32,
+    pub equip_t: f32,
+    pub last_item: Option<ItemKind>,
+    pub idle_time: f32,
+    pub sprint_blend: f32,
 }
 
 impl ViewmodelState {
@@ -60,23 +118,56 @@ impl ViewmodelState {
     pub fn clear(&mut self) {
         self.swing_t = 0.0;
         self.swing_active = false;
+        self.swing_style = SwingStyle::ToolChop;
         self.bob_phase = 0.0;
         self.bob_blend = 0.0;
+        self.sway_x = 0.0;
+        self.sway_y = 0.0;
+        self.equip_t = 1.0;
+        self.last_item = None;
+        self.idle_time = 0.0;
+        self.sprint_blend = 0.0;
     }
 
     pub fn trigger_swing(&mut self) {
+        self.trigger_swing_styled(SwingStyle::ToolChop);
+    }
+
+    pub fn trigger_swing_styled(&mut self, style: SwingStyle) {
         self.swing_active = true;
         self.swing_t = 0.0;
+        self.swing_style = style;
+    }
+
+    pub fn add_sway(&mut self, dx: f32, dy: f32) {
+        self.sway_x = (self.sway_x - dx * 0.00075).clamp(-0.045, 0.045);
+        self.sway_y = (self.sway_y + dy * 0.00065).clamp(-0.040, 0.040);
+    }
+
+    pub fn notify_active_item(&mut self, active_item: Option<ItemKind>) {
+        if active_item != self.last_item {
+            self.last_item = active_item;
+            self.equip_t = 0.0;
+        }
     }
 
     pub fn update(&mut self, dt: f32, moving: bool, sprinting: bool) {
         let dt = dt.clamp(0.0, 0.1);
+        self.idle_time = (self.idle_time + dt) % (200.0 * PI);
         if self.swing_active {
-            self.swing_t += dt / SWING_DURATION;
+            let speed_mul = match self.swing_style {
+                SwingStyle::PlaceBlock => 1.35,
+                SwingStyle::BarePunch => 1.15,
+                SwingStyle::ToolChop => 1.0,
+            };
+            self.swing_t += (dt / SWING_DURATION) * speed_mul;
             if self.swing_t >= 1.0 {
                 self.swing_t = 0.0;
                 self.swing_active = false;
             }
+        }
+        if self.equip_t < 1.0 {
+            self.equip_t = (self.equip_t + dt / EQUIP_RAISE_DURATION).min(1.0);
         }
         if moving {
             let speed = if sprinting { 11.8 } else { 8.6 };
@@ -85,13 +176,25 @@ impl ViewmodelState {
         } else {
             self.bob_blend = (self.bob_blend - dt * 5.5).max(0.0);
         }
+        let target_sprint = if moving && sprinting { 1.0 } else { 0.0 };
+        self.sprint_blend += (target_sprint - self.sprint_blend) * (dt * 9.0).min(1.0);
+        let sway_damp = (-dt * 11.5).exp();
+        self.sway_x *= sway_damp;
+        self.sway_y *= sway_damp;
+        if self.sway_x.abs() < 1e-4 {
+            self.sway_x = 0.0;
+        }
+        if self.sway_y.abs() < 1e-4 {
+            self.sway_y = 0.0;
+        }
     }
 
-    /// Sallanma animasyonunun anlık sinüs eğrisi (`0.0 .. 1.0`).
+    /// Sallanma animasyonunun ana vuruş eğrisi (`0.0 .. 1.0`).
+    #[cfg(test)]
     #[inline]
     pub fn swing_arc(&self) -> f32 {
         if self.swing_active {
-            (self.swing_t.clamp(0.0, 1.0) * PI).sin()
+            swing_phases(self.swing_t).1
         } else {
             0.0
         }
@@ -99,7 +202,12 @@ impl ViewmodelState {
 
     #[inline]
     pub fn is_animating(&self) -> bool {
-        self.swing_active || self.bob_blend > 0.001
+        self.swing_active
+            || self.bob_blend > 0.001
+            || self.equip_t < 0.999
+            || self.sway_x.abs() > 0.0005
+            || self.sway_y.abs() > 0.0005
+            || self.sprint_blend > 0.001
     }
 }
 
@@ -155,6 +263,10 @@ impl WorldEffects {
     /// Sol tık vuruş/kırma veya sağ tık yerleştirme anında 1. şahıs el + alet sallanmasını başlatır.
     pub fn trigger_swing(&mut self) {
         self.viewmodel.trigger_swing();
+    }
+
+    pub fn trigger_swing_styled(&mut self, style: SwingStyle) {
+        self.viewmodel.trigger_swing_styled(style);
     }
 
     /// Aktif düşen eşya, parçacık veya viewmodel animasyonu varsa `true` döndürür.
@@ -232,6 +344,7 @@ impl WorldEffects {
         inventory: &mut InventoryState,
     ) -> bool {
         let dt = dt.clamp(0.0, 0.1);
+        self.viewmodel.notify_active_item(inventory.active_item());
         self.viewmodel.update(dt, moving, sprinting);
 
         // 1. Kırılma parçacıkları
@@ -385,50 +498,160 @@ impl WorldEffects {
 
         // 3. 1. Şahıs Voksel El/Kol (`SPECIES_VM_HAND`) + Tutulan 3B Alet/Blok Viewmodel
         //    `flora.vert` içinde `pos_scale.w = -(10.0 + eff_scale)` kamera-uzayı viewmodel yolunu
-        //    ve `gl_Position.z *= 0.12` duvar-içi korumasını etkinleştirir.
+        //    ve `pack_vm_euler(pitch, yaw, roll)` 3 eksenli dönüşü etkinleştirir.
         if show_viewmodel {
-            let swing = self.viewmodel.swing_arc();
-            let swing_rad = swing * 1.18;
-            let bob_x = (self.viewmodel.bob_phase * 0.5).cos() * 0.016 * self.viewmodel.bob_blend;
-            let bob_y = self.viewmodel.bob_phase.sin().abs() * 0.020 * self.viewmodel.bob_blend;
+            let (windup, strike, recoil) = if self.viewmodel.swing_active {
+                swing_phases(self.viewmodel.swing_t)
+            } else {
+                (0.0, 0.0, 0.0)
+            };
+            let bob_x = (self.viewmodel.bob_phase * 0.5).cos() * 0.018 * self.viewmodel.bob_blend;
+            let bob_y = self.viewmodel.bob_phase.sin().abs() * 0.022 * self.viewmodel.bob_blend;
+            let breath_y = (self.viewmodel.idle_time * 1.9).sin() * 0.004;
+            let eq = 1.0 - self.viewmodel.equip_t;
+            let equip_drop_y = -(eq * eq) * 0.24;
+            let equip_pitch = -eq * 0.55;
+            let spr = self.viewmodel.sprint_blend;
 
-            // Vuruş yayında hafif içe (-X), aşağı (-Y) ve ileri (+Z) hamle
-            let sw_x = -swing * 0.07;
-            let sw_y = -swing * 0.05;
-            let sw_z = swing * 0.06;
+            let sx = self.viewmodel.sway_x;
+            let sy = self.viewmodel.sway_y;
 
-            // Sağ önkol + el (`SPECIES_VM_HAND`)
-            lists[SPECIES_VM_HAND].push(FloraInstance {
-                pos_scale: [
-                    0.30 + bob_x + sw_x,
-                    -0.28 + bob_y + sw_y,
-                    0.50 + sw_z,
-                    -(10.0 + 0.52),
-                ],
-                rot_color: [swing_rad, 1.0, 1.0, 1.0],
-            });
-
-            // Eldeki aktif 3B voksel alet, kütük, çubuk, ışık veya blok
-            if let Some(item) = active_item {
-                let sp = Self::item_voxel_species(item);
-                let held_scale = match item {
+            let is_tool = matches!(
+                active_item,
+                Some(
                     ItemKind::WoodAxe
-                    | ItemKind::StoneAxe
-                    | ItemKind::WoodPickaxe
-                    | ItemKind::StonePickaxe
-                    | ItemKind::Stick => 0.44,
-                    ItemKind::Log => 0.28,
-                    _ => 0.26,
-                };
+                        | ItemKind::StoneAxe
+                        | ItemKind::WoodPickaxe
+                        | ItemKind::StonePickaxe
+                        | ItemKind::Stick
+                )
+            );
+            let is_torch_or_lamp = matches!(
+                active_item,
+                Some(ItemKind::Torch | ItemKind::Lantern | ItemKind::Campfire)
+            );
+            let is_cube_or_log = active_item.is_some() && !is_tool && !is_torch_or_lamp;
+
+            // 3 fazlı vuruş eğrisinden konum + 3 eksen açı türetimi
+            let (sw_x, sw_y, sw_z, sw_p, sw_y_ang, sw_r) = match self.viewmodel.swing_style {
+                SwingStyle::ToolChop => (
+                    -strike * 0.14 + windup * 0.04,
+                    -strike * 0.10 + windup * 0.05 + recoil * 0.02,
+                    strike * 0.08 - windup * 0.04,
+                    strike * 1.05 - windup * 0.36 + recoil * 0.12,
+                    -strike * 0.52 + windup * 0.18,
+                    strike * 0.68 - windup * 0.22,
+                ),
+                SwingStyle::BarePunch => (
+                    -strike * 0.11 + windup * 0.03,
+                    strike * 0.02 - windup * 0.03,
+                    strike * 0.16 - windup * 0.05,
+                    strike * 0.55 - windup * 0.20,
+                    -strike * 0.35 + windup * 0.14,
+                    strike * 0.28,
+                ),
+                SwingStyle::PlaceBlock => (
+                    -strike * 0.05,
+                    -strike * 0.06,
+                    strike * 0.08,
+                    strike * 0.42,
+                    -strike * 0.15,
+                    strike * 0.12,
+                ),
+            };
+
+            if is_tool {
+                let item = active_item.unwrap();
+                let sp = Self::item_voxel_species(item);
                 let rgb = Self::item_tint_rgb(item);
+                // Tutulan alet (balta / kazma / çubuk) + kavrayan el
+                let tool_pitch = -0.18 + equip_pitch + sw_p + spr * 0.28 + sy * 2.2;
+                let tool_yaw = -0.26 + sw_y_ang - spr * 0.24 - sx * 2.2;
+                let tool_roll = -0.14 + sw_r + spr * 0.32;
+                let hand_euler = pack_vm_euler(
+                    -0.16 + equip_pitch + sw_p * 0.85 + spr * 0.22 + sy * 1.8,
+                    -0.42 + sw_y_ang * 0.85 - spr * 0.20 - sx * 1.8,
+                    0.18 + sw_r * 0.70 + spr * 0.26,
+                );
+                let tool_euler = pack_vm_euler(tool_pitch, tool_yaw, tool_roll);
+                let tx = 0.32 + bob_x + sx + sw_x - spr * 0.06;
+                let ty = -0.24 + bob_y + breath_y + sy + equip_drop_y + sw_y - spr * 0.04;
+                let tz = 0.54 + sw_z;
+
+                lists[SPECIES_VM_HAND].push(FloraInstance {
+                    pos_scale: [tx + 0.02, ty - 0.06, tz - 0.11, -(10.0 + 0.50)],
+                    rot_color: [hand_euler, 1.0, 1.0, 1.0],
+                });
                 lists[sp].push(FloraInstance {
+                    pos_scale: [tx - 0.01, ty + 0.02, tz + 0.04, -(10.0 + 0.46)],
+                    rot_color: [tool_euler, rgb[0], rgb[1], rgb[2]],
+                });
+            } else if is_cube_or_log {
+                let item = active_item.unwrap();
+                let sp = Self::item_voxel_species(item);
+                let rgb = Self::item_tint_rgb(item);
+                // İzometrik 38° blok tutuşu -> 3 yüzü net görünür!
+                let block_euler = pack_vm_euler(
+                    0.26 + equip_pitch + sw_p * 0.65 + sy * 1.6,
+                    0.66 + sw_y_ang * 0.55 - sx * 1.6,
+                    -0.08 + sw_r * 0.45,
+                );
+                let hand_euler = pack_vm_euler(
+                    -0.18 + equip_pitch + sw_p * 0.70 + sy * 1.5,
+                    -0.40 + sw_y_ang * 0.65 - sx * 1.5,
+                    0.22 + sw_r * 0.45,
+                );
+                let bx = 0.31 + bob_x + sx + sw_x * 0.75 - spr * 0.04;
+                let by = -0.24 + bob_y + breath_y + sy + equip_drop_y + sw_y * 0.75;
+                let bz = 0.56 + sw_z * 0.85;
+                lists[SPECIES_VM_HAND].push(FloraInstance {
+                    pos_scale: [bx + 0.03, by - 0.08, bz - 0.14, -(10.0 + 0.46)],
+                    rot_color: [hand_euler, 1.0, 1.0, 1.0],
+                });
+                lists[sp].push(FloraInstance {
+                    pos_scale: [bx, by - 0.01, bz + 0.02, -(10.0 + 0.25)],
+                    rot_color: [block_euler, rgb[0], rgb[1], rgb[2]],
+                });
+            } else if is_torch_or_lamp {
+                let item = active_item.unwrap();
+                let sp = Self::item_voxel_species(item);
+                let rgb = Self::item_tint_rgb(item);
+                let prop_euler = pack_vm_euler(
+                    -0.12 + equip_pitch + sw_p * 0.55 + sy * 1.4,
+                    -0.18 + sw_y_ang * 0.45 - sx * 1.4,
+                    -0.06 + sw_r * 0.35,
+                );
+                let hand_euler = pack_vm_euler(
+                    -0.20 + equip_pitch + sw_p * 0.60,
+                    -0.38 + sw_y_ang * 0.50,
+                    0.20,
+                );
+                let px = 0.31 + bob_x + sx + sw_x * 0.7;
+                let py = -0.25 + bob_y + breath_y + sy + equip_drop_y + sw_y * 0.7;
+                let pz = 0.55 + sw_z * 0.7;
+                lists[SPECIES_VM_HAND].push(FloraInstance {
+                    pos_scale: [px + 0.02, py - 0.07, pz - 0.11, -(10.0 + 0.46)],
+                    rot_color: [hand_euler, 1.0, 1.0, 1.0],
+                });
+                lists[sp].push(FloraInstance {
+                    pos_scale: [px, py - 0.02, pz + 0.03, -(10.0 + 0.28)],
+                    rot_color: [prop_euler, rgb[0], rgb[1], rgb[2]],
+                });
+            } else {
+                // Boş el / yumruk duruşu: sağ alttan açılı giren önkol + el
+                let hand_euler = pack_vm_euler(
+                    -0.16 + equip_pitch + sw_p + spr * 0.18 + sy * 1.8,
+                    -0.34 + sw_y_ang - spr * 0.16 - sx * 1.8,
+                    0.24 + sw_r + spr * 0.22,
+                );
+                lists[SPECIES_VM_HAND].push(FloraInstance {
                     pos_scale: [
-                        0.30 + bob_x + sw_x * 1.15,
-                        -0.21 + bob_y + sw_y * 1.15,
-                        0.56 + sw_z * 1.25,
-                        -(10.0 + held_scale),
+                        0.29 + bob_x + sx + sw_x - spr * 0.04,
+                        -0.27 + bob_y + breath_y + sy + equip_drop_y + sw_y,
+                        0.48 + sw_z,
+                        -(10.0 + 0.54),
                     ],
-                    rot_color: [swing_rad, rgb[0], rgb[1], rgb[2]],
+                    rot_color: [hand_euler, 1.0, 1.0, 1.0],
                 });
             }
         }
@@ -518,17 +741,23 @@ mod tests {
         let origin = DVec3::new(0.0, 80.0, 0.0);
 
         fx.trigger_swing();
-        fx.update(SWING_DURATION * 0.25, origin, true, true, seed, &mut inv);
-        fx.update(SWING_DURATION * 0.25, origin, true, true, seed, &mut inv);
+        fx.update(SWING_DURATION * 0.20, origin, true, true, seed, &mut inv);
+        fx.update(SWING_DURATION * 0.20, origin, true, true, seed, &mut inv);
         assert!(
-            (fx.viewmodel.swing_t - 0.5).abs() < 0.02,
-            "swing_t orta noktada ~0.5 olmali, gelen {}",
+            (fx.viewmodel.swing_t - 0.40).abs() < 0.02,
+            "swing_t darbe fazinda ~0.40 olmali, gelen {}",
             fx.viewmodel.swing_t
         );
         assert!(
-            fx.viewmodel.swing_arc() > 0.95,
-            "swing_arc tepe noktasinda ~1.0 olmali"
+            fx.viewmodel.swing_arc() > 0.70,
+            "swing_arc darbe aninda yuksek olmali"
         );
+        // 3 faz ve Euler paketleme doğrulaması
+        let (wu, st, rc) = swing_phases(0.11);
+        assert!(wu > 0.8 && st == 0.0 && rc == 0.0);
+        let packed = pack_vm_euler(-0.22, 0.66, -0.14);
+        assert!(packed.is_finite());
+        assert_eq!(packed.to_bits() & 0xF000_0000, 0x2000_0000);
 
         let mut lists: [Vec<FloraInstance>; FLORA_SPECIES_COUNT] =
             std::array::from_fn(|_| Vec::new());
@@ -542,11 +771,12 @@ mod tests {
         assert_eq!(lists[SPECIES_VM_PICKAXE].len(), 1);
         assert_eq!(lists[SPECIES_PARTICLE_CUBE].len(), 3);
 
-        // Süre sonunda sallanma sıfırlanmalı
-        for _ in 0..15 {
+        // Süre sonunda sallanma ve equip_t sıfırlanmalı/tamamlanmalı
+        for _ in 0..25 {
             fx.update(0.025, origin, false, false, seed, &mut inv);
         }
         assert_eq!(fx.viewmodel.swing_t, 0.0);
         assert_eq!(fx.viewmodel.swing_arc(), 0.0);
+        assert!((fx.viewmodel.equip_t - 1.0).abs() < 1e-4);
     }
 }
