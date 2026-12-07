@@ -441,13 +441,24 @@ impl MirugengApp {
             false
         };
 
+        let landed_logs = if self.start_screen.is_none() {
+            self.trees.update_falling(dt, self.seed)
+        } else {
+            Vec::new()
+        };
+        for pos in &landed_logs {
+            self.effects
+                .spawn_break_burst(*pos, [0.40, 0.26, 0.14], 12);
+        }
+        let trees_dirty = self.trees.has_active_falling() || !landed_logs.is_empty();
+
         let show_viewmodel = !overlay_open && !self.console.open;
         let active_item = self.inventory.active_item();
         let vm_state = (active_item, show_viewmodel);
         let effects_dirty =
             effects_was_active || self.effects.has_active_fx() || self.last_vm_state != vm_state;
 
-        if self.inventory.dirty_gpu || creatures_dirty || effects_dirty {
+        if self.inventory.dirty_gpu || creatures_dirty || effects_dirty || trees_dirty {
             self.inventory.dirty_gpu = false;
             self.last_vm_state = vm_state;
             let anchor = self.cached_flora_anchor;
@@ -470,6 +481,8 @@ impl MirugengApp {
                 }
             }
             self.inventory
+                .append_flora_instances(anchor, &mut self.merged_flora_scratch);
+            self.trees
                 .append_flora_instances(anchor, &mut self.merged_flora_scratch);
             self.creatures
                 .append_flora_instances(anchor, &mut self.merged_flora_scratch);

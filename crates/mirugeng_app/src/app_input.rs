@@ -850,7 +850,75 @@ impl MirugengApp {
     pub(crate) fn perform_hold_harvest(&mut self) {
         let eye = self.player.eye_position_f64();
         let (fwd, _, _) = self.player.basis();
-        if let Some((key, dist)) = crate::tree_harvest::raycast_tree_trunk(
+        let fwd_xz = glam::Vec2::new(fwd.x, fwd.z);
+        let style = self.current_swing_style();
+
+        // 1. Öncelik: Canlılara yumruk / darbe (4.2 m menzil)
+        if let Some((c_idx, _, _)) = self.creatures.raycast_creature(eye, fwd, 4.2) {
+            self.effects.trigger_swing_styled(style);
+            let dmg = if self
+                .inventory
+                .active_item()
+                .is_some_and(|k| !k.is_placeable())
+            {
+                2
+            } else {
+                1
+            };
+            if let Some((kind, hit_pos, hp, max_hp, killed)) =
+                self.creatures.hit_creature(c_idx, fwd_xz, dmg)
+            {
+                if killed {
+                    self.effects
+                        .spawn_break_burst(hit_pos, [0.92, 0.24, 0.20], 16);
+                    self.inventory
+                        .set_toast(format!("{} AVLANDI!", kind.label_tr()));
+                } else {
+                    self.effects
+                        .spawn_break_burst(hit_pos, [0.95, 0.34, 0.26], 10);
+                    self.inventory
+                        .set_toast(format!("{} [{}/{}]", kind.label_tr(), hp, max_hp));
+                }
+                self.inventory.dirty_gpu = true;
+                self.menu_dirty = true;
+            }
+            return;
+        }
+
+        // 2. Öncelik: Yerdeki devrik kütük segmentlerini parçalama (5.5 m menzil)
+        if let Some((log_idx, _, hit_pos)) = self.trees.raycast_fallen_log(eye, fwd, 5.5) {
+            self.effects.trigger_swing_styled(style);
+            let power = self
+                .inventory
+                .active_item()
+                .map_or(1, |k| k.tree_chop_power());
+            if let Some((log_pos, rem_hp, broken)) = self.trees.hit_fallen_log(log_idx, power) {
+                if broken {
+                    self.effects
+                        .spawn_break_burst(hit_pos, [0.46, 0.28, 0.14], 14);
+                    self.effects.spawn_drop(
+                        crate::inventory::ItemKind::Log,
+                        1,
+                        log_pos + glam::DVec3::new(0.0, 0.2, 0.0),
+                    );
+                    self.inventory.set_toast("KUTUK PARCALANDI! (+1 KUTUK)");
+                } else {
+                    self.effects
+                        .spawn_break_burst(hit_pos, [0.46, 0.28, 0.14], 10);
+                    self.inventory.set_toast(format!(
+                        "KUTUK [{}/{}]",
+                        crate::tree_harvest::FALLEN_LOG_MAX_HP - rem_hp,
+                        crate::tree_harvest::FALLEN_LOG_MAX_HP
+                    ));
+                }
+                self.inventory.dirty_gpu = true;
+                self.menu_dirty = true;
+            }
+            return;
+        }
+
+        // 3. Öncelik: Dikili ağaç gövdesini kesme -> devrilme (6.5 m menzil)
+        if let Some(hit) = crate::tree_harvest::raycast_tree_trunk(
             eye,
             fwd,
             6.5,
@@ -858,23 +926,20 @@ impl MirugengApp {
             &self.cached_base_flora,
             &self.trees.chopped,
         ) {
-            let tree_hit_pos = eye + fwd.as_dvec3() * dist as f64;
-            let style = self.current_swing_style();
+            let tree_hit_pos = eye + fwd.as_dvec3() * hit.dist as f64;
             self.effects.trigger_swing_styled(style);
             let power = self
                 .inventory
                 .active_item()
                 .map_or(1, |k| k.tree_chop_power());
-            let (dmg, felled) = self.trees.hit_tree(key, power);
+            let (dmg, felled) = self.trees.hit_tree(hit.key, power);
             if felled {
                 self.effects
                     .spawn_break_burst(tree_hit_pos, [0.42, 0.26, 0.14], 14);
-                for _ in 0..3 {
-                    self.effects
-                        .spawn_drop(crate::inventory::ItemKind::Log, 1, tree_hit_pos);
-                }
+                self.trees
+                    .spawn_falling_tree(hit.base_pos, fwd_xz, hit.scale);
                 self.inventory.dirty_gpu = true;
-                self.inventory.set_toast("AGAC KESILDI! (3 KUTUK DUSTU)");
+                self.inventory.set_toast("AGAC DEVRILIYOR!");
             } else {
                 self.effects
                     .spawn_break_burst(tree_hit_pos, [0.42, 0.26, 0.14], 10);
@@ -882,6 +947,7 @@ impl MirugengApp {
             }
             self.menu_dirty = true;
         } else {
+            // 4. Öncelik: Doğal araziyi küresel (~1.1 m çap) parçalama
             self.try_gather_terrain_resource();
         }
     }
@@ -910,20 +976,17 @@ impl MirugengApp {
         }
     }
 
-    /// Doğal araziye sol tıklandığında bakılan voksel malzemesine göre kırılma parçacığı ve fiziksel eşya düşürür.
+    /// Doğal araziye sol tıklandığında ~1.1 m çaplı gerçek voksel küre oyuğu açar,
+    /// etkilenen chunk'ları GPU'ya yükler, parçacık patlatır ve fiziksel eşya düşürür.
     fn try_gather_terrain_resource(&mut self) {
         let eye = self.player.eye_position_f64();
         let (fwd, _, _) = self.player.basis();
         let style = self.current_swing_style();
         self.effects.trigger_swing_styled(style);
         let mut t = 0.4f32;
-        while t < 9.0 {
+        while t < 6.5 {
             let p = eye + fwd.as_dvec3() * t as f64;
             if self.world.is_solid_at(p.as_vec3()) {
-                let vx = (p.x / 0.125).floor() as i32;
-                let vy = (p.y / 0.125).floor() as i32;
-                let vz = (p.z / 0.125).floor() as i32;
-                let mat = self.world.get_voxel(vx, vy, vz);
                 let drop_pos = p - fwd.as_dvec3() * 0.15 + glam::DVec3::new(0.0, 0.25, 0.0);
                 use crate::inventory::ItemKind;
                 use mirugeng_voxel::material;
@@ -932,90 +995,35 @@ impl MirugengApp {
                         .inventory
                         .active_item()
                         .is_some_and(|k| k.can_mine_stone());
-                match mat {
-                    material::WOOD
-                    | material::BIRCH_WOOD
-                    | material::LEAVES
-                    | material::BIRCH_LEAVES
-                    | material::AUTUMN_LEAVES => {
-                        self.effects
-                            .spawn_break_burst(drop_pos, ItemKind::Log.rgb(), 12);
-                        if self.inventory.survival_mode {
-                            for _ in 0..2 {
-                                self.effects.spawn_drop(ItemKind::Log, 1, drop_pos);
-                            }
+                let res = self.world.carve_sphere(p.as_vec3(), 0.55, can_mine_stone);
+                if res.carved_voxels > 0 {
+                    self.upload_carved_chunks(&res.dirty_chunks);
+                    let (drop_item, drop_count) = match res.dominant_material {
+                        material::WOOD
+                        | material::BIRCH_WOOD
+                        | material::LEAVES
+                        | material::BIRCH_LEAVES
+                        | material::AUTUMN_LEAVES => (ItemKind::Log, 1),
+                        material::STONE | material::MOSS_STONE | material::WET_GRAVEL => {
+                            (ItemKind::StoneBlock, 1)
+                        }
+                        material::BASALT | material::VOLCANIC_SAND => (ItemKind::BasaltBlock, 1),
+                        material::SAND => (ItemKind::SandstoneBlock, 1),
+                        material::SNOW => (ItemKind::SnowBlock, 1),
+                        material::CRYSTAL => (ItemKind::CoolLightBlock, 1),
+                        _ => (ItemKind::GrassBlock, 1),
+                    };
+                    self.effects
+                        .spawn_break_burst(drop_pos, drop_item.rgb(), 14);
+                    if self.inventory.survival_mode {
+                        for _ in 0..drop_count {
+                            self.effects.spawn_drop(drop_item, 1, drop_pos);
                         }
                     }
-                    material::STONE | material::MOSS_STONE | material::WET_GRAVEL => {
-                        if !can_mine_stone {
-                            self.effects
-                                .spawn_break_burst(drop_pos, ItemKind::StoneBlock.rgb(), 8);
-                            self.inventory.set_toast("TAS ICIN KAZMA GEREKLI!");
-                        } else {
-                            self.effects
-                                .spawn_break_burst(drop_pos, ItemKind::StoneBlock.rgb(), 12);
-                            if self.inventory.survival_mode {
-                                for _ in 0..2 {
-                                    self.effects.spawn_drop(ItemKind::StoneBlock, 1, drop_pos);
-                                }
-                            }
-                        }
-                    }
-                    material::BASALT | material::VOLCANIC_SAND => {
-                        if !can_mine_stone {
-                            self.effects
-                                .spawn_break_burst(drop_pos, ItemKind::BasaltBlock.rgb(), 8);
-                            self.inventory.set_toast("TAS ICIN KAZMA GEREKLI!");
-                        } else {
-                            self.effects
-                                .spawn_break_burst(drop_pos, ItemKind::BasaltBlock.rgb(), 12);
-                            if self.inventory.survival_mode {
-                                for _ in 0..2 {
-                                    self.effects.spawn_drop(ItemKind::BasaltBlock, 1, drop_pos);
-                                }
-                            }
-                        }
-                    }
-                    material::SAND => {
-                        self.effects
-                            .spawn_break_burst(drop_pos, ItemKind::SandstoneBlock.rgb(), 12);
-                        if self.inventory.survival_mode {
-                            for _ in 0..2 {
-                                self.effects.spawn_drop(ItemKind::SandstoneBlock, 1, drop_pos);
-                            }
-                        }
-                    }
-                    material::SNOW => {
-                        self.effects
-                            .spawn_break_burst(drop_pos, ItemKind::SnowBlock.rgb(), 12);
-                        if self.inventory.survival_mode {
-                            for _ in 0..2 {
-                                self.effects.spawn_drop(ItemKind::SnowBlock, 1, drop_pos);
-                            }
-                        }
-                    }
-                    material::CRYSTAL => {
-                        if !can_mine_stone {
-                            self.effects
-                                .spawn_break_burst(drop_pos, ItemKind::CoolLightBlock.rgb(), 8);
-                            self.inventory.set_toast("TAS ICIN KAZMA GEREKLI!");
-                        } else {
-                            self.effects
-                                .spawn_break_burst(drop_pos, ItemKind::CoolLightBlock.rgb(), 12);
-                            if self.inventory.survival_mode {
-                                self.effects.spawn_drop(ItemKind::CoolLightBlock, 1, drop_pos);
-                            }
-                        }
-                    }
-                    _ => {
-                        self.effects
-                            .spawn_break_burst(drop_pos, ItemKind::GrassBlock.rgb(), 10);
-                        if self.inventory.survival_mode {
-                            self.effects.spawn_drop(ItemKind::GrassBlock, 1, drop_pos);
-                        }
-                        self.inventory.vitals.feed(6.0, 1.5);
-                        self.inventory.set_toast("+ACLIK");
-                    }
+                } else if res.hit_hard_rock {
+                    self.effects
+                        .spawn_break_burst(drop_pos, ItemKind::StoneBlock.rgb(), 8);
+                    self.inventory.set_toast("TAS ICIN KAZMA GEREKLI!");
                 }
                 self.menu_dirty = true;
                 return;

@@ -409,6 +409,7 @@ impl SurvivalVitals {
         self.oxygen = 100.0;
     }
 
+    #[allow(dead_code)]
     pub fn feed(&mut self, hunger_gain: f32, hp_gain: f32) {
         self.hunger = (self.hunger + hunger_gain).clamp(0.0, 100.0);
         self.health = (self.health + hp_gain).clamp(0.0, 100.0);

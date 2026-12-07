@@ -3,7 +3,7 @@
 //! CPU tarafında hafif yapay zeka (gezinme, duraksama, oyuncudan ürküp kaçma, arazi/su hizalaması)
 //! çalıştırır; uzuv ve kanat animasyonları `shaders/flora.vert` üzerinde sıfır CPU yüküyle işlenir.
 
-use glam::DVec3;
+use glam::{DVec3, Vec2, Vec3};
 use mirugeng_render::flora::{
     FloraInstance, FLORA_SPECIES_COUNT, SPECIES_BUTTERFLY, SPECIES_DEER, SPECIES_DUCK,
     SPECIES_FOX, SPECIES_RABBIT,
@@ -57,6 +57,46 @@ impl CreatureKind {
             Self::Deer => 7.5,
         }
     }
+
+    pub const fn max_hp(self) -> u8 {
+        match self {
+            Self::Butterfly => 1,
+            Self::Rabbit => 3,
+            Self::Duck => 3,
+            Self::Fox => 5,
+            Self::Deer => 6,
+        }
+    }
+
+    pub const fn label_tr(self) -> &'static str {
+        match self {
+            Self::Butterfly => "KELEBEK",
+            Self::Rabbit => "TAVSAN",
+            Self::Fox => "TILKI",
+            Self::Duck => "ORDEK",
+            Self::Deer => "GEYIK",
+        }
+    }
+
+    const fn hit_radius(self) -> f64 {
+        match self {
+            Self::Butterfly => 0.45,
+            Self::Rabbit => 0.55,
+            Self::Duck => 0.55,
+            Self::Fox => 0.72,
+            Self::Deer => 0.95,
+        }
+    }
+
+    const fn hit_height_offset(self) -> f64 {
+        match self {
+            Self::Butterfly => 0.10,
+            Self::Rabbit => 0.32,
+            Self::Duck => 0.28,
+            Self::Fox => 0.45,
+            Self::Deer => 0.85,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -72,6 +112,9 @@ pub struct Creature {
     pub fleeing: bool,
     pub hop_phase: f32,
     pub fly_alt: f32,
+    pub hp: u8,
+    pub max_hp: u8,
+    pub knockback: Vec3,
 }
 
 pub struct CreatureSystem {
@@ -212,6 +255,7 @@ impl CreatureSystem {
             };
             let tint = self.pick_tint(kind);
             let timer = 1.2 + self.next_f32() * 3.8;
+            let max_hp = kind.max_hp();
             return Some(Creature {
                 kind,
                 pos: DVec3::new(wx, wy, wz),
@@ -224,6 +268,9 @@ impl CreatureSystem {
                 fleeing: false,
                 hop_phase: self.next_f32() * std::f32::consts::TAU,
                 fly_alt,
+                hp: max_hp,
+                max_hp,
+                knockback: Vec3::ZERO,
             });
         }
         None
@@ -361,6 +408,26 @@ impl CreatureSystem {
                 c.pos.y += (h - c.pos.y) * (10.0 * dt as f64).min(1.0);
             }
 
+            // Yumruk geri tepmesi (knockback) uygulaması ve sönümleme
+            if c.knockback.length_squared() > 1e-4 {
+                let mut nx = c.pos.x + (c.knockback.x * dt) as f64;
+                let mut nz = c.pos.z + (c.knockback.z * dt) as f64;
+                if diorama {
+                    nx = nx.clamp(-27.5, 27.5);
+                    nz = nz.clamp(-27.5, 27.5);
+                }
+                c.pos.x = nx;
+                c.pos.z = nz;
+                if !c.kind.is_aquatic() && !c.kind.is_flying() {
+                    let g = sample_landscape_height_m(nx as f32, nz as f32, seed) as f64;
+                    c.pos.y = (c.pos.y + (c.knockback.y * dt) as f64).max(g);
+                }
+                let damp = (1.0 - 7.5 * dt).max(0.0);
+                c.knockback.x *= damp;
+                c.knockback.z *= damp;
+                c.knockback.y = (c.knockback.y - 12.0 * dt).max(-4.0) * damp;
+            }
+
             self.creatures[idx] = c;
         }
 
@@ -377,6 +444,80 @@ impl CreatureSystem {
             true
         } else {
             false
+        }
+    }
+
+    /// Oyuncu görüş ışınına denk gelen en yakın canlıyı (`idx, dist, hit_pos`) döndürür.
+    pub fn raycast_creature(
+        &self,
+        origin: DVec3,
+        dir: Vec3,
+        max_dist: f32,
+    ) -> Option<(usize, f32, DVec3)> {
+        let d = dir.normalize_or_zero().as_dvec3();
+        if d.length_squared() < 1e-12 || max_dist <= 0.0 {
+            return None;
+        }
+        let max_d = max_dist as f64;
+        let mut best: Option<(usize, f32, DVec3)> = None;
+        for (idx, c) in self.creatures.iter().enumerate() {
+            let center = DVec3::new(
+                c.pos.x,
+                c.pos.y + c.kind.hit_height_offset() * c.scale as f64,
+                c.pos.z,
+            );
+            let radius = c.kind.hit_radius() * c.scale as f64;
+            let oc = origin - center;
+            let b = oc.dot(d);
+            let c_term = oc.length_squared() - radius * radius;
+            let disc = b * b - c_term;
+            if disc < 0.0 {
+                continue;
+            }
+            let t = (-b - disc.sqrt()).max(0.0);
+            if t <= max_d && (-b + disc.sqrt()) >= 0.0 {
+                let dist = t as f32;
+                if best.map_or(true, |(_, bd, _)| dist < bd) {
+                    best = Some((idx, dist, origin + d * t));
+                }
+            }
+        }
+        best
+    }
+
+    /// Canlıya yumruk/alet darbesi vurur: hasar düşer, geri tepme ve kaçış tetikler.
+    /// Canı biterse canlıyı siler; `(kind, hit_pos, remaining_hp, max_hp, killed)` döndürür.
+    pub fn hit_creature(
+        &mut self,
+        idx: usize,
+        dir_xz: Vec2,
+        damage: u8,
+    ) -> Option<(CreatureKind, DVec3, u8, u8, bool)> {
+        let c = self.creatures.get_mut(idx)?;
+        let dmg = damage.max(1);
+        let hit_pos = DVec3::new(
+            c.pos.x,
+            c.pos.y + c.kind.hit_height_offset() * c.scale as f64,
+            c.pos.z,
+        );
+        if c.hp <= dmg {
+            let kind = c.kind;
+            let max_hp = c.max_hp;
+            self.creatures.swap_remove(idx);
+            Some((kind, hit_pos, 0, max_hp, true))
+        } else {
+            c.hp -= dmg;
+            let push = if dir_xz.length_squared() > 1e-4 {
+                dir_xz.normalize()
+            } else {
+                Vec2::X
+            };
+            c.knockback = Vec3::new(push.x * 5.2, 2.2, push.y * 5.2);
+            c.fleeing = true;
+            c.moving = true;
+            c.target_yaw = push.x.atan2(push.y);
+            c.state_timer = 3.2;
+            Some((c.kind, hit_pos, c.hp, c.max_hp, false))
         }
     }
 
@@ -436,5 +577,45 @@ mod tests {
             let r_after = sys.creatures.iter().find(|c| c.kind == CreatureKind::Rabbit).unwrap();
             assert!(r_after.fleeing, "yaklaşınca tavşan ürküp kaçmalı");
         }
+    }
+
+    #[test]
+    fn test_creature_punch_knockback_and_defeat() {
+        let seed = mirugeng_voxel::WATER_TEST_SCENE_SEED;
+        let mut sys = CreatureSystem::new(seed);
+        let player = DVec3::new(0.0, LANDSCAPE_WATER_Y_M as f64 + 2.0, -18.0);
+        sys.update(0.05, player, seed);
+        let rabbit = sys
+            .creatures
+            .iter()
+            .find(|c| c.kind == CreatureKind::Rabbit)
+            .expect("tavsan olmali")
+            .clone();
+        sys.creatures.clear();
+        sys.creatures.push(rabbit);
+        let rpos = sys.creatures[0].pos;
+        let eye = rpos + DVec3::new(-2.0, 0.35, 0.0);
+        let dir = (rpos + DVec3::new(0.0, 0.32, 0.0) - eye)
+            .as_vec3()
+            .normalize();
+
+        let (hit_idx, dist, _) = sys
+            .raycast_creature(eye, dir, 4.2)
+            .expect("tavsana yumruk isabet etmeli");
+        assert_eq!(hit_idx, 0);
+        assert!(dist > 1.0 && dist < 3.0);
+
+        let (kind, _, hp1, max_hp, killed1) = sys.hit_creature(hit_idx, Vec2::X, 1).unwrap();
+        assert_eq!(kind, CreatureKind::Rabbit);
+        assert_eq!(max_hp, 3);
+        assert_eq!(hp1, 2);
+        assert!(!killed1);
+        assert!(sys.creatures[hit_idx].knockback.x > 4.0);
+        assert!(sys.creatures[hit_idx].fleeing);
+
+        let (_, _, hp2, _, killed2) = sys.hit_creature(hit_idx, Vec2::X, 2).unwrap();
+        assert_eq!(hp2, 0);
+        assert!(killed2);
+        assert!(sys.creatures.is_empty());
     }
 }

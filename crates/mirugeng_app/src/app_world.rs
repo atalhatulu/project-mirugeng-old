@@ -432,4 +432,46 @@ impl MirugengApp {
             }
         }
     }
+
+    /// Küre kazma (`carve_sphere`) sonrası kirlenen LOD 0 chunk'larını sıfır takılma ile GPU'ya yükler.
+    pub(crate) fn upload_carved_chunks(
+        &mut self,
+        dirty: &[(ChunkKey, [f32; 3], GreedyChunkMesh)],
+    ) {
+        if dirty.is_empty() {
+            return;
+        }
+        let vox_m = mirugeng_voxel::MICRO_VOXEL_M;
+        let uploads: Vec<DynamicChunkUpload<'_>> = dirty
+            .iter()
+            .map(|(key, origin, mesh)| DynamicChunkUpload {
+                key: *key,
+                origin: *origin,
+                voxel_m: vox_m,
+                aabb_min: [
+                    origin[0] + mesh.local_aabb_min[0],
+                    origin[1] + mesh.local_aabb_min[1],
+                    origin[2] + mesh.local_aabb_min[2],
+                ],
+                aabb_max: [
+                    origin[0] + mesh.local_aabb_max[0],
+                    origin[1] + mesh.local_aabb_max[1],
+                    origin[2] + mesh.local_aabb_max[2],
+                ],
+                vertex_bytes: bytemuck::cast_slice(&mesh.vertices),
+                index_bytes: bytemuck::cast_slice(&mesh.indices),
+                index_count: mesh.indices.len() as u32,
+                dir_index_counts: mesh.dir_index_counts,
+                water_vertex_bytes: bytemuck::cast_slice(&mesh.water_vertices),
+                water_index_bytes: bytemuck::cast_slice(&mesh.water_indices),
+                water_index_count: mesh.water_indices.len() as u32,
+                voxel_count: mesh.naive_quad_count / 6,
+            })
+            .collect();
+        if let Some(state) = self.render.as_mut() {
+            if let Err(e) = state.pipeline.update_dynamic_chunks(&state.ctx, &uploads) {
+                eprintln!("[Mirugeng] Kazma chunk GPU hatasi: {e}");
+            }
+        }
+    }
 }
