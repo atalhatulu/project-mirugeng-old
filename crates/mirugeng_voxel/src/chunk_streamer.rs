@@ -40,10 +40,10 @@ pub fn lod_aligned_xz_range_q(lod: usize, center_c: i32, quality: u8) -> (i32, i
     let q = (quality as usize).min(3);
     // Üst kademe (2x) biriminde yarıçaplar [LOD 0..8]; LOD 9 doğrudan chunk yarıçapı (2048 m/chunk -> ~75 km ufuk!)
     const PARENT_HALF: [[i32; 9]; 4] = [
-        [1, 1, 1, 2, 2, 2, 2, 2, 2], // 0: KISA   (~4.1 km ufuk)
-        [2, 2, 2, 2, 2, 2, 2, 3, 3], // 1: ORTA   (~6.1 km ufuk)
-        [3, 3, 3, 3, 3, 3, 3, 3, 4], // 2: YUKSEK (~12.3 km ufuk)
-        [3, 3, 3, 3, 3, 3, 3, 4, 4], // 3: ULTRA  (~24.6 km gezegen ufku)
+        [2, 1, 1, 2, 2, 2, 2, 2, 2], // 0: KISA   (~4.1 km ufuk, LOD 0 önde ~27 m)
+        [3, 2, 2, 2, 2, 2, 2, 3, 3], // 1: ORTA   (~6.1 km ufuk, LOD 0 önde ~38 m)
+        [4, 3, 3, 3, 3, 3, 3, 3, 4], // 2: YUKSEK (~12.3 km ufuk, LOD 0 önde ~49 m)
+        [5, 3, 3, 3, 3, 3, 3, 4, 4], // 3: ULTRA  (~24.6 km ufuk, LOD 0 önde ~59 m)
     ];
     const FAR_RADIUS: [i32; 4] = [2, 3, 6, 12];
 
