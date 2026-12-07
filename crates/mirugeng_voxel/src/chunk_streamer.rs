@@ -34,27 +34,35 @@ pub const LOD_VOXEL_M: [f32; LOD_COUNT] = [
     64.0,
 ];
 
+/// Kalite profiline göre (`0=KISA, 1=ORTA, 2=YUKSEK, 3=ULTRA`) varsayılan 10-kademeli LOD yarıçap tablosu.
+#[inline]
+pub const fn lod_preset_radii(quality: u8) -> [i32; LOD_COUNT] {
+    match quality {
+        0 => [2, 1, 1, 2, 2, 2, 2, 2, 2, 2],  // KISA (~4.1 km)
+        1 => [3, 2, 2, 2, 2, 2, 2, 3, 3, 3],  // ORTA (~6.1 km)
+        2 => [4, 3, 3, 3, 3, 3, 3, 3, 4, 6],  // YUKSEK (~12.3 km)
+        _ => [5, 3, 3, 3, 3, 3, 3, 4, 4, 12], // ULTRA (~24.6 km)
+    }
+}
+
+/// Verilen özel yarıçap değeriyle (`r`) üst kademeye tam `2x` hizalı X/Z aralığı.
+#[inline]
+pub fn lod_aligned_xz_range_r(lod: usize, center_c: i32, r: i32) -> (i32, i32) {
+    if lod < 9 {
+        let p = center_c.div_euclid(2);
+        let rad = r.clamp(1, 6);
+        ((p - rad) * 2, (p + rad + 1) * 2 - 1)
+    } else {
+        let rad = r.clamp(1, 16);
+        (center_c - rad, center_c + rad)
+    }
+}
+
 /// Kalite profiline göre (`0=DUSUK, 1=ORTA, 2=YUKSEK, 3=ULTRA`) üst kademeye tam `2x` hizalı X/Z aralığı.
 #[inline]
 pub fn lod_aligned_xz_range_q(lod: usize, center_c: i32, quality: u8) -> (i32, i32) {
-    let q = (quality as usize).min(3);
-    // Üst kademe (2x) biriminde yarıçaplar [LOD 0..8]; LOD 9 doğrudan chunk yarıçapı (2048 m/chunk -> ~75 km ufuk!)
-    const PARENT_HALF: [[i32; 9]; 4] = [
-        [2, 1, 1, 2, 2, 2, 2, 2, 2], // 0: KISA   (~4.1 km ufuk, LOD 0 önde ~27 m)
-        [3, 2, 2, 2, 2, 2, 2, 3, 3], // 1: ORTA   (~6.1 km ufuk, LOD 0 önde ~38 m)
-        [4, 3, 3, 3, 3, 3, 3, 3, 4], // 2: YUKSEK (~12.3 km ufuk, LOD 0 önde ~49 m)
-        [5, 3, 3, 3, 3, 3, 3, 4, 4], // 3: ULTRA  (~24.6 km ufuk, LOD 0 önde ~59 m)
-    ];
-    const FAR_RADIUS: [i32; 4] = [2, 3, 6, 12];
-
-    if lod < 9 {
-        let p = center_c.div_euclid(2);
-        let r = PARENT_HALF[q][lod];
-        ((p - r) * 2, (p + r + 1) * 2 - 1)
-    } else {
-        let r = FAR_RADIUS[q];
-        (center_c - r, center_c + r)
-    }
+    let radii = lod_preset_radii(quality);
+    lod_aligned_xz_range_r(lod, center_c, radii[lod.min(LOD_COUNT - 1)])
 }
 
 /// Varsayılan (ORTA) kalite profili için üst kademeye tam `2x` hizalı X/Z aralığı.
@@ -448,6 +456,8 @@ pub struct InfiniteChunkStreamer {
     last_zoom_centers: Option<[(i32, i32, i32); 3]>,
     last_fwd_xz: Vec3,
     lod_quality: u8,
+    lod_radii: [i32; LOD_COUNT],
+    forward_shift_ratio: f32,
     last_effective_quality: u8,
     quality_dirty: bool,
     initialized: bool,
@@ -546,6 +556,8 @@ impl InfiniteChunkStreamer {
             last_zoom_centers: None,
             last_fwd_xz: Vec3::Z,
             lod_quality: 1, // Varsayılan ORTA (~6.1 km ufuk)
+            lod_radii: lod_preset_radii(1),
+            forward_shift_ratio: 0.35,
             last_effective_quality: 1,
             quality_dirty: false,
             initialized: false,
@@ -563,8 +575,34 @@ impl InfiniteChunkStreamer {
 
     pub fn set_lod_quality(&mut self, quality: u8) {
         let q = quality.min(3);
-        if self.lod_quality != q {
+        let preset = lod_preset_radii(q);
+        if self.lod_quality != q || self.lod_radii != preset {
             self.lod_quality = q;
+            self.lod_radii = preset;
+            self.quality_dirty = true;
+        }
+    }
+
+    pub fn lod_radii(&self) -> [i32; LOD_COUNT] {
+        self.lod_radii
+    }
+
+    pub fn set_lod_radius(&mut self, lod: usize, radius: i32) {
+        if lod >= LOD_COUNT {
+            return;
+        }
+        let max_r = if lod == 9 { 16 } else { 6 };
+        let clamped = radius.clamp(1, max_r);
+        if self.lod_radii[lod] != clamped {
+            self.lod_radii[lod] = clamped;
+            self.quality_dirty = true;
+        }
+    }
+
+    pub fn set_forward_shift_ratio(&mut self, ratio: f32) {
+        let r = ratio.clamp(0.0, 0.55);
+        if (self.forward_shift_ratio - r).abs() > 1e-3 {
+            self.forward_shift_ratio = r;
             self.quality_dirty = true;
         }
     }
@@ -592,11 +630,11 @@ impl InfiniteChunkStreamer {
         for lod in 0..LOD_COUNT {
             let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
             let min_cy = (MIN_WORLD_Y_M / span).floor() as i32;
-            // Bakış yönüne hafif öne kaydırma (%35) — hem ön taraf uzağa gider hem etraf hızlı yüklenir
+            // Bakış yönüne hafif öne kaydırma (ayarlardan değiştirilebilir)
             let forward_shift_m = if lod <= 6 {
-                let (rx0, rx1) = lod_aligned_xz_range_q(lod, 0, quality);
+                let (rx0, rx1) = lod_aligned_xz_range_r(lod, 0, self.lod_radii[lod]);
                 let half_span_m = ((rx1 - rx0 + 1) as f32 * 0.5) * span;
-                half_span_m * 0.35
+                half_span_m * self.forward_shift_ratio
             } else {
                 0.0
             };
@@ -623,12 +661,18 @@ impl InfiniteChunkStreamer {
             })
         });
 
+        let radii_cur = self.lod_radii;
         let surf_cy_lod0 = ((ground_y / (GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[0])).ceil() as i32) + 2;
         let in_box = |key: ChunkKey, center: (i32, i32, i32), q_use: u8| -> bool {
             let (lod, cx, cy, cz) = key;
             let (ccx, ccy, ccz) = center;
-            let (x_min, x_max) = lod_aligned_xz_range_q(lod as usize, ccx, q_use);
-            let (z_min, z_max) = lod_aligned_xz_range_q(lod as usize, ccz, q_use);
+            let r_use = if q_use == quality {
+                radii_cur[lod as usize]
+            } else {
+                lod_preset_radii(q_use)[lod as usize]
+            };
+            let (x_min, x_max) = lod_aligned_xz_range_r(lod as usize, ccx, r_use);
+            let (z_min, z_max) = lod_aligned_xz_range_r(lod as usize, ccz, r_use);
             let (cy_min, mut cy_max) = lod_cy_range(lod as usize, ccy);
             if lod == 0 && (cx - ccx).abs() <= 2 && (cz - ccz).abs() <= 2 {
                 cy_max = cy_max.max(surf_cy_lod0);
@@ -712,8 +756,13 @@ impl InfiniteChunkStreamer {
                 let pending = &mut self.pending;
                 let mut enqueue_box = |lod: usize, center: (i32, i32, i32), q_use: u8, clear_lod: bool| {
                     let (ccx, ccy, ccz) = center;
-                    let (x_min, x_max) = lod_aligned_xz_range_q(lod, ccx, q_use);
-                    let (z_min, z_max) = lod_aligned_xz_range_q(lod, ccz, q_use);
+                    let r_use = if q_use == quality {
+                        radii_cur[lod]
+                    } else {
+                        lod_preset_radii(q_use)[lod]
+                    };
+                    let (x_min, x_max) = lod_aligned_xz_range_r(lod, ccx, r_use);
+                    let (z_min, z_max) = lod_aligned_xz_range_r(lod, ccz, r_use);
                     let (cy_min, cy_max) = lod_cy_range(lod, ccy);
                     let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
                     let smooth = use_smooth_for_lod(lod as u8);
@@ -903,8 +952,9 @@ impl InfiniteChunkStreamer {
                 self.last_zoom_centers = zoom_centers;
             }
 
-            let (x0_min, x0_max) = lod_aligned_xz_range_q(0, centers[0].0, quality.min(1));
-            let (z0_min, z0_max) = lod_aligned_xz_range_q(0, centers[0].2, quality.min(1));
+            let r0_use = self.lod_radii[0].min(3);
+            let (x0_min, x0_max) = lod_aligned_xz_range_r(0, centers[0].0, r0_use);
+            let (z0_min, z0_max) = lod_aligned_xz_range_r(0, centers[0].2, r0_use);
             let (cy0_min, cy0_max) = lod_cy_range(0, centers[0].1);
             let lod0_span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[0];
             let (lod0_cy_min, lod0_cy_max) = if !player_underground {

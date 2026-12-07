@@ -352,7 +352,8 @@ void main() {
         + 0.22 * noise2(v_world_pos.xz * 0.024 - mist_drift * 1.6);
     float h_falloff = exp(-max(v_world_pos.y - 64.0, 0.0) * 0.0095);
     float cam_h_thin = exp(-max(scene.cam_pos_time.y - 64.0, 0.0) * 0.008);
-    float near_haze = max(dist - 22.0, 0.0) * 0.00185 * h_falloff * cam_h_thin * mist_boost * mist_wisp;
+    float user_fog_scale = clamp(scene.fog_color_density.w / 0.00050, 0.0, 3.0);
+    float near_haze = max(dist - 22.0, 0.0) * 0.00185 * user_fog_scale * h_falloff * cam_h_thin * mist_boost * mist_wisp;
     float far_haze = max(dist - 32.0, 0.0) * scene.fog_color_density.w * (0.85 + 0.55 * h_falloff * mist_boost);
     float fog_f = 1.0 - exp(-(near_haze + far_haze));
 

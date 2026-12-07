@@ -355,7 +355,9 @@ impl MirugengApp {
         } else {
             None
         };
-        let tick = self.streamer.update(feet_p, forward, zoom_focus, 16);
+        let tick = self
+            .streamer
+            .update(feet_p, forward, zoom_focus, self.chunk_drain_per_frame);
         if let Some(cp) = tick.covered_parents {
             self.covered_parents = cp;
         }

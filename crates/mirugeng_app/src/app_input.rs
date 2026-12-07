@@ -687,6 +687,22 @@ impl MirugengApp {
                         }
                         return;
                     }
+                    if self.menu_open {
+                        if state == ElementState::Pressed {
+                            if let Some(st) = self.render.as_ref() {
+                                let ext = st.ctx.swapchain.extent;
+                                if let Some(idx) = menu_hit_test(
+                                    self.cursor_pos.0,
+                                    self.cursor_pos.1,
+                                    ext.width,
+                                    ext.height,
+                                ) {
+                                    self.activate_menu_item(idx, -1, event_loop);
+                                }
+                            }
+                        }
+                        return;
+                    }
                     if !self.cursor_locked {
                         self.right_mouse_looking = state == ElementState::Pressed;
                     } else if self.start_screen.is_none()
@@ -803,7 +819,7 @@ impl MirugengApp {
                                     ext.width,
                                     ext.height,
                                 ) {
-                                    self.activate_menu_item(idx, event_loop);
+                                    self.activate_menu_item(idx, 1, event_loop);
                                 }
                             }
                         }

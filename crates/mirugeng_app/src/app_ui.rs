@@ -169,7 +169,15 @@ impl MirugengApp {
     pub(crate) fn refresh_menu(&mut self) {
         let phase = self.sun_phase_label();
         let view = MenuViewState {
+            tab: self.menu_tab,
             lod_quality: self.lod_quality,
+            lod_radii: self.streamer.lod_radii(),
+            fog_density_mult: self.fog_density_mult,
+            forest_mist_mult: self.forest_mist_mult,
+            chunk_drain_per_frame: self.chunk_drain_per_frame,
+            forward_shift_ratio: self.forward_shift_ratio,
+            weather_label: self.weather.mode.label(),
+            wireframe: self.wireframe,
             cloud_mode: self.cloud_mode,
             shadows_enabled: self.shadows_enabled,
             fps_cap: self.fps_cap,
@@ -186,33 +194,134 @@ impl MirugengApp {
         self.menu_dirty = false;
     }
 
-    pub(crate) fn activate_menu_item(&mut self, idx: usize, event_loop: &ActiveEventLoop) {
+    pub(crate) fn activate_menu_item(
+        &mut self,
+        idx: usize,
+        delta: i32,
+        event_loop: &ActiveEventLoop,
+    ) {
+        // Üst sekme geçişleri (100=GENEL, 101=LOD L0-L9, 102=SIS & CHUNK)
+        if idx == crate::ui_menu::MENU_TAB_GENEL {
+            self.menu_tab = 0;
+            self.menu_dirty = true;
+            return;
+        } else if idx == crate::ui_menu::MENU_TAB_LOD {
+            self.menu_tab = 1;
+            self.menu_dirty = true;
+            return;
+        } else if idx == crate::ui_menu::MENU_TAB_SIS_CHUNK {
+            self.menu_tab = 2;
+            self.menu_dirty = true;
+            return;
+        }
+
+        if self.menu_tab == 1 {
+            // LOD 0..9 sınırları (Sol tık: +1, Sağ tık: -1)
+            if idx < 10 {
+                let cur = self.streamer.lod_radii()[idx];
+                self.streamer.set_lod_radius(idx, cur + delta);
+            } else if idx == 10 {
+                self.lod_quality = 1;
+                self.streamer.set_lod_quality(1);
+            }
+            self.menu_dirty = true;
+            return;
+        }
+
+        if self.menu_tab == 2 {
+            match idx {
+                0 => {
+                    self.fog_density_mult =
+                        (self.fog_density_mult + delta as f32 * 0.25).clamp(0.0, 3.0);
+                }
+                1 => {
+                    self.forest_mist_mult =
+                        (self.forest_mist_mult + delta as f32 * 0.25).clamp(0.0, 2.5);
+                }
+                2 => {
+                    const STEPS: [usize; 6] = [4, 8, 16, 24, 32, 48];
+                    let pos = STEPS
+                        .iter()
+                        .position(|&s| s == self.chunk_drain_per_frame)
+                        .unwrap_or(2) as i32;
+                    let next = (pos + delta).clamp(0, (STEPS.len() - 1) as i32) as usize;
+                    self.chunk_drain_per_frame = STEPS[next];
+                }
+                3 => {
+                    const SHIFTS: [f32; 4] = [0.0, 0.20, 0.35, 0.50];
+                    let pos = SHIFTS
+                        .iter()
+                        .position(|&s| (s - self.forward_shift_ratio).abs() < 0.05)
+                        .unwrap_or(2) as i32;
+                    let next = (pos + delta).clamp(0, (SHIFTS.len() - 1) as i32) as usize;
+                    self.forward_shift_ratio = SHIFTS[next];
+                    self.streamer
+                        .set_forward_shift_ratio(self.forward_shift_ratio);
+                }
+                4 => {
+                    self.weather.cycle_mode();
+                }
+                5 => {
+                    self.menu_open = false;
+                    self.map_open = true;
+                    self.map_dirty = true;
+                }
+                6 => self.wireframe = !self.wireframe,
+                7 => {
+                    self.lod_quality = 1;
+                    self.streamer.set_lod_quality(1);
+                    self.fog_density_mult = 1.0;
+                    self.forest_mist_mult = 1.0;
+                    self.chunk_drain_per_frame = 16;
+                    self.forward_shift_ratio = 0.35;
+                    self.streamer.set_forward_shift_ratio(0.35);
+                }
+                8 => {
+                    self.menu_open = false;
+                    self.set_cursor_lock(true);
+                }
+                9 => {
+                    self.save_current_world();
+                    event_loop.exit();
+                }
+                _ => {}
+            }
+            self.menu_dirty = true;
+            return;
+        }
+
+        // Sekme 0: GENEL
         match idx {
             0 => {
                 self.menu_open = false;
                 self.set_cursor_lock(true);
             }
             1 => {
-                self.lod_quality = (self.lod_quality + 1) % 4;
+                let next = (self.lod_quality as i32 + delta).rem_euclid(4) as u8;
+                self.lod_quality = next;
                 self.streamer.set_lod_quality(self.lod_quality);
             }
             2 => {
+                self.fog_density_mult =
+                    (self.fog_density_mult + delta as f32 * 0.25).clamp(0.0, 3.0);
+            }
+            3 => {
                 self.cloud_mode = match self.cloud_mode {
                     1 => 2,
                     2 => 0,
                     _ => 1,
                 };
             }
-            3 => self.shadows_enabled = !self.shadows_enabled,
-            4 => {
+            4 => self.shadows_enabled = !self.shadows_enabled,
+            5 => {
                 self.fps_cap = match self.fps_cap {
                     60 => 120,
                     120 => 0,
                     _ => 60,
                 };
             }
-            5 => self.auto_sun = !self.auto_sun,
-            6 => {
+            6 => self.auto_sun = !self.auto_sun,
+            7 => {
                 let sy = self.sun_direction().y;
                 self.sun_angle = if sy > 0.45 {
                     0.26
@@ -222,12 +331,7 @@ impl MirugengApp {
                     1.15
                 };
             }
-            7 => self.player.fly_mode = !self.player.fly_mode,
-            8 => {
-                self.menu_open = false;
-                self.map_open = true;
-                self.map_dirty = true;
-            }
+            8 => self.player.fly_mode = !self.player.fly_mode,
             9 => self.show_hud = !self.show_hud,
             10 => {
                 self.save_current_world();

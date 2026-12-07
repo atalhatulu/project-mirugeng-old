@@ -323,8 +323,13 @@ impl MirugengApp {
         let fog_rgb = base_fog
             .lerp(storm_fog, overcast * 0.65)
             .clamp(Vec3::ZERO, Vec3::ONE);
-        // Adaptive Fog: LOD menzili + biyom + gün doğumu/batımı + hava kapalılığı + irtifa duyarlı sis yoğunluğu
+        // Adaptive Fog: LOD menzili + biyom + gün doğumu/batımı + hava kapalılığı + irtifa + kullanıcı ayarı
         let alt_factor = (1.0 - ((eye.y - 120.0) / 700.0).clamp(0.0, 0.65)).clamp(0.35, 1.0);
+        let low_alt_mist = if eye.y < 180.0 {
+            0.45 + 0.55 * self.forest_mist_mult
+        } else {
+            1.0
+        };
         let adaptive_fog_density = match self.lod_quality {
             0 => 0.00095, // KISA
             1 => 0.00064, // ORTA
@@ -332,6 +337,8 @@ impl MirugengApp {
             _ => 0.00030, // ULTRA
         } * biome_fog_mult
             * alt_factor
+            * low_alt_mist
+            * self.fog_density_mult
             * (1.0 + sunset_t * 0.45 + overcast * 1.85);
 
         let cam_surf_y = sample_landscape_height_m(eye.x, eye.z, self.seed);

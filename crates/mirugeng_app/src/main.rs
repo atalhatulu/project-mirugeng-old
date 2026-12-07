@@ -105,6 +105,11 @@ pub(crate) struct MirugengApp {
     pub(crate) shadows_enabled: bool,
     pub(crate) cloud_mode: u32,
     pub(crate) lod_quality: u8,
+    pub(crate) menu_tab: u8,
+    pub(crate) fog_density_mult: f32,
+    pub(crate) forest_mist_mult: f32,
+    pub(crate) chunk_drain_per_frame: usize,
+    pub(crate) forward_shift_ratio: f32,
     pub(crate) fps_cap: u32,
     pub(crate) frozen_cull_vp: Option<(Mat4, DVec3)>,
     pub(crate) last_vp: Mat4,
@@ -325,6 +330,11 @@ impl MirugengApp {
             shadows_enabled: true,
             cloud_mode: 1,  // Varsayilan ORTA (ESC menusunden ULTRA acilabilir)
             lod_quality: 1, // Varsayilan ORTA (6.1 km sis ufku)
+            menu_tab: 0,
+            fog_density_mult: 1.0,
+            forest_mist_mult: 1.0,
+            chunk_drain_per_frame: 16,
+            forward_shift_ratio: 0.35,
             fps_cap: 60,    // Varsayilan 60 FPS kilit
             frozen_cull_vp: None,
             last_vp: Mat4::IDENTITY,

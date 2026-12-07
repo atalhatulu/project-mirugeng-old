@@ -987,7 +987,8 @@ void main() {
     float mist_wisp = 0.72
         + 0.34 * noise2(v_world_pos.xz * 0.0085 + mist_drift)
         + 0.22 * noise2(v_world_pos.xz * 0.024 - mist_drift * 1.6);
-    float ground_haze_sigma = 0.00185 * mist_boost * mist_wisp * exp(-max(cam_pos.y - 64.0, 0.0) * 0.008);
+    float user_fog_scale = clamp(base_sigma / 0.00050, 0.0, 3.0);
+    float ground_haze_sigma = 0.00185 * user_fog_scale * mist_boost * mist_wisp * exp(-max(cam_pos.y - 64.0, 0.0) * 0.008);
     float valley_mist_opt = max(dist - 22.0, 0.0)
         * ground_haze_sigma
         * exp(-MIST_H_FALLOFF * cam_h) * clamp(mist_integral, 0.0, 2.2);

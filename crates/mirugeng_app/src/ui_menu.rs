@@ -10,8 +10,20 @@ use mirugeng_render::{
 };
 use mirugeng_voxel::{get_or_build_atlas, ATLAS_H, ATLAS_W, LANDSCAPE_WATER_Y_M};
 
+pub const MENU_TAB_GENEL: usize = 100;
+pub const MENU_TAB_LOD: usize = 101;
+pub const MENU_TAB_SIS_CHUNK: usize = 102;
+
 pub struct MenuViewState<'a> {
+    pub tab: u8,
     pub lod_quality: u8,
+    pub lod_radii: [i32; 10],
+    pub fog_density_mult: f32,
+    pub forest_mist_mult: f32,
+    pub chunk_drain_per_frame: usize,
+    pub forward_shift_ratio: f32,
+    pub weather_label: &'a str,
+    pub wireframe: bool,
     pub cloud_mode: u32,
     pub shadows_enabled: bool,
     pub fps_cap: u32,
@@ -62,17 +74,54 @@ pub fn menu_hit_test(px: f32, py: f32, ext_w: u32, ext_h: u32) -> Option<usize> 
     if !(24..488).contains(&lx) {
         return None;
     }
+    // Üst sekme çubuğu (y = 58..82): 3 sekme
+    if (58..82).contains(&ly) {
+        let tab_w = (488 - 24) / 3;
+        let t = ((lx - 24) / tab_w).clamp(0, 2) as usize;
+        return Some(MENU_TAB_GENEL + t);
+    }
     for i in 0..11usize {
-        let y0 = 60 + i as i32 * 35;
-        if ly >= y0 && ly < y0 + 31 {
+        let y0 = 88 + i as i32 * 32;
+        if ly >= y0 && ly < y0 + 28 {
             return Some(i);
         }
     }
     None
 }
 
+fn format_lod_range_label(lod: usize, r: i32) -> String {
+    let vox_m = mirugeng_voxel::LOD_VOXEL_M[lod];
+    let span = 32.0 * vox_m;
+    let meters = if lod < 9 {
+        (r as f32 + 0.5) * 2.0 * span
+    } else {
+        r as f32 * span
+    };
+    if meters >= 1000.0 {
+        format!("R:{} (~{:.1}KM)", r, meters / 1000.0)
+    } else {
+        format!("R:{} (~{:.0}M)", r, meters)
+    }
+}
+
 pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
-    canvas.draw_panel_frame("MIRUGENG AYARLAR", Some("OYUN VE GORUNTU SECENEKLERI"));
+    let subtitle = match st.tab {
+        1 => "LOD 0..9 SINIRLARI (SOL:+  SAG:-)",
+        2 => "SIS, CHUNK VE DUNYA (SOL:+  SAG:-)",
+        _ => "OYUN VE GORUNTU SECENEKLERI",
+    };
+    canvas.draw_panel_frame("MIRUGENG AYARLAR", Some(subtitle));
+
+    // 3 Üst Sekme: GENEL | LOD (L0-L9) | SIS & CHUNK
+    let tabs = [("GENEL", 0u8), ("LOD L0-L9", 1u8), ("SIS & CHUNK", 2u8)];
+    let tab_w = 152usize;
+    for (ti, &(t_lbl, t_id)) in tabs.iter().enumerate() {
+        let x0 = 24 + ti * (tab_w + 4);
+        let active = st.tab == t_id;
+        let hovered = st.hovered_idx == Some(MENU_TAB_GENEL + ti);
+        let col = if active { HUD_CYAN } else { HUD_WHITE };
+        canvas.draw_button(x0, 58, tab_w, 24, t_lbl, None, active || hovered, col);
+    }
 
     let on_off = |b: bool, on_col: u8, off_col: u8| -> (&'static str, u8) {
         if b {
@@ -82,51 +131,137 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
         }
     };
 
-    let cld_val = match st.cloud_mode {
-        2 => ("ULTRA", HUD_GREEN),
-        1 => ("MED", HUD_GOLD),
-        _ => ("KAPALI", HUD_RED),
-    };
-    let csm_val = on_off(st.shadows_enabled, HUD_GREEN, HUD_RED);
-    let fps_str = match st.fps_cap {
-        60 => "60 FPS",
-        120 => "120 FPS",
-        _ => "SINIRSIZ",
-    };
-    let fps_val = (fps_str, if st.fps_cap == 60 { HUD_GREEN } else { HUD_GOLD });
-    let auto_val = on_off(st.auto_sun, HUD_GREEN, HUD_WHITE);
-    let sun_val = (st.sun_phase, HUD_GOLD);
-    let lod_val = match st.lod_quality {
-        0 => ("KISA (4.1KM)", HUD_WHITE),
-        1 => ("ORTA (6.1KM)", HUD_GOLD),
-        2 => ("YUKSEK (12.3KM)", HUD_GREEN),
-        _ => ("ULTRA (24.6KM)", HUD_GREEN),
-    };
-    let hud_val = on_off(st.show_hud, HUD_GREEN, HUD_RED);
-    let fly_val = on_off(st.fly_mode, HUD_GREEN, HUD_WHITE);
+    if st.tab == 1 {
+        const VOX_TAGS: [&str; 10] = [
+            "L0 (12.5CM)",
+            "L1 (25CM)",
+            "L2 (50CM)",
+            "L3 (1.0M)",
+            "L4 (2.0M)",
+            "L5 (4.0M)",
+            "L6 (8.0M)",
+            "L7 (16M)",
+            "L8 (32M)",
+            "L9 (64M)",
+        ];
+        for lod in 0..10usize {
+            let y0 = 88 + lod * 32;
+            let val_s = format_lod_range_label(lod, st.lod_radii[lod]);
+            let val_col = if lod == 0 {
+                HUD_CYAN
+            } else if lod <= 3 {
+                HUD_GREEN
+            } else {
+                HUD_GOLD
+            };
+            canvas.draw_button(
+                24,
+                y0,
+                464,
+                28,
+                VOX_TAGS[lod],
+                Some((&val_s, val_col)),
+                st.hovered_idx == Some(lod),
+                HUD_WHITE,
+            );
+        }
+        canvas.draw_button(
+            24,
+            88 + 10 * 32,
+            464,
+            28,
+            "VARSAYILANA SIFIRLA (ORTA)",
+            None,
+            st.hovered_idx == Some(10),
+            HUD_GOLD,
+        );
+    } else if st.tab == 2 {
+        let fog_pct = format!("{}%", (st.fog_density_mult * 100.0).round() as i32);
+        let mist_pct = format!("{}%", (st.forest_mist_mult * 100.0).round() as i32);
+        let chunk_spd = format!("{} / KARE", st.chunk_drain_per_frame);
+        let shift_pct = format!("{}%", (st.forward_shift_ratio * 100.0).round() as i32);
+        let wire_val = on_off(st.wireframe, HUD_GOLD, HUD_WHITE);
+        let rows: [(&str, Option<(&str, u8)>, u8); 10] = [
+            (
+                "SIS YOGUNLUGU",
+                Some((&fog_pct, if st.fog_density_mult > 0.01 { HUD_CYAN } else { HUD_RED })),
+                HUD_WHITE,
+            ),
+            (
+                "ORMAN PUSU",
+                Some((&mist_pct, if st.forest_mist_mult > 0.01 { HUD_GREEN } else { HUD_RED })),
+                HUD_WHITE,
+            ),
+            ("CHUNK HIZI", Some((&chunk_spd, HUD_GOLD)), HUD_WHITE),
+            ("CHUNK ON KAYDIRMA", Some((&shift_pct, HUD_CYAN)), HUD_WHITE),
+            ("HAVA DURUMU (F8)", Some((st.weather_label, HUD_GOLD)), HUD_WHITE),
+            ("HARITA / ATLAS (M)", Some(("AC", HUD_CYAN)), HUD_WHITE),
+            ("TELKAFES (WIREFRAME)", Some(wire_val), HUD_WHITE),
+            ("VARSAYILANA SIFIRLA", None, HUD_GOLD),
+            ("DEVAM ET (ESC)", None, HUD_GREEN),
+            ("OYUNDAN CIK", None, HUD_RED),
+        ];
+        for (i, (label, val, col)) in rows.iter().enumerate() {
+            let y0 = 88 + i * 32;
+            canvas.draw_button(24, y0, 464, 28, label, *val, st.hovered_idx == Some(i), *col);
+        }
+    } else {
+        let cld_val = match st.cloud_mode {
+            2 => ("ULTRA", HUD_GREEN),
+            1 => ("MED", HUD_GOLD),
+            _ => ("KAPALI", HUD_RED),
+        };
+        let csm_val = on_off(st.shadows_enabled, HUD_GREEN, HUD_RED);
+        let fps_str = match st.fps_cap {
+            60 => "60 FPS",
+            120 => "120 FPS",
+            _ => "SINIRSIZ",
+        };
+        let fps_val = (fps_str, if st.fps_cap == 60 { HUD_GREEN } else { HUD_GOLD });
+        let auto_val = on_off(st.auto_sun, HUD_GREEN, HUD_WHITE);
+        let sun_val = (st.sun_phase, HUD_GOLD);
+        let lod_val = match st.lod_quality {
+            0 => ("KISA (4.1KM)", HUD_WHITE),
+            1 => ("ORTA (6.1KM)", HUD_GOLD),
+            2 => ("YUKSEK (12.3KM)", HUD_GREEN),
+            _ => ("ULTRA (24.6KM)", HUD_GREEN),
+        };
+        let fog_pct = format!("{}%", (st.fog_density_mult * 100.0).round() as i32);
+        let hud_val = on_off(st.show_hud, HUD_GREEN, HUD_RED);
+        let fly_val = on_off(st.fly_mode, HUD_GREEN, HUD_WHITE);
 
-    let items: [(&str, Option<(&str, u8)>, u8); 11] = [
-        ("DEVAM ET (ESC)", None, HUD_GREEN),
-        ("LOD KALITESI", Some(lod_val), HUD_WHITE),
-        ("BULUTLAR", Some(cld_val), HUD_WHITE),
-        ("GOLGELER (CSM)", Some(csm_val), HUD_WHITE),
-        ("FPS KILIDI", Some(fps_val), HUD_WHITE),
-        ("GUN/GECE DONGUSU", Some(auto_val), HUD_WHITE),
-        ("ZAMAN / GUNES", Some(sun_val), HUD_WHITE),
-        ("UCUS MODU (FLY)", Some(fly_val), HUD_WHITE),
-        ("HARITA / ATLAS (M)", Some(("AC", HUD_CYAN)), HUD_WHITE),
-        ("DEBUG HUD (F3)", Some(hud_val), HUD_WHITE),
-        ("OYUNDAN CIK", None, HUD_RED),
-    ];
+        let items: [(&str, Option<(&str, u8)>, u8); 11] = [
+            ("DEVAM ET (ESC)", None, HUD_GREEN),
+            ("LOD PROFILI", Some(lod_val), HUD_WHITE),
+            (
+                "SIS YOGUNLUGU",
+                Some((&fog_pct, if st.fog_density_mult > 0.01 { HUD_CYAN } else { HUD_RED })),
+                HUD_WHITE,
+            ),
+            ("BULUTLAR", Some(cld_val), HUD_WHITE),
+            ("GOLGELER (CSM)", Some(csm_val), HUD_WHITE),
+            ("FPS KILIDI", Some(fps_val), HUD_WHITE),
+            ("GUN/GECE DONGUSU", Some(auto_val), HUD_WHITE),
+            ("ZAMAN / GUNES", Some(sun_val), HUD_WHITE),
+            ("UCUS MODU (FLY)", Some(fly_val), HUD_WHITE),
+            ("DEBUG HUD (F3)", Some(hud_val), HUD_WHITE),
+            ("OYUNDAN CIK", None, HUD_RED),
+        ];
 
-    for (i, (label, val, col)) in items.iter().enumerate() {
-        let y0 = 60 + i * 35;
-        let hovered = st.hovered_idx == Some(i);
-        canvas.draw_button(24, y0, 464, 31, label, *val, hovered, *col);
+        for (i, (label, val, col)) in items.iter().enumerate() {
+            let y0 = 88 + i * 32;
+            canvas.draw_button(24, y0, 464, 28, label, *val, st.hovered_idx == Some(i), *col);
+        }
     }
 
-    canvas.fill_rect(24, 450, 464, 1, HUD_BORDER);
-    canvas.draw_text_at(24, 461, "F8: HAVA   F9: KESIF   G: SUZUL   2xSPC: UCUS   Z: ZOOM   M: HARITA   ESC", HUD_MUTED, 1);
+    canvas.fill_rect(24, 446, 464, 1, HUD_BORDER);
+    canvas.draw_text_at(
+        24,
+        458,
+        "SOL TIK: ARTTIR / SEC   SAG TIK: AZALT   ESC: KAPAT",
+        HUD_MUTED,
+        1,
+    );
 }
 
 pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
