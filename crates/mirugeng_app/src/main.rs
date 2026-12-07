@@ -15,6 +15,7 @@ mod inventory;
 mod player;
 mod spawn;
 mod start_menu;
+mod tree_harvest;
 mod ui_menu;
 mod weather;
 mod world_gen;
@@ -139,6 +140,7 @@ pub(crate) struct MirugengApp {
     pub(crate) merged_flora_scratch: [Vec<mirugeng_render::flora::FloraInstance>;
         mirugeng_render::flora::FLORA_SPECIES_COUNT],
     pub(crate) creatures: creatures::CreatureSystem,
+    pub(crate) trees: tree_harvest::TreeHarvestState,
     pub(crate) inventory: inventory::InventoryState,
     pub(crate) console: console::ConsoleState,
     pub(crate) cursor_pos: (f32, f32),
@@ -344,6 +346,7 @@ impl MirugengApp {
             cached_base_flora: std::array::from_fn(|_| Vec::new()),
             merged_flora_scratch: std::array::from_fn(|_| Vec::new()),
             creatures: creatures::CreatureSystem::new(seed),
+            trees: tree_harvest::TreeHarvestState::new(),
             inventory: inventory::InventoryState::new(),
             console: console::ConsoleState::new(),
             cursor_pos: (0.0, 0.0),

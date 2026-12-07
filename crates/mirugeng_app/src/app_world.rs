@@ -55,6 +55,11 @@ impl MirugengApp {
                     scale: o.scale,
                 })
                 .collect(),
+            chopped_trees: {
+                let mut v: Vec<(i32, i32)> = self.trees.chopped.iter().copied().collect();
+                v.sort_unstable();
+                v
+            },
         };
         if let Err(e) = save_world(&save) {
             eprintln!("[Mirugeng] Dunya kayit hatasi: {e}");
@@ -99,7 +104,12 @@ impl MirugengApp {
         let saved_hotbar = w.hotbar;
         let saved_counts = w.counts;
         let saved_objects = w.objects;
+        let saved_trees = w.chopped_trees;
         self.start_async_world_load(w.seed, true, false);
+        self.trees.chopped.clear();
+        for key in saved_trees {
+            self.trees.chopped.insert(key);
+        }
         self.inventory.survival_mode = saved_survival;
         for (i, &kidx) in saved_hotbar.iter().take(9).enumerate() {
             self.inventory.hotbar[i] = if kidx >= 0 {
@@ -108,9 +118,8 @@ impl MirugengApp {
                 None
             };
         }
-        if saved_counts.len() == self.inventory.counts.len() {
-            self.inventory.counts.copy_from_slice(&saved_counts);
-        }
+        let copy_len = saved_counts.len().min(self.inventory.counts.len());
+        self.inventory.counts[..copy_len].copy_from_slice(&saved_counts[..copy_len]);
         for o in saved_objects {
             if let Some(kind) = crate::inventory::ItemKind::from_index(o.kind_idx) {
                 self.inventory.place(
@@ -142,6 +151,7 @@ impl MirugengApp {
         self.cached_flora_anchor = glam::DVec3::ZERO;
         self.cached_base_flora = std::array::from_fn(|_| Vec::new());
         self.creatures.clear(new_seed);
+        self.trees.clear();
         self.inventory.reset_for_new_world();
         self.set_cursor_lock(false);
 

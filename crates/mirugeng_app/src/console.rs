@@ -206,6 +206,12 @@ fn parse_item_alias(s: &str) -> Option<ItemKind> {
     match s {
         "tas" | "stone" => Some(ItemKind::StoneBlock),
         "ahsap" | "odun" | "wood" => Some(ItemKind::WoodBlock),
+        "kutuk" | "log" => Some(ItemKind::Log),
+        "cubuk" | "stick" => Some(ItemKind::Stick),
+        "balta" | "tbalta" | "axe" | "woodaxe" => Some(ItemKind::WoodAxe),
+        "kazma" | "tkazma" | "pickaxe" | "woodpickaxe" => Some(ItemKind::WoodPickaxe),
+        "sbalta" | "tasbalta" | "stoneaxe" => Some(ItemKind::StoneAxe),
+        "skazma" | "taskazma" | "stonepickaxe" => Some(ItemKind::StonePickaxe),
         "kum" | "kumtasi" | "sand" | "sandstone" => Some(ItemKind::SandstoneBlock),
         "bazalt" | "basalt" => Some(ItemKind::BasaltBlock),
         "cimen" | "grass" => Some(ItemKind::GrassBlock),
@@ -445,6 +451,48 @@ mod tests {
             ConsoleAction::GiveItem {
                 item: Some(ItemKind::StoneBlock),
                 count: 32
+            }
+        );
+        assert_eq!(
+            parse_command("/give kutuk 8"),
+            ConsoleAction::GiveItem {
+                item: Some(ItemKind::Log),
+                count: 8
+            }
+        );
+        assert_eq!(
+            parse_command("/give stick 4"),
+            ConsoleAction::GiveItem {
+                item: Some(ItemKind::Stick),
+                count: 4
+            }
+        );
+        assert_eq!(
+            parse_command("/give axe 1"),
+            ConsoleAction::GiveItem {
+                item: Some(ItemKind::WoodAxe),
+                count: 1
+            }
+        );
+        assert_eq!(
+            parse_command("/give kazma 1"),
+            ConsoleAction::GiveItem {
+                item: Some(ItemKind::WoodPickaxe),
+                count: 1
+            }
+        );
+        assert_eq!(
+            parse_command("/give stoneaxe 1"),
+            ConsoleAction::GiveItem {
+                item: Some(ItemKind::StoneAxe),
+                count: 1
+            }
+        );
+        assert_eq!(
+            parse_command("/give stonepickaxe 1"),
+            ConsoleAction::GiveItem {
+                item: Some(ItemKind::StonePickaxe),
+                count: 1
             }
         );
         assert_eq!(

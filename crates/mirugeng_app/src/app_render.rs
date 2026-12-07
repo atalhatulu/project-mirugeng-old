@@ -407,7 +407,21 @@ impl MirugengApp {
             let anchor = self.cached_flora_anchor;
             for sp in 0..mirugeng_render::flora::FLORA_SPECIES_COUNT {
                 self.merged_flora_scratch[sp].clear();
-                self.merged_flora_scratch[sp].extend_from_slice(&self.cached_base_flora[sp]);
+                if (mirugeng_render::flora::SPECIES_TREE_BASE
+                    ..mirugeng_render::flora::SPECIES_OBJ_BASE)
+                    .contains(&sp)
+                    && !self.trees.chopped.is_empty()
+                {
+                    self.merged_flora_scratch[sp].extend(
+                        self.cached_base_flora[sp].iter().copied().filter(|inst| {
+                            let wx = anchor.x + inst.pos_scale[0] as f64;
+                            let wz = anchor.z + inst.pos_scale[2] as f64;
+                            !self.trees.is_chopped(wx, wz)
+                        }),
+                    );
+                } else {
+                    self.merged_flora_scratch[sp].extend_from_slice(&self.cached_base_flora[sp]);
+                }
             }
             self.inventory
                 .append_flora_instances(anchor, &mut self.merged_flora_scratch);

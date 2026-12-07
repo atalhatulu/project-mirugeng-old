@@ -76,19 +76,31 @@ impl MirugengApp {
                             self.cursor_pos.1,
                             ext.width,
                             ext.height,
+                            self.inventory.survival_mode,
                         );
-                        let (hover_idx, hover_recipe) = match hit {
+                        let (hover_idx, hover_tray, hover_recipe) = match hit {
+                            Some(crate::inventory::InventoryHit::BagSlot(slot)) => {
+                                (Some(slot), None, None)
+                            }
                             Some(crate::inventory::InventoryHit::CatalogItem(item)) => (
                                 crate::inventory::ALL_ITEMS.iter().position(|&k| k == item),
                                 None,
+                                None,
                             ),
-                            Some(crate::inventory::InventoryHit::CraftRecipe(r)) => (None, Some(r)),
-                            _ => (None, None),
+                            Some(crate::inventory::InventoryHit::TraySlot(t)) => {
+                                (None, Some(t), None)
+                            }
+                            Some(crate::inventory::InventoryHit::TrayCraft(r)) => {
+                                (None, None, Some(r))
+                            }
+                            _ => (None, None, None),
                         };
                         if hover_idx != self.inventory.hovered_item
+                            || hover_tray != self.inventory.hovered_tray
                             || hover_recipe != self.inventory.hovered_recipe
                         {
                             self.inventory.hovered_item = hover_idx;
+                            self.inventory.hovered_tray = hover_tray;
                             self.inventory.hovered_recipe = hover_recipe;
                             self.menu_dirty = true;
                         }
@@ -306,7 +318,12 @@ impl MirugengApp {
                             }
                             if code == KeyCode::Escape {
                                 if !event.repeat {
-                                    if self.map_open {
+                                    if self.inventory.open {
+                                        self.inventory.return_all_tray_items();
+                                        self.inventory.open = false;
+                                        self.menu_dirty = true;
+                                        self.set_cursor_lock(true);
+                                    } else if self.map_open {
                                         self.map_open = false;
                                         self.genesis_active = false;
                                         self.menu_dirty = true;
@@ -494,6 +511,7 @@ impl MirugengApp {
                                             self.map_open = false;
                                             self.set_cursor_lock(false);
                                         } else {
+                                            self.inventory.return_all_tray_items();
                                             self.set_cursor_lock(true);
                                         }
                                         self.menu_dirty = true;
@@ -619,15 +637,54 @@ impl MirugengApp {
             }
             WindowEvent::MouseInput { state, button, .. } => match button {
                 MouseButton::Right => {
+                    if self.inventory.open {
+                        if state == ElementState::Pressed {
+                            if let Some(st) = self.render.as_ref() {
+                                let ext = st.ctx.swapchain.extent;
+                                if let Some(hit) = crate::inventory::inventory_hit_test(
+                                    self.cursor_pos.0,
+                                    self.cursor_pos.1,
+                                    ext.width,
+                                    ext.height,
+                                    self.inventory.survival_mode,
+                                ) {
+                                    match hit {
+                                        crate::inventory::InventoryHit::BagSlot(slot) => {
+                                            if let Some(item) = self.inventory.bag_item_at(slot) {
+                                                self.inventory.assign_item_to_active(item);
+                                                self.menu_dirty = true;
+                                            }
+                                        }
+                                        crate::inventory::InventoryHit::CatalogItem(item) => {
+                                            self.inventory.assign_item_to_active(item);
+                                            self.menu_dirty = true;
+                                        }
+                                        crate::inventory::InventoryHit::TraySlot(slot) => {
+                                            self.inventory.return_tray_slot(slot);
+                                            self.menu_dirty = true;
+                                        }
+                                        crate::inventory::InventoryHit::HotbarSlot(slot) => {
+                                            self.inventory.select_slot(slot);
+                                            self.menu_dirty = true;
+                                        }
+                                        crate::inventory::InventoryHit::TrayCraft(_) => {}
+                                    }
+                                }
+                            }
+                        }
+                        return;
+                    }
                     if !self.cursor_locked {
                         self.right_mouse_looking = state == ElementState::Pressed;
                     } else if self.start_screen.is_none()
                         && !self.menu_open
                         && !self.map_open
-                        && !self.inventory.open
                     {
                         if state == ElementState::Pressed {
                             if let Some(item) = self.inventory.active_item() {
+                                if !item.is_placeable() {
+                                    return;
+                                }
                                 if item.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE {
                                     if let Some((pos, _)) = self.compute_place_target() {
                                         self.inventory.drag_place_start = Some(pos);
@@ -680,18 +737,37 @@ impl MirugengApp {
                                     self.cursor_pos.1,
                                     ext.width,
                                     ext.height,
+                                    self.inventory.survival_mode,
                                 ) {
                                     match hit {
+                                        crate::inventory::InventoryHit::BagSlot(slot) => {
+                                            if let Some(item) = self.inventory.bag_item_at(slot) {
+                                                self.inventory.move_to_tray(item);
+                                                self.menu_dirty = true;
+                                            }
+                                        }
                                         crate::inventory::InventoryHit::CatalogItem(item) => {
                                             self.inventory.assign_item_to_active(item);
                                             self.menu_dirty = true;
                                         }
-                                        crate::inventory::InventoryHit::CraftRecipe(r_idx) => {
-                                            self.inventory.craft(r_idx);
+                                        crate::inventory::InventoryHit::TraySlot(slot) => {
+                                            self.inventory.return_tray_slot(slot);
+                                            self.menu_dirty = true;
+                                        }
+                                        crate::inventory::InventoryHit::TrayCraft(row_idx) => {
+                                            self.inventory.craft_from_tray_row(row_idx);
                                             self.menu_dirty = true;
                                         }
                                         crate::inventory::InventoryHit::HotbarSlot(slot) => {
-                                            self.inventory.select_slot(slot);
+                                            if self.inventory.survival_mode
+                                                && slot == self.inventory.active_slot
+                                            {
+                                                if let Some(item) = self.inventory.hotbar[slot] {
+                                                    self.inventory.move_to_tray(item);
+                                                }
+                                            } else {
+                                                self.inventory.select_slot(slot);
+                                            }
                                             self.menu_dirty = true;
                                         }
                                     }
@@ -772,6 +848,27 @@ impl MirugengApp {
                     self.menu_dirty = true;
                 }
             }
+        } else if let Some((key, _dist)) = crate::tree_harvest::raycast_tree_trunk(
+            eye,
+            fwd,
+            6.5,
+            self.cached_flora_anchor,
+            &self.cached_base_flora,
+            &self.trees.chopped,
+        ) {
+            let power = self
+                .inventory
+                .active_item()
+                .map_or(1, |k| k.tree_chop_power());
+            let (dmg, felled) = self.trees.hit_tree(key, power);
+            if felled {
+                self.inventory.add_item(crate::inventory::ItemKind::Log, 3);
+                self.inventory.dirty_gpu = true;
+                self.inventory.set_toast("+3 KUTUK");
+            } else {
+                self.inventory.set_toast(format!("AGAC [{}/4]", dmg));
+            }
+            self.menu_dirty = true;
         } else {
             self.try_gather_terrain_resource();
         }
@@ -791,22 +888,35 @@ impl MirugengApp {
                 let mat = self.world.get_voxel(vx, vy, vz);
                 use crate::inventory::ItemKind;
                 use mirugeng_voxel::material;
+                let can_mine_stone = !self.inventory.survival_mode
+                    || self
+                        .inventory
+                        .active_item()
+                        .is_some_and(|k| k.can_mine_stone());
                 match mat {
                     material::WOOD
                     | material::BIRCH_WOOD
                     | material::LEAVES
                     | material::BIRCH_LEAVES
                     | material::AUTUMN_LEAVES => {
-                        self.inventory.add_item(ItemKind::WoodBlock, 2);
-                        self.inventory.set_toast("+2 AHSAP");
+                        self.inventory.add_item(ItemKind::Log, 2);
+                        self.inventory.set_toast("+2 KUTUK");
                     }
                     material::STONE | material::MOSS_STONE | material::WET_GRAVEL => {
-                        self.inventory.add_item(ItemKind::StoneBlock, 2);
-                        self.inventory.set_toast("+2 TAS");
+                        if !can_mine_stone {
+                            self.inventory.set_toast("TAS ICIN KAZMA GEREKLI!");
+                        } else {
+                            self.inventory.add_item(ItemKind::StoneBlock, 2);
+                            self.inventory.set_toast("+2 TAS");
+                        }
                     }
                     material::BASALT | material::VOLCANIC_SAND => {
-                        self.inventory.add_item(ItemKind::BasaltBlock, 2);
-                        self.inventory.set_toast("+2 BAZALT");
+                        if !can_mine_stone {
+                            self.inventory.set_toast("TAS ICIN KAZMA GEREKLI!");
+                        } else {
+                            self.inventory.add_item(ItemKind::BasaltBlock, 2);
+                            self.inventory.set_toast("+2 BAZALT");
+                        }
                     }
                     material::SAND => {
                         self.inventory.add_item(ItemKind::SandstoneBlock, 2);
@@ -817,14 +927,17 @@ impl MirugengApp {
                         self.inventory.set_toast("+2 KAR");
                     }
                     material::CRYSTAL => {
-                        self.inventory.add_item(ItemKind::CoolLightBlock, 1);
-                        self.inventory.set_toast("+1 MAVI ISIK");
+                        if !can_mine_stone {
+                            self.inventory.set_toast("TAS ICIN KAZMA GEREKLI!");
+                        } else {
+                            self.inventory.add_item(ItemKind::CoolLightBlock, 1);
+                            self.inventory.set_toast("+1 MAVI ISIK");
+                        }
                     }
                     _ => {
-                        self.inventory.add_item(ItemKind::WoodBlock, 1);
                         self.inventory.add_item(ItemKind::GrassBlock, 1);
-                        self.inventory.vitals.feed(8.0, 2.0);
-                        self.inventory.set_toast("+1 AHSAP +1 CIMEN (+ACLIK)");
+                        self.inventory.vitals.feed(6.0, 1.5);
+                        self.inventory.set_toast("+1 CIMEN (+ACLIK)");
                     }
                 }
                 self.menu_dirty = true;
@@ -951,6 +1064,9 @@ impl MirugengApp {
         let eye = self.player.eye_position_f64();
         let (fwd, _, _) = self.player.basis();
         let item = self.inventory.active_item()?;
+        if !item.is_placeable() {
+            return None;
+        }
         let is_cube = item.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE;
         let scale = if is_cube { self.inventory.build_scale() } else { 1.0 };
         let step_d = scale as f64;

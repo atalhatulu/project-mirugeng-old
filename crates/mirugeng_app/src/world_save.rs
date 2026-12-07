@@ -30,6 +30,7 @@ pub struct SavedWorld {
     pub hotbar: Vec<i32>,
     pub counts: Vec<u32>,
     pub objects: Vec<SavedObject>,
+    pub chopped_trees: Vec<(i32, i32)>,
 }
 
 impl SavedWorld {
@@ -68,6 +69,9 @@ impl SavedWorld {
                 o.kind_idx, o.x, o.y, o.z, o.yaw, o.scale
             ));
         }
+        for &(ix, iz) in &self.chopped_trees {
+            out.push_str(&format!("tree={},{}\n", ix, iz));
+        }
         out
     }
 
@@ -85,6 +89,7 @@ impl SavedWorld {
         let mut hotbar = Vec::new();
         let mut counts = Vec::new();
         let mut objects = Vec::new();
+        let mut chopped_trees = Vec::new();
 
         for line in raw.lines() {
             let Some((k, v)) = line.split_once('=') else {
@@ -136,6 +141,13 @@ impl SavedWorld {
                         }
                     }
                 }
+                "tree" => {
+                    if let Some((sx, sz)) = v.split_once(',') {
+                        if let (Ok(ix), Ok(iz)) = (sx.trim().parse::<i32>(), sz.trim().parse::<i32>()) {
+                            chopped_trees.push((ix, iz));
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -155,6 +167,7 @@ impl SavedWorld {
             hotbar,
             counts,
             objects,
+            chopped_trees,
         })
     }
 }
@@ -248,6 +261,7 @@ mod tests {
                 yaw: 0.0,
                 scale: 0.5,
             }],
+            chopped_trees: vec![(104, -40), (-12, 88)],
         };
         let w2 = SavedWorld {
             slug: sanitize_slug("Ikinci Dunya"),
@@ -264,6 +278,7 @@ mod tests {
             hotbar: Vec::new(),
             counts: Vec::new(),
             objects: Vec::new(),
+            chopped_trees: Vec::new(),
         };
         save_world_in(&dir, &w1).unwrap();
         save_world_in(&dir, &w2).unwrap();
@@ -279,6 +294,8 @@ mod tests {
         assert_eq!(list[1].objects.len(), 1);
         assert_eq!(list[1].objects[0].kind_idx, 6);
         assert_eq!(list[1].counts[7], 16);
+        assert_eq!(list[1].chopped_trees, vec![(104, -40), (-12, 88)]);
+        assert!(list[0].chopped_trees.is_empty());
 
         let _ = fs::remove_dir_all(&dir);
     }

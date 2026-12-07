@@ -28,9 +28,15 @@ pub enum ItemKind {
     BasaltBlock,
     GrassBlock,
     SnowBlock,
+    Log,
+    Stick,
+    WoodAxe,
+    WoodPickaxe,
+    StoneAxe,
+    StonePickaxe,
 }
 
-pub const ALL_ITEMS: [ItemKind; 12] = [
+pub const ALL_ITEMS: [ItemKind; 18] = [
     ItemKind::WarmLightBlock,
     ItemKind::CoolLightBlock,
     ItemKind::EmeraldLightBlock,
@@ -43,6 +49,12 @@ pub const ALL_ITEMS: [ItemKind; 12] = [
     ItemKind::BasaltBlock,
     ItemKind::GrassBlock,
     ItemKind::SnowBlock,
+    ItemKind::Log,
+    ItemKind::Stick,
+    ItemKind::WoodAxe,
+    ItemKind::WoodPickaxe,
+    ItemKind::StoneAxe,
+    ItemKind::StonePickaxe,
 ];
 
 impl ItemKind {
@@ -60,6 +72,12 @@ impl ItemKind {
             Self::BasaltBlock => 9,
             Self::GrassBlock => 10,
             Self::SnowBlock => 11,
+            Self::Log => 12,
+            Self::Stick => 13,
+            Self::WoodAxe => 14,
+            Self::WoodPickaxe => 15,
+            Self::StoneAxe => 16,
+            Self::StonePickaxe => 17,
         }
     }
 
@@ -85,6 +103,12 @@ impl ItemKind {
             Self::BasaltBlock => "BAZALT 1M",
             Self::GrassBlock => "CIMEN BLOK 1M",
             Self::SnowBlock => "KAR BLOK 1M",
+            Self::Log => "KUTUK 1M",
+            Self::Stick => "CUBUK",
+            Self::WoodAxe => "TAHTA BALTA",
+            Self::WoodPickaxe => "TAHTA KAZMA",
+            Self::StoneAxe => "TAS BALTA",
+            Self::StonePickaxe => "TAS KAZMA",
         }
     }
 
@@ -102,7 +126,32 @@ impl ItemKind {
             Self::BasaltBlock => "BAZALT",
             Self::GrassBlock => "CIMEN",
             Self::SnowBlock => "KAR",
+            Self::Log => "KUTUK",
+            Self::Stick => "CUBUK",
+            Self::WoodAxe => "T.BALTA",
+            Self::WoodPickaxe => "T.KAZMA",
+            Self::StoneAxe => "S.BALTA",
+            Self::StonePickaxe => "S.KAZMA",
         }
+    }
+
+    pub const fn is_placeable(self) -> bool {
+        !matches!(
+            self,
+            Self::Stick | Self::WoodAxe | Self::WoodPickaxe | Self::StoneAxe | Self::StonePickaxe
+        )
+    }
+
+    pub const fn tree_chop_power(self) -> u8 {
+        match self {
+            Self::WoodAxe => 2,
+            Self::StoneAxe => 4,
+            _ => 1,
+        }
+    }
+
+    pub const fn can_mine_stone(self) -> bool {
+        matches!(self, Self::WoodPickaxe | Self::StonePickaxe)
     }
 
     pub const fn species_idx(self) -> usize {
@@ -129,6 +178,12 @@ impl ItemKind {
             Self::BasaltBlock => [0.22, 0.23, 0.26],
             Self::GrassBlock => [0.32, 0.58, 0.22],
             Self::SnowBlock => [0.90, 0.94, 0.98],
+            Self::Log => [0.38, 0.24, 0.13],
+            Self::Stick => [0.62, 0.46, 0.28],
+            Self::WoodAxe => [0.58, 0.38, 0.20],
+            Self::WoodPickaxe => [0.55, 0.36, 0.19],
+            Self::StoneAxe => [0.64, 0.66, 0.68],
+            Self::StonePickaxe => [0.60, 0.62, 0.66],
         }
     }
 
@@ -164,8 +219,13 @@ impl ItemKind {
 
     pub const fn hud_swatch_color(self) -> u8 {
         match self {
-            Self::WarmLightBlock | Self::Torch | Self::Lantern | Self::Campfire => HUD_GOLD,
-            Self::CoolLightBlock => HUD_CYAN,
+            Self::WarmLightBlock
+            | Self::Torch
+            | Self::Lantern
+            | Self::Campfire
+            | Self::WoodAxe
+            | Self::WoodPickaxe => HUD_GOLD,
+            Self::CoolLightBlock | Self::StoneAxe | Self::StonePickaxe => HUD_CYAN,
             Self::EmeraldLightBlock | Self::GrassBlock => HUD_GREEN,
             Self::SnowBlock => HUD_WHITE,
             _ => HUD_MUTED,
@@ -249,45 +309,81 @@ impl PlacedObject {
 pub struct CraftingRecipe {
     pub output: ItemKind,
     pub output_qty: u32,
-    pub inputs: [(ItemKind, u32); 2],
+    pub inputs: &'static [(ItemKind, u32)],
     pub summary: &'static str,
 }
 
-pub const CRAFTING_RECIPES: [CraftingRecipe; 6] = [
+pub const CRAFTING_RECIPES: [CraftingRecipe; 12] = [
+    CraftingRecipe {
+        output: ItemKind::WoodBlock,
+        output_qty: 4,
+        inputs: &[(ItemKind::Log, 1)],
+        summary: "1 KUTUK -> 4 AHSAP",
+    },
+    CraftingRecipe {
+        output: ItemKind::Stick,
+        output_qty: 4,
+        inputs: &[(ItemKind::WoodBlock, 2)],
+        summary: "2 AHSAP -> 4 CUBUK",
+    },
+    CraftingRecipe {
+        output: ItemKind::WoodAxe,
+        output_qty: 1,
+        inputs: &[(ItemKind::WoodBlock, 3), (ItemKind::Stick, 2)],
+        summary: "3 AHSAP + 2 CUBUK -> 1 T.BALTA",
+    },
+    CraftingRecipe {
+        output: ItemKind::WoodPickaxe,
+        output_qty: 1,
+        inputs: &[(ItemKind::WoodBlock, 3), (ItemKind::Stick, 2)],
+        summary: "3 AHSAP + 2 CUBUK -> 1 T.KAZMA",
+    },
+    CraftingRecipe {
+        output: ItemKind::StoneAxe,
+        output_qty: 1,
+        inputs: &[(ItemKind::StoneBlock, 3), (ItemKind::Stick, 2)],
+        summary: "3 TAS + 2 CUBUK -> 1 S.BALTA",
+    },
+    CraftingRecipe {
+        output: ItemKind::StonePickaxe,
+        output_qty: 1,
+        inputs: &[(ItemKind::StoneBlock, 3), (ItemKind::Stick, 2)],
+        summary: "3 TAS + 2 CUBUK -> 1 S.KAZMA",
+    },
     CraftingRecipe {
         output: ItemKind::Torch,
         output_qty: 2,
-        inputs: [(ItemKind::WoodBlock, 1), (ItemKind::StoneBlock, 1)],
-        summary: "1 AHSAP + 1 TAS -> 2 MESALE",
+        inputs: &[(ItemKind::Stick, 1), (ItemKind::StoneBlock, 1)],
+        summary: "1 CUBUK + 1 TAS -> 2 MESALE",
     },
     CraftingRecipe {
         output: ItemKind::Campfire,
         output_qty: 1,
-        inputs: [(ItemKind::WoodBlock, 3), (ItemKind::StoneBlock, 2)],
-        summary: "3 AHSAP + 2 TAS -> 1 KAMP",
+        inputs: &[(ItemKind::Log, 3), (ItemKind::StoneBlock, 2)],
+        summary: "3 KUTUK + 2 TAS -> 1 KAMP",
     },
     CraftingRecipe {
         output: ItemKind::Lantern,
         output_qty: 1,
-        inputs: [(ItemKind::StoneBlock, 2), (ItemKind::Torch, 1)],
+        inputs: &[(ItemKind::StoneBlock, 2), (ItemKind::Torch, 1)],
         summary: "2 TAS + 1 MESALE -> 1 FENER",
     },
     CraftingRecipe {
         output: ItemKind::WarmLightBlock,
         output_qty: 2,
-        inputs: [(ItemKind::SandstoneBlock, 2), (ItemKind::Torch, 1)],
+        inputs: &[(ItemKind::SandstoneBlock, 2), (ItemKind::Torch, 1)],
         summary: "2 KUM + 1 MESALE -> 2 S.ISIK",
     },
     CraftingRecipe {
         output: ItemKind::CoolLightBlock,
         output_qty: 2,
-        inputs: [(ItemKind::BasaltBlock, 2), (ItemKind::Lantern, 1)],
+        inputs: &[(ItemKind::BasaltBlock, 2), (ItemKind::Lantern, 1)],
         summary: "2 BAZALT + 1 FENER -> 2 M.ISIK",
     },
     CraftingRecipe {
         output: ItemKind::EmeraldLightBlock,
         output_qty: 2,
-        inputs: [(ItemKind::GrassBlock, 2), (ItemKind::Lantern, 1)],
+        inputs: &[(ItemKind::GrassBlock, 2), (ItemKind::Lantern, 1)],
         summary: "2 CIMEN + 1 FENER -> 2 Z.ISIK",
     },
 ];
@@ -396,10 +492,12 @@ pub struct InventoryState {
     pub active_slot: usize,
     pub open: bool,
     pub hovered_item: Option<usize>,
+    pub hovered_tray: Option<usize>,
     pub hovered_recipe: Option<usize>,
     pub survival_mode: bool,
     pub vitals: SurvivalVitals,
     pub counts: [u32; ALL_ITEMS.len()],
+    pub craft_tray: [Option<(ItemKind, u32)>; 4],
     pub toast: Option<(String, std::time::Instant)>,
     pub place_rot_steps: u8,
     pub build_scale_idx: usize,
@@ -429,10 +527,12 @@ impl InventoryState {
             active_slot: 0,
             open: false,
             hovered_item: None,
+            hovered_tray: None,
             hovered_recipe: None,
             survival_mode: true,
             vitals: SurvivalVitals::full(),
             counts: Self::empty_counts(),
+            craft_tray: [None; 4],
             toast: None,
             place_rot_steps: 0,
             build_scale_idx: 0,
@@ -499,6 +599,7 @@ impl InventoryState {
         }
     }
 
+    #[cfg(test)]
     pub fn can_craft(&self, recipe_idx: usize) -> bool {
         let Some(r) = CRAFTING_RECIPES.get(recipe_idx) else {
             return false;
@@ -511,6 +612,7 @@ impl InventoryState {
             .all(|&(item, qty)| self.count_of(item) >= qty)
     }
 
+    #[cfg(test)]
     pub fn craft(&mut self, recipe_idx: usize) -> bool {
         let Some(r) = CRAFTING_RECIPES.get(recipe_idx).copied() else {
             return false;
@@ -520,8 +622,16 @@ impl InventoryState {
             return false;
         }
         if self.survival_mode {
-            for (item, qty) in r.inputs {
-                self.counts[item.index()] -= qty;
+            for &(item, qty) in r.inputs {
+                let idx = item.index();
+                self.counts[idx] = self.counts[idx].saturating_sub(qty);
+                if self.counts[idx] == 0 {
+                    for slot in &mut self.hotbar {
+                        if *slot == Some(item) {
+                            *slot = None;
+                        }
+                    }
+                }
             }
         }
         self.add_item(r.output, r.output_qty);
@@ -533,7 +643,168 @@ impl InventoryState {
         true
     }
 
+    /// Hayatta kalma çantasında şu an sahip olunan (`count > 0`) eşyaları sıralı döndürür.
+    pub fn owned_bag_items(&self) -> Vec<(ItemKind, u32)> {
+        ALL_ITEMS
+            .iter()
+            .filter_map(|&item| {
+                let c = self.count_of(item);
+                if c > 0 {
+                    Some((item, c))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    /// Hayatta kalma çantasındaki `slot` (0..18) konumundaki eşyayı döndürür.
+    pub fn bag_item_at(&self, slot: usize) -> Option<ItemKind> {
+        self.owned_bag_items().get(slot).map(|&(item, _)| item)
+    }
+
+    /// Çantadaki tüm `item` adedini Birleştirme Tezgahı'na (`craft_tray`) taşır veya mevcut slotla birleştirir.
+    pub fn move_to_tray(&mut self, item: ItemKind) -> bool {
+        let idx = item.index();
+        let available = self.counts[idx];
+        if available == 0 {
+            return false;
+        }
+        // Zaten tezgah slotunda aynı eşya varsa üzerine ekle
+        if let Some(Some((_, qty))) = self
+            .craft_tray
+            .iter_mut()
+            .find(|s| matches!(s, Some((k, _)) if *k == item))
+        {
+            *qty = qty.saturating_add(available).min(999);
+            self.counts[idx] = 0;
+            for slot in &mut self.hotbar {
+                if *slot == Some(item) {
+                    *slot = None;
+                }
+            }
+            return true;
+        }
+        // Boş tezgah slotu bul
+        if let Some(empty) = self.craft_tray.iter_mut().find(|s| s.is_none()) {
+            *empty = Some((item, available));
+            self.counts[idx] = 0;
+            for slot in &mut self.hotbar {
+                if *slot == Some(item) {
+                    *slot = None;
+                }
+            }
+            return true;
+        }
+        self.set_toast("TEZGAH DOLU (4 SLOT)");
+        false
+    }
+
+    /// Birleştirme Tezgahı'ndaki tek bir slotu çantaya iade eder.
+    pub fn return_tray_slot(&mut self, slot: usize) {
+        if slot >= self.craft_tray.len() {
+            return;
+        }
+        if let Some((item, qty)) = self.craft_tray[slot].take() {
+            self.add_item(item, qty);
+        }
+    }
+
+    /// Birleştirme Tezgahı'ndaki tüm eşyaları çantaya iade eder (`E` menüsü kapanırken kayıp olmaması için).
+    pub fn return_all_tray_items(&mut self) {
+        for slot in 0..self.craft_tray.len() {
+            self.return_tray_slot(slot);
+        }
+    }
+
+    /// Tezgahtaki belirli bir eşyanın toplam adedini döndürür.
+    pub fn tray_count_of(&self, item: ItemKind) -> u32 {
+        self.craft_tray
+            .iter()
+            .filter_map(|s| *s)
+            .filter(|&(k, _)| k == item)
+            .map(|(_, qty)| qty)
+            .sum()
+    }
+
+    /// Tezgahtaki malzemelerle şu an üretilebilen tüm tariflerin `CRAFTING_RECIPES` indekslerini döndürür.
+    pub fn matching_tray_recipes(&self) -> Vec<usize> {
+        let mut out = Vec::new();
+        for (idx, recipe) in CRAFTING_RECIPES.iter().enumerate() {
+            if recipe.inputs.is_empty() {
+                continue;
+            }
+            let uses_tray = recipe
+                .inputs
+                .iter()
+                .any(|&(ing, _)| self.tray_count_of(ing) > 0);
+            if !uses_tray {
+                continue;
+            }
+            let all_met = recipe
+                .inputs
+                .iter()
+                .all(|&(ing, qty)| self.tray_count_of(ing) >= qty);
+            if all_met {
+                out.push(idx);
+            }
+        }
+        out
+    }
+
+    /// Tezgahtaki malzemeleri tüketerek `recipe_idx` tarifini üretir, çıktıyı çantaya/hotbar'a ekler.
+    pub fn craft_from_tray(&mut self, recipe_idx: usize) -> bool {
+        let Some(r) = CRAFTING_RECIPES.get(recipe_idx).copied() else {
+            return false;
+        };
+        if r.inputs.is_empty()
+            || !r
+                .inputs
+                .iter()
+                .all(|&(ing, qty)| self.tray_count_of(ing) >= qty)
+        {
+            self.set_toast("YETERSIZ MALZEME");
+            return false;
+        }
+        for &(ing, mut need) in r.inputs {
+            for slot in &mut self.craft_tray {
+                if need == 0 {
+                    break;
+                }
+                if let Some((k, qty)) = slot {
+                    if *k == ing {
+                        let take = (*qty).min(need);
+                        *qty -= take;
+                        need -= take;
+                        if *qty == 0 {
+                            *slot = None;
+                        }
+                    }
+                }
+            }
+        }
+        self.add_item(r.output, r.output_qty);
+        self.set_toast(format!(
+            "URETILDI: {} X{}",
+            r.output.short_label(),
+            r.output_qty
+        ));
+        true
+    }
+
+    /// `matching_tray_recipes()` listesindeki `row_idx` satırına karşılık gelen tarifi tezgahtan üretir.
+    pub fn craft_from_tray_row(&mut self, row_idx: usize) -> bool {
+        let matches = self.matching_tray_recipes();
+        let Some(&recipe_idx) = matches.get(row_idx) else {
+            return false;
+        };
+        self.craft_from_tray(recipe_idx)
+    }
+
     pub fn toggle_survival_mode(&mut self) {
+        if self.survival_mode {
+            self.return_all_tray_items();
+        }
         self.survival_mode = !self.survival_mode;
         self.set_toast(if self.survival_mode {
             "MOD: HAYATTA KALMA"
@@ -546,6 +817,10 @@ impl InventoryState {
         self.clear_objects();
         self.counts = Self::empty_counts();
         self.hotbar = [None; 9];
+        self.craft_tray = [None; 4];
+        self.hovered_item = None;
+        self.hovered_tray = None;
+        self.hovered_recipe = None;
         self.survival_mode = true;
         self.vitals = SurvivalVitals::full();
         self.open = false;
@@ -1179,170 +1454,300 @@ pub fn draw_hotbar_strip(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
     }
 }
 
-/// `E` tuşu ile açılan Envanter ve Üretim (Crafting) menüsünü çizer.
+const CREATIVE_COLS: usize = 6;
+const CREATIVE_CARD_W: usize = 75;
+const CREATIVE_CARD_H: usize = 44;
+const CREATIVE_GAP_X: usize = 5;
+const CREATIVE_GAP_Y: usize = 6;
+const CREATIVE_START_X: usize = 18;
+const CREATIVE_START_Y: usize = 74;
+
+const BAG_COLS: usize = 6;
+const BAG_SLOTS: usize = 18;
+const BAG_CARD_W: usize = 75;
+const BAG_CARD_H: usize = 38;
+const BAG_GAP_X: usize = 5;
+const BAG_GAP_Y: usize = 4;
+const BAG_START_X: usize = 18;
+const BAG_START_Y: usize = 80;
+
+const TRAY_COLS: usize = 2;
+const TRAY_CARD_W: usize = 98;
+const TRAY_CARD_H: usize = 54;
+const TRAY_GAP_X: usize = 8;
+const TRAY_GAP_Y: usize = 8;
+const TRAY_START_X: usize = 18;
+const TRAY_START_Y: usize = 228;
+
+const TRAY_RECIPE_X: usize = 232;
+const TRAY_RECIPE_Y: usize = 228;
+const TRAY_RECIPE_W: usize = 261;
+const TRAY_RECIPE_H: usize = 28;
+const TRAY_RECIPE_GAP_Y: usize = 2;
+pub const MAX_TRAY_RECIPE_ROWS: usize = 5;
+
+/// `E` tuşu ile açılan Envanter ve Birleştirme Tezgahı (Crafting) menüsünü çizer.
 pub fn draw_inventory_overlay(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
     canvas.clear();
     let header = if inv.survival_mode {
-        "ENVANTER & URETIM (E) - HAYATTA KALMA"
+        "ENVANTER & BIRLESTIRME TEZGAHI (E)"
     } else {
-        "ENVANTER & URETIM (E) - YARATICI MOD"
+        "ENVANTER (E) - YARATICI MOD (SINIRSIZ)"
     };
-    canvas.draw_panel_frame(
-        header,
-        Some("TIKLA: SLOTA ATA / URET | H: MOD DEGISTIR"),
-    );
+    let subtitle = if inv.survival_mode {
+        "SOL: TEZGAH/URET | SAG: HOTBAR | H: MOD | E: KAPAT"
+    } else {
+        "TIKLA: AKTIF HOTBAR SLOTUNA ATA | H: MOD | E: KAPAT"
+    };
+    canvas.draw_panel_frame(header, Some(subtitle));
 
-    // 1. Üst Bölüm: 4x3 Envanter Kartları (12 öğe + canlı adet)
-    let cols = 4usize;
-    let card_w = 114usize;
-    let card_h = 44usize;
-    let gap_x = 6usize;
-    let gap_y = 6usize;
-    let start_x = 18usize;
-    let start_y = 74usize;
+    if !inv.survival_mode {
+        // Yaratıcı Mod: Tüm 18 eşya 6x3 ızgarada (SINIRSIZ)
+        for (idx, &item) in ALL_ITEMS.iter().enumerate() {
+            let col = idx % CREATIVE_COLS;
+            let row = idx / CREATIVE_COLS;
+            let x = CREATIVE_START_X + col * (CREATIVE_CARD_W + CREATIVE_GAP_X);
+            let y = CREATIVE_START_Y + row * (CREATIVE_CARD_H + CREATIVE_GAP_Y);
+            let hovered = inv.hovered_item == Some(idx);
+            let selected = inv.active_item() == Some(item);
+            let bg = if hovered { HUD_BTN_HOVER } else { HUD_HEADER };
+            let border = if selected {
+                HUD_GOLD
+            } else if hovered {
+                HUD_CYAN
+            } else {
+                HUD_BORDER
+            };
+            canvas.fill_rect(x, y, CREATIVE_CARD_W, CREATIVE_CARD_H, bg);
+            canvas.draw_rect_border(
+                x,
+                y,
+                CREATIVE_CARD_W,
+                CREATIVE_CARD_H,
+                if selected || hovered { 2 } else { 1 },
+                border,
+            );
+            canvas.fill_rect(x + 5, y + 7, 8, 8, item.hud_swatch_color());
+            canvas.draw_text_at(x + 16, y + 7, item.short_label(), HUD_WHITE, 1);
+            canvas.draw_text_at(x + 5, y + 26, "SINIRSIZ", HUD_GOLD, 1);
+        }
 
-    for (idx, &item) in ALL_ITEMS.iter().enumerate() {
-        let col = idx % cols;
-        let row = idx / cols;
-        let x = start_x + col * (card_w + gap_x);
-        let y = start_y + row * (card_h + gap_y);
-        let hovered = inv.hovered_item == Some(idx);
-        let selected = inv.active_item() == Some(item);
-        let count = inv.count_of(item);
-        let empty = inv.survival_mode && count == 0;
-        let bg = if hovered { HUD_BTN_HOVER } else { HUD_HEADER };
-        let border = if selected {
-            HUD_GOLD
-        } else if hovered {
-            HUD_CYAN
-        } else {
-            HUD_BORDER
-        };
-        canvas.fill_rect(x, y, card_w, card_h, bg);
-        canvas.draw_rect_border(x, y, card_w, card_h, if selected || hovered { 2 } else { 1 }, border);
-        canvas.fill_rect(x + 6, y + 8, 10, 10, item.hud_swatch_color());
+        canvas.fill_rect(18, 240, 475, 42, HUD_BG);
+        canvas.draw_rect_border(18, 240, 475, 42, 1, HUD_BORDER);
         canvas.draw_text_at(
-            x + 20,
-            y + 9,
-            item.short_label(),
-            if empty { HUD_MUTED } else { HUD_WHITE },
+            26,
+            249,
+            "YARATICI MOD: HERHANGI BIR ESYAYA TIKLA -> AKTIF SLOTA AL",
+            HUD_CYAN,
             1,
         );
-        let qty = if inv.survival_mode {
-            format!("ADET: {}", count)
-        } else {
-            "SINIRSIZ".to_string()
-        };
         canvas.draw_text_at(
-            x + 6,
-            y + 27,
-            &qty,
-            if empty { HUD_MUTED } else { HUD_CYAN },
+            26,
+            265,
+            "HAYATTA KALMA VE BIRLESTIRME TEZGAHI ICIN 'H' TUSUNA BAS",
+            HUD_MUTED,
             1,
         );
+        draw_hotbar_strip(canvas, inv);
+        return;
     }
 
-    // 2. Alt Bölüm: 2x3 Üretim (Crafting) Tarifleri
-    canvas.draw_text_at(18, 228, "URETIM TARIFLERI (TIKLA -> URET):", HUD_GOLD, 1);
-    let rcols = 2usize;
-    let rcard_w = 234usize;
-    let rcard_h = 46usize;
-    let rgap_x = 8usize;
-    let rgap_y = 6usize;
-    let rstart_x = 18usize;
-    let rstart_y = 244usize;
-
-    for (r_idx, recipe) in CRAFTING_RECIPES.iter().enumerate() {
-        let col = r_idx % rcols;
-        let row = r_idx / rcols;
-        let x = rstart_x + col * (rcard_w + rgap_x);
-        let y = rstart_y + row * (rcard_h + rgap_y);
-        let can = inv.can_craft(r_idx);
-        let hovered = inv.hovered_recipe == Some(r_idx);
-        let bg = if hovered && can { HUD_BTN_HOVER } else { HUD_HEADER };
-        let border = if hovered && can {
-            HUD_GOLD
-        } else if can {
-            HUD_CYAN
-        } else {
-            HUD_BORDER
-        };
-        canvas.fill_rect(x, y, rcard_w, rcard_h, bg);
-        canvas.draw_rect_border(x, y, rcard_w, rcard_h, if hovered || can { 2 } else { 1 }, border);
-        canvas.fill_rect(x + 7, y + 8, 10, 10, recipe.output.hud_swatch_color());
-        let title = format!("{} X{}", recipe.output.label(), recipe.output_qty);
-        canvas.draw_text_at(
-            x + 22,
-            y + 9,
-            &title,
-            if can { HUD_WHITE } else { HUD_MUTED },
-            1,
-        );
-        canvas.draw_text_at(
-            x + 7,
-            y + 28,
-            recipe.summary,
-            if can { HUD_GOLD } else { HUD_MUTED },
-            1,
-        );
-    }
-
+    // Hayatta Kalma Modu:
+    // 1. Üst Bölüm (y=68..204): CANTA (18 slot, 6x3) - yalnızca sahip olunan (count > 0) eşyalar
+    let owned = inv.owned_bag_items();
     canvas.draw_text_at(
         18,
-        404,
-        "SOL TIK: TOPLA/KIR | SAG TIK: INSA | H: MOD | E: KAPAT",
-        HUD_CYAN,
+        68,
+        "CANTA (SOL TIK: TEZGAHA KOY | SAG TIK: HOTBAR)",
+        HUD_GOLD,
         1,
     );
+
+    for slot in 0..BAG_SLOTS {
+        let col = slot % BAG_COLS;
+        let row = slot / BAG_COLS;
+        let x = BAG_START_X + col * (BAG_CARD_W + BAG_GAP_X);
+        let y = BAG_START_Y + row * (BAG_CARD_H + BAG_GAP_Y);
+        let hovered = inv.hovered_item == Some(slot);
+
+        if let Some(&(item, count)) = owned.get(slot) {
+            let selected = inv.active_item() == Some(item);
+            let bg = if hovered { HUD_BTN_HOVER } else { HUD_HEADER };
+            let border = if selected {
+                HUD_GOLD
+            } else if hovered {
+                HUD_CYAN
+            } else {
+                HUD_BORDER
+            };
+            canvas.fill_rect(x, y, BAG_CARD_W, BAG_CARD_H, bg);
+            canvas.draw_rect_border(
+                x,
+                y,
+                BAG_CARD_W,
+                BAG_CARD_H,
+                if selected || hovered { 2 } else { 1 },
+                border,
+            );
+            canvas.fill_rect(x + 5, y + 6, 8, 8, item.hud_swatch_color());
+            canvas.draw_text_at(x + 16, y + 6, item.short_label(), HUD_WHITE, 1);
+            let qty = format!("X{}", count);
+            canvas.draw_text_at(x + 5, y + 23, &qty, HUD_CYAN, 1);
+        } else {
+            canvas.fill_rect(x, y, BAG_CARD_W, BAG_CARD_H, HUD_BG);
+            canvas.draw_rect_border(x, y, BAG_CARD_W, BAG_CARD_H, 1, HUD_BORDER);
+        }
+    }
+
+    // 2. Orta Bölüm (y=212..378): BIRLESTIRME TEZGAHI (Sol: 4 tezgah slotu | Sağ: URETILEBILENLER)
+    canvas.draw_text_at(18, 212, "BIRLESTIRME TEZGAHI", HUD_GOLD, 1);
+    canvas.draw_text_at(TRAY_RECIPE_X, 212, "URETILEBILENLER", HUD_CYAN, 1);
+
+    for slot in 0..inv.craft_tray.len() {
+        let col = slot % TRAY_COLS;
+        let row = slot / TRAY_COLS;
+        let x = TRAY_START_X + col * (TRAY_CARD_W + TRAY_GAP_X);
+        let y = TRAY_START_Y + row * (TRAY_CARD_H + TRAY_GAP_Y);
+        let hovered = inv.hovered_tray == Some(slot);
+
+        if let Some((item, qty)) = inv.craft_tray[slot] {
+            let bg = if hovered { HUD_BTN_HOVER } else { HUD_HEADER };
+            let border = if hovered { HUD_GOLD } else { HUD_CYAN };
+            canvas.fill_rect(x, y, TRAY_CARD_W, TRAY_CARD_H, bg);
+            canvas.draw_rect_border(x, y, TRAY_CARD_W, TRAY_CARD_H, 2, border);
+            canvas.fill_rect(x + 7, y + 9, 9, 9, item.hud_swatch_color());
+            canvas.draw_text_at(x + 20, y + 10, item.short_label(), HUD_WHITE, 1);
+            let qty_txt = format!("X{}", qty);
+            canvas.draw_text_at(x + 7, y + 32, &qty_txt, HUD_GOLD, 1);
+        } else {
+            canvas.fill_rect(x, y, TRAY_CARD_W, TRAY_CARD_H, HUD_BG);
+            canvas.draw_rect_border(x, y, TRAY_CARD_W, TRAY_CARD_H, 1, HUD_BORDER);
+            let slot_lbl = format!("SLOT {}", slot + 1);
+            canvas.draw_text_at(x + 26, y + 23, &slot_lbl, HUD_MUTED, 1);
+        }
+    }
+    canvas.draw_text_at(18, 352, "TEZGAHA TIKLA: CANTAYA IADE", HUD_MUTED, 1);
+
+    let matching = inv.matching_tray_recipes();
+    let tray_empty = inv.craft_tray.iter().all(|s| s.is_none());
+    if matching.is_empty() {
+        canvas.fill_rect(TRAY_RECIPE_X, TRAY_RECIPE_Y, TRAY_RECIPE_W, 116, HUD_BG);
+        canvas.draw_rect_border(TRAY_RECIPE_X, TRAY_RECIPE_Y, TRAY_RECIPE_W, 116, 1, HUD_BORDER);
+        if tray_empty {
+            canvas.draw_text_at(
+                TRAY_RECIPE_X + 10,
+                TRAY_RECIPE_Y + 46,
+                "CANTADAN ESYA TIKLA -> BURAYA KOY",
+                HUD_MUTED,
+                1,
+            );
+        } else {
+            canvas.draw_text_at(
+                TRAY_RECIPE_X + 10,
+                TRAY_RECIPE_Y + 40,
+                "UYGUN TARIF BULUNAMADI",
+                HUD_MUTED,
+                1,
+            );
+            canvas.draw_text_at(
+                TRAY_RECIPE_X + 10,
+                TRAY_RECIPE_Y + 58,
+                "FARKLI MALZEME EKLE VEYA IADE ET",
+                HUD_MUTED,
+                1,
+            );
+        }
+    } else {
+        for (row_idx, &recipe_idx) in matching.iter().take(MAX_TRAY_RECIPE_ROWS).enumerate() {
+            let recipe = CRAFTING_RECIPES[recipe_idx];
+            let x = TRAY_RECIPE_X;
+            let y = TRAY_RECIPE_Y + row_idx * (TRAY_RECIPE_H + TRAY_RECIPE_GAP_Y);
+            let hovered = inv.hovered_recipe == Some(row_idx);
+            let bg = if hovered { HUD_BTN_HOVER } else { HUD_HEADER };
+            let border = if hovered { HUD_GOLD } else { HUD_CYAN };
+            canvas.fill_rect(x, y, TRAY_RECIPE_W, TRAY_RECIPE_H, bg);
+            canvas.draw_rect_border(x, y, TRAY_RECIPE_W, TRAY_RECIPE_H, if hovered { 2 } else { 1 }, border);
+            canvas.fill_rect(x + 6, y + 5, 8, 8, recipe.output.hud_swatch_color());
+            let title = format!("{} X{}", recipe.output.label(), recipe.output_qty);
+            canvas.draw_text_at(x + 18, y + 5, &title, HUD_WHITE, 1);
+            canvas.draw_text_at(x + 6, y + 17, recipe.summary, HUD_GOLD, 1);
+        }
+    }
+
     draw_hotbar_strip(canvas, inv);
 }
 
-/// `E` menüsünde tıklanan öğe, üretim tarifi veya alt hotbar slotunu döndürür.
+/// `E` menüsünde tıklanan öğe, tezgah slotu, dinamik üretim satırı veya alt hotbar slotunu döndürür.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InventoryHit {
+    BagSlot(usize),
+    TraySlot(usize),
+    TrayCraft(usize),
     CatalogItem(ItemKind),
-    CraftRecipe(usize),
     HotbarSlot(usize),
 }
 
-pub fn inventory_hit_test(px: f32, py: f32, ext_w: u32, ext_h: u32) -> Option<InventoryHit> {
+pub fn inventory_hit_test(
+    px: f32,
+    py: f32,
+    ext_w: u32,
+    ext_h: u32,
+    survival_mode: bool,
+) -> Option<InventoryHit> {
     let ox = (ext_w as i32 - HUD_WIDTH as i32) / 2;
     let oy = (ext_h as i32 - HUD_HEIGHT as i32) / 2;
     let lx = px as i32 - ox;
     let ly = py as i32 - oy;
 
-    // 1. Katalog kartları (4x3)
-    let cols = 4i32;
-    let card_w = 114i32;
-    let card_h = 44i32;
-    let gap_x = 6i32;
-    let gap_y = 6i32;
-    let start_x = 18i32;
-    let start_y = 74i32;
-    for (idx, &item) in ALL_ITEMS.iter().enumerate() {
-        let col = idx as i32 % cols;
-        let row = idx as i32 / cols;
-        let x = start_x + col * (card_w + gap_x);
-        let y = start_y + row * (card_h + gap_y);
-        if lx >= x && lx < x + card_w && ly >= y && ly < y + card_h {
-            return Some(InventoryHit::CatalogItem(item));
+    if !survival_mode {
+        // Yaratıcı mod 6x3 katalog kartları
+        for (idx, &item) in ALL_ITEMS.iter().enumerate() {
+            let col = (idx % CREATIVE_COLS) as i32;
+            let row = (idx / CREATIVE_COLS) as i32;
+            let x = CREATIVE_START_X as i32 + col * (CREATIVE_CARD_W + CREATIVE_GAP_X) as i32;
+            let y = CREATIVE_START_Y as i32 + row * (CREATIVE_CARD_H + CREATIVE_GAP_Y) as i32;
+            if lx >= x
+                && lx < x + CREATIVE_CARD_W as i32
+                && ly >= y
+                && ly < y + CREATIVE_CARD_H as i32
+            {
+                return Some(InventoryHit::CatalogItem(item));
+            }
         }
-    }
+    } else {
+        // 1. Hayatta kalma çantası (6x3, 18 slot)
+        for slot in 0..BAG_SLOTS {
+            let col = (slot % BAG_COLS) as i32;
+            let row = (slot / BAG_COLS) as i32;
+            let x = BAG_START_X as i32 + col * (BAG_CARD_W + BAG_GAP_X) as i32;
+            let y = BAG_START_Y as i32 + row * (BAG_CARD_H + BAG_GAP_Y) as i32;
+            if lx >= x && lx < x + BAG_CARD_W as i32 && ly >= y && ly < y + BAG_CARD_H as i32 {
+                return Some(InventoryHit::BagSlot(slot));
+            }
+        }
 
-    // 2. Üretim tarifleri (2x3)
-    let rcols = 2i32;
-    let rcard_w = 234i32;
-    let rcard_h = 46i32;
-    let rgap_x = 8i32;
-    let rgap_y = 6i32;
-    let rstart_x = 18i32;
-    let rstart_y = 244i32;
-    for r_idx in 0..CRAFTING_RECIPES.len() {
-        let col = r_idx as i32 % rcols;
-        let row = r_idx as i32 / rcols;
-        let x = rstart_x + col * (rcard_w + rgap_x);
-        let y = rstart_y + row * (rcard_h + rgap_y);
-        if lx >= x && lx < x + rcard_w && ly >= y && ly < y + rcard_h {
-            return Some(InventoryHit::CraftRecipe(r_idx));
+        // 2. Birleştirme Tezgahı (2x2, 4 slot)
+        for slot in 0..4usize {
+            let col = (slot % TRAY_COLS) as i32;
+            let row = (slot / TRAY_COLS) as i32;
+            let x = TRAY_START_X as i32 + col * (TRAY_CARD_W + TRAY_GAP_X) as i32;
+            let y = TRAY_START_Y as i32 + row * (TRAY_CARD_H + TRAY_GAP_Y) as i32;
+            if lx >= x && lx < x + TRAY_CARD_W as i32 && ly >= y && ly < y + TRAY_CARD_H as i32 {
+                return Some(InventoryHit::TraySlot(slot));
+            }
+        }
+
+        // 3. Dinamik üretilebilenler listesi (sağ kolon, en fazla MAX_TRAY_RECIPE_ROWS satır)
+        for row_idx in 0..MAX_TRAY_RECIPE_ROWS {
+            let x = TRAY_RECIPE_X as i32;
+            let y = TRAY_RECIPE_Y as i32 + row_idx as i32 * (TRAY_RECIPE_H + TRAY_RECIPE_GAP_Y) as i32;
+            if lx >= x
+                && lx < x + TRAY_RECIPE_W as i32
+                && ly >= y
+                && ly < y + TRAY_RECIPE_H as i32
+            {
+                return Some(InventoryHit::TrayCraft(row_idx));
+            }
         }
     }
 
@@ -1351,7 +1756,7 @@ pub fn inventory_hit_test(px: f32, py: f32, ext_w: u32, ext_h: u32) -> Option<In
     let gap = 4i32;
     let total_w = 9 * slot_w + 8 * gap;
     let x0 = (HUD_WIDTH as i32 - total_w) / 2;
-    let y0 = HUD_HEIGHT as i32 - 56;
+    let y0 = HUD_HEIGHT as i32 - 50;
     for i in 0..9i32 {
         let sx = x0 + i * (slot_w + gap);
         if lx >= sx && lx < sx + slot_w && ly >= y0 && ly < y0 + 42 {
@@ -1504,15 +1909,15 @@ mod tests {
         assert_eq!(inv.active_item(), None);
 
         // Kaynak toplanınca ilk boş hotbar slotlarına otomatik yerleşir
-        inv.add_item(ItemKind::WoodBlock, 4);
+        inv.add_item(ItemKind::Stick, 4);
         inv.add_item(ItemKind::StoneBlock, 4);
-        assert_eq!(inv.hotbar[0], Some(ItemKind::WoodBlock));
+        assert_eq!(inv.hotbar[0], Some(ItemKind::Stick));
         assert_eq!(inv.hotbar[1], Some(ItemKind::StoneBlock));
 
-        // Tarif 0: 1 AHSAP + 1 TAS -> 2 MESALE
-        assert!(inv.can_craft(0));
-        assert!(inv.craft(0));
-        assert_eq!(inv.count_of(ItemKind::WoodBlock), 3);
+        // Tarif 6: 1 CUBUK + 1 TAS -> 2 MESALE
+        assert!(inv.can_craft(6));
+        assert!(inv.craft(6));
+        assert_eq!(inv.count_of(ItemKind::Stick), 3);
         assert_eq!(inv.count_of(ItemKind::StoneBlock), 3);
         assert_eq!(inv.count_of(ItemKind::Torch), 2);
         assert_eq!(inv.hotbar[2], Some(ItemKind::Torch));
@@ -1539,5 +1944,97 @@ mod tests {
         inv.toggle_survival_mode();
         assert!(!inv.survival_mode);
         assert!(inv.consume_item(ItemKind::Lantern, 1));
+    }
+
+    #[test]
+    fn test_combine_tray_progression_and_refund() {
+        // 1. ItemKind indeksleri (0..17), yerleştirilebilirlik ve alet güçleri
+        assert_eq!(ALL_ITEMS.len(), 18);
+        for (i, &item) in ALL_ITEMS.iter().enumerate() {
+            assert_eq!(item.index(), i);
+            assert_eq!(ItemKind::from_index(i), Some(item));
+        }
+        assert!(ItemKind::Log.is_placeable());
+        assert!(!ItemKind::Stick.is_placeable());
+        assert!(!ItemKind::WoodAxe.is_placeable());
+        assert!(!ItemKind::WoodPickaxe.is_placeable());
+        assert!(!ItemKind::StoneAxe.is_placeable());
+        assert!(!ItemKind::StonePickaxe.is_placeable());
+        assert_eq!(ItemKind::Log.tree_chop_power(), 1);
+        assert_eq!(ItemKind::WoodAxe.tree_chop_power(), 2);
+        assert_eq!(ItemKind::StoneAxe.tree_chop_power(), 4);
+        assert!(!ItemKind::WoodAxe.can_mine_stone());
+        assert!(ItemKind::WoodPickaxe.can_mine_stone());
+        assert!(ItemKind::StonePickaxe.can_mine_stone());
+
+        // 2. Boş hayatta kalma başlangıcı
+        let mut inv = InventoryState::new();
+        assert!(inv.survival_mode);
+        assert!(inv.counts.iter().all(|&c| c == 0));
+        assert!(inv.hotbar.iter().all(|s| s.is_none()));
+        assert!(inv.craft_tray.iter().all(|s| s.is_none()));
+        assert!(inv.matching_tray_recipes().is_empty());
+
+        // 3. Kütük ekle -> Tezgaha koy -> Ahşap x4 tarifi (0) eşleşir -> Üret
+        inv.add_item(ItemKind::Log, 3);
+        assert_eq!(inv.hotbar[0], Some(ItemKind::Log));
+        assert!(inv.move_to_tray(ItemKind::Log));
+        assert_eq!(inv.count_of(ItemKind::Log), 0);
+        assert_eq!(inv.hotbar[0], None);
+        assert_eq!(inv.tray_count_of(ItemKind::Log), 3);
+        assert_eq!(inv.matching_tray_recipes(), vec![0]);
+
+        assert!(inv.craft_from_tray(0));
+        assert_eq!(inv.count_of(ItemKind::WoodBlock), 4);
+        assert_eq!(inv.tray_count_of(ItemKind::Log), 2);
+        assert!(inv.craft_from_tray(0));
+        assert_eq!(inv.count_of(ItemKind::WoodBlock), 8);
+        assert_eq!(inv.tray_count_of(ItemKind::Log), 1);
+
+        // 4. Kalan kütüğü iade et -> çantaya geri dönmeli
+        inv.return_all_tray_items();
+        assert_eq!(inv.tray_count_of(ItemKind::Log), 0);
+        assert_eq!(inv.count_of(ItemKind::Log), 1);
+
+        // 5. Ahşap -> Çubuk üret -> Ahşap + Çubuk tezgahta -> WoodAxe (2) ve WoodPickaxe (3) eşleşir!
+        assert!(inv.move_to_tray(ItemKind::WoodBlock));
+        assert_eq!(inv.matching_tray_recipes(), vec![1]);
+        assert!(inv.craft_from_tray(1));
+        assert_eq!(inv.count_of(ItemKind::Stick), 4);
+        assert_eq!(inv.tray_count_of(ItemKind::WoodBlock), 6);
+
+        assert!(inv.move_to_tray(ItemKind::Stick));
+        let matches = inv.matching_tray_recipes();
+        assert!(matches.contains(&2), "WoodAxe tarifi eslesmeli: {matches:?}");
+        assert!(matches.contains(&3), "WoodPickaxe tarifi eslesmeli: {matches:?}");
+
+        assert!(inv.craft_from_tray(2));
+        assert_eq!(inv.count_of(ItemKind::WoodAxe), 1);
+        assert_eq!(inv.tray_count_of(ItemKind::WoodBlock), 3);
+        assert_eq!(inv.tray_count_of(ItemKind::Stick), 2);
+
+        // Artanları iade et (menü kapanınca kayıp yok)
+        inv.return_all_tray_items();
+        assert!(inv.craft_tray.iter().all(|s| s.is_none()));
+        assert_eq!(inv.count_of(ItemKind::WoodBlock), 3);
+        assert_eq!(inv.count_of(ItemKind::Stick), 2);
+
+        // 6. Hit test doğrulaması (Survival vs Creative)
+        assert_eq!(
+            inventory_hit_test(25.0, 90.0, HUD_WIDTH as u32, HUD_HEIGHT as u32, true),
+            Some(InventoryHit::BagSlot(0))
+        );
+        assert_eq!(
+            inventory_hit_test(25.0, 240.0, HUD_WIDTH as u32, HUD_HEIGHT as u32, true),
+            Some(InventoryHit::TraySlot(0))
+        );
+        assert_eq!(
+            inventory_hit_test(250.0, 240.0, HUD_WIDTH as u32, HUD_HEIGHT as u32, true),
+            Some(InventoryHit::TrayCraft(0))
+        );
+        assert_eq!(
+            inventory_hit_test(25.0, 90.0, HUD_WIDTH as u32, HUD_HEIGHT as u32, false),
+            Some(InventoryHit::CatalogItem(ItemKind::WarmLightBlock))
+        );
     }
 }
