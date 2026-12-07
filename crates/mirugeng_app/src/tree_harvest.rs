@@ -316,19 +316,20 @@ impl TreeHarvestState {
     }
 
     /// Devrilmekte olan ağaçları ve yatay yuvarlanan kütükleri günceller.
-    /// Yere yeni çarpan ağaçların `(çarpma_konumu, yaprak_rgb)` bilgisini döndürür.
-    pub fn update_physics(&mut self, dt: f32, player_pos: DVec3, seed: u64) -> Vec<(DVec3, [f32; 3])> {
+    /// Yere çarpan ağaçların `(çarpma_konumu, kütük_düşürsün_mü)` noktalarını döndürür.
+    pub fn update_physics(&mut self, dt: f32, player_pos: DVec3, seed: u64) -> Vec<(DVec3, bool)> {
         let mut impacts = Vec::new();
         let dt = dt.clamp(0.0, 0.08);
         if dt <= 0.0 {
             return impacts;
         }
 
-        // 1. Bütün ağacın devrilme animasyonu (0° -> arazi eğimine göre hedef açı)
-        for ft in &mut self.falling {
+        // 1. Bütün ağacın devrilme animasyonu (0° -> yere çarpınca parçalanıp fiziksel kütük + çubuk bırakır)
+        let mut i = 0;
+        while i < self.falling.len() {
+            let ft = &mut self.falling[i];
             if !ft.landed {
                 if ft.t == 0.0 {
-                    // İlk karede düşme yönündeki arazi eğimini ölç ki ağaç toprağa gömülmesin
                     let probe = 4.2 * ft.scale;
                     let h0 = mirugeng_voxel::sample_landscape_height_m(
                         ft.base_pos.x as f32,
@@ -343,22 +344,30 @@ impl TreeHarvestState {
                     let slope_ang = ((h1 - h0) / probe.max(0.5)).atan();
                     ft.target_tilt = (FRAC_PI_2 - slope_ang).clamp(0.85, 1.95);
                 }
-                ft.t += dt / 0.90;
+                ft.t += dt / 0.85;
                 if ft.t >= 1.0 {
-                    ft.t = 1.0;
-                    ft.landed = true;
-                    let (_, leaf_rgb) = tree_species_colors(ft.species_idx);
-                    for &d in &[2.0f32, 3.8, 5.4] {
-                        let wx = ft.base_pos.x + (ft.fall_dir.x * d * ft.scale) as f64;
-                        let wz = ft.base_pos.z + (ft.fall_dir.y * d * ft.scale) as f64;
+                    let done = self.falling.swap_remove(i);
+                    // Devrilen gövde boyunca 4 kütük + 2 çubuk düşme noktası üret
+                    for &(d, is_log) in &[
+                        (1.4f32, true),
+                        (2.5, true),
+                        (3.6, true),
+                        (4.7, true),
+                        (5.5, false),
+                        (6.3, false),
+                    ] {
+                        let wx = done.base_pos.x + (done.fall_dir.x * d * done.scale) as f64;
+                        let wz = done.base_pos.z + (done.fall_dir.y * d * done.scale) as f64;
                         let wy =
                             mirugeng_voxel::sample_landscape_height_m(wx as f32, wz as f32, seed)
                                 as f64
                                 + 0.45;
-                        impacts.push((DVec3::new(wx, wy, wz), leaf_rgb));
+                        impacts.push((DVec3::new(wx, wy, wz), is_log));
                     }
+                    continue;
                 }
             }
+            i += 1;
         }
 
         // 2. Yatay gövde kütüklerinin sallanma, eğim ve oyuncu itmesi fiziği
@@ -784,47 +793,12 @@ mod tests {
         // LOD 0 slotuna yuvarlanmalı
         assert_eq!(state.falling[0].species_idx, SPECIES_TREE_BASE);
 
-        // Devrilme tamamlanana kadar ilerlet (~0.90 s)
+        // Devrilme tamamlanana kadar ilerlet (~0.85 s) -> yere çarpınca 4 kütük + 2 çubuk noktası üretmeli
         let mut total_impacts = 0;
         for _ in 0..20 {
             total_impacts += state.update_physics(0.06, DVec3::ZERO, 42).len();
         }
-        assert!(total_impacts >= 3);
-        assert!(state.falling[0].landed);
-
-        // Yerdeki bütün ağacın dallarını ışınla bulup 3 vuruşta kırp
-        let eye = base + DVec3::new(3.0, 2.0, -2.5);
-        let dir = (base + DVec3::new(3.0, 0.75, 0.0) - eye)
-            .as_vec3()
-            .normalize();
-        let (f_idx, _, _) = state
-            .raycast_fallen_tree(eye, dir, 6.5)
-            .expect("yerdeki devrik agaca isabet etmeli");
-        assert_eq!(state.trim_fallen_tree(f_idx, 1, 42).unwrap().3, false);
-        assert_eq!(state.trim_fallen_tree(f_idx, 1, 42).unwrap().3, false);
-        assert_eq!(state.trim_fallen_tree(f_idx, 1, 42).unwrap().3, true);
+        assert_eq!(total_impacts, 6);
         assert!(state.falling.is_empty());
-        assert_eq!(state.rolling_logs.len(), 1);
-
-        // Yatay gövdeye vurunca yuvarlanıp kaçmak yerine hafifçe sallanmalı ve 3 vuruşta parçalanmalı
-        let log_pos = state.rolling_logs[0].pos;
-        let log_eye = log_pos + DVec3::new(0.0, 1.2, -2.0);
-        let log_dir = (log_pos - log_eye).as_vec3().normalize();
-        let (l_idx, _, _) = state
-            .raycast_rolling_log(log_eye, log_dir, 6.0)
-            .expect("yatay govdeye isabet etmeli");
-        let (_, _, hp1, b1) = state.hit_rolling_log(l_idx, 1).unwrap();
-        assert_eq!(hp1, 2);
-        assert!(!b1);
-        assert!(state.rolling_logs[l_idx].shake_t > 0.9);
-        assert!(state.rolling_logs[l_idx].roll_vel.abs() < 0.1);
-
-        state.update_physics(0.05, DVec3::ZERO, 42);
-        assert!(state.rolling_logs[l_idx].shake_t < 0.9);
-
-        let (_, _, hp2, b2) = state.hit_rolling_log(l_idx, 2).unwrap();
-        assert_eq!(hp2, 0);
-        assert!(b2);
-        assert!(state.rolling_logs.is_empty());
     }
 }

@@ -481,8 +481,13 @@ impl MirugengApp {
         } else {
             Vec::new()
         };
-        for &(pos, leaf_rgb) in &landed_impacts {
-            self.effects.spawn_break_burst(pos, leaf_rgb, 14);
+        for &(pos, is_log) in &landed_impacts {
+            let item = if is_log {
+                crate::inventory::ItemKind::Log
+            } else {
+                crate::inventory::ItemKind::Stick
+            };
+            self.effects.spawn_drop(item, 1, pos);
         }
         let trees_dirty =
             was_tree_moving || self.trees.has_active_motion() || !landed_impacts.is_empty();

@@ -1034,19 +1034,19 @@ impl MirugengApp {
                 hit.scale,
                 kind_idx,
             );
-            let cut_r = if self
+            let bite_r = if self
                 .inventory
                 .active_item()
                 .is_some_and(|k| k.tree_chop_power() >= 2)
             {
-                0.38
+                0.30
             } else {
-                0.28
+                0.22
             };
-            // Yatay testere/balta kesiği: dikey ince (~25 cm), yatay net çentik (ekstra sahte parçacık spami yok!)
+            // Serbest el/balta oyuğu: nişan aldığın yerden küçük gerçek 12.5 cm voksel ısırığı (sahte parçacık spami yok!)
             let carve_res = self
                 .world
-                .carve_horizontal_cut(tree_hit_pos.as_vec3(), cut_r, 0.14);
+                .carve_sphere(tree_hit_pos.as_vec3(), bite_r, true);
             self.upload_carved_chunks(&stamp_dirty);
             self.upload_carved_chunks(&carve_res.dirty_chunks);
             self.inventory.dirty_gpu = true;
@@ -1066,7 +1066,7 @@ impl MirugengApp {
                     carved_wood: carve_res.carved_voxels,
                     sever_threshold: 1,
                 };
-                self.collapse_voxel_tree(tree);
+                self.topple_severed_voxel_tree(tree, tree_hit_pos.y as f32, fwd_xz);
             } else {
                 let _ = self.trees.register_voxel_tree(
                     hit.base_pos,
@@ -1076,7 +1076,7 @@ impl MirugengApp {
                     carve_res.carved_voxels,
                 );
                 self.inventory
-                    .set_toast(format!("YATAY KESIK (KALAN KESIT: {})", rem_slice));
+                    .set_toast(format!("YARIK ACILIYOR (KALAN: {})", rem_slice));
             }
             self.menu_dirty = true;
         } else {
@@ -1085,21 +1085,26 @@ impl MirugengApp {
         }
     }
 
-    /// Yatay kesikle gövdesi tamamen koparılan voksel ağacı temizler ve fiziksel 3B kütük + çubuk düşürür.
-    fn collapse_voxel_tree(&mut self, tree: crate::tree_harvest::ActiveVoxelTree) {
-        let (_, clear_dirty) = self.world.clear_voxels(&tree.voxels);
+    /// Yarığı tamamen açılıp kopan ağacın yalnızca kesik üstündeki voksellerini kaldırır (kütük/dip yerde kalır!)
+    /// ve üst ağacı fiziksel olarak oyuncudan uzağa doğru devirir; yere çarpınca fiziksel kütük + çubuk düşer.
+    fn topple_severed_voxel_tree(
+        &mut self,
+        tree: crate::tree_harvest::ActiveVoxelTree,
+        cut_y: f32,
+        fall_dir_xz: glam::Vec2,
+    ) {
+        let (_, clear_dirty) = self.world.clear_voxels_above(&tree.voxels, cut_y);
         self.upload_carved_chunks(&clear_dirty);
-        for &h in &[0.9f64, 1.9, 2.9, 3.9] {
-            let dp = tree.base_pos + glam::DVec3::new(0.0, h * tree.scale as f64, 0.0);
-            self.effects
-                .spawn_drop(crate::inventory::ItemKind::Log, 1, dp);
-        }
-        for &h in &[3.2f64, 4.4] {
-            let dp = tree.base_pos + glam::DVec3::new(0.0, h * tree.scale as f64, 0.0);
-            self.effects
-                .spawn_drop(crate::inventory::ItemKind::Stick, 1, dp);
-        }
-        self.inventory.set_toast("AGAC KESILDI! (+4 KUTUK)");
+        let pivot = glam::DVec3::new(tree.base_pos.x, cut_y as f64, tree.base_pos.z);
+        self.trees.spawn_falling_tree(
+            pivot,
+            fall_dir_xz,
+            tree.scale,
+            tree.species_idx,
+            [1.0, 1.0, 1.0],
+        );
+        self.inventory.dirty_gpu = true;
+        self.inventory.set_toast("AGAC DEVRILIYOR!");
         self.menu_dirty = true;
     }
 
@@ -1159,17 +1164,17 @@ impl MirugengApp {
                         | material::AUTUMN_LEAVES
                 );
                 let res = if is_wood_hit {
-                    let cut_r = if self
+                    let bite_r = if self
                         .inventory
                         .active_item()
                         .is_some_and(|k| k.tree_chop_power() >= 2)
                     {
-                        0.38
+                        0.30
                     } else {
-                        0.28
+                        0.22
                     };
-                    // Ağaç gövdesinde yatay testere/balta kesiği (~25 cm ince yatay şerit, sahte parçacık yok!)
-                    self.world.carve_horizontal_cut(p.as_vec3(), cut_r, 0.14)
+                    // Nişan aldığın noktadan küçük, kontrollü voksel yarığı aç (sahte parçacık spami yok!)
+                    self.world.carve_sphere(p.as_vec3(), bite_r, true)
                 } else {
                     self.world.carve_sphere(p.as_vec3(), 0.55, can_mine_stone)
                 };
@@ -1184,10 +1189,14 @@ impl MirugengApp {
                             let rem = self.world.count_wood_in_slice(bx, bz, p.y as f32, 1.65 * sc);
                             if rem == 0 {
                                 let collapsed = self.trees.take_active_voxel_tree(t_idx);
-                                self.collapse_voxel_tree(collapsed);
+                                self.topple_severed_voxel_tree(
+                                    collapsed,
+                                    p.y as f32,
+                                    glam::Vec2::new(fwd.x, fwd.z),
+                                );
                             } else {
                                 self.inventory
-                                    .set_toast(format!("YATAY KESIK (KALAN KESIT: {})", rem));
+                                    .set_toast(format!("YARIK ACILIYOR (KALAN: {})", rem));
                                 self.menu_dirty = true;
                             }
                         }

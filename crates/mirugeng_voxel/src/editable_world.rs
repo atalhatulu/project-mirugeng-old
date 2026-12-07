@@ -588,6 +588,36 @@ impl EditableMicroWorld {
         (stamped, dirty_chunks)
     }
 
+    /// Gövdesi koparılan voksel ağacın yalnızca `min_y_m` kesik seviyesinin üstündeki voksellerini
+    /// temizler; böylece kestiğin gerçek ağaç kütüğü/dibi yerde kalır!
+    pub fn clear_voxels_above(
+        &mut self,
+        coords: &[(i32, i32, i32)],
+        min_y_m: f32,
+    ) -> (usize, Vec<(ChunkKey, [f32; 3], GreedyChunkMesh)>) {
+        let min_vy = (min_y_m / MICRO_VOXEL_M).floor() as i32;
+        let mut dirty_keys: std::collections::HashSet<(i32, i32, i32)> =
+            std::collections::HashSet::new();
+        let mut cleared = 0usize;
+        for &(vx, vy, vz) in coords {
+            if vy >= min_vy
+                && self.set_voxel_and_padding(vx, vy, vz, material::AIR, false, &mut dirty_keys)
+            {
+                cleared += 1;
+            }
+        }
+        let chunk_m = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
+        let mut dirty_chunks = Vec::with_capacity(dirty_keys.len());
+        for (cx, cy, cz) in dirty_keys {
+            if let Some(ch) = self.chunks.get(&(cx, cy, cz)) {
+                let origin = [cx as f32 * chunk_m, cy as f32 * chunk_m, cz as f32 * chunk_m];
+                let mesh = greedy_mesh_chunk(ch, origin[1], MICRO_VOXEL_M);
+                dirty_chunks.push(((0u8, cx, cy, cz), origin, mesh));
+            }
+        }
+        (cleared, dirty_chunks)
+    }
+
     /// Gövdesi tamamen koparılan voksel ağacın havada kalan tüm voksellerini sıfırlar ve chunk'ları yeniler.
     pub fn clear_voxels(
         &mut self,
