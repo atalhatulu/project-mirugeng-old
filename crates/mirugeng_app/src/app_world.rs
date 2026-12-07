@@ -94,6 +94,7 @@ impl MirugengApp {
         self.flora_rx = None;
         self.cached_flora_anchor = glam::DVec3::ZERO;
         self.cached_base_flora = std::array::from_fn(|_| Vec::new());
+        self.creatures.clear(new_seed);
         self.inventory.clear_objects();
         self.inventory.open = false;
         self.set_cursor_lock(false);

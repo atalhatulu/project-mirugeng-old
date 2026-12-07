@@ -12,7 +12,16 @@ pub const SPECIES_OBJ_TORCH: usize = SPECIES_OBJ_BASE + 1;
 pub const SPECIES_OBJ_LAMP: usize = SPECIES_OBJ_BASE + 2;
 pub const SPECIES_OBJ_CAMPFIRE: usize = SPECIES_OBJ_BASE + 3;
 pub const OBJ_SPECIES_COUNT: usize = 4;
-pub const FLORA_SPECIES_COUNT: usize = SPECIES_OBJ_BASE + OBJ_SPECIES_COUNT; // 40
+pub const SPECIES_CREATURE_BASE: usize = SPECIES_OBJ_BASE + OBJ_SPECIES_COUNT; // 40
+pub const SPECIES_BUTTERFLY: usize = SPECIES_CREATURE_BASE; // 40
+pub const SPECIES_RABBIT: usize = SPECIES_CREATURE_BASE + 1; // 41
+pub const SPECIES_FOX: usize = SPECIES_CREATURE_BASE + 2; // 42
+pub const SPECIES_DUCK: usize = SPECIES_CREATURE_BASE + 3; // 43
+pub const SPECIES_DEER: usize = SPECIES_CREATURE_BASE + 4; // 44
+pub const SPECIES_LILYPAD: usize = SPECIES_CREATURE_BASE + 5; // 45
+pub const SPECIES_TULIP_CLUSTER: usize = SPECIES_CREATURE_BASE + 6; // 46
+pub const CREATURE_SPECIES_COUNT: usize = 7;
+pub const FLORA_SPECIES_COUNT: usize = SPECIES_CREATURE_BASE + CREATURE_SPECIES_COUNT; // 47
 
 pub const SPECIES_GRASS: usize = 0;
 pub const SPECIES_FLOWER: usize = 1;
@@ -509,6 +518,178 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.22, 0.22, 0.06, 0.28, 0.0, 0.0, 1.0, 1.0, [1.0, 0.62, 0.22], 3.0);
         add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.12, 0.12, 0.28, 0.50, 0.0, 0.0, 1.0, 1.0, [1.0, 0.86, 0.42], 3.0);
         finish_species(SPECIES_OBJ_CAMPFIRE, vs, is, &idxs);
+    }
+
+    // 40: 3B MİKRO-VOKSEL KELEBEK (`SPECIES_BUTTERFLY`, norm_ao.w = -1.0 -> hızlı kanat çırpma)
+    {
+        let vs = verts.len();
+        let is = idxs.len();
+        let base_v = vs as u32;
+        let body = [0.14, 0.12, 0.14];
+        let wing = [1.0, 1.0, 1.0];
+        let spot = [0.16, 0.14, 0.18];
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.018, 0.075, 0.04, 0.07, 0.0, 0.0, -1.0, -1.0, body, 0.0);
+        // Üst kanatlar (x = ±0.095, wind = 1.0 -> omuzdan hızlı çırpma)
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.095, 0.035, 0.070, 0.060, 0.050, 0.064, 1.0, 1.0, -1.0, -1.0, wing, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.095, 0.035, 0.070, 0.060, 0.050, 0.064, 1.0, 1.0, -1.0, -1.0, wing, 1.0);
+        // Alt kanatlar + koyu desen benekleri
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.072, -0.045, 0.048, 0.045, 0.048, 0.060, 1.0, 1.0, -1.0, -1.0, wing, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.072, -0.045, 0.048, 0.045, 0.048, 0.060, 1.0, 1.0, -1.0, -1.0, wing, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.115, 0.045, 0.022, 0.022, 0.052, 0.066, 1.0, 1.0, -1.0, -1.0, spot, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.115, 0.045, 0.022, 0.022, 0.052, 0.066, 1.0, 1.0, -1.0, -1.0, spot, 0.0);
+        finish_species(SPECIES_BUTTERFLY, vs, is, &idxs);
+    }
+
+    // 41: 3B MİKRO-VOKSEL TAVŞAN (`SPECIES_RABBIT`, norm_ao.w = -5.0 -> zıplayan tavşan + kulak kıpırtısı)
+    {
+        let vs = verts.len();
+        let is = idxs.len();
+        let base_v = vs as u32;
+        let fur = [0.95, 0.92, 0.88];
+        let belly = [0.98, 0.96, 0.94];
+        let ear_in = [0.94, 0.66, 0.68];
+        let eye = [0.10, 0.08, 0.08];
+        // Gövde (+Z öne bakar)
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.02, 0.125, 0.175, 0.0625, 0.275, 0.0, 0.0, -5.0, -5.0, fur, 1.0);
+        // Kafa
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.17, 0.095, 0.105, 0.16, 0.34, 0.0, 0.0, -5.0, -5.0, fur, 1.0);
+        // Pembe burun & gözler
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.28, 0.030, 0.024, 0.21, 0.25, 0.0, 0.0, -5.0, -5.0, ear_in, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.092, 0.21, 0.015, 0.025, 0.25, 0.29, 0.0, 0.0, -5.0, -5.0, eye, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.092, 0.21, 0.015, 0.025, 0.25, 0.29, 0.0, 0.0, -5.0, -5.0, eye, 0.0);
+        // Uzun kulaklar (wind = 1.0 -> hafif kulak sallanması)
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.055, 0.14, 0.028, 0.032, 0.34, 0.52, 0.0, 1.0, -5.0, -5.0, fur, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.055, 0.14, 0.028, 0.032, 0.34, 0.52, 0.0, 1.0, -5.0, -5.0, fur, 1.0);
+        // Pamuk kuyruk
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.22, 0.055, 0.055, 0.12, 0.23, 0.0, 0.0, -5.0, -5.0, belly, 0.0);
+        // Ön patiler (wind = 1.0) & arka ayaklar (wind = -1.0)
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.075, 0.11, 0.036, 0.045, 0.0, 0.08, 1.0, 1.0, -5.0, -5.0, fur, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.075, 0.11, 0.036, 0.045, 0.0, 0.08, 1.0, 1.0, -5.0, -5.0, fur, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.09, -0.10, 0.045, 0.075, 0.0, 0.11, -1.0, -1.0, -5.0, -5.0, fur, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.09, -0.10, 0.045, 0.075, 0.0, 0.11, -1.0, -1.0, -5.0, -5.0, fur, 1.0);
+        finish_species(SPECIES_RABBIT, vs, is, &idxs);
+    }
+
+    // 42: 3B MİKRO-VOKSEL TİLKİ (`SPECIES_FOX`, norm_ao.w = -6.0 -> 4 bacaklı yürüyüş + kuyruk sallama)
+    {
+        let vs = verts.len();
+        let is = idxs.len();
+        let base_v = vs as u32;
+        let orange = [0.92, 0.42, 0.14];
+        let cream = [0.96, 0.92, 0.86];
+        let dark = [0.16, 0.13, 0.12];
+        // Gövde + krem göğüs
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.145, 0.28, 0.22, 0.48, 0.0, 0.0, -6.0, -6.0, orange, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.22, 0.115, 0.08, 0.22, 0.42, 0.0, 0.0, -6.0, -6.0, cream, 0.0);
+        // Kafa + sivri burun + gözler + dik kulaklar
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.34, 0.125, 0.13, 0.34, 0.56, 0.0, 0.0, -6.0, -6.0, orange, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.49, 0.062, 0.075, 0.35, 0.45, 0.0, 0.0, -6.0, -6.0, cream, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.56, 0.032, 0.025, 0.40, 0.45, 0.0, 0.0, -6.0, -6.0, dark, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.12, 0.41, 0.015, 0.026, 0.45, 0.49, 0.0, 0.0, -6.0, -6.0, dark, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.12, 0.41, 0.015, 0.026, 0.45, 0.49, 0.0, 0.0, -6.0, -6.0, dark, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.08, 0.31, 0.035, 0.035, 0.56, 0.67, 0.0, 0.0, -6.0, -6.0, dark, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.08, 0.31, 0.035, 0.035, 0.56, 0.67, 0.0, 0.0, -6.0, -6.0, dark, 0.0);
+        // Gür kuyruk + beyaz uç (wind = 0.5 -> yatay kuyruk sallama)
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.38, 0.075, 0.16, 0.28, 0.42, 0.5, 0.5, -6.0, -6.0, orange, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.56, 0.068, 0.085, 0.30, 0.42, 0.5, 0.5, -6.0, -6.0, cream, 0.0);
+        // 4 bacak (çapraz faz: wind = 1.0 ve -1.0)
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.09, 0.18, 0.042, 0.042, 0.0, 0.24, 1.0, 1.0, -6.0, -6.0, dark, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.09, -0.18, 0.042, 0.042, 0.0, 0.24, 1.0, 1.0, -6.0, -6.0, dark, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.09, 0.18, 0.042, 0.042, 0.0, 0.24, -1.0, -1.0, -6.0, -6.0, dark, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.09, -0.18, 0.042, 0.042, 0.0, 0.24, -1.0, -1.0, -6.0, -6.0, dark, 0.0);
+        finish_species(SPECIES_FOX, vs, is, &idxs);
+    }
+
+    // 43: 3B MİKRO-VOKSEL ÖRDEK (`SPECIES_DUCK`, norm_ao.w = -7.0 -> su üstü süzülme)
+    {
+        let vs = verts.len();
+        let is = idxs.len();
+        let base_v = vs as u32;
+        let body = [0.76, 0.68, 0.58];
+        let wing = [0.46, 0.38, 0.32];
+        let head = [0.12, 0.48, 0.28];
+        let bill = [0.96, 0.72, 0.14];
+        let eye = [0.08, 0.08, 0.08];
+        // Gövde + yan kanatlar + kuyruk
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.135, 0.21, -0.02, 0.16, 0.0, 0.0, -7.0, -7.0, body, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.14, -0.02, 0.028, 0.14, 0.03, 0.15, 0.5, 0.5, -7.0, -7.0, wing, 0.4);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.14, -0.02, 0.028, 0.14, 0.03, 0.15, 0.5, 0.5, -7.0, -7.0, wing, 0.4);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.23, 0.065, 0.065, 0.09, 0.19, 0.5, 0.5, -7.0, -7.0, wing, 0.4);
+        // Zümrüt baş & boyun + sarı gaga + gözler
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.16, 0.072, 0.072, 0.15, 0.27, 0.0, 0.0, -7.0, -7.0, head, 0.3);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.19, 0.082, 0.090, 0.24, 0.36, 0.0, 0.0, -7.0, -7.0, head, 0.3);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.31, 0.055, 0.068, 0.25, 0.30, 0.0, 0.0, -7.0, -7.0, bill, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.08, 0.23, 0.014, 0.022, 0.29, 0.33, 0.0, 0.0, -7.0, -7.0, eye, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.08, 0.23, 0.014, 0.022, 0.29, 0.33, 0.0, 0.0, -7.0, -7.0, eye, 0.0);
+        finish_species(SPECIES_DUCK, vs, is, &idxs);
+    }
+
+    // 44: 3B MİKRO-VOKSEL GEYİK (`SPECIES_DEER`, norm_ao.w = -6.0 -> 4 bacaklı yürüyüş)
+    {
+        let vs = verts.len();
+        let is = idxs.len();
+        let base_v = vs as u32;
+        let coat = [0.68, 0.44, 0.26];
+        let cream = [0.92, 0.86, 0.76];
+        let antler = [0.82, 0.76, 0.64];
+        let dark = [0.14, 0.11, 0.10];
+        // Gövde + açık renk karın & kuyruk
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.19, 0.44, 0.56, 0.94, 0.0, 0.0, -6.0, -6.0, coat, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.46, 0.07, 0.07, 0.74, 0.90, 0.5, 0.5, -6.0, -6.0, cream, 0.0);
+        // Boyun + kafa + burun + gözler
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.36, 0.105, 0.125, 0.86, 1.24, 0.0, 0.0, -6.0, -6.0, coat, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.48, 0.115, 0.165, 1.12, 1.34, 0.0, 0.0, -6.0, -6.0, coat, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.65, 0.06, 0.05, 1.15, 1.24, 0.0, 0.0, -6.0, -6.0, dark, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.115, 0.53, 0.015, 0.03, 1.22, 1.27, 0.0, 0.0, -6.0, -6.0, dark, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.115, 0.53, 0.015, 0.03, 1.22, 1.27, 0.0, 0.0, -6.0, -6.0, dark, 0.0);
+        // Dallanan mikro-voksel boynuzlar
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.09, 0.42, 0.025, 0.025, 1.34, 1.62, 0.0, 0.0, -6.0, -6.0, antler, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.09, 0.42, 0.025, 0.025, 1.34, 1.62, 0.0, 0.0, -6.0, -6.0, antler, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.17, 0.45, 0.075, 0.022, 1.48, 1.54, 0.0, 0.0, -6.0, -6.0, antler, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.17, 0.45, 0.075, 0.022, 1.48, 1.54, 0.0, 0.0, -6.0, -6.0, antler, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.22, 0.45, 0.022, 0.022, 1.54, 1.72, 0.0, 0.0, -6.0, -6.0, antler, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.22, 0.45, 0.022, 0.022, 1.54, 1.72, 0.0, 0.0, -6.0, -6.0, antler, 0.0);
+        // 4 ince bacak (çapraz faz)
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.12, 0.28, 0.048, 0.048, 0.0, 0.58, 1.0, 1.0, -6.0, -6.0, coat, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.12, -0.28, 0.048, 0.048, 0.0, 0.58, 1.0, 1.0, -6.0, -6.0, coat, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.12, 0.28, 0.048, 0.048, 0.0, 0.58, -1.0, -1.0, -6.0, -6.0, coat, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.12, -0.28, 0.048, 0.048, 0.0, 0.58, -1.0, -1.0, -6.0, -6.0, coat, 1.0);
+        finish_species(SPECIES_DEER, vs, is, &idxs);
+    }
+
+    // 45: SU ÜSTÜ NİLÜFER + LOTUS ÇİÇEĞİ (`SPECIES_LILYPAD`)
+    {
+        let vs = verts.len();
+        let is = idxs.len();
+        let base_v = vs as u32;
+        let pad = [0.20, 0.56, 0.24];
+        let pad_rim = [0.28, 0.66, 0.30];
+        let petal = [1.0, 0.96, 0.98];
+        let core = [0.98, 0.82, 0.22];
+        // Geniş nilüfer yaprağı (su yüzeyi hizasında)
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.26, 0.26, 0.0, 0.032, 0.0, 0.0, 0.85, 0.96, pad, 2.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.04, 0.04, 0.18, 0.18, 0.025, 0.045, 0.0, 0.0, 0.88, 0.98, pad_rim, 2.0);
+        // Ortada renkli lotus çiçeği (inst_rot_color.yzw ile pembe/beyaz/lila tonlanır)
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.095, 0.095, 0.045, 0.115, 0.0, 0.0, 0.92, 1.0, petal, 1.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.045, 0.045, 0.115, 0.155, 0.0, 0.0, 0.95, 1.0, core, 0.0);
+        finish_species(SPECIES_LILYPAD, vs, is, &idxs);
+    }
+
+    // 46: RENKLİ YÜKSEK ÇİÇEK DEMETİ — LALE / LAVANTA / AYÇİÇEĞİ (`SPECIES_TULIP_CLUSTER`)
+    {
+        let vs = verts.len();
+        let is = idxs.len();
+        let base_v = vs as u32;
+        let stem = [0.22, 0.54, 0.20];
+        let bloom = [1.0, 1.0, 1.0];
+        let center = [0.98, 0.86, 0.24];
+        let offsets = [(0.0f32, 0.0f32, 0.36f32), (0.11, 0.08, 0.29), (-0.10, -0.07, 0.32)];
+        for (ox, oz, h) in offsets {
+            add_voxel_box(&mut verts, &mut idxs, base_v, ox, oz, 0.022, 0.022, 0.0, h, 0.0, 0.45, 0.65, 0.92, stem, 2.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, ox, oz, 0.068, 0.068, h - 0.02, h + 0.11, 0.45, 0.55, 0.92, 1.0, bloom, 1.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, ox, oz, 0.032, 0.032, h + 0.10, h + 0.135, 0.55, 0.58, 0.96, 1.0, center, 0.0);
+        }
+        finish_species(SPECIES_TULIP_CLUSTER, vs, is, &idxs);
     }
 
     (verts, idxs, ranges)

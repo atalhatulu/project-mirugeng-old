@@ -6,8 +6,9 @@ use glam::DVec3;
 
 use crate::context::VulkanContext;
 use crate::flora::{
-    FLORA_SPECIES_COUNT, SPECIES_BIRD, SPECIES_BUSH, SPECIES_CACTUS, SPECIES_FIREFLY, SPECIES_FISH,
-    SPECIES_JUNGLE, SPECIES_OBJ_BASE, SPECIES_TREE_BASE, TREE_LOD_COUNT,
+    FLORA_SPECIES_COUNT, SPECIES_BIRD, SPECIES_BUSH, SPECIES_BUTTERFLY, SPECIES_CACTUS,
+    SPECIES_FIREFLY, SPECIES_FISH, SPECIES_JUNGLE, SPECIES_LILYPAD, SPECIES_OBJ_BASE,
+    SPECIES_TREE_BASE, SPECIES_TULIP_CLUSTER, TREE_LOD_COUNT,
 };
 
 use super::{MeshPushConstants, VoxelMeshPipeline, SHADOW_MAP_RES};
@@ -161,6 +162,9 @@ impl VoxelMeshPipeline {
                                 || sp == SPECIES_BIRD
                                 || sp == SPECIES_FISH
                                 || sp == SPECIES_FIREFLY
+                                || sp == SPECIES_BUTTERFLY
+                                || sp == SPECIES_LILYPAD
+                                || sp == SPECIES_TULIP_CLUSTER
                             {
                                 continue;
                             }

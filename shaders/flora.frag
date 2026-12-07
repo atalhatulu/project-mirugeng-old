@@ -321,7 +321,7 @@ void main() {
         lit *= mix(vec3(1.0), absorb, 0.65);
         lit = mix(lit, lit * vec3(0.42, 0.78, 0.88), uw_d * 0.55);
     }
-    if (v_uv_kind.z < -3.5) {
+    if (v_uv_kind.z < -3.5 && v_uv_kind.z > -4.5) {
         // Ateşböceği: gece/alacakaranlıkta HDR lineer emisyon parıltısı (1.6..3.7 -> Bloom tetikler!)
         float night_boost = mix(0.25, 1.35, 1.0 - day_t);
         vec3 firefly_glow = mix(vec3(0.68, 1.00, 0.22), vec3(1.00, 0.92, 0.36), v_ao);

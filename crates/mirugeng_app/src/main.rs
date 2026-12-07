@@ -9,6 +9,7 @@ mod app_input;
 mod app_render;
 mod app_ui;
 mod app_world;
+mod creatures;
 mod inventory;
 mod player;
 mod spawn;
@@ -134,6 +135,9 @@ pub(crate) struct MirugengApp {
     pub(crate) cached_flora_anchor: DVec3,
     pub(crate) cached_base_flora: [Vec<mirugeng_render::flora::FloraInstance>;
         mirugeng_render::flora::FLORA_SPECIES_COUNT],
+    pub(crate) merged_flora_scratch: [Vec<mirugeng_render::flora::FloraInstance>;
+        mirugeng_render::flora::FLORA_SPECIES_COUNT],
+    pub(crate) creatures: creatures::CreatureSystem,
     pub(crate) inventory: inventory::InventoryState,
     pub(crate) cursor_pos: (f32, f32),
     pub(crate) hovered_menu_idx: Option<usize>,
@@ -336,6 +340,8 @@ impl MirugengApp {
             flora_rx: None,
             cached_flora_anchor: DVec3::ZERO,
             cached_base_flora: std::array::from_fn(|_| Vec::new()),
+            merged_flora_scratch: std::array::from_fn(|_| Vec::new()),
+            creatures: creatures::CreatureSystem::new(seed),
             inventory: inventory::InventoryState::new(),
             cursor_pos: (0.0, 0.0),
             hovered_menu_idx: None,

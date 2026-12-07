@@ -52,7 +52,11 @@ void main() {
     bool is_creature = (!is_billboard && tag < 0.0);
     bool is_bird = (tag < -1.5 && tag >= -2.5);
     bool is_fish = (tag < -2.5 && tag >= -3.5);
-    bool is_firefly = (!is_billboard && tag < -3.5);
+    bool is_firefly = (tag < -3.5 && tag >= -4.5);
+    bool is_hopper = (tag < -4.5 && tag >= -5.5);
+    bool is_quadruped = (tag < -5.5 && tag >= -6.5);
+    bool is_swimmer = (!is_billboard && tag < -6.5);
+    bool is_butterfly = (tag < -0.5 && tag >= -1.5);
 
     bool is_atomic_tree = (pc.cascade_pad.y == 1u);
     bool is_placed_obj = (pc.cascade_pad.y == 2u);
@@ -127,7 +131,7 @@ void main() {
         float nx_s = n_loc.x * sgn;
         n_loc.x = (nx_s * ca - n_loc.y * sa) * sgn;
         n_loc.y = nx_s * sa + n_loc.y * ca;
-    } else if (is_creature && !is_bird && !is_fish && !is_firefly && in_pos_wind.w > 0.5) {
+    } else if (is_butterfly && in_pos_wind.w > 0.5) {
         float sgn = (in_pos_wind.x >= 0.0) ? 1.0 : -1.0;
         float pivot_x = sgn * 0.03 * eff_scale;
         float pivot_y = 0.055 * eff_scale;
@@ -141,6 +145,34 @@ void main() {
         float nx_s = n_loc.x * sgn;
         n_loc.x = (nx_s * ca - n_loc.y * sa) * sgn;
         n_loc.y = nx_s * sa + n_loc.y * ca;
+    } else if (is_hopper) {
+        // Tavşan: kulak kıpırtısı ve pati salınımı (zıplama yayı CPU AI'dan gelir)
+        float ph = time * (7.5 + 2.0 * inst_rnd) + inst_rnd * 17.0;
+        if (in_pos_wind.w > 0.5) {
+            local.z += sin(ph) * 0.025 * eff_scale;
+        } else if (in_pos_wind.w < -0.5) {
+            local.z -= sin(ph) * 0.035 * eff_scale;
+        } else {
+            local.y += sin(ph * 0.5) * 0.006 * eff_scale;
+        }
+    } else if (is_quadruped) {
+        // Tilki / Geyik: çapraz bacak yürüyüş salınımı + kuyruk sallama
+        float ph = time * (6.2 + 1.8 * inst_rnd) + inst_rnd * 23.0;
+        if (abs(in_pos_wind.w) > 0.8) {
+            float leg_sgn = (in_pos_wind.w > 0.0) ? 1.0 : -1.0;
+            float hip_h = max(0.24, local.y + 0.01);
+            float swing = clamp(1.0 - local.y / (hip_h * 1.65), 0.0, 1.0);
+            local.z += sin(ph) * leg_sgn * 0.095 * swing * eff_scale;
+        } else if (in_pos_wind.w > 0.3 && in_pos_wind.w < 0.7) {
+            local.x += sin(time * (4.8 + 1.4 * inst_rnd) + inst_rnd * 19.0) * 0.065 * eff_scale;
+        } else {
+            local.y += abs(sin(ph)) * 0.012 * eff_scale;
+        }
+    } else if (is_swimmer) {
+        // Ördek: su yüzeyinde yumuşak salınım
+        float ph = time * (2.6 + 0.8 * inst_rnd) + inst_rnd * 19.0;
+        local.y += sin(ph) * 0.024 * eff_scale;
+        local.x += sin(ph * 0.5) * 0.012 * eff_scale;
     }
 
     vec3 rot_p = vec3(local.x * cy - local.z * sy, local.y, local.x * sy + local.z * cy);
@@ -165,8 +197,8 @@ void main() {
         base_rel.z += cos(time * 0.84 + inst_rnd * 27.0) * 0.85;
         base_rel.y += sin(time * 1.70 + inst_rnd * 19.0) * 0.42;
         firefly_pulse = pow(0.5 + 0.5 * sin(time * (2.6 + 2.2 * inst_rnd) + inst_rnd * 43.0), 1.6);
-    } else if (is_creature) {
-        // Kelebek/böcek (tag -1.0): çiçek çevresinde süzülme
+    } else if (is_butterfly) {
+        // Kelebek (tag -1.0): çiçek çevresinde süzülme
         base_rel.x += sin(time * 1.25 + inst_rnd * 19.0) * 0.75;
         base_rel.z += cos(time * 1.05 + inst_rnd * 23.0) * 0.75;
         base_rel.y += sin(time * 2.30 + inst_rnd * 11.0) * 0.24;
@@ -201,7 +233,7 @@ void main() {
         float bb_kind = (tag >= 11.5) ? 11.0 : 10.0;
         v_uv_kind = vec3(in_pos_wind.w, bb_v, bb_kind);
     } else {
-        float kind = is_firefly ? -4.0 : (is_fish ? -3.0 : (is_bird ? -2.0 : (is_creature ? -1.0 : ((in_color_tint.a > 1.5) ? 2.0 : ((in_color_tint.a > 0.75) ? 1.0 : 0.0)))));
+        float kind = is_firefly ? -4.0 : (is_fish ? -3.0 : (is_bird ? -2.0 : (is_creature ? -1.5 : ((in_color_tint.a > 1.5) ? 2.0 : ((in_color_tint.a > 0.75) ? 1.0 : 0.0)))));
         v_uv_kind = vec3(clamp((in_pos_wind.x + 0.25) * 2.0, 0.0, 0.999), clamp(in_pos_wind.y * 2.0, 0.0, 0.999), kind);
     }
 

@@ -330,12 +330,26 @@ impl MirugengApp {
             }
         }
 
-        if self.inventory.dirty_gpu {
+        let creatures_dirty = if self.start_screen.is_none() && eye_f64.y < 1550.0 {
+            self.creatures.update(dt, eye_f64, self.seed)
+        } else {
+            false
+        };
+
+        if self.inventory.dirty_gpu || creatures_dirty {
             self.inventory.dirty_gpu = false;
             let anchor = self.cached_flora_anchor;
-            let mut merged = self.cached_base_flora.clone();
-            self.inventory.append_flora_instances(anchor, &mut merged);
-            state.pipeline.update_flora_instances(anchor, &merged);
+            for sp in 0..mirugeng_render::flora::FLORA_SPECIES_COUNT {
+                self.merged_flora_scratch[sp].clear();
+                self.merged_flora_scratch[sp].extend_from_slice(&self.cached_base_flora[sp]);
+            }
+            self.inventory
+                .append_flora_instances(anchor, &mut self.merged_flora_scratch);
+            self.creatures
+                .append_flora_instances(anchor, &mut self.merged_flora_scratch);
+            state
+                .pipeline
+                .update_flora_instances(anchor, &self.merged_flora_scratch);
         }
 
         if self.start_screen.is_none()

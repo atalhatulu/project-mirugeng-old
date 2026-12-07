@@ -20,9 +20,12 @@ pub const SPECIES_TREE_BASE: usize = 15;
 pub const TREE_LOD_COUNT: usize = crate::procedural_trees::TREE_LOD_COUNT;
 pub const SPECIES_OBJ_BASE: usize =
     SPECIES_TREE_BASE + crate::procedural_trees::TREE_ATLAS_SLOTS;
-pub const FLORA_SPECIES_COUNT: usize = SPECIES_OBJ_BASE + 4;
-/// Çevresel canlıları (kuş, balık, kelebek, yusufçuk, ateşböceği) geçici olarak aç/kapat.
-pub const ENABLE_LIVING_CREATURES: bool = false;
+pub const SPECIES_CREATURE_BASE: usize = SPECIES_OBJ_BASE + 4;
+pub const SPECIES_LILYPAD: usize = SPECIES_CREATURE_BASE + 5;
+pub const SPECIES_TULIP_CLUSTER: usize = SPECIES_CREATURE_BASE + 6;
+pub const FLORA_SPECIES_COUNT: usize = SPECIES_CREATURE_BASE + 7;
+/// Çevresel canlıları (kuş, balık, kelebek, yusufçuk, ateşböceği) aç/kapat.
+pub const ENABLE_LIVING_CREATURES: bool = true;
 
 pub const SPECIES_GRASS: usize = 0;
 pub const SPECIES_FLOWER: usize = 1;
@@ -165,6 +168,23 @@ pub fn generate_flora_around(
                         lists[SPECIES_CORAL].push(FloraInstanceRaw {
                             pos_scale: [rx, ground_y, rz, c_scale],
                             rot_color: [yaw_sea, c_col[0], c_col[1], c_col[2]],
+                        });
+                    }
+
+                    // Sığ ve sakin sularda yüzen nilüfer + renkli lotus çiçekleri (`SPECIES_LILYPAD`)
+                    if surf_h > local_water_y - 3.2 && sea_roll > 0.72 && sea_roll <= 0.86 {
+                        let lr = rand_u64(&mut h_rng);
+                        let l_col = if lr < 0.35 {
+                            [1.00, 0.54, 0.76] // Pembe lotus
+                        } else if lr < 0.70 {
+                            [1.00, 0.96, 0.92] // Beyaz nilüfer
+                        } else {
+                            [0.98, 0.74, 0.42] // Şeftali lotus
+                        };
+                        let l_scale = 0.78 + rand_u64(&mut h_rng) * 0.55;
+                        lists[SPECIES_LILYPAD].push(FloraInstanceRaw {
+                            pos_scale: [rx, local_water_y + 0.01, rz, l_scale],
+                            rot_color: [yaw_sea, l_col[0], l_col[1], l_col[2]],
                         });
                     }
 
@@ -398,6 +418,31 @@ pub fn generate_flora_around(
                     lists[SPECIES_BUSH].push(FloraInstanceRaw {
                         pos_scale: [rx, ground_y, rz, scale],
                         rot_color: [yaw, f_tint[0], f_tint[1], f_tint[2]],
+                    });
+                } else if matches!(
+                    biome,
+                    crate::biome_gen::BiomeId::TemperateForest
+                        | crate::biome_gen::BiomeId::Jungle
+                        | crate::biome_gen::BiomeId::Savanna
+                ) && (patch > 0.54 && roll > 0.76 && roll <= 0.88)
+                {
+                    // Renkli çok-saplı yüksek çiçek demetleri (lale, lavanta, ayçiçeği, gelincik)
+                    let tc = rand_u64(&mut h_rng);
+                    let t_col = if tc < 0.22 {
+                        [0.98, 0.24, 0.28] // Kırmızı lale
+                    } else if tc < 0.44 {
+                        [1.00, 0.82, 0.16] // Altın ayçiçeği
+                    } else if tc < 0.66 {
+                        [0.68, 0.42, 0.98] // Lavanta moru
+                    } else if tc < 0.84 {
+                        [0.28, 0.68, 1.00] // Gök mavisi çan çiçeği
+                    } else {
+                        [1.00, 0.48, 0.74] // Mercan pembe
+                    };
+                    let t_scale = 0.80 + rand_u64(&mut h_rng) * 0.52;
+                    lists[SPECIES_TULIP_CLUSTER].push(FloraInstanceRaw {
+                        pos_scale: [rx, ground_y, rz, t_scale],
+                        rot_color: [yaw, t_col[0], t_col[1], t_col[2]],
                     });
                 } else if matches!(
                     biome,
