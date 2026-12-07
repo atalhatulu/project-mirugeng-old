@@ -10,6 +10,7 @@ use mirugeng_render::flora::{
     TREE_LOD_COUNT,
 };
 
+#[allow(dead_code)]
 pub const TREE_MAX_HP: u8 = 4;
 pub const FALLEN_BRANCH_MAX_HP: u8 = 3;
 pub const ROLLING_LOG_MAX_HP: u8 = 3;
@@ -72,6 +73,7 @@ pub struct FallingTree {
     pub scale: f32,
     /// Ağacın LOD 0 tür indeksi (`SPECIES_TREE_BASE..SPECIES_OBJ_BASE`).
     pub species_idx: usize,
+    #[allow(dead_code)]
     pub tint: [f32; 3],
     /// `0.0` (dik) -> `1.0` (yere devrildi, ~0.90 sn).
     pub t: f32,
@@ -90,6 +92,7 @@ pub struct RollingLog {
     pub length: f32,
     pub radius: f32,
     pub species_idx: usize,
+    #[allow(dead_code)]
     pub tint: [f32; 3],
     pub roll_angle: f32,
     /// Kütük eksenine dik yuvarlanma hızı (m/sn).
@@ -106,18 +109,32 @@ pub struct TreeTrunkHit {
     pub key: (i32, i32),
     pub dist: f32,
     pub base_pos: DVec3,
+    pub yaw: f32,
     pub scale: f32,
     pub species_idx: usize,
+    #[allow(dead_code)]
     pub tint: [f32; 3],
+}
+
+/// İlk vuruşta gerçek `12.5 cm` voksellere dönüştürülmüş, parça parça oyulan aktif ağaç.
+#[derive(Debug, Clone)]
+pub struct ActiveVoxelTree {
+    pub base_pos: DVec3,
+    pub scale: f32,
+    pub species_idx: usize,
+    pub voxels: Vec<(i32, i32, i32)>,
+    pub carved_wood: usize,
+    pub sever_threshold: usize,
 }
 
 #[derive(Default, Debug, Clone)]
 pub struct TreeHarvestState {
-    /// Kesilmiş ağaçların nicemlenmiş dünya koordinatları `(wx.round() as i32, wz.round() as i32)`.
+    /// Kesilmiş veya vokselleştirilmiş ağaçların nicemlenmiş dünya koordinatları `(wx.round() as i32, wz.round() as i32)`.
     pub chopped: HashSet<(i32, i32)>,
     damage: HashMap<(i32, i32), u8>,
     pub falling: Vec<FallingTree>,
     pub rolling_logs: Vec<RollingLog>,
+    pub active_voxel_trees: Vec<ActiveVoxelTree>,
 }
 
 impl TreeHarvestState {
@@ -140,10 +157,75 @@ impl TreeHarvestState {
         self.damage.clear();
         self.falling.clear();
         self.rolling_logs.clear();
+        self.active_voxel_trees.clear();
+    }
+
+    /// İlk vuruşta `EditableMicroWorld` içine basılan voksel ağacı kaydeder.
+    /// İlk vuruş tek başına kopma eşiğini aştıysa hemen çökmesi için `Some(tree)` döndürür.
+    pub fn register_voxel_tree(
+        &mut self,
+        base_pos: DVec3,
+        scale: f32,
+        species_idx: usize,
+        voxels: Vec<(i32, i32, i32)>,
+        initial_carved: usize,
+    ) -> Option<ActiveVoxelTree> {
+        let kind_idx = species_idx.saturating_sub(SPECIES_TREE_BASE) / TREE_LOD_COUNT;
+        let base_thresh = match kind_idx {
+            1 => 36usize, // Huş (ince gövde)
+            6 => 52,      // Akasya
+            4 => 64,      // Çam
+            5 => 110,     // Yağmur ormanı (kalın gövde)
+            _ => 80,      // Meşe / Söğüt / Sonbahar
+        };
+        let sever_threshold = ((base_thresh as f32) * scale.clamp(0.75, 1.35)).round() as usize;
+        let tree = ActiveVoxelTree {
+            base_pos,
+            scale,
+            species_idx,
+            voxels,
+            carved_wood: initial_carved,
+            sever_threshold: sever_threshold.max(24),
+        };
+        if tree.carved_wood >= tree.sever_threshold {
+            Some(tree)
+        } else {
+            self.active_voxel_trees.push(tree);
+            None
+        }
+    }
+
+    /// Parça parça oyulan odun voksellerini yakındaki aktif voksel ağaca işler;
+    /// gövde kopma eşiğine ulaştıysa tüm üst ağacın çökmesi için `Some(tree)` döndürür.
+    pub fn add_carved_wood_near(
+        &mut self,
+        hit_pos: DVec3,
+        carved_voxels: usize,
+    ) -> Option<ActiveVoxelTree> {
+        let mut best_idx: Option<usize> = None;
+        let mut best_d2 = 3.6 * 3.6;
+        for (i, t) in self.active_voxel_trees.iter().enumerate() {
+            let dx = t.base_pos.x - hit_pos.x;
+            let dz = t.base_pos.z - hit_pos.z;
+            let d2 = dx * dx + dz * dz;
+            if d2 < best_d2 {
+                best_d2 = d2;
+                best_idx = Some(i);
+            }
+        }
+        let idx = best_idx?;
+        self.active_voxel_trees[idx].carved_wood += carved_voxels;
+        if self.active_voxel_trees[idx].carved_wood >= self.active_voxel_trees[idx].sever_threshold
+        {
+            Some(self.active_voxel_trees.swap_remove(idx))
+        } else {
+            None
+        }
     }
 
     /// Ağaca `power` kadar hasar verir; toplam hasar `TREE_MAX_HP` (4) değerine ulaşırsa
     /// ağacı kesilmiş olarak işaretler ve `(4, true)` döndürür.
+    #[allow(dead_code)]
     pub fn hit_tree(&mut self, key: (i32, i32), power: u8) -> (u8, bool) {
         if self.chopped.contains(&key) {
             return (TREE_MAX_HP, false);
@@ -165,6 +247,7 @@ impl TreeHarvestState {
     }
 
     /// Kesilen ağacın gerçek tür meshini (LOD 0) oyuncudan uzağa doğru devrilmeye başlatır.
+    #[allow(dead_code)]
     pub fn spawn_falling_tree(
         &mut self,
         base_pos: DVec3,
@@ -609,6 +692,7 @@ pub fn raycast_tree_trunk(
                         key,
                         dist,
                         base_pos: DVec3::new(wx, wy, wz),
+                        yaw: inst.rot_color[0],
                         scale,
                         species_idx: sp,
                         tint: [inst.rot_color[1], inst.rot_color[2], inst.rot_color[3]],

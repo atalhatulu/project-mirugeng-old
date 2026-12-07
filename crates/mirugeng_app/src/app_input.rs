@@ -1011,7 +1011,7 @@ impl MirugengApp {
             return;
         }
 
-        // 4. Öncelik: Dikili ağaç gövdesini kesme -> bütün ağacın yere devrilmesi (6.5 m menzil)
+        // 4. Öncelik: Dikili ağaç gövdesine ilk vuruş -> gerçek 12.5 cm voksellere dönüştür + ilk ısırığı oy!
         if let Some(hit) = crate::tree_harvest::raycast_tree_trunk(
             eye,
             fwd,
@@ -1024,43 +1024,85 @@ impl MirugengApp {
             let (bark_rgb, leaf_rgb) = crate::tree_harvest::tree_species_colors(hit.species_idx);
             let inner_wood = [0.76, 0.60, 0.38];
             self.effects.trigger_swing_styled(style);
-            let power = self
+            // Statik GPU örneğini gizle, yerine birebir aynı konum/açı/ölçekte 12.5 cm düzenlenebilir vokselleri bas!
+            self.trees.chopped.insert(hit.key);
+            let kind_idx = hit
+                .species_idx
+                .saturating_sub(mirugeng_render::flora::SPECIES_TREE_BASE)
+                / mirugeng_render::flora::TREE_LOD_COUNT;
+            let (stamped, stamp_dirty) = self.world.stamp_tree_voxels(
+                hit.base_pos.as_vec3(),
+                hit.yaw,
+                hit.scale,
+                kind_idx,
+            );
+            let bite_r = if self
                 .inventory
                 .active_item()
-                .map_or(1, |k| k.tree_chop_power());
-            let (dmg, felled) = self.trees.hit_tree(hit.key, power);
-            if felled {
-                self.effects
-                    .spawn_layered_burst(tree_hit_pos, bark_rgb, inner_wood, 24);
-                self.effects.spawn_break_burst(
-                    tree_hit_pos + glam::DVec3::new(0.0, 1.5, 0.0),
-                    leaf_rgb,
-                    10,
-                );
-                self.trees.spawn_falling_tree(
-                    hit.base_pos,
-                    fwd_xz,
-                    hit.scale,
-                    hit.species_idx,
-                    hit.tint,
-                );
-                self.inventory.dirty_gpu = true;
-                self.inventory.set_toast("AGAC DEVRILIYOR!");
+                .is_some_and(|k| k.tree_chop_power() >= 2)
+            {
+                0.48
             } else {
-                self.effects
-                    .spawn_layered_burst(tree_hit_pos, bark_rgb, inner_wood, 18);
-                self.effects.spawn_break_burst(
-                    tree_hit_pos + glam::DVec3::new(0.0, 1.2, 0.0),
-                    leaf_rgb,
-                    6,
-                );
-                self.inventory.set_toast(format!("AGAC [{}/4]", dmg));
+                0.36
+            };
+            let carve_res = self
+                .world
+                .carve_sphere(tree_hit_pos.as_vec3(), bite_r, true);
+            self.upload_carved_chunks(&stamp_dirty);
+            self.upload_carved_chunks(&carve_res.dirty_chunks);
+            self.effects
+                .spawn_layered_burst(tree_hit_pos, bark_rgb, inner_wood, 22);
+            self.effects.spawn_break_burst(
+                tree_hit_pos + glam::DVec3::new(0.0, 1.4, 0.0),
+                leaf_rgb,
+                8,
+            );
+            self.inventory.dirty_gpu = true;
+            if let Some(collapsed) = self.trees.register_voxel_tree(
+                hit.base_pos,
+                hit.scale,
+                hit.species_idx,
+                stamped,
+                carve_res.carved_voxels,
+            ) {
+                self.collapse_voxel_tree(collapsed);
+            } else {
+                self.inventory.set_toast("AGAC OYULUYOR (PARCA PARCA KES)");
             }
             self.menu_dirty = true;
         } else {
-            // 5. Öncelik: Doğal araziyi küresel (~1.1 m çap) parçalama
+            // 5. Öncelik: Doğal araziyi veya vokselleştirilmiş ağaç gövdesini küresel parçalama
             self.try_gather_terrain_resource();
         }
+    }
+
+    /// Gövdesi parça parça oyularak koparılan voksel ağacı Hytale tarzı patlatır:
+    /// havada kalan tüm vokselleri temizler, tepeye kadar parçacık saçar ve fiziksel kütük + çubuk düşürür.
+    fn collapse_voxel_tree(&mut self, tree: crate::tree_harvest::ActiveVoxelTree) {
+        let (_, clear_dirty) = self.world.clear_voxels(&tree.voxels);
+        self.upload_carved_chunks(&clear_dirty);
+        let (bark_rgb, leaf_rgb) = crate::tree_harvest::tree_species_colors(tree.species_idx);
+        let inner_wood = [0.76, 0.60, 0.38];
+        for (i, &h) in [1.2f64, 2.6, 4.2, 5.8, 7.4].iter().enumerate() {
+            let p = tree.base_pos + glam::DVec3::new(0.0, h * tree.scale as f64, 0.0);
+            if i < 2 {
+                self.effects.spawn_layered_burst(p, bark_rgb, inner_wood, 18);
+            } else {
+                self.effects.spawn_layered_burst(p, leaf_rgb, bark_rgb, 20);
+            }
+        }
+        for &h in &[1.0f64, 2.1, 3.2, 4.3] {
+            let dp = tree.base_pos + glam::DVec3::new(0.0, h * tree.scale as f64, 0.0);
+            self.effects
+                .spawn_drop(crate::inventory::ItemKind::Log, 1, dp);
+        }
+        for &h in &[3.6f64, 5.0] {
+            let dp = tree.base_pos + glam::DVec3::new(0.0, h * tree.scale as f64, 0.0);
+            self.effects
+                .spawn_drop(crate::inventory::ItemKind::Stick, 1, dp);
+        }
+        self.inventory.set_toast("AGAC PARCALANDI! (+4 KUTUK)");
+        self.menu_dirty = true;
     }
 
     fn begin_drag_break(&mut self) {
@@ -1106,29 +1148,107 @@ impl MirugengApp {
                         .inventory
                         .active_item()
                         .is_some_and(|k| k.can_mine_stone());
-                let res = self.world.carve_sphere(p.as_vec3(), 0.55, can_mine_stone);
-                if res.carved_voxels > 0 {
-                    self.upload_carved_chunks(&res.dirty_chunks);
-                    let (drop_item, drop_count, sec_rgb) = match res.dominant_material {
-                        material::WOOD
+                let vx0 = (p.x / 0.125).floor() as i32;
+                let vy0 = (p.y / 0.125).floor() as i32;
+                let vz0 = (p.z / 0.125).floor() as i32;
+                let hit_mat = self.world.get_voxel(vx0, vy0, vz0);
+                let is_wood_hit = matches!(
+                    hit_mat,
+                    material::WOOD
                         | material::BIRCH_WOOD
                         | material::LEAVES
                         | material::BIRCH_LEAVES
-                        | material::AUTUMN_LEAVES => (ItemKind::Log, 1, [0.76, 0.60, 0.38]),
-                        material::STONE | material::MOSS_STONE | material::WET_GRAVEL => {
-                            (ItemKind::StoneBlock, 1, [0.34, 0.36, 0.40])
-                        }
-                        material::BASALT | material::VOLCANIC_SAND => {
-                            (ItemKind::BasaltBlock, 1, [0.16, 0.17, 0.21])
-                        }
-                        material::SAND => (ItemKind::SandstoneBlock, 1, [0.72, 0.62, 0.38]),
-                        material::SNOW => (ItemKind::SnowBlock, 1, [0.76, 0.86, 0.96]),
-                        material::CRYSTAL => (ItemKind::CoolLightBlock, 1, [0.65, 0.95, 1.0]),
-                        _ => (ItemKind::GrassBlock, 1, [0.38, 0.25, 0.14]),
+                        | material::AUTUMN_LEAVES
+                );
+                let carve_r = if is_wood_hit {
+                    if self
+                        .inventory
+                        .active_item()
+                        .is_some_and(|k| k.tree_chop_power() >= 2)
+                    {
+                        0.48
+                    } else {
+                        0.36
+                    }
+                } else {
+                    0.55
+                };
+                let res = self.world.carve_sphere(p.as_vec3(), carve_r, can_mine_stone);
+                if res.carved_voxels > 0 {
+                    self.upload_carved_chunks(&res.dirty_chunks);
+                    let (drop_item, drop_count, pri_rgb, sec_rgb) = match res.dominant_material {
+                        material::BIRCH_WOOD => (
+                            ItemKind::Log,
+                            1,
+                            [0.88, 0.85, 0.78],
+                            [0.76, 0.60, 0.38],
+                        ),
+                        material::WOOD => (
+                            ItemKind::Log,
+                            1,
+                            [0.42, 0.27, 0.15],
+                            [0.76, 0.60, 0.38],
+                        ),
+                        material::LEAVES | material::BIRCH_LEAVES => (
+                            ItemKind::Stick,
+                            1,
+                            [0.24, 0.56, 0.18],
+                            [0.42, 0.27, 0.15],
+                        ),
+                        material::AUTUMN_LEAVES => (
+                            ItemKind::Stick,
+                            1,
+                            [0.86, 0.42, 0.12],
+                            [0.42, 0.27, 0.15],
+                        ),
+                        material::STONE | material::MOSS_STONE | material::WET_GRAVEL => (
+                            ItemKind::StoneBlock,
+                            1,
+                            ItemKind::StoneBlock.rgb(),
+                            [0.34, 0.36, 0.40],
+                        ),
+                        material::BASALT | material::VOLCANIC_SAND => (
+                            ItemKind::BasaltBlock,
+                            1,
+                            ItemKind::BasaltBlock.rgb(),
+                            [0.16, 0.17, 0.21],
+                        ),
+                        material::SAND => (
+                            ItemKind::SandstoneBlock,
+                            1,
+                            ItemKind::SandstoneBlock.rgb(),
+                            [0.72, 0.62, 0.38],
+                        ),
+                        material::SNOW => (
+                            ItemKind::SnowBlock,
+                            1,
+                            ItemKind::SnowBlock.rgb(),
+                            [0.76, 0.86, 0.96],
+                        ),
+                        material::CRYSTAL => (
+                            ItemKind::CoolLightBlock,
+                            1,
+                            ItemKind::CoolLightBlock.rgb(),
+                            [0.65, 0.95, 1.0],
+                        ),
+                        _ => (
+                            ItemKind::GrassBlock,
+                            1,
+                            ItemKind::GrassBlock.rgb(),
+                            [0.38, 0.25, 0.14],
+                        ),
                     };
                     self.effects
-                        .spawn_layered_burst(drop_pos, drop_item.rgb(), sec_rgb, 24);
-                    if self.inventory.survival_mode {
+                        .spawn_layered_burst(drop_pos, pri_rgb, sec_rgb, 24);
+                    // Aktif vokselleştirilmiş ağacın gövdesi kopma eşiğine ulaştıysa Hytale çöküşünü tetikle!
+                    if matches!(res.dominant_material, material::WOOD | material::BIRCH_WOOD) {
+                        if let Some(collapsed) =
+                            self.trees.add_carved_wood_near(p, res.carved_voxels)
+                        {
+                            self.collapse_voxel_tree(collapsed);
+                            return;
+                        }
+                    } else if self.inventory.survival_mode {
                         for _ in 0..drop_count {
                             self.effects.spawn_drop(drop_item, 1, drop_pos);
                         }

@@ -264,6 +264,249 @@ impl EditableMicroWorld {
             dirty_chunks,
         }
     }
+
+    fn set_voxel_and_padding(
+        &mut self,
+        vx: i32,
+        vy: i32,
+        vz: i32,
+        mat: u8,
+        create_missing: bool,
+        dirty_keys: &mut std::collections::HashSet<(i32, i32, i32)>,
+    ) -> bool {
+        let cs = GREEDY_CHUNK_SIZE as i32;
+        let cx = vx.div_euclid(cs);
+        let cy = vy.div_euclid(cs);
+        let cz = vz.div_euclid(cs);
+        let lx = vx.rem_euclid(cs) as usize;
+        let ly = vy.rem_euclid(cs) as usize;
+        let lz = vz.rem_euclid(cs) as usize;
+        if create_missing {
+            self.chunks
+                .entry((cx, cy, cz))
+                .or_insert_with(PaddedChunk::new_empty);
+        }
+        let Some(ch) = self.chunks.get_mut(&(cx, cy, cz)) else {
+            return false;
+        };
+        let old = ch.get(lx + 1, ly + 1, lz + 1);
+        if old == mat {
+            return false;
+        }
+        ch.set(lx + 1, ly + 1, lz + 1, mat);
+        dirty_keys.insert((cx, cy, cz));
+
+        let ox_range = if lx == 0 {
+            -1..=0
+        } else if lx == GREEDY_CHUNK_SIZE - 1 {
+            0..=1
+        } else {
+            0..=0
+        };
+        let oy_range = if ly == 0 {
+            -1..=0
+        } else if ly == GREEDY_CHUNK_SIZE - 1 {
+            0..=1
+        } else {
+            0..=0
+        };
+        let oz_range = if lz == 0 {
+            -1..=0
+        } else if lz == GREEDY_CHUNK_SIZE - 1 {
+            0..=1
+        } else {
+            0..=0
+        };
+        for ncz in oz_range {
+            for ncy in oy_range.clone() {
+                for ncx in ox_range.clone() {
+                    if ncx == 0 && ncy == 0 && ncz == 0 {
+                        continue;
+                    }
+                    let nkey = (cx + ncx, cy + ncy, cz + ncz);
+                    if let Some(nch) = self.chunks.get_mut(&nkey) {
+                        let nlx = (lx as i32 + 1 - ncx * cs) as usize;
+                        let nly = (ly as i32 + 1 - ncy * cs) as usize;
+                        let nlz = (lz as i32 + 1 - ncz * cs) as usize;
+                        if nlx <= GREEDY_CHUNK_SIZE + 1
+                            && nly <= GREEDY_CHUNK_SIZE + 1
+                            && nlz <= GREEDY_CHUNK_SIZE + 1
+                        {
+                            nch.set(nlx, nly, nlz, mat);
+                            dirty_keys.insert(nkey);
+                        }
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// Örneklenmiş (instanced) bir ağacı ilk vuruşta gerçek `12.5 cm` düzenlenebilir voksellere
+    /// dönüştürerek `EditableMicroWorld` içine basar. Böylece oyuncu ağacın gövdesini zemin gibi
+    /// parça parça oyabilir!
+    pub fn stamp_tree_voxels(
+        &mut self,
+        base_pos: Vec3,
+        yaw: f32,
+        scale: f32,
+        kind_idx: usize,
+    ) -> (Vec<(i32, i32, i32)>, Vec<(ChunkKey, [f32; 3], GreedyChunkMesh)>) {
+        use crate::procedural_trees::{build_tree_skeleton, ALL_TREE_KINDS, TREE_KIND_COUNT};
+        let ki = kind_idx % TREE_KIND_COUNT;
+        let kind = ALL_TREE_KINDS[ki];
+        let canonical_seed =
+            0x5452_4545_0000_0001u64.wrapping_add((ki as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let skel = build_tree_skeleton(kind, canonical_seed, MICRO_VOXEL_M);
+
+        let cy = yaw.cos();
+        let sy = yaw.sin();
+        let to_world = |p: Vec3| -> Vec3 {
+            let s = p * scale;
+            base_pos + Vec3::new(s.x * cy - s.z * sy, s.y, s.x * sy + s.z * cy)
+        };
+        let inv_vox = 1.0 / MICRO_VOXEL_M;
+        let mut dirty_keys: std::collections::HashSet<(i32, i32, i32)> =
+            std::collections::HashSet::new();
+        let mut stamped: Vec<(i32, i32, i32)> = Vec::with_capacity(4096);
+
+        // 1. Yaprak raflarını dar AABB içinde bas (boş havayı tarama -> < 2 ms!)
+        for shelf in &skel.leaf_shelves {
+            let w_center = to_world(shelf.center);
+            let w_fwd = Vec3::new(
+                shelf.forward.x * cy - shelf.forward.z * sy,
+                shelf.forward.y,
+                shelf.forward.x * sy + shelf.forward.z * cy,
+            );
+            let w_right = Vec3::new(
+                shelf.right.x * cy - shelf.right.z * sy,
+                shelf.right.y,
+                shelf.right.x * sy + shelf.right.z * cy,
+            );
+            let w_up = Vec3::new(
+                shelf.up.x * cy - shelf.up.z * sy,
+                shelf.up.y,
+                shelf.up.x * sy + shelf.up.z * cy,
+            );
+            let rad_max = shelf.aabb_half.max_element() * scale;
+            let min_v = ((w_center - Vec3::splat(rad_max)) * inv_vox).floor();
+            let max_v = ((w_center + Vec3::splat(rad_max)) * inv_vox).ceil();
+            let inv_hx = 1.0 / (shelf.half_extents.x * scale).max(0.15);
+            let inv_hy = 1.0 / (shelf.half_extents.y * scale).max(0.15);
+            let inv_hz = 1.0 / (shelf.half_extents.z * scale).max(0.15);
+            for vz in (min_v.z as i32)..=(max_v.z as i32) {
+                let pz = (vz as f32 + 0.5) * MICRO_VOXEL_M;
+                for vy in (min_v.y as i32)..=(max_v.y as i32) {
+                    let py = (vy as f32 + 0.5) * MICRO_VOXEL_M;
+                    for vx in (min_v.x as i32)..=(max_v.x as i32) {
+                        let px = (vx as f32 + 0.5) * MICRO_VOXEL_M;
+                        let rel = Vec3::new(px, py, pz) - w_center;
+                        let lx = rel.dot(w_fwd) * inv_hx;
+                        let ly = rel.dot(w_up) * inv_hy;
+                        let lz = rel.dot(w_right) * inv_hz;
+                        let d2 = lx * lx + ly * ly + lz * lz;
+                        if d2 <= 1.0 {
+                            // Kenarlarda doğal yaprak boşlukları
+                            let edge_h = crate::hash3_f32(vx, vy, vz);
+                            if d2 < 0.65 || edge_h > 0.25 {
+                                if self.get_voxel(vx, vy, vz) == material::AIR
+                                    && self.set_voxel_and_padding(
+                                        vx,
+                                        vy,
+                                        vz,
+                                        skel.leaf_mat,
+                                        true,
+                                        &mut dirty_keys,
+                                    )
+                                {
+                                    stamped.push((vx, vy, vz));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Gövde ve dal kapsüllerini dar AABB içinde bas (yaprağın üstüne yazsın -> sağlam gövde!)
+        for &(a, b, r_a, r_b) in &skel.trunk_segs {
+            let wa = to_world(a);
+            let wb = to_world(b);
+            let ra = (r_a * scale).max(MICRO_VOXEL_M * 0.72);
+            let rb = (r_b * scale).max(MICRO_VOXEL_M * 0.65);
+            let r_max = ra.max(rb) + MICRO_VOXEL_M;
+            let bmin = ((wa.min(wb) - Vec3::splat(r_max)) * inv_vox).floor();
+            let bmax = ((wa.max(wb) + Vec3::splat(r_max)) * inv_vox).ceil();
+            let ab = wb - wa;
+            let ab_len2 = ab.length_squared().max(1e-5);
+            for vz in (bmin.z as i32)..=(bmax.z as i32) {
+                let pz = (vz as f32 + 0.5) * MICRO_VOXEL_M;
+                for vy in (bmin.y as i32)..=(bmax.y as i32) {
+                    let py = (vy as f32 + 0.5) * MICRO_VOXEL_M;
+                    for vx in (bmin.x as i32)..=(bmax.x as i32) {
+                        let px = (vx as f32 + 0.5) * MICRO_VOXEL_M;
+                        let p = Vec3::new(px, py, pz);
+                        let t = ((p - wa).dot(ab) / ab_len2).clamp(0.0, 1.0);
+                        let closest = wa + ab * t;
+                        let rad = ra + (rb - ra) * t;
+                        if (p - closest).length_squared() <= rad * rad {
+                            let cur = self.get_voxel(vx, vy, vz);
+                            if cur == material::AIR || cur == skel.leaf_mat {
+                                if self.set_voxel_and_padding(
+                                    vx,
+                                    vy,
+                                    vz,
+                                    skel.trunk_mat,
+                                    true,
+                                    &mut dirty_keys,
+                                ) {
+                                    if cur == material::AIR {
+                                        stamped.push((vx, vy, vz));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let chunk_m = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
+        let mut dirty_chunks = Vec::with_capacity(dirty_keys.len());
+        for (cx, cy, cz) in dirty_keys {
+            if let Some(ch) = self.chunks.get(&(cx, cy, cz)) {
+                let origin = [cx as f32 * chunk_m, cy as f32 * chunk_m, cz as f32 * chunk_m];
+                let mesh = greedy_mesh_chunk(ch, origin[1], MICRO_VOXEL_M);
+                dirty_chunks.push(((0u8, cx, cy, cz), origin, mesh));
+            }
+        }
+        (stamped, dirty_chunks)
+    }
+
+    /// Gövdesi tamamen koparılan voksel ağacın havada kalan tüm voksellerini sıfırlar ve chunk'ları yeniler.
+    pub fn clear_voxels(
+        &mut self,
+        coords: &[(i32, i32, i32)],
+    ) -> (usize, Vec<(ChunkKey, [f32; 3], GreedyChunkMesh)>) {
+        let mut dirty_keys: std::collections::HashSet<(i32, i32, i32)> =
+            std::collections::HashSet::new();
+        let mut cleared = 0usize;
+        for &(vx, vy, vz) in coords {
+            if self.set_voxel_and_padding(vx, vy, vz, material::AIR, false, &mut dirty_keys) {
+                cleared += 1;
+            }
+        }
+        let chunk_m = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
+        let mut dirty_chunks = Vec::with_capacity(dirty_keys.len());
+        for (cx, cy, cz) in dirty_keys {
+            if let Some(ch) = self.chunks.get(&(cx, cy, cz)) {
+                let origin = [cx as f32 * chunk_m, cy as f32 * chunk_m, cz as f32 * chunk_m];
+                let mesh = greedy_mesh_chunk(ch, origin[1], MICRO_VOXEL_M);
+                dirty_chunks.push(((0u8, cx, cy, cz), origin, mesh));
+            }
+        }
+        (cleared, dirty_chunks)
+    }
 }
 
 #[cfg(test)]
@@ -300,6 +543,23 @@ mod tests {
         assert!(res.carved_voxels > 40, "kure oyugu vokselleri temizlemeli: {}", res.carved_voxels);
         assert!(!world.is_solid_at(center), "oyulan merkez artik bosluk olmali");
         assert_eq!(res.dirty_chunks.len(), 1);
+    }
+
+    #[test]
+    fn test_stamp_tree_voxels_carve_and_clear() {
+        let mut world = EditableMicroWorld::new_from_chunks(42, HashMap::new());
+        let surf = crate::sample_landscape_height_m(4.0, 4.0, 42);
+        let base = Vec3::new(4.0, surf + 0.5, 4.0);
+        let (coords, dirty) = world.stamp_tree_voxels(base, 0.3, 1.0, 0);
+        assert!(coords.len() > 200, "agac vokselleri basilmali: {}", coords.len());
+        assert!(!dirty.is_empty());
+        // Gövde ortasını küreyle oy
+        let cut = base + Vec3::new(0.0, 1.5, 0.0);
+        let res = world.carve_sphere(cut, 0.45, true);
+        assert!(res.carved_voxels > 5, "agac govdesi parca parca oyulmali");
+        // Kalan ağaç voksellerini temizle
+        let (cleared, _) = world.clear_voxels(&coords);
+        assert!(cleared > 100);
     }
 
     #[test]
