@@ -385,7 +385,7 @@ impl WorldEffects {
                 self.drops.swap_remove(d_idx);
                 continue;
             }
-            d.yaw = (d.yaw + dt * 2.4) % (2.0 * PI);
+            d.yaw = (d.yaw + dt * 1.35) % (2.0 * PI);
 
             let to_player = player_center - d.pos;
             let dist = to_player.length();

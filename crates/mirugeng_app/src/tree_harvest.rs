@@ -6,7 +6,7 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use glam::{DVec3, Vec2, Vec3};
 use mirugeng_render::flora::{
-    FloraInstance, FLORA_SPECIES_COUNT, SPECIES_OBJ_BASE, SPECIES_OBJ_CUBE, SPECIES_TREE_BASE,
+    FloraInstance, FLORA_SPECIES_COUNT, SPECIES_OBJ_BASE, SPECIES_PARTICLE_CUBE, SPECIES_TREE_BASE,
     TREE_LOD_COUNT,
 };
 
@@ -31,8 +31,9 @@ pub fn tree_species_colors(species_idx: usize) -> ([f32; 3], [f32; 3]) {
     }
 }
 
-/// `shaders/flora.vert` içindeki `(rpack & 0xF0000000u) == 0x30000000u` çözücüsü ile birebir eşleşir.
+/// `shaders/flora.vert` içindeki `(rpack & 0xF0000000u) == 0x50000000u` çözücüsü ile birebir eşleşir.
 /// `yaw` (`-PI..PI`), `tilt` (`0..PI`), `roll` (`-PI..PI`) açılarını tek `f32` içine sıkıştırır.
+/// `0x5xxxxxxx` aralığı (8.6e9..3.7e19) normal `0..2*PI` yaw açılarıyla asla çakışmaz.
 #[inline]
 pub fn pack_world_tilt(yaw: f32, tilt: f32, roll: f32) -> f32 {
     let wrap = |a: f32| -> f32 {
@@ -45,7 +46,7 @@ pub fn pack_world_tilt(yaw: f32, tilt: f32, roll: f32) -> f32 {
     let yq = (((wrap(yaw) / PI) * 0.5 + 0.5).clamp(0.0, 1.0) * 1023.0).round() as u32;
     let tq = ((tilt.clamp(0.0, PI) / PI) * 1023.0).round() as u32;
     let rq = (((wrap(roll) / PI) * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0).round() as u32;
-    f32::from_bits(0x3000_0000u32 | (yq & 1023) | ((tq & 1023) << 10) | ((rq & 255) << 20))
+    f32::from_bits(0x5000_0000u32 | (yq & 1023) | ((tq & 1023) << 10) | ((rq & 255) << 20))
 }
 
 /// Kesildikten sonra bütün gövde + dallarıyla yere devrilen ve dalları kırpılmayı bekleyen ağaç.
@@ -59,6 +60,8 @@ pub struct FallingTree {
     pub tint: [f32; 3],
     /// `0.0` (dik) -> `1.0` (yere devrildi, ~0.90 sn).
     pub t: f32,
+    /// Arazi eğimine göre ağacın yatacağı hedef eğilme açısı (radyan, ~FRAC_PI_2).
+    pub target_tilt: f32,
     pub landed: bool,
     /// Devrildikten sonra kırpılacak dal/yaprak canı (`3 -> 0`).
     pub branch_hp: u8,
@@ -174,6 +177,7 @@ impl TreeHarvestState {
             species_idx: lod0_sp,
             tint,
             t: 0.0,
+            target_tilt: FRAC_PI_2,
             landed: false,
             branch_hp: FALLEN_BRANCH_MAX_HP,
         });
@@ -197,9 +201,25 @@ impl TreeHarvestState {
             return impacts;
         }
 
-        // 1. Bütün ağacın devrilme animasyonu (0° -> 90°)
+        // 1. Bütün ağacın devrilme animasyonu (0° -> arazi eğimine göre hedef açı)
         for ft in &mut self.falling {
             if !ft.landed {
+                if ft.t == 0.0 {
+                    // İlk karede düşme yönündeki arazi eğimini ölç ki ağaç toprağa gömülmesin
+                    let probe = 4.2 * ft.scale;
+                    let h0 = mirugeng_voxel::sample_landscape_height_m(
+                        ft.base_pos.x as f32,
+                        ft.base_pos.z as f32,
+                        seed,
+                    );
+                    let h1 = mirugeng_voxel::sample_landscape_height_m(
+                        (ft.base_pos.x as f32) + ft.fall_dir.x * probe,
+                        (ft.base_pos.z as f32) + ft.fall_dir.y * probe,
+                        seed,
+                    );
+                    let slope_ang = ((h1 - h0) / probe.max(0.5)).atan();
+                    ft.target_tilt = (FRAC_PI_2 - slope_ang).clamp(0.85, 1.95);
+                }
                 ft.t += dt / 0.90;
                 if ft.t >= 1.0 {
                     ft.t = 1.0;
@@ -433,10 +453,10 @@ impl TreeHarvestState {
     ) {
         for ft in &self.falling {
             let frac = ft.t.clamp(0.0, 1.0);
-            let tilt = (frac * frac) * FRAC_PI_2;
+            let tilt = (frac * frac) * ft.target_tilt;
             let yaw = ft.fall_dir.x.atan2(ft.fall_dir.y);
-            // Yere devrildikçe kökü toprağa gömülmemesi için hafifçe yukarı kaldır
-            let lift = (tilt / FRAC_PI_2) * 0.42;
+            // Yere devrildikçe gövde yarıçapı kadar yukarıda oturur, toprağa gömülmez
+            let lift = (frac * frac) * 0.48;
             let dmg_dim = if ft.landed && ft.branch_hp < FALLEN_BRANCH_MAX_HP {
                 0.86
             } else {
@@ -472,8 +492,8 @@ impl TreeHarvestState {
                 (bark_rgb[1] * log.tint[1] * dmg_dim).clamp(0.05, 1.0),
                 (bark_rgb[2] * log.tint[2] * dmg_dim).clamp(0.05, 1.0),
             ];
-            // Kütük objesi yerine ağacın kendi kabuk renginde kesintisiz yatay ağaç gövdesi
-            let segs = 8;
+            // Taş dokusuz saf kabuk renginde geçici yatay ağaç gövdesi (`SPECIES_PARTICLE_CUBE` = 0.14m küp -> 3.0x = 0.42m)
+            let segs = 9;
             let step = log.length / segs as f32;
             let start = -log.length * 0.5 + step * 0.5;
             for i in 0..segs {
@@ -482,12 +502,12 @@ impl TreeHarvestState {
                 let wz = log.pos.z + (log.axis_dir.y * off + perp.y * jitter) as f64;
                 // Gövdenin uçtan uca hafif incelen doğal kalınlığı
                 let taper = 1.0 - (i as f32 / segs as f32) * 0.14;
-                lists[SPECIES_OBJ_CUBE].push(FloraInstance {
+                lists[SPECIES_PARTICLE_CUBE].push(FloraInstance {
                     pos_scale: [
                         (wx - anchor.x) as f32,
                         (log.pos.y - anchor.y) as f32,
                         (wz - anchor.z) as f32,
-                        0.44 * taper,
+                        3.0 * taper,
                     ],
                     rot_color: [packed, col[0], col[1], col[2]],
                 });

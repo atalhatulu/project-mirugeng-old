@@ -239,8 +239,9 @@ void main() {
     vec3 rot_p;
     vec3 rot_n;
     uint rpack = floatBitsToUint(inst_rot_color.x);
-    if (!is_bird && !is_fish && (rpack & 0xF0000000u) == 0x30000000u) {
-        // Devrilen ağaç / yuvarlanan yatay kütük dönüşü: `0x30000000 | yaw(10b) | tilt(10b) | roll(8b)`
+    if (!is_bird && !is_fish && (rpack & 0xF0000000u) == 0x50000000u) {
+        // Devrilen ağaç / yatay gövde dönüşü: `0x50000000 | yaw(10b) | tilt(10b) | roll(8b)`
+        // (0x5xxxxxxx = 8.6e9..3.7e19 -> normal 0..2*PI yaw açılarıyla ASLA çakışmaz!)
         const float PI_VAL = 3.14159265;
         float t_yaw  = (float(rpack & 1023u) / 1023.0 * 2.0 - 1.0) * PI_VAL;
         float t_tilt = (float((rpack >> 10u) & 1023u) / 1023.0) * PI_VAL;
