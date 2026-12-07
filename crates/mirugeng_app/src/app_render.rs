@@ -441,16 +441,19 @@ impl MirugengApp {
             false
         };
 
-        let landed_logs = if self.start_screen.is_none() {
-            self.trees.update_falling(dt, self.seed)
+        let was_tree_moving = self.trees.has_active_motion();
+        let landed_impacts = if self.start_screen.is_none() {
+            self.trees
+                .update_physics(dt, self.player.feet_pos, self.seed)
         } else {
             Vec::new()
         };
-        for pos in &landed_logs {
+        for pos in &landed_impacts {
             self.effects
-                .spawn_break_burst(*pos, [0.40, 0.26, 0.14], 12);
+                .spawn_break_burst(*pos, [0.28, 0.54, 0.22], 14);
         }
-        let trees_dirty = self.trees.has_active_falling() || !landed_logs.is_empty();
+        let trees_dirty =
+            was_tree_moving || self.trees.has_active_motion() || !landed_impacts.is_empty();
 
         let show_viewmodel = !overlay_open && !self.console.open;
         let active_item = self.inventory.active_item();

@@ -668,9 +668,9 @@ pub fn generate_flora_around(
                     }
                 };
 
-                let lod_idx = if dist2 < 52.0 * 52.0 {
+                let lod_idx = if dist2 < 38.0 * 38.0 {
                     0usize
-                } else if dist2 < 155.0 * 155.0 {
+                } else if dist2 < 140.0 * 140.0 {
                     1usize
                 } else {
                     2usize

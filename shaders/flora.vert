@@ -236,8 +236,31 @@ void main() {
         local.x += sin(ph * 0.5) * 0.012 * eff_scale;
     }
 
-    vec3 rot_p = vec3(local.x * cy - local.z * sy, local.y, local.x * sy + local.z * cy);
-    vec3 rot_n = normalize(vec3(n_loc.x * cy - n_loc.z * sy, n_loc.y, n_loc.x * sy + n_loc.z * cy));
+    vec3 rot_p;
+    vec3 rot_n;
+    uint rpack = floatBitsToUint(inst_rot_color.x);
+    if (!is_bird && !is_fish && (rpack & 0xF0000000u) == 0x30000000u) {
+        // Devrilen ağaç / yuvarlanan yatay kütük dönüşü: `0x30000000 | yaw(10b) | tilt(10b) | roll(8b)`
+        const float PI_VAL = 3.14159265;
+        float t_yaw  = (float(rpack & 1023u) / 1023.0 * 2.0 - 1.0) * PI_VAL;
+        float t_tilt = (float((rpack >> 10u) & 1023u) / 1023.0) * PI_VAL;
+        float t_roll = (float((rpack >> 20u) & 255u) / 255.0 * 2.0 - 1.0) * PI_VAL;
+        float cr = cos(t_roll);
+        float sr = sin(t_roll);
+        vec3 p1 = vec3(local.x * cr - local.z * sr, local.y, local.x * sr + local.z * cr);
+        vec3 n1 = vec3(n_loc.x * cr - n_loc.z * sr, n_loc.y, n_loc.x * sr + n_loc.z * cr);
+        float ct = cos(t_tilt);
+        float st = sin(t_tilt);
+        vec3 p2 = vec3(p1.x, p1.y * ct - p1.z * st, p1.y * st + p1.z * ct);
+        vec3 n2 = vec3(n1.x, n1.y * ct - n1.z * st, n1.y * st + n1.z * ct);
+        float tyc = cos(t_yaw);
+        float tys = sin(t_yaw);
+        rot_p = vec3(p2.x * tyc + p2.z * tys, p2.y, -p2.x * tys + p2.z * tyc);
+        rot_n = normalize(vec3(n2.x * tyc + n2.z * tys, n2.y, -n2.x * tys + n2.z * tyc));
+    } else {
+        rot_p = vec3(local.x * cy - local.z * sy, local.y, local.x * sy + local.z * cy);
+        rot_n = normalize(vec3(n_loc.x * cy - n_loc.z * sy, n_loc.y, n_loc.x * sy + n_loc.z * cy));
+    }
 
     float firefly_pulse = 0.95;
     if (is_bird) {

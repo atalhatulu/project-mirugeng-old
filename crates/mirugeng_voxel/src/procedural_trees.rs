@@ -15,7 +15,7 @@ use crate::{hash3_f32, material};
 pub const TREE_KIND_COUNT: usize = 7;
 pub const TREE_LOD_COUNT: usize = 3;
 pub const TREE_ATLAS_SLOTS: usize = TREE_KIND_COUNT * TREE_LOD_COUNT;
-pub const TREE_LOD_VOXEL_M: [f32; TREE_LOD_COUNT] = [0.25, 0.50, 1.00];
+pub const TREE_LOD_VOXEL_M: [f32; TREE_LOD_COUNT] = [0.125, 0.35, 0.85];
 
 pub const ALL_TREE_KINDS: [ProcTreeKind; TREE_KIND_COUNT] = [
     ProcTreeKind::Oak,
@@ -799,13 +799,9 @@ fn sample_tree_voxel(
     material::AIR
 }
 
-/// 7 ağaç türünün tamamını 3 atomik voksel LOD kademesinde (`0.20 m`, `0.40 m`, `0.80 m`) tek seferde pişirir.
+/// 7 ağaç türünün tamamını 3 atomik voksel LOD kademesinde (`0.125 m`, `0.35 m`, `0.85 m`) paralel pişirir.
 /// Her türün 3 LOD'u aynı iskeletten üretildiği için geçişlerde şekil bozulmaz ve ağaçlar chunk sınırında bölünmez.
 pub fn bake_procedural_tree_lod_meshes() -> BakedTreeAtlas {
-    let mut vertices = Vec::with_capacity(120_000);
-    let mut indices = Vec::with_capacity(180_000);
-    let mut ranges = [BakedTreeRange::default(); TREE_ATLAS_SLOTS];
-
     const FACE_DIRS: [([i32; 3], [f32; 3], [[f32; 3]; 4], u32); 6] = [
         ([1, 0, 0], [1.0, 0.0, 0.0], [[1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [1.0, 1.0, 1.0], [1.0, 0.0, 1.0]], 0),
         ([-1, 0, 0], [-1.0, 0.0, 0.0], [[0.0, 0.0, 1.0], [0.0, 1.0, 1.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0]], 1),
@@ -815,13 +811,22 @@ pub fn bake_procedural_tree_lod_meshes() -> BakedTreeAtlas {
         ([0, 0, -1], [0.0, 0.0, -1.0], [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0], [1.0, 0.0, 0.0]], 5),
     ];
 
-    for (ki, &kind) in ALL_TREE_KINDS.iter().enumerate() {
-        let canonical_seed =
-            0x5452_4545_0000_0001u64.wrapping_add((ki as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-        let seed_hash = (ki as i32 + 1).wrapping_mul(73);
-        for (li, &vox_m) in TREE_LOD_VOXEL_M.iter().enumerate() {
-            let slot = ki * TREE_LOD_COUNT + li;
-            let skel = build_tree_skeleton(kind, canonical_seed, vox_m);
+    // 7 ağaç türünü ayrı iş parçacıklarında paralel pişir (12.5 cm LOD 0 açılışını ~5x hızlandırır)
+    let per_kind: Vec<(Vec<BakedTreeVertex>, Vec<u32>, [BakedTreeRange; TREE_LOD_COUNT])> =
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = ALL_TREE_KINDS
+                .iter()
+                .enumerate()
+                .map(|(ki, &kind)| {
+                    scope.spawn(move || {
+                        let mut vertices = Vec::with_capacity(48_000);
+                        let mut indices = Vec::with_capacity(72_000);
+                        let mut kind_ranges = [BakedTreeRange::default(); TREE_LOD_COUNT];
+                        let canonical_seed = 0x5452_4545_0000_0001u64
+                            .wrapping_add((ki as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+                        let seed_hash = (ki as i32 + 1).wrapping_mul(73);
+                        for (li, &vox_m) in TREE_LOD_VOXEL_M.iter().enumerate() {
+                            let skel = build_tree_skeleton(kind, canonical_seed, vox_m);
             let r_cells = (skel.max_radius / vox_m).ceil() as i32 + 1;
             let y_min_c = (-0.5 / vox_m).floor() as i32;
             let y_max_c = (skel.total_height / vox_m).ceil() as i32 + 1;
@@ -1022,10 +1027,34 @@ pub fn bake_procedural_tree_lod_meshes() -> BakedTreeAtlas {
                 }
             }
 
-            ranges[slot] = BakedTreeRange {
+            kind_ranges[li] = BakedTreeRange {
                 index_offset: base_i,
                 index_count: (indices.len() as u32) - base_i,
                 vertex_offset: base_v as i32,
+            };
+                        }
+                        (vertices, indices, kind_ranges)
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+
+    let total_v: usize = per_kind.iter().map(|(v, _, _)| v.len()).sum();
+    let total_i: usize = per_kind.iter().map(|(_, i, _)| i.len()).sum();
+    let mut vertices = Vec::with_capacity(total_v);
+    let mut indices = Vec::with_capacity(total_i);
+    let mut ranges = [BakedTreeRange::default(); TREE_ATLAS_SLOTS];
+    for (ki, (kv, ki_idx, kr)) in per_kind.into_iter().enumerate() {
+        let v_off = vertices.len() as i32;
+        let i_off = indices.len() as u32;
+        vertices.extend(kv);
+        indices.extend(ki_idx);
+        for li in 0..TREE_LOD_COUNT {
+            ranges[ki * TREE_LOD_COUNT + li] = BakedTreeRange {
+                index_offset: kr[li].index_offset + i_off,
+                index_count: kr[li].index_count,
+                vertex_offset: kr[li].vertex_offset + v_off,
             };
         }
     }

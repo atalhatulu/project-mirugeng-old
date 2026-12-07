@@ -885,30 +885,34 @@ impl MirugengApp {
             return;
         }
 
-        // 2. Öncelik: Yerdeki devrik kütük segmentlerini parçalama (5.5 m menzil)
-        if let Some((log_idx, _, hit_pos)) = self.trees.raycast_fallen_log(eye, fwd, 5.5) {
+        // 2. Öncelik: Yerdeki yatay yuvarlanabilir kütüğü parçalama (5.5 m menzil)
+        if let Some((log_idx, _, hit_pos)) = self.trees.raycast_rolling_log(eye, fwd, 5.5) {
             self.effects.trigger_swing_styled(style);
             let power = self
                 .inventory
                 .active_item()
                 .map_or(1, |k| k.tree_chop_power());
-            if let Some((log_pos, rem_hp, broken)) = self.trees.hit_fallen_log(log_idx, power) {
+            if let Some((log_pos, rem_hp, broken)) =
+                self.trees.hit_rolling_log(log_idx, fwd_xz, power)
+            {
                 if broken {
                     self.effects
-                        .spawn_break_burst(hit_pos, [0.46, 0.28, 0.14], 14);
-                    self.effects.spawn_drop(
-                        crate::inventory::ItemKind::Log,
-                        1,
-                        log_pos + glam::DVec3::new(0.0, 0.2, 0.0),
-                    );
-                    self.inventory.set_toast("KUTUK PARCALANDI! (+1 KUTUK)");
+                        .spawn_break_burst(hit_pos, [0.46, 0.28, 0.14], 16);
+                    for _ in 0..3 {
+                        self.effects.spawn_drop(
+                            crate::inventory::ItemKind::Log,
+                            1,
+                            log_pos + glam::DVec3::new(0.0, 0.25, 0.0),
+                        );
+                    }
+                    self.inventory.set_toast("KUTUK PARCALANDI! (+3 KUTUK)");
                 } else {
                     self.effects
                         .spawn_break_burst(hit_pos, [0.46, 0.28, 0.14], 10);
                     self.inventory.set_toast(format!(
                         "KUTUK [{}/{}]",
-                        crate::tree_harvest::FALLEN_LOG_MAX_HP - rem_hp,
-                        crate::tree_harvest::FALLEN_LOG_MAX_HP
+                        crate::tree_harvest::ROLLING_LOG_MAX_HP - rem_hp,
+                        crate::tree_harvest::ROLLING_LOG_MAX_HP
                     ));
                 }
                 self.inventory.dirty_gpu = true;
@@ -917,7 +921,51 @@ impl MirugengApp {
             return;
         }
 
-        // 3. Öncelik: Dikili ağaç gövdesini kesme -> devrilme (6.5 m menzil)
+        // 3. Öncelik: Yere devrilmiş ağacın dallarını ve yapraklarını kırpma (6.0 m menzil)
+        if let Some((ft_idx, _, hit_pos)) = self.trees.raycast_fallen_tree(eye, fwd, 6.0) {
+            self.effects.trigger_swing_styled(style);
+            let power = self
+                .inventory
+                .active_item()
+                .map_or(1, |k| k.tree_chop_power());
+            if let Some((center_pos, rem_hp, trimmed)) =
+                self.trees.trim_fallen_tree(ft_idx, power, self.seed)
+            {
+                if trimmed {
+                    self.effects
+                        .spawn_break_burst(hit_pos, [0.24, 0.56, 0.20], 18);
+                    self.effects
+                        .spawn_break_burst(center_pos, [0.46, 0.28, 0.14], 12);
+                    for _ in 0..2 {
+                        self.effects.spawn_drop(
+                            crate::inventory::ItemKind::Stick,
+                            1,
+                            hit_pos + glam::DVec3::new(0.0, 0.2, 0.0),
+                        );
+                    }
+                    self.inventory
+                        .set_toast("DALLAR KIRPILDI! (KUTUK KALDI)");
+                } else {
+                    self.effects
+                        .spawn_break_burst(hit_pos, [0.26, 0.58, 0.22], 12);
+                    self.effects.spawn_drop(
+                        crate::inventory::ItemKind::Stick,
+                        1,
+                        hit_pos + glam::DVec3::new(0.0, 0.2, 0.0),
+                    );
+                    self.inventory.set_toast(format!(
+                        "DALLAR KIRPILIYOR [{}/{}]",
+                        crate::tree_harvest::FALLEN_BRANCH_MAX_HP - rem_hp,
+                        crate::tree_harvest::FALLEN_BRANCH_MAX_HP
+                    ));
+                }
+                self.inventory.dirty_gpu = true;
+                self.menu_dirty = true;
+            }
+            return;
+        }
+
+        // 4. Öncelik: Dikili ağaç gövdesini kesme -> bütün ağacın yere devrilmesi (6.5 m menzil)
         if let Some(hit) = crate::tree_harvest::raycast_tree_trunk(
             eye,
             fwd,
@@ -936,8 +984,13 @@ impl MirugengApp {
             if felled {
                 self.effects
                     .spawn_break_burst(tree_hit_pos, [0.42, 0.26, 0.14], 14);
-                self.trees
-                    .spawn_falling_tree(hit.base_pos, fwd_xz, hit.scale);
+                self.trees.spawn_falling_tree(
+                    hit.base_pos,
+                    fwd_xz,
+                    hit.scale,
+                    hit.species_idx,
+                    hit.tint,
+                );
                 self.inventory.dirty_gpu = true;
                 self.inventory.set_toast("AGAC DEVRILIYOR!");
             } else {
@@ -947,7 +1000,7 @@ impl MirugengApp {
             }
             self.menu_dirty = true;
         } else {
-            // 4. Öncelik: Doğal araziyi küresel (~1.1 m çap) parçalama
+            // 5. Öncelik: Doğal araziyi küresel (~1.1 m çap) parçalama
             self.try_gather_terrain_resource();
         }
     }
