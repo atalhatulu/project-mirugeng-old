@@ -683,29 +683,37 @@ impl MirugengApp {
         }
 
         let place_pos = if let Some((_, hit_p, norm)) = terrain_hit {
-            let raw = hit_p + norm.as_dvec3() * 0.02;
-            let bottom_y = if norm.y > 0.5 {
-                raw.y
-            } else if norm.y < -0.5 {
-                raw.y - (he.y * 2.0) as f64
+            let raw = hit_p + norm.as_dvec3() * 0.04;
+            let raw_cx = raw.x + (norm.x * he.x) as f64;
+            let raw_cz = raw.z + (norm.z * he.z) as f64;
+            let (cx, cz) = if item.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE {
+                ((raw_cx * 2.0).round() * 0.5, (raw_cz * 2.0).round() * 0.5)
             } else {
-                raw.y - he.y as f64
+                (raw_cx, raw_cz)
             };
-            let cx = raw.x + (norm.x * he.x) as f64;
-            let cz = raw.z + (norm.z * he.z) as f64;
-            if item.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE {
-                glam::DVec3::new(
-                    (cx * 2.0).round() * 0.5,
-                    (bottom_y * 4.0).round() * 0.25,
-                    (cz * 2.0).round() * 0.5,
-                )
+
+            let bottom_y = if norm.y < -0.5 {
+                // Tavan altına yasla (üst yüz tavana değsin)
+                (raw.y / 0.125).floor() * 0.125 - (he.y * 2.0) as f64
             } else {
-                glam::DVec3::new(cx, bottom_y, cz)
-            }
+                // Zemin veya eğimli basamak yan yüzü: taban (pos.y) asla yerin altına girmesin!
+                let mut by = (raw.y / 0.125).ceil() * 0.125;
+                // Merkez noktada katı zeminin içindeyse tam yüzey üstüne kadar yukarı çıkar
+                for _ in 0..16 {
+                    if !self
+                        .world
+                        .is_solid_at(glam::Vec3::new(cx as f32, (by + 0.06) as f32, cz as f32))
+                    {
+                        break;
+                    }
+                    by += 0.125;
+                }
+                by
+            };
+            glam::DVec3::new(cx, bottom_y, cz)
         } else if let Some((idx, _, norm)) = obj_hit {
             let target = self.inventory.objects[idx];
             let the = target.kind.half_extents();
-            let t_center_y = target.pos.y + the.y as f64;
             let nx = target.pos.x + norm.x as f64 * (the.x + he.x) as f64;
             let nz = target.pos.z + norm.z as f64 * (the.z + he.z) as f64;
             let ny = if norm.y > 0.5 {
@@ -713,7 +721,8 @@ impl MirugengApp {
             } else if norm.y < -0.5 {
                 target.pos.y - (he.y * 2.0) as f64
             } else {
-                t_center_y - he.y as f64
+                // Yan yüze koyarken hedef bloğun tabanıyla tam hizala (yerin altına kaymasın)
+                target.pos.y
             };
             glam::DVec3::new(nx, ny, nz)
         } else {
