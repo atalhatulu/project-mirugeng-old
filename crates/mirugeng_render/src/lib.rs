@@ -21,5 +21,5 @@ pub use hud::{
 };
 pub use mesh_pipeline::{
     ChunkDrawRecord, DynamicChunkUpload, MeshFrameStats, MeshSceneUniforms, VoxelMeshPipeline,
-    SHADOW_MAP_RES,
+    MAX_POINT_LIGHTS, SHADOW_MAP_RES,
 };

@@ -21,6 +21,9 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 brush_sphere;
     vec4 weather_params;
     vec4 wind_params;
+    vec4 point_light_meta;
+    vec4 point_lights_pos_rad[32];
+    vec4 point_lights_col_int[32];
 } scene;
 
 layout(set = 0, binding = 2) uniform sampler2DArrayShadow shadow_map;
@@ -191,6 +194,24 @@ void main() {
     vec3 ground_amb = mix(vec3(0.005, 0.007, 0.014), vec3(0.14, 0.12, 0.085), day_t);
     vec3 hemi_amb = mix(ground_amb, sky_amb, n.y * 0.5 + 0.5) * mix(0.42, 0.68, day_t);
 
+    bool is_placed_solid = (v_uv_kind.z > 3.5 && v_uv_kind.z < 4.5);
+    bool is_placed_emissive = (v_uv_kind.z > 4.5 && v_uv_kind.z < 5.5);
+    if (is_placed_emissive) {
+        float pulse = 0.94 + 0.08 * sin(scene.cam_pos_time.w * 7.2 + v_world_pos.x * 2.1 + v_world_pos.z * 1.9);
+        vec3 em_lin = pow(clamp(v_color, 0.0, 1.5), vec3(2.15)) * 2.85 * pulse;
+        out_color = vec4(em_lin, 1.0);
+        return;
+    }
+    if (is_placed_solid) {
+        // 1 m tek parça atomik blok üzerinde 8x8 mikro-voksel doku kırılımı (bir sürü nesne değil, tek nesne!)
+        vec2 face_uv = (abs(n.y) > 0.5) ? v_world_pos.xz : ((abs(n.x) > 0.5) ? v_world_pos.zy : v_world_pos.xy);
+        vec2 cell_id = floor(face_uv * 8.0);
+        float tile_var = (hash21(cell_id) - 0.5) * 0.14;
+        vec2 cell_f = fract(face_uv * 8.0);
+        float seam = smoothstep(0.0, 0.08, min(min(cell_f.x, 1.0 - cell_f.x), min(cell_f.y, 1.0 - cell_f.y)));
+        base_col = clamp(v_color * (0.93 + 0.07 * seam + tile_var), 0.02, 1.0);
+    }
+
     bool cam_in_water = (scene.planet_seed_params.w < -0.5);
     bool in_underwater_flora = (v_world_pos.y < 64.0)
         || (cam_in_water && v_world_pos.y < scene.cam_pos_time.y + 8.0);
@@ -230,6 +251,28 @@ void main() {
         vec3 half_w = normalize(light_dir - rd);
         float w_sp = pow(max(dot(n, half_w), 0.0), 48.0) * dyn_wet * vis;
         lit += direct_col * w_sp * 0.35;
+    }
+    // Dinamik nokta ışıklar (ağaçlar, bitkiler ve yerleştirilen bloklar da aydınlansın!)
+    int pl_count = min(int(scene.point_light_meta.x + 0.5), 32);
+    if (pl_count > 0) {
+        vec3 pl_acc = vec3(0.0);
+        for (int li = 0; li < pl_count; ++li) {
+            vec4 pr = scene.point_lights_pos_rad[li];
+            vec3 to_l = pr.xyz - v_rel_pos;
+            float d2 = dot(to_l, to_l);
+            float rad = pr.w;
+            if (d2 >= rad * rad) {
+                continue;
+            }
+            float d = sqrt(max(d2, 1e-4));
+            vec3 ldir = to_l / d;
+            float att_win = clamp(1.0 - d2 / (rad * rad), 0.0, 1.0);
+            float att = (att_win * att_win) / (1.0 + 0.14 * d2);
+            vec4 ci = scene.point_lights_col_int[li];
+            float ndl = max(dot(n, ldir), 0.18);
+            pl_acc += eff_col * ci.rgb * (ci.w * att * ndl);
+        }
+        lit += pl_acc;
     }
     if (in_underwater_flora) {
         float t_uw = scene.cam_pos_time.w;

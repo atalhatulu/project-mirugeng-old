@@ -18,8 +18,9 @@ fn exact_voxel_top_12_5cm(surf_h: f32) -> f32 {
 
 pub const SPECIES_TREE_BASE: usize = 15;
 pub const TREE_LOD_COUNT: usize = crate::procedural_trees::TREE_LOD_COUNT;
-pub const FLORA_SPECIES_COUNT: usize =
+pub const SPECIES_OBJ_BASE: usize =
     SPECIES_TREE_BASE + crate::procedural_trees::TREE_ATLAS_SLOTS;
+pub const FLORA_SPECIES_COUNT: usize = SPECIES_OBJ_BASE + 4;
 /// Çevresel canlıları (kuş, balık, kelebek, yusufçuk, ateşböceği) geçici olarak aç/kapat.
 pub const ENABLE_LIVING_CREATURES: bool = false;
 

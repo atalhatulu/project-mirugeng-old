@@ -24,6 +24,9 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 brush_sphere;
     vec4 weather_params;    // x: rain, y: snow, z: wetness, w: snow_cover
     vec4 wind_params;       // x: wind_x, y: wind_z, z: precip_time, w: lightning_flash
+    vec4 point_light_meta;  // x: active dynamic point light count (0..32)
+    vec4 point_lights_pos_rad[32]; // xyz: cam-relative pos, w: radius (m)
+    vec4 point_lights_col_int[32]; // rgb: linear color, w: intensity
 } scene;
 
 layout(set = 0, binding = 2) uniform sampler2DArrayShadow shadow_map;
@@ -1031,6 +1034,35 @@ void main() {
     );
     float far_sky_blend = smoothstep(hor_end * 0.38, hor_end * 0.90, dist);
     fog_col = mix(fog_col, sky_exact, max(hor_fade, far_sky_blend));
+
+    // Dinamik nokta ışıklar (yerleştirilen ışık blokları, meşaleler, fenerler, kamp ateşleri)
+    int pl_count = min(int(scene.point_light_meta.x + 0.5), 32);
+    if (pl_count > 0 && !is_emissive) {
+        vec3 pl_acc = vec3(0.0);
+        for (int li = 0; li < pl_count; ++li) {
+            vec4 pr = scene.point_lights_pos_rad[li];
+            vec3 to_l = pr.xyz - v_rel_pos;
+            float d2 = dot(to_l, to_l);
+            float rad = pr.w;
+            if (d2 >= rad * rad) {
+                continue;
+            }
+            float d = sqrt(max(d2, 1e-4));
+            vec3 ldir = to_l / d;
+            float att_win = clamp(1.0 - d2 / (rad * rad), 0.0, 1.0);
+            float att = (att_win * att_win) / (1.0 + 0.14 * d2);
+            vec4 ci = scene.point_lights_col_int[li];
+            float ndl = is_water ? 0.45 : max(dot(n, ldir), 0.14);
+            pl_acc += albedo * ci.rgb * (ci.w * att * ndl);
+            if (is_water) {
+                vec3 h_pl = normalize(ldir + view_dir);
+                float sp_pl = pow(max(dot(n, h_pl), 0.0), 48.0);
+                pl_acc += ci.rgb * (ci.w * att * sp_pl * 1.45);
+            }
+        }
+        lit += pl_acc;
+    }
+
     vec3 col = mix(lit, fog_col, clamp(fog_t, 0.0, 1.0));
 
     // Doğrudan lineer HDR çıkışı (`post_process.frag` Bloom + Auto-Exposure + ACES + Gamma + FXAA uygular!)

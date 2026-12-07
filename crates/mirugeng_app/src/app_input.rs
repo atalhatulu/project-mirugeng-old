@@ -68,6 +68,28 @@ impl MirugengApp {
                     }
                     return;
                 }
+                if self.inventory.open {
+                    if let Some(state) = self.render.as_ref() {
+                        let ext = state.ctx.swapchain.extent;
+                        let hit = crate::inventory::inventory_hit_test(
+                            self.cursor_pos.0,
+                            self.cursor_pos.1,
+                            ext.width,
+                            ext.height,
+                        );
+                        let hover_idx = match hit {
+                            Some(crate::inventory::InventoryHit::CatalogItem(item)) => {
+                                crate::inventory::ALL_ITEMS.iter().position(|&k| k == item)
+                            }
+                            _ => None,
+                        };
+                        if hover_idx != self.inventory.hovered_item {
+                            self.inventory.hovered_item = hover_idx;
+                            self.menu_dirty = true;
+                        }
+                    }
+                    return;
+                }
                 if self.menu_open {
                     if let Some(state) = self.render.as_ref() {
                         let ext = state.ctx.swapchain.extent;
@@ -321,6 +343,9 @@ impl MirugengApp {
                                             self.genesis_active = false;
                                             self.map_layer = 0;
                                             self.map_dirty = true;
+                                        } else {
+                                            self.inventory.select_slot(0);
+                                            self.menu_dirty = true;
                                         }
                                     }
                                     KeyCode::Digit2 => {
@@ -328,6 +353,9 @@ impl MirugengApp {
                                             self.genesis_active = false;
                                             self.map_layer = 1;
                                             self.map_dirty = true;
+                                        } else {
+                                            self.inventory.select_slot(1);
+                                            self.menu_dirty = true;
                                         }
                                     }
                                     KeyCode::Digit3 => {
@@ -335,6 +363,9 @@ impl MirugengApp {
                                             self.genesis_active = false;
                                             self.map_layer = 2;
                                             self.map_dirty = true;
+                                        } else {
+                                            self.inventory.select_slot(2);
+                                            self.menu_dirty = true;
                                         }
                                     }
                                     KeyCode::Digit4 => {
@@ -342,6 +373,9 @@ impl MirugengApp {
                                             self.genesis_active = false;
                                             self.map_layer = 3;
                                             self.map_dirty = true;
+                                        } else {
+                                            self.inventory.select_slot(3);
+                                            self.menu_dirty = true;
                                         }
                                     }
                                     KeyCode::F8 => {
@@ -382,6 +416,37 @@ impl MirugengApp {
                                                 self.menu_dirty = true;
                                             }
                                         }
+                                    }
+                                    KeyCode::KeyE => {
+                                        self.inventory.open = !self.inventory.open;
+                                        if self.inventory.open {
+                                            self.menu_open = false;
+                                            self.map_open = false;
+                                            self.set_cursor_lock(false);
+                                        } else {
+                                            self.set_cursor_lock(true);
+                                        }
+                                        self.menu_dirty = true;
+                                    }
+                                    KeyCode::Digit5 => {
+                                        self.inventory.select_slot(4);
+                                        self.menu_dirty = true;
+                                    }
+                                    KeyCode::Digit6 => {
+                                        self.inventory.select_slot(5);
+                                        self.menu_dirty = true;
+                                    }
+                                    KeyCode::Digit7 => {
+                                        self.inventory.select_slot(6);
+                                        self.menu_dirty = true;
+                                    }
+                                    KeyCode::Digit8 => {
+                                        self.inventory.select_slot(7);
+                                        self.menu_dirty = true;
+                                    }
+                                    KeyCode::Digit9 => {
+                                        self.inventory.select_slot(8);
+                                        self.menu_dirty = true;
                                     }
                                     KeyCode::KeyT => self.auto_sun = !self.auto_sun,
                                     KeyCode::KeyV => self.debug_lod_colors = !self.debug_lod_colors,
@@ -433,10 +498,45 @@ impl MirugengApp {
                     }
                 }
             }
+            WindowEvent::MouseWheel { delta, .. } => {
+                if self.start_screen.is_none() && !self.menu_open && !self.map_open {
+                    let dy = match delta {
+                        winit::event::MouseScrollDelta::LineDelta(_, y) => {
+                            if y > 0.0 {
+                                1
+                            } else if y < 0.0 {
+                                -1
+                            } else {
+                                0
+                            }
+                        }
+                        winit::event::MouseScrollDelta::PixelDelta(p) => {
+                            if p.y > 0.0 {
+                                1
+                            } else if p.y < 0.0 {
+                                -1
+                            } else {
+                                0
+                            }
+                        }
+                    };
+                    if dy != 0 {
+                        self.inventory.scroll_slot(dy);
+                        self.menu_dirty = true;
+                    }
+                }
+            }
             WindowEvent::MouseInput { state, button, .. } => match button {
                 MouseButton::Right => {
                     if !self.cursor_locked {
                         self.right_mouse_looking = state == ElementState::Pressed;
+                    } else if state == ElementState::Pressed
+                        && self.start_screen.is_none()
+                        && !self.menu_open
+                        && !self.map_open
+                        && !self.inventory.open
+                    {
+                        self.try_place_active_item();
                     }
                 }
                 MouseButton::Left => {
@@ -467,6 +567,31 @@ impl MirugengApp {
                         }
                         return;
                     }
+                    if self.inventory.open {
+                        if state == ElementState::Pressed {
+                            if let Some(st) = self.render.as_ref() {
+                                let ext = st.ctx.swapchain.extent;
+                                if let Some(hit) = crate::inventory::inventory_hit_test(
+                                    self.cursor_pos.0,
+                                    self.cursor_pos.1,
+                                    ext.width,
+                                    ext.height,
+                                ) {
+                                    match hit {
+                                        crate::inventory::InventoryHit::CatalogItem(item) => {
+                                            self.inventory.assign_item_to_active(item);
+                                            self.menu_dirty = true;
+                                        }
+                                        crate::inventory::InventoryHit::HotbarSlot(slot) => {
+                                            self.inventory.select_slot(slot);
+                                            self.menu_dirty = true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        return;
+                    }
                     if self.map_open {
                         return;
                     }
@@ -486,8 +611,12 @@ impl MirugengApp {
                         }
                         return;
                     }
-                    if state == ElementState::Pressed && !self.cursor_locked {
-                        self.set_cursor_lock(true);
+                    if state == ElementState::Pressed {
+                        if !self.cursor_locked {
+                            self.set_cursor_lock(true);
+                        } else {
+                            self.try_break_placed_object();
+                        }
                     }
                 }
                 _ => {}
@@ -502,11 +631,95 @@ impl MirugengApp {
             if self.start_screen.is_none()
                 && !self.menu_open
                 && !self.map_open
+                && !self.inventory.open
                 && (self.cursor_locked || self.right_mouse_looking)
             {
                 self.saw_raw_motion = true;
                 self.player.rotate(dx as f32, dy as f32);
             }
         }
+    }
+
+    fn try_break_placed_object(&mut self) {
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        if let Some((idx, _, _)) = self.inventory.raycast_objects(eye, fwd, 24.0) {
+            self.inventory.remove(idx);
+        }
+    }
+
+    fn try_place_active_item(&mut self) {
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        let item = self.inventory.active_item();
+        let he = item.half_extents();
+
+        // 1. Önce yerleştirilmiş mevcut atomik nesnelere çarpma kontrolü
+        let obj_hit = self.inventory.raycast_objects(eye, fwd, 24.0);
+
+        // 2. Arazi voksellerine (12.5 cm hassasiyetli adım) ışın taraması
+        let mut terrain_hit: Option<(f32, glam::DVec3, glam::Vec3)> = None;
+        let max_t = obj_hit.map_or(24.0f32, |(_, d, _)| d);
+        let step = 0.08f32;
+        let mut t = 0.5f32;
+        let mut prev_p = eye + fwd.as_dvec3() * 0.42;
+        while t < max_t {
+            let p = eye + fwd.as_dvec3() * t as f64;
+            if self.world.is_solid_at(p.as_vec3()) {
+                let d = (prev_p - p).as_vec3();
+                let n = if d.y.abs() >= d.x.abs() && d.y.abs() >= d.z.abs() {
+                    glam::Vec3::new(0.0, d.y.signum(), 0.0)
+                } else if d.x.abs() >= d.z.abs() {
+                    glam::Vec3::new(d.x.signum(), 0.0, 0.0)
+                } else {
+                    glam::Vec3::new(0.0, 0.0, d.z.signum())
+                };
+                terrain_hit = Some((t, p, n));
+                break;
+            }
+            prev_p = p;
+            t += step;
+        }
+
+        let place_pos = if let Some((_, hit_p, norm)) = terrain_hit {
+            // Araziye yasla: 1 m bloklar tam 0.5 m / 1 m ızgaraya, meşale/fener tam yüzeye oturur
+            let raw = hit_p + norm.as_dvec3() * 0.02;
+            let bottom_y = if norm.y > 0.5 {
+                raw.y
+            } else if norm.y < -0.5 {
+                raw.y - (he.y * 2.0) as f64
+            } else {
+                raw.y - he.y as f64
+            };
+            let cx = raw.x + (norm.x * he.x) as f64;
+            let cz = raw.z + (norm.z * he.z) as f64;
+            if item.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE {
+                glam::DVec3::new(
+                    (cx * 2.0).round() * 0.5,
+                    (bottom_y * 4.0).round() * 0.25,
+                    (cz * 2.0).round() * 0.5,
+                )
+            } else {
+                glam::DVec3::new(cx, bottom_y, cz)
+            }
+        } else if let Some((idx, _, norm)) = obj_hit {
+            let target = self.inventory.objects[idx];
+            let the = target.kind.half_extents();
+            let t_center_y = target.pos.y + the.y as f64;
+            let nx = target.pos.x + norm.x as f64 * (the.x + he.x) as f64;
+            let nz = target.pos.z + norm.z as f64 * (the.z + he.z) as f64;
+            let ny = if norm.y > 0.5 {
+                target.pos.y + (the.y * 2.0) as f64
+            } else if norm.y < -0.5 {
+                target.pos.y - (he.y * 2.0) as f64
+            } else {
+                t_center_y - he.y as f64
+            };
+            glam::DVec3::new(nx, ny, nz)
+        } else {
+            return;
+        };
+
+        self.inventory.place(item, place_pos, -self.player.yaw);
     }
 }

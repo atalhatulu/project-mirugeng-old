@@ -9,6 +9,7 @@ mod app_input;
 mod app_render;
 mod app_ui;
 mod app_world;
+mod inventory;
 mod player;
 mod spawn;
 mod start_menu;
@@ -130,6 +131,10 @@ pub(crate) struct MirugengApp {
                 mirugeng_render::flora::FLORA_SPECIES_COUNT],
         )>,
     >,
+    pub(crate) cached_flora_anchor: DVec3,
+    pub(crate) cached_base_flora: [Vec<mirugeng_render::flora::FloraInstance>;
+        mirugeng_render::flora::FLORA_SPECIES_COUNT],
+    pub(crate) inventory: inventory::InventoryState,
     pub(crate) cursor_pos: (f32, f32),
     pub(crate) hovered_menu_idx: Option<usize>,
     pub(crate) weather: WeatherSystem,
@@ -329,6 +334,9 @@ impl MirugengApp {
             pending_world_load: None,
             last_flora_key: None,
             flora_rx: None,
+            cached_flora_anchor: DVec3::ZERO,
+            cached_base_flora: std::array::from_fn(|_| Vec::new()),
+            inventory: inventory::InventoryState::new(),
             cursor_pos: (0.0, 0.0),
             hovered_menu_idx: None,
             weather: WeatherSystem::default(),

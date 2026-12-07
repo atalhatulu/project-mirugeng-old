@@ -10,8 +10,8 @@ use crate::flora::{
     build_flora_mesh_atlas, FloraInstance, FloraMeshRange, FloraVertex, FLORA_SPECIES_COUNT,
     SPECIES_BIRD, SPECIES_BOULDER, SPECIES_BUSH, SPECIES_CACTUS, SPECIES_CORAL,
     SPECIES_DISTANT_PINE, SPECIES_DISTANT_TREE, SPECIES_FIREFLY, SPECIES_FISH, SPECIES_FLOWER,
-    SPECIES_GRASS, SPECIES_JUNGLE, SPECIES_KELP, SPECIES_OAK, SPECIES_PINE, SPECIES_TREE_BASE,
-    TREE_ATLAS_SLOTS,
+    SPECIES_GRASS, SPECIES_JUNGLE, SPECIES_KELP, SPECIES_OAK, SPECIES_OBJ_BASE, SPECIES_PINE,
+    SPECIES_TREE_BASE, TREE_ATLAS_SLOTS,
 };
 use crate::hud::HUD_BYTES;
 
@@ -108,8 +108,18 @@ impl VoxelMeshPipeline {
         ];
         self.flora_anchor = anchor;
         self.flora_packed_cpu.clear();
-        // 1. Önce bağımsız çok-LOD'lu voksel ağaçlar paketlenir (asla kırpılmaz!)
-        for sp in SPECIES_TREE_BASE..FLORA_SPECIES_COUNT {
+        // 0. Önce oyuncunun yerleştirdiği atomik nesneler (bloklar, meşaleler, ışıklar) paketlenir
+        for sp in SPECIES_OBJ_BASE..FLORA_SPECIES_COUNT {
+            let start = self.flora_packed_cpu.len() as u32;
+            let avail = MAX_FLORA_INSTANCES.saturating_sub(self.flora_packed_cpu.len());
+            let take = species_lists[sp].len().min(avail);
+            self.flora_packed_cpu
+                .extend_from_slice(&species_lists[sp][..take]);
+            self.flora_offsets[sp] = start;
+            self.flora_counts[sp] = take as u32;
+        }
+        // 1. Sonra bağımsız çok-LOD'lu voksel ağaçlar paketlenir
+        for sp in SPECIES_TREE_BASE..SPECIES_OBJ_BASE {
             let start = self.flora_packed_cpu.len() as u32;
             let avail = MAX_FLORA_INSTANCES.saturating_sub(self.flora_packed_cpu.len());
             let take = species_lists[sp].len().min(avail);

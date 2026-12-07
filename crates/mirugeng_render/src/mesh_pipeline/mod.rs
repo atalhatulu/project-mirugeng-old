@@ -46,6 +46,8 @@ use post_process::PostProcessResources;
 
 /// Maksimum GPU-Instanced bitki/ağaç/çimen örneği (65,536 × 32 B = 2.0 MB).
 pub const MAX_FLORA_INSTANCES: usize = 65_536;
+/// Eşzamanlı dinamik nokta ışık (Point Light) kapasitesi (`SceneUBO` içinde kamera-göreli).
+pub const MAX_POINT_LIGHTS: usize = 32;
 
 /// Gölge haritası çözünürlüğü (2048x2048 x 2 kademe, donanımsal PCF).
 pub const SHADOW_MAP_RES: u32 = 2048;
@@ -74,6 +76,12 @@ pub struct MeshSceneUniforms {
     pub weather_params: [f32; 4],
     /// `x`: wind_x (m/s), `y`: wind_z (m/s), `z`: precip_time (s), `w`: lightning_flash (0..1+)
     pub wind_params: [f32; 4],
+    /// `x`: aktif dinamik nokta ışık sayısı (`0..=32`), `yzw`: reserved
+    pub point_light_meta: [f32; 4],
+    /// `xyz`: kamera-göreli ışık konumu (m), `w`: etki yarıçapı (m)
+    pub point_lights_pos_rad: [[f32; 4]; MAX_POINT_LIGHTS],
+    /// `rgb`: lineer ışık rengi, `w`: parlaklık şiddeti
+    pub point_lights_col_int: [[f32; 4]; MAX_POINT_LIGHTS],
 }
 
 #[repr(C)]

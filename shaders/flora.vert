@@ -54,7 +54,8 @@ void main() {
     bool is_fish = (tag < -2.5 && tag >= -3.5);
     bool is_firefly = (!is_billboard && tag < -3.5);
 
-    bool is_atomic_tree = (pc.cascade_pad.y != 0u);
+    bool is_atomic_tree = (pc.cascade_pad.y == 1u);
+    bool is_placed_obj = (pc.cascade_pad.y == 2u);
     vec3 base_rel = pc.anchor_fade.xyz + inst_pos_scale.xyz;
     float dist = length(base_rel);
     float max_d = (pc.anchor_fade.w > 1.0) ? pc.anchor_fade.w : (is_bird ? 280.0 : 160.0);
@@ -62,7 +63,9 @@ void main() {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
     }
-    if (is_atomic_tree) {
+    if (is_placed_obj) {
+        // Oyuncunun yerleştirdiği atomik nesneler asla seyreltilmez
+    } else if (is_atomic_tree) {
         // Bağımsız çok-LOD'lu voksel ağaçlar: yakında seyreltme yok, yalnızca en uzak ufuk kenarında yumuşak geçiş
         float tree_fade_start = max_d * 0.90;
         if (dist > tree_fade_start) {
@@ -93,7 +96,7 @@ void main() {
     }
 
     float inst_rnd = hash_inst(uint(gl_InstanceIndex) ^ 0x9E37u);
-    float eff_scale = inst_pos_scale.w;
+    float eff_scale = abs(inst_pos_scale.w);
     vec3 local = in_pos_wind.xyz * eff_scale;
 
     vec3 world_base = scene.cam_pos_time.xyz + base_rel;
@@ -175,9 +178,9 @@ void main() {
     v_rel_pos = rel_pos;
     v_world_pos = world_pos;
     v_normal = rot_n;
-    vec3 inst_hue = inst_rot_color.yzw * (0.90 + 0.20 * inst_rnd);
+    vec3 inst_hue = is_placed_obj ? inst_rot_color.yzw : (inst_rot_color.yzw * (0.90 + 0.20 * inst_rnd));
     vec3 base_tint_rgb = in_color_tint.rgb;
-    if (in_color_tint.a > 2.5 && inst_rot_color.w < 0.75) {
+    if (!is_placed_obj && in_color_tint.a > 2.5 && inst_rot_color.w < 0.75) {
         // Kahverengi mantar varyantı: kırmızı şapka yerine sıcak krem taban üzerinden tonlanır
         base_tint_rgb = vec3(0.92, 0.86, 0.78);
     }
@@ -189,8 +192,11 @@ void main() {
         v_color = mix(v_color, lod_dbg, 0.72);
     }
     v_ao = is_billboard ? 0.88 : (is_firefly ? firefly_pulse : (is_creature ? 0.95 : in_norm_ao.w));
-    v_translucency = is_billboard ? 0.25 : min(in_color_tint.a, 1.0);
-    if (is_billboard) {
+    v_translucency = is_placed_obj ? 0.0 : (is_billboard ? 0.25 : min(in_color_tint.a, 1.0));
+    if (is_placed_obj) {
+        bool is_emissive_obj = (inst_pos_scale.w < 0.0) || (in_color_tint.a > 2.5);
+        v_uv_kind = vec3(in_pos_wind.x + 0.5, in_pos_wind.y, is_emissive_obj ? 5.0 : 4.0);
+    } else if (is_billboard) {
         float bb_v = (tag >= 11.5) ? clamp(tag - 12.0, 0.0, 1.0) : clamp(tag - 10.0, 0.0, 1.0);
         float bb_kind = (tag >= 11.5) ? 11.0 : 10.0;
         v_uv_kind = vec3(in_pos_wind.w, bb_v, bb_kind);

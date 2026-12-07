@@ -5,7 +5,7 @@ use bytemuck;
 use glam::DVec3;
 
 use crate::context::VulkanContext;
-use crate::flora::{FLORA_SPECIES_COUNT, SPECIES_TREE_BASE, TREE_LOD_COUNT};
+use crate::flora::{FLORA_SPECIES_COUNT, SPECIES_OBJ_BASE, SPECIES_TREE_BASE, TREE_LOD_COUNT};
 
 use super::culling::MeshFrameStats;
 use super::{MeshPushConstants, VoxelMeshPipeline};
@@ -208,10 +208,24 @@ impl VoxelMeshPipeline {
                     if rng.index_count == 0 {
                         continue;
                     }
-                    let is_tree = sp >= SPECIES_TREE_BASE;
-                    let fade_dist = if is_tree { 620.0 } else { BASE_FADE[sp] };
+                    let is_obj = sp >= SPECIES_OBJ_BASE;
+                    let is_tree = sp >= SPECIES_TREE_BASE && !is_obj;
+                    let fade_dist = if is_obj {
+                        1200.0
+                    } else if is_tree {
+                        620.0
+                    } else {
+                        BASE_FADE[sp]
+                    };
                     let tree_lod_tag = if is_tree {
                         (((sp - SPECIES_TREE_BASE) % TREE_LOD_COUNT) + 1) as u32
+                    } else {
+                        0u32
+                    };
+                    let kind_flag = if is_obj {
+                        2u32
+                    } else if is_tree {
+                        1u32
                     } else {
                         0u32
                     };
@@ -222,7 +236,7 @@ impl VoxelMeshPipeline {
                             rel_anc.z as f32,
                             fade_dist,
                         ],
-                        cascade_pad: [0, if is_tree { 1 } else { 0 }, tree_lod_tag, 0],
+                        cascade_pad: [0, kind_flag, tree_lod_tag, 0],
                     };
                     ctx.device.cmd_push_constants(
                         cmd,

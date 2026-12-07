@@ -71,6 +71,10 @@ impl MirugengApp {
             if self.map_dirty || self.total_frames == 0 {
                 self.refresh_map();
             }
+        } else if self.inventory.open {
+            if self.menu_dirty || self.total_frames == 0 {
+                self.refresh_inventory();
+            }
         } else if self.menu_open {
             if self.menu_dirty || self.hud_timer.elapsed().as_secs_f32() >= 0.20 {
                 self.refresh_menu();
@@ -105,7 +109,8 @@ impl MirugengApp {
         let show_hud = self.show_hud;
         let shadows_enabled = self.shadows_enabled;
         let cloud_mode = self.cloud_mode;
-        let overlay_open = self.menu_open || self.map_open || self.start_screen.is_some();
+        let overlay_open =
+            self.menu_open || self.map_open || self.inventory.open || self.start_screen.is_some();
         let (seed_ox, seed_oz) = seed_planet_offset(self.seed);
 
         let Some(state) = self.render.as_mut() else {
@@ -176,6 +181,8 @@ impl MirugengApp {
             (cam_surf_y - eye.y).max(0.0)
         };
 
+        let (point_light_meta, point_lights_pos_rad, point_lights_col_int) =
+            self.inventory.build_point_lights(eye_f64, elapsed);
         let ubo = MeshSceneUniforms {
             view_proj: vp.to_cols_array_2d(),
             inv_view_proj: inv_vp.to_cols_array_2d(),
@@ -189,7 +196,7 @@ impl MirugengApp {
             screen_hud_params: [
                 ext.width as f32,
                 ext.height as f32,
-                if show_hud { 1.0 } else { 0.0 },
+                if show_hud || overlay_open { 1.0 } else { 0.0 },
                 if wireframe { 1.0 } else { 0.0 },
             ],
             shadow_params: [
@@ -215,6 +222,9 @@ impl MirugengApp {
             brush_sphere,
             weather_params: self.weather.weather_params(),
             wind_params: self.weather.wind_params(),
+            point_light_meta,
+            point_lights_pos_rad,
+            point_lights_col_int,
         };
         state.pipeline.update_scene(&state.ctx, &ubo);
         state
@@ -263,7 +273,9 @@ impl MirugengApp {
                                     })
                                     .collect()
                             });
-                        state.pipeline.update_flora_instances(anchor, &gpu_lists);
+                        self.cached_flora_anchor = anchor;
+                        self.cached_base_flora = gpu_lists;
+                        self.inventory.dirty_gpu = true;
                     }
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
@@ -271,6 +283,14 @@ impl MirugengApp {
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
             }
+        }
+
+        if self.inventory.dirty_gpu {
+            self.inventory.dirty_gpu = false;
+            let anchor = self.cached_flora_anchor;
+            let mut merged = self.cached_base_flora.clone();
+            self.inventory.append_flora_instances(anchor, &mut merged);
+            state.pipeline.update_flora_instances(anchor, &merged);
         }
 
         if self.start_screen.is_none()

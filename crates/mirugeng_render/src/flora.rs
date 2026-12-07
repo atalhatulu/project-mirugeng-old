@@ -6,7 +6,13 @@ pub const SPECIES_TREE_BASE: usize = 15;
 pub const TREE_KIND_COUNT: usize = 7;
 pub const TREE_LOD_COUNT: usize = 3;
 pub const TREE_ATLAS_SLOTS: usize = TREE_KIND_COUNT * TREE_LOD_COUNT;
-pub const FLORA_SPECIES_COUNT: usize = SPECIES_TREE_BASE + TREE_ATLAS_SLOTS;
+pub const SPECIES_OBJ_BASE: usize = SPECIES_TREE_BASE + TREE_ATLAS_SLOTS; // 36
+pub const SPECIES_OBJ_CUBE: usize = SPECIES_OBJ_BASE;
+pub const SPECIES_OBJ_TORCH: usize = SPECIES_OBJ_BASE + 1;
+pub const SPECIES_OBJ_LAMP: usize = SPECIES_OBJ_BASE + 2;
+pub const SPECIES_OBJ_CAMPFIRE: usize = SPECIES_OBJ_BASE + 3;
+pub const OBJ_SPECIES_COUNT: usize = 4;
+pub const FLORA_SPECIES_COUNT: usize = SPECIES_OBJ_BASE + OBJ_SPECIES_COUNT; // 40
 
 pub const SPECIES_GRASS: usize = 0;
 pub const SPECIES_FLOWER: usize = 1;
@@ -430,6 +436,80 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
     };
     add_crossed_billboard(SPECIES_DISTANT_TREE, 10.0, 0.45, 1.0);
     add_crossed_billboard(SPECIES_DISTANT_PINE, 12.0, 0.42, 1.0);
+
+    // 36: TEK PARÇA 1 m × 1 m × 1 m ATOMİK BLOK / IŞIK BLOĞU (`SPECIES_OBJ_CUBE`)
+    {
+        let vs = verts.len();
+        let is = idxs.len();
+        let base_v = vs as u32;
+        add_voxel_box(
+            &mut verts,
+            &mut idxs,
+            base_v,
+            0.0,
+            0.0,
+            0.50,
+            0.50,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.88,
+            1.0,
+            [1.0, 1.0, 1.0],
+            1.0,
+        );
+        finish_species(SPECIES_OBJ_CUBE, vs, is, &idxs);
+    }
+
+    // 37: TEK PARÇA 3B VOKSEL MEŞALE (`SPECIES_OBJ_TORCH`: ahşap sap + HDR parlayan alev ucu)
+    {
+        let vs = verts.len();
+        let is = idxs.len();
+        let base_v = vs as u32;
+        let wood = [0.42, 0.26, 0.13];
+        let band = [0.22, 0.20, 0.19];
+        let flame = [1.0, 0.88, 0.55];
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.075, 0.075, 0.0, 0.62, 0.0, 0.0, 0.72, 0.92, wood, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.095, 0.095, 0.56, 0.65, 0.0, 0.0, 0.80, 0.95, band, 0.0);
+        // Parlayan alev (tint_mask = 3.0 -> HDR emissive)
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.09, 0.09, 0.65, 0.84, 0.0, 0.0, 1.0, 1.0, flame, 3.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.05, 0.05, 0.84, 0.94, 0.0, 0.0, 1.0, 1.0, [1.0, 0.96, 0.78], 3.0);
+        finish_species(SPECIES_OBJ_TORCH, vs, is, &idxs);
+    }
+
+    // 38: TEK PARÇA 3B FENER / KRİSTAL LAMBA (`SPECIES_OBJ_LAMP`)
+    {
+        let vs = verts.len();
+        let is = idxs.len();
+        let base_v = vs as u32;
+        let iron = [0.18, 0.20, 0.24];
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.24, 0.24, 0.0, 0.09, 0.0, 0.0, 0.72, 0.88, iron, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.24, 0.24, 0.54, 0.64, 0.0, 0.0, 0.85, 0.95, iron, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.14, 0.14, 0.64, 0.74, 0.0, 0.0, 0.90, 1.0, iron, 0.0);
+        // Parlayan cam çekirdek (tint_mask = 3.0 -> inst_rot_color.yzw ile renklendirilen HDR parıltı)
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.19, 0.19, 0.09, 0.54, 0.0, 0.0, 1.0, 1.0, [1.0, 1.0, 1.0], 3.0);
+        finish_species(SPECIES_OBJ_LAMP, vs, is, &idxs);
+    }
+
+    // 39: TEK PARÇA 3B KAMP ATEŞİ (`SPECIES_OBJ_CAMPFIRE`)
+    {
+        let vs = verts.len();
+        let is = idxs.len();
+        let base_v = vs as u32;
+        let log = [0.32, 0.20, 0.11];
+        let stone = [0.36, 0.36, 0.38];
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.44, 0.10, 0.0, 0.18, 0.0, 0.0, 0.70, 0.88, log, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.10, 0.44, 0.0, 0.18, 0.0, 0.0, 0.70, 0.88, log, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.36, 0.36, 0.12, 0.12, 0.0, 0.16, 0.0, 0.0, 0.72, 0.88, stone, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.36, 0.36, 0.12, 0.12, 0.0, 0.16, 0.0, 0.0, 0.72, 0.88, stone, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.36, -0.36, 0.12, 0.12, 0.0, 0.16, 0.0, 0.0, 0.72, 0.88, stone, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.36, -0.36, 0.12, 0.12, 0.0, 0.16, 0.0, 0.0, 0.72, 0.88, stone, 0.0);
+        // Parlayan kor ve alev çekirdeği
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.22, 0.22, 0.06, 0.28, 0.0, 0.0, 1.0, 1.0, [1.0, 0.62, 0.22], 3.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.12, 0.12, 0.28, 0.50, 0.0, 0.0, 1.0, 1.0, [1.0, 0.86, 0.42], 3.0);
+        finish_species(SPECIES_OBJ_CAMPFIRE, vs, is, &idxs);
+    }
 
     (verts, idxs, ranges)
 }

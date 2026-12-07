@@ -288,9 +288,18 @@ impl MirugengApp {
             discovery_label,
         };
         draw_debug_hud(&mut self.hud_canvas, &view);
+        crate::inventory::draw_hotbar_strip(&mut self.hud_canvas, &self.inventory);
         if let Some(state) = self.render.as_mut() {
             state.pipeline.update_hud(self.hud_canvas.as_bytes());
         }
+    }
+
+    pub(crate) fn refresh_inventory(&mut self) {
+        crate::inventory::draw_inventory_overlay(&mut self.hud_canvas, &self.inventory);
+        if let Some(state) = self.render.as_mut() {
+            state.pipeline.update_hud(self.hud_canvas.as_bytes());
+        }
+        self.menu_dirty = false;
     }
 
     pub(crate) fn refresh_map(&mut self) {
