@@ -122,13 +122,28 @@ impl MirugengApp {
             self.menu_open || self.map_open || self.inventory.open || self.start_screen.is_some();
         let (seed_ox, seed_oz) = seed_planet_offset(self.seed);
         let (brush_sphere, preview_he) = if !overlay_open {
-            self.compute_active_outline()
-                .map(|(center, he, is_break)| {
-                    let rel = (center - eye_f64).as_vec3();
-                    let mode_w = if is_break { 2.0 } else { 1.0 };
-                    ([rel.x, rel.y, rel.z, mode_w], [he.x, he.y, he.z])
-                })
-                .unwrap_or(([0.0; 4], [0.0; 3]))
+            if let Some((center, he, is_break)) = self.compute_active_outline() {
+                if self.inventory.drag_place_start.is_some() {
+                    let s = self.inventory.build_scale().max(0.125);
+                    let dims = (
+                        ((he.x * 2.0) / s).round() as i32,
+                        ((he.y * 2.0) / s).round() as i32,
+                        ((he.z * 2.0) / s).round() as i32,
+                    );
+                    if self.inventory.drag_dims != Some(dims) {
+                        self.inventory.drag_dims = Some(dims);
+                        self.menu_dirty = true;
+                    }
+                } else if self.inventory.drag_dims.is_some() {
+                    self.inventory.drag_dims = None;
+                    self.menu_dirty = true;
+                }
+                let rel = (center - eye_f64).as_vec3();
+                let mode_w = if is_break { 2.0 } else { 1.0 };
+                ([rel.x, rel.y, rel.z, mode_w], [he.x, he.y, he.z])
+            } else {
+                ([0.0; 4], [0.0; 3])
+            }
         } else {
             ([0.0; 4], [0.0; 3])
         };

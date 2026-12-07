@@ -150,6 +150,43 @@ impl ItemKind {
 
 pub const BUILD_SCALES: [f32; 4] = [1.0, 0.50, 0.25, 0.125];
 
+/// Sürükle-inşa yön kilidi (`X` tuşuyla değiştirilir).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuildAxisMode {
+    /// Zemine veya boşlukta yatay düzleme otomatik kenetlenir
+    Auto,
+    /// Yatay düzlem (`XZ`) — havada köprü, tavan, zemin çekmek için
+    HorizontalXZ,
+    /// Dikey duvar düzlemi (`Y`) — havaya doğru düz duvar/sütun çekmek için
+    VerticalWall,
+    /// Sadece `X` ekseni boyunca tek sıra kiriş/çit
+    AxisX,
+    /// Sadece `Z` ekseni boyunca tek sıra kiriş/çit
+    AxisZ,
+}
+
+impl BuildAxisMode {
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Auto => Self::HorizontalXZ,
+            Self::HorizontalXZ => Self::VerticalWall,
+            Self::VerticalWall => Self::AxisX,
+            Self::AxisX => Self::AxisZ,
+            Self::AxisZ => Self::Auto,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "OTO",
+            Self::HorizontalXZ => "ZEMIN",
+            Self::VerticalWall => "DUVAR",
+            Self::AxisX => "X-HAT",
+            Self::AxisZ => "Z-HAT",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct PlacedObject {
     pub kind: ItemKind,
@@ -190,6 +227,9 @@ pub struct InventoryState {
     pub hovered_item: Option<usize>,
     pub place_rot_steps: u8,
     pub build_scale_idx: usize,
+    pub build_axis: BuildAxisMode,
+    pub drag_extra_y: i32,
+    pub drag_dims: Option<(i32, i32, i32)>,
     pub drag_place_start: Option<DVec3>,
     pub drag_break_start: Option<DVec3>,
     pub objects: Vec<PlacedObject>,
@@ -221,6 +261,9 @@ impl InventoryState {
             hovered_item: None,
             place_rot_steps: 0,
             build_scale_idx: 0,
+            build_axis: BuildAxisMode::Auto,
+            drag_extra_y: 0,
+            drag_dims: None,
             drag_place_start: None,
             drag_break_start: None,
             objects: Vec::new(),
@@ -255,6 +298,82 @@ impl InventoryState {
         self.build_scale_idx = (self.build_scale_idx + 1) % BUILD_SCALES.len();
         self.drag_place_start = None;
         self.drag_break_start = None;
+        self.drag_extra_y = 0;
+        self.drag_dims = None;
+    }
+
+    pub fn cycle_build_axis(&mut self) {
+        self.build_axis = self.build_axis.next();
+    }
+
+    /// Seçili yön kilidine (`BuildAxisMode`) göre sürükleme bitiş noktasını kamera ışınından hesaplar.
+    /// Boş gökyüzüne veya su üstüne bakarken bile düz duvar (`VerticalWall`) veya köprü (`HorizontalXZ`) çekilebilir.
+    pub fn project_drag_end(
+        start: DVec3,
+        eye: DVec3,
+        fwd: Vec3,
+        mode: BuildAxisMode,
+        fallback_hit: Option<DVec3>,
+        step: f64,
+        extra_y: i32,
+    ) -> DVec3 {
+        let fd = fwd.normalize_or_zero().as_dvec3();
+        let half = step * 0.5;
+        let max_reach = 22.0f64;
+
+        let intersect_horiz = || -> DVec3 {
+            let plane_y = start.y + half;
+            if fd.y.abs() > 1e-3 {
+                let t = (plane_y - eye.y) / fd.y;
+                if t > 0.4 && t < max_reach {
+                    let p = eye + fd * t;
+                    return DVec3::new(p.x, start.y, p.z);
+                }
+            }
+            let p = eye + fd * 6.0;
+            DVec3::new(p.x, start.y, p.z)
+        };
+
+        let intersect_vert = || -> DVec3 {
+            // Kameraya en dik yatay eksen (X veya Z) üzerinden dikey duvar düzlemi
+            if fd.x.abs() >= fd.z.abs() {
+                let plane_x = start.x;
+                if fd.x.abs() > 1e-3 {
+                    let t = (plane_x - eye.x) / fd.x;
+                    if t > 0.4 && t < max_reach {
+                        let p = eye + fd * t;
+                        return DVec3::new(start.x, p.y - half, p.z);
+                    }
+                }
+            } else {
+                let plane_z = start.z;
+                if fd.z.abs() > 1e-3 {
+                    let t = (plane_z - eye.z) / fd.z;
+                    if t > 0.4 && t < max_reach {
+                        let p = eye + fd * t;
+                        return DVec3::new(p.x, p.y - half, start.z);
+                    }
+                }
+            }
+            let p = eye + fd * 6.0;
+            DVec3::new(start.x, p.y - half, start.z)
+        };
+
+        let mut end = match mode {
+            BuildAxisMode::Auto => fallback_hit.unwrap_or_else(intersect_horiz),
+            BuildAxisMode::HorizontalXZ => intersect_horiz(),
+            BuildAxisMode::VerticalWall => intersect_vert(),
+            BuildAxisMode::AxisX => {
+                let h = intersect_horiz();
+                DVec3::new(h.x, start.y, start.z)
+            }
+            BuildAxisMode::AxisZ => {
+                let h = intersect_horiz();
+                DVec3::new(start.x, start.y, h.z)
+            }
+        };
+        end.y += extra_y as f64 * step;
+        end
     }
 
     pub fn build_scale_label(&self) -> &'static str {
@@ -616,8 +735,24 @@ pub fn draw_hotbar_strip(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
     let x0 = (HUD_WIDTH - total_w) / 2;
     let y0 = HUD_HEIGHT - 56;
 
-    let title = format!("{} [{}] (B:OLCEK)", inv.active_item().label(), inv.build_scale_label());
-    canvas.fill_rect(x0 - 4, y0 - 20, 310, 15, HUD_BG);
+    let title = if let Some((w, h, d)) = inv.drag_dims {
+        format!(
+            "INSA {}X{}X{} [{}] X:{} (TEKER:+Y)",
+            w,
+            h,
+            d,
+            inv.build_scale_label(),
+            inv.build_axis.label()
+        )
+    } else {
+        format!(
+            "{} [{}] X:{} (B/X)",
+            inv.active_item().label(),
+            inv.build_scale_label(),
+            inv.build_axis.label()
+        )
+    };
+    canvas.fill_rect(x0 - 4, y0 - 20, 380, 15, HUD_BG);
     canvas.draw_text_at(x0, y0 - 16, &title, HUD_GOLD, 1);
     canvas.fill_rect(x0 - 4, y0 - 4, total_w + 8, 50, HUD_BG);
     canvas.draw_rect_border(x0 - 4, y0 - 4, total_w + 8, 50, 1, HUD_BORDER);
@@ -835,5 +970,38 @@ mod tests {
         for d in [occ_a[0][0], occ_a[0][1], occ_a[0][2], occ_a[0][3], occ_b[0][0], occ_b[0][1]] {
             assert!(d < 0.85, "Kapali kutuda isik mesafesi < 0.85m olmali, gelen: {d}");
         }
+    }
+
+    #[test]
+    fn test_directional_drag_projection_vertical_wall_and_air_bridge() {
+        let start = DVec3::new(0.5, 64.0, -5.5);
+        let eye = DVec3::new(0.5, 65.7, 0.5);
+        // Yukarı doğru bakarken VerticalWall modu +Y duvarını boş gökyüzüne uzatmalı
+        let fwd_up = Vec3::new(0.0, 0.55, -0.835).normalize();
+        let end_wall = InventoryState::project_drag_end(
+            start,
+            eye,
+            fwd_up,
+            BuildAxisMode::VerticalWall,
+            None,
+            1.0,
+            0,
+        );
+        assert!(end_wall.y > start.y + 2.0, "Dikey duvar yukari uzamali: {end_wall:?}");
+        assert!((end_wall.z - start.z).abs() < 1e-4, "Z duzlemi sabit kalmali");
+
+        // HorizontalXZ modu + fare tekerleği (extra_y=+2) ile havada köprü/duvar
+        let fwd_bridge = Vec3::new(0.5, -0.25, -0.82).normalize();
+        let end_bridge = InventoryState::project_drag_end(
+            start,
+            eye,
+            fwd_bridge,
+            BuildAxisMode::HorizontalXZ,
+            None,
+            1.0,
+            2,
+        );
+        assert!((end_bridge.y - (start.y + 2.0)).abs() < 1e-4);
+        assert!(end_bridge.x > start.x + 1.0);
     }
 }

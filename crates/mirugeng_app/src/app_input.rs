@@ -452,6 +452,10 @@ impl MirugengApp {
                                         self.inventory.cycle_build_scale();
                                         self.menu_dirty = true;
                                     }
+                                    KeyCode::KeyX => {
+                                        self.inventory.cycle_build_axis();
+                                        self.menu_dirty = true;
+                                    }
                                     KeyCode::KeyQ => {
                                         self.inventory.place_rot_steps =
                                             (self.inventory.place_rot_steps + 1) & 3;
@@ -529,7 +533,12 @@ impl MirugengApp {
                         }
                     };
                     if dy != 0 {
-                        self.inventory.scroll_slot(dy);
+                        if self.inventory.drag_place_start.is_some() {
+                            self.inventory.drag_extra_y =
+                                (self.inventory.drag_extra_y + dy).clamp(-12, 12);
+                        } else {
+                            self.inventory.scroll_slot(dy);
+                        }
                         self.menu_dirty = true;
                     }
                 }
@@ -548,6 +557,8 @@ impl MirugengApp {
                             if item.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE {
                                 if let Some((pos, _)) = self.compute_place_target() {
                                     self.inventory.drag_place_start = Some(pos);
+                                    self.inventory.drag_extra_y = 0;
+                                    self.menu_dirty = true;
                                 }
                             } else {
                                 self.try_place_active_item();
@@ -632,6 +643,12 @@ impl MirugengApp {
                     if state == ElementState::Pressed {
                         if !self.cursor_locked {
                             self.set_cursor_lock(true);
+                        } else if self.inventory.drag_place_start.is_some() {
+                            // Sağ tık sürüklerken sol tıka basılırsa inşa sürüklemesi iptal edilir
+                            self.inventory.drag_place_start = None;
+                            self.inventory.drag_extra_y = 0;
+                            self.inventory.drag_dims = None;
+                            self.menu_dirty = true;
                         } else {
                             self.begin_drag_break();
                         }
@@ -691,11 +708,34 @@ impl MirugengApp {
         self.inventory.remove_in_box(center, he);
     }
 
+    fn compute_drag_place_end(&self, start: glam::DVec3) -> glam::DVec3 {
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        let step = self.inventory.build_scale() as f64;
+        let fallback = if self.inventory.build_axis == crate::inventory::BuildAxisMode::Auto {
+            self.compute_place_target().map(|(p, _)| p)
+        } else {
+            None
+        };
+        crate::inventory::InventoryState::project_drag_end(
+            start,
+            eye,
+            fwd,
+            self.inventory.build_axis,
+            fallback,
+            step,
+            self.inventory.drag_extra_y,
+        )
+    }
+
     fn finish_drag_place(&mut self) {
         let Some(start) = self.inventory.drag_place_start.take() else {
             return;
         };
-        let end = self.compute_place_target().map(|(p, _)| p).unwrap_or(start);
+        let end = self.compute_drag_place_end(start);
+        self.inventory.drag_extra_y = 0;
+        self.inventory.drag_dims = None;
+        self.menu_dirty = true;
         let scale = self.inventory.build_scale();
         let step = scale as f64;
         let max_span = if scale <= 0.25 { 16 } else { 12 };
@@ -745,7 +785,7 @@ impl MirugengApp {
             return Some((center, he, true));
         }
         if let Some(start) = self.inventory.drag_place_start {
-            let end = self.compute_place_target().map(|(p, _)| p).unwrap_or(start);
+            let end = self.compute_drag_place_end(start);
             let (center, he, _) =
                 crate::inventory::InventoryState::compute_drag_cells(start, end, step, max_span);
             return Some((center, he, false));
