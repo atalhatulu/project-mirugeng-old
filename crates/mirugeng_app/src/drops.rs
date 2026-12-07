@@ -20,7 +20,7 @@ const DROP_MAGNET_RADIUS: f64 = 1.15;
 const DROP_COLLECT_RADIUS: f64 = 0.68;
 const DROP_MAX_AGE: f32 = 300.0;
 const MAX_DROPS: usize = 128;
-const MAX_PARTICLES: usize = 256;
+const MAX_PARTICLES: usize = 512;
 
 /// Kamera uzayı viewmodeli için 3 eksenli Euler açılarını (`[-PI, +PI]`) IEEE-754 normal `f32` içine paketler.
 /// `shaders/flora.vert` içindeki `(packed & 0xF0000000u) == 0x20000000u` çözücüsü ile birebir eşleşir.
@@ -90,6 +90,9 @@ pub struct BreakParticle {
     pub rgb: [f32; 3],
     pub scale: f32,
     pub yaw: f32,
+    pub tumble: f32,
+    pub tumble_vel: f32,
+    pub roll: f32,
     pub age: f32,
     pub max_age: f32,
 }
@@ -215,6 +218,9 @@ pub struct WorldEffects {
     pub drops: Vec<WorldDrop>,
     pub particles: Vec<BreakParticle>,
     pub viewmodel: ViewmodelState,
+    /// Sağ tıkla Half-Life tarzı havada taşınan `WorldDrop` indeksi.
+    pub grabbed_drop: Option<usize>,
+    pub grab_dist: f32,
     rng_state: u64,
 }
 
@@ -230,6 +236,8 @@ impl WorldEffects {
             drops: Vec::new(),
             particles: Vec::new(),
             viewmodel: ViewmodelState::new(),
+            grabbed_drop: None,
+            grab_dist: 2.25,
             rng_state: 0x9E37_79B9_7F4A_7C15,
         }
     }
@@ -238,6 +246,70 @@ impl WorldEffects {
         self.drops.clear();
         self.particles.clear();
         self.viewmodel.clear();
+        self.grabbed_drop = None;
+    }
+
+    pub fn is_holding_grab(&self) -> bool {
+        self.grabbed_drop.is_some_and(|i| i < self.drops.len())
+    }
+
+    pub fn grabbed_item_kind(&self) -> Option<ItemKind> {
+        self.grabbed_drop.and_then(|i| self.drops.get(i)).map(|d| d.kind)
+    }
+
+    pub fn grab_drop(&mut self, idx: usize) -> Option<ItemKind> {
+        let d = self.drops.get_mut(idx)?;
+        d.pickup_delay = 1.2;
+        d.age = 0.0;
+        self.grabbed_drop = Some(idx);
+        Some(d.kind)
+    }
+
+    /// Taşınan cismi mevcut hızıyla nazikçe bırakır.
+    pub fn release_grab(&mut self) -> Option<ItemKind> {
+        let idx = self.grabbed_drop.take()?;
+        let d = self.drops.get_mut(idx)?;
+        d.pickup_delay = 0.9;
+        d.age = 0.0;
+        Some(d.kind)
+    }
+
+    /// Taşınan cismi bakış yönünde fiziksel olarak fırlatır (Half-Life Gravity Gun fırlatması!).
+    pub fn throw_grab(&mut self, dir: Vec3, speed: f32) -> Option<ItemKind> {
+        let idx = self.grabbed_drop.take()?;
+        let d = self.drops.get_mut(idx)?;
+        let fwd = dir.normalize_or_zero();
+        d.vel = fwd * speed + Vec3::new(0.0, 2.6, 0.0);
+        d.pickup_delay = 1.25;
+        d.age = 0.0;
+        Some(d.kind)
+    }
+
+    /// Sağ tıkla tutulan eşyayı kamera önünde yay-sönüm (spring-damper) fiziğiyle taşır.
+    pub fn update_grab(&mut self, dt: f32, eye: DVec3, fwd: Vec3, seed: u64) {
+        let Some(idx) = self.grabbed_drop else {
+            return;
+        };
+        let Some(d) = self.drops.get_mut(idx) else {
+            self.grabbed_drop = None;
+            return;
+        };
+        let dt = dt.clamp(0.0, 0.08);
+        let mut target = eye + fwd.as_dvec3() * self.grab_dist as f64 + DVec3::new(0.0, -0.18, 0.0);
+        let min_y = sample_landscape_height_m(target.x as f32, target.z as f32, seed) as f64 + 0.28;
+        if target.y < min_y {
+            target.y = min_y;
+        }
+        let delta = (target - d.pos).as_vec3();
+        let damp = (1.0 - 10.5 * dt).max(0.0);
+        d.vel = d.vel * damp + delta * (24.0 * dt);
+        if d.vel.length_squared() > 22.0 * 22.0 {
+            d.vel = d.vel.normalize() * 22.0;
+        }
+        d.pos += d.vel.as_dvec3() * dt as f64;
+        d.yaw = (d.yaw + dt * 0.9) % (2.0 * PI);
+        d.age = 0.0;
+        d.pickup_delay = 1.0;
     }
 
     #[inline]
@@ -331,38 +403,61 @@ impl WorldEffects {
         });
     }
 
-    /// Kırılan/kesilen noktadan yerçekimli dönen mikro-voksel parçacık patlaması üretir (`0.45..0.75 sn`).
+    /// Kırılan/kesilen noktadan 3B takla atan, seken, iri+ince mikro-voksel parçacık patlaması üretir (`0.85..1.45 sn`).
     pub fn spawn_break_burst(&mut self, pos: DVec3, rgb: [f32; 3], count: usize) {
-        for _ in 0..count {
+        for i in 0..count {
             if self.particles.len() >= MAX_PARTICLES {
                 self.particles.swap_remove(0);
             }
-            let ox = self.rand_range(-0.22, 0.22) as f64;
-            let oy = self.rand_range(-0.14, 0.24) as f64;
-            let oz = self.rand_range(-0.22, 0.22) as f64;
-            let vx = self.rand_range(-2.5, 2.5);
-            let vy = self.rand_range(1.8, 4.4);
-            let vz = self.rand_range(-2.5, 2.5);
-            let jitter = self.rand_range(0.84, 1.14);
+            let ox = self.rand_range(-0.28, 0.28) as f64;
+            let oy = self.rand_range(-0.12, 0.30) as f64;
+            let oz = self.rand_range(-0.28, 0.28) as f64;
+            let vx = self.rand_range(-3.1, 3.1);
+            let vy = self.rand_range(2.2, 5.2);
+            let vz = self.rand_range(-3.1, 3.1);
+            let jitter = self.rand_range(0.80, 1.18);
             let c = [
                 (rgb[0] * jitter).clamp(0.0, 1.0),
                 (rgb[1] * jitter).clamp(0.0, 1.0),
                 (rgb[2] * jitter).clamp(0.0, 1.0),
             ];
-            // SPECIES_PARTICLE_CUBE 0.14m kenarlıdır -> 0.65..1.05 ölçek = ~9..15 cm voksel kıymık
-            let scale = self.rand_range(0.65, 1.05);
+            // İri voksel blok parçaları (~14..22 cm) + ince kıymıklar (~8..12 cm) karışımı
+            let scale = if i % 3 == 0 {
+                self.rand_range(1.05, 1.60)
+            } else {
+                self.rand_range(0.58, 0.98)
+            };
             let yaw = self.rand_range(0.0, 2.0 * PI);
-            let max_age = self.rand_range(0.45, 0.75);
+            let tumble = self.rand_range(0.0, PI);
+            let tumble_vel = self.rand_range(4.5, 10.5);
+            let roll = self.rand_range(-PI, PI);
+            let max_age = self.rand_range(0.85, 1.45);
             self.particles.push(BreakParticle {
                 pos: pos + DVec3::new(ox, oy, oz),
                 vel: Vec3::new(vx, vy, vz),
                 rgb: c,
                 scale,
                 yaw,
+                tumble,
+                tumble_vel,
+                roll,
                 age: 0.0,
                 max_age,
             });
         }
+    }
+
+    /// Zemin (çimen+toprak) ve ağaç (kabuk+iç odun / yaprak) için iki katmanlı zengin parçalanma üretir.
+    pub fn spawn_layered_burst(
+        &mut self,
+        pos: DVec3,
+        primary_rgb: [f32; 3],
+        secondary_rgb: [f32; 3],
+        count: usize,
+    ) {
+        let half = (count / 2).max(1);
+        self.spawn_break_burst(pos, primary_rgb, half);
+        self.spawn_break_burst(pos, secondary_rgb, count.saturating_sub(half).max(1));
     }
 
     /// Tüm parçacıkları, düşen eşyaları (yerçekimi, mıknatıslı çekim, toplama) ve viewmodel animasyonunu günceller.
@@ -380,7 +475,7 @@ impl WorldEffects {
         self.viewmodel.notify_active_item(inventory.active_item());
         self.viewmodel.update(dt, moving, sprinting);
 
-        // 1. Kırılma parçacıkları
+        // 1. Kırılma parçacıkları (3B takla + zemin sekmesi)
         let mut p_idx = 0;
         while p_idx < self.particles.len() {
             let p = &mut self.particles[p_idx];
@@ -391,31 +486,42 @@ impl WorldEffects {
             }
             p.vel.y -= 15.0 * dt;
             p.pos += p.vel.as_dvec3() * dt as f64;
-            p.yaw = (p.yaw + dt * 5.8) % (2.0 * PI);
-
+            p.yaw = (p.yaw + dt * 4.2) % (2.0 * PI);
             let ground_y =
                 sample_landscape_height_m(p.pos.x as f32, p.pos.z as f32, seed) as f64 + 0.06;
             if p.pos.y < ground_y {
                 p.pos.y = ground_y;
                 if p.vel.y < -0.6 {
-                    p.vel.y = -p.vel.y * 0.34;
+                    p.vel.y = -p.vel.y * 0.36;
+                    p.tumble = (p.tumble + dt * p.tumble_vel * 0.5) % PI;
                 } else {
                     p.vel.y = 0.0;
                 }
-                p.vel.x *= 0.68;
-                p.vel.z *= 0.68;
+                p.vel.x *= 0.72;
+                p.vel.z *= 0.72;
+            } else {
+                p.tumble = (p.tumble + dt * p.tumble_vel) % PI;
+                p.roll = (p.roll + dt * 3.5) % (2.0 * PI);
             }
             p_idx += 1;
         }
 
-        // 2. Fiziksel düşen eşyalar: yerçekimi (-14.0), zemine yerleşme (+0.18), dönme (2.4 rad/sn), mıknatıslı toplama
+        // 2. Fiziksel düşen eşyalar: yerçekimi (-14.0), zemine yerleşme (+0.18), yavaş 360° dönme, toplama
         let mut collected_any = false;
         let mut d_idx = 0;
         while d_idx < self.drops.len() {
+            if self.grabbed_drop == Some(d_idx) {
+                d_idx += 1;
+                continue;
+            }
             let d = &mut self.drops[d_idx];
             d.age += dt;
             if d.age >= DROP_MAX_AGE {
+                let last = self.drops.len() - 1;
                 self.drops.swap_remove(d_idx);
+                if self.grabbed_drop == Some(last) {
+                    self.grabbed_drop = Some(d_idx);
+                }
                 continue;
             }
             d.yaw = (d.yaw + dt * 1.35) % (2.0 * PI);
@@ -427,7 +533,11 @@ impl WorldEffects {
                 inventory.add_item(d.kind, d.count);
                 inventory.set_toast(format!("+{} {}", d.count, d.kind.short_label()));
                 collected_any = true;
+                let last = self.drops.len() - 1;
                 self.drops.swap_remove(d_idx);
+                if self.grabbed_drop == Some(last) {
+                    self.grabbed_drop = Some(d_idx);
+                }
                 continue;
             }
 
@@ -489,10 +599,15 @@ impl WorldEffects {
         show_viewmodel: bool,
         lists: &mut [Vec<FloraInstance>; FLORA_SPECIES_COUNT],
     ) {
-        // 1. Kırılma parçacıkları (`SPECIES_PARTICLE_CUBE`)
+        // 1. Kırılma parçacıkları (`SPECIES_PARTICLE_CUBE`, 3B taklalı ve son %30'da küçülerek kaybolan)
         for p in &self.particles {
             let t = (p.age / p.max_age).clamp(0.0, 1.0);
-            let shrink = (1.0 - t * t).clamp(0.18, 1.0);
+            let shrink = if t < 0.70 {
+                1.0
+            } else {
+                ((1.0 - t) / 0.30).clamp(0.15, 1.0)
+            };
+            let packed = crate::tree_harvest::pack_world_tilt(p.yaw, p.tumble, p.roll);
             lists[SPECIES_PARTICLE_CUBE].push(FloraInstance {
                 pos_scale: [
                     (p.pos.x - anchor.x) as f32,
@@ -500,7 +615,7 @@ impl WorldEffects {
                     (p.pos.z - anchor.z) as f32,
                     p.scale * shrink,
                 ],
-                rot_color: [p.yaw, p.rgb[0], p.rgb[1], p.rgb[2]],
+                rot_color: [packed, p.rgb[0], p.rgb[1], p.rgb[2]],
             });
         }
 
@@ -761,16 +876,41 @@ mod tests {
         fx.spawn_break_burst(origin, [0.42, 0.26, 0.14], 12);
         assert_eq!(fx.particles.len(), 12);
         for p in &fx.particles {
-            assert!((0.45..=0.75).contains(&p.max_age));
+            assert!((0.85..=1.45).contains(&p.max_age));
         }
 
-        for _ in 0..45 {
+        for _ in 0..70 {
             fx.update(0.025, origin, false, false, seed, &mut inv);
         }
         assert!(
             fx.particles.is_empty(),
-            "tum kirilma parcaciklari 0.75 sn sonunda silinmeli"
+            "tum kirilma parcaciklari 1.45 sn sonunda silinmeli"
         );
+    }
+
+    #[test]
+    fn test_grab_carry_and_throw_drop() {
+        let mut fx = WorldEffects::new();
+        let mut inv = InventoryState::new();
+        let seed = DEFAULT_WORLD_SEED;
+        let eye = DVec3::new(0.0, 80.0, 0.0);
+        fx.spawn_drop(ItemKind::Log, 1, DVec3::new(0.0, 79.0, 2.0));
+        assert!(fx.grab_drop(0).is_some());
+        assert!(fx.is_holding_grab());
+
+        // Taşırken kamera önündeki hedefe yaylanarak yaklaşmalı ve envantere çekilmemeli
+        for _ in 0..25 {
+            fx.update_grab(0.025, eye, Vec3::Z, seed);
+            assert!(!fx.update(0.025, eye, false, false, seed, &mut inv));
+        }
+        assert_eq!(fx.drops.len(), 1);
+        assert!(fx.drops[0].pos.z > 1.8);
+
+        // Sol tıkla fırlatınca güçlü ileri hız kazanmalı
+        assert_eq!(fx.throw_grab(Vec3::Z, 13.5), Some(ItemKind::Log));
+        assert!(!fx.is_holding_grab());
+        assert!(fx.drops[0].vel.z > 12.0);
+        assert!(fx.drops[0].vel.y > 2.0);
     }
 
     #[test]

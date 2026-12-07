@@ -128,6 +128,9 @@ impl MirugengApp {
         }
         let player_center = self.player.feet_pos + DVec3::new(0.0, 0.85, 0.0);
         let collected_any = if self.start_screen.is_none() {
+            let (fwd, _, _) = self.player.basis();
+            self.effects
+                .update_grab(dt, self.player.eye_position_f64(), fwd, self.seed);
             self.effects.update(
                 dt,
                 player_center,

@@ -694,6 +694,25 @@ impl MirugengApp {
                         && !self.map_open
                     {
                         if state == ElementState::Pressed {
+                            // 1. Half-Life tarzı taşıma: elde tutulan varsa nazikçe bırak, yoksa bakılan eşyayı yakala
+                            if let Some(kind) = self.effects.release_grab() {
+                                self.inventory
+                                    .set_toast(format!("BIRAKILDI: {}", kind.short_label()));
+                                self.menu_dirty = true;
+                                return;
+                            }
+                            let eye = self.player.eye_position_f64();
+                            let (fwd, _, _) = self.player.basis();
+                            if let Some((d_idx, _, _)) = self.effects.raycast_drop(eye, fwd, 4.8) {
+                                if let Some(kind) = self.effects.grab_drop(d_idx) {
+                                    self.inventory.set_toast(format!(
+                                        "TASIYOR: {} (SOL:FIRLAT SAG:BIRAK)",
+                                        kind.short_label()
+                                    ));
+                                    self.menu_dirty = true;
+                                    return;
+                                }
+                            }
                             if let Some(item) = self.inventory.active_item() {
                                 if !item.is_placeable() {
                                     return;
@@ -799,6 +818,16 @@ impl MirugengApp {
                             self.inventory.drag_extra_y = 0;
                             self.inventory.drag_dims = None;
                             self.menu_dirty = true;
+                        } else if self.effects.is_holding_grab() {
+                            // Taşınan eşyayı bakış yönünde Half-Life tarzı fırlat!
+                            let (fwd, _, _) = self.player.basis();
+                            if let Some(kind) = self.effects.throw_grab(fwd, 13.5) {
+                                self.effects
+                                    .trigger_swing_styled(crate::drops::SwingStyle::BarePunch);
+                                self.inventory
+                                    .set_toast(format!("FIRLATILDI: {}", kind.short_label()));
+                                self.menu_dirty = true;
+                            }
                         } else {
                             self.left_mouse_held = true;
                             self.hold_chop_cooldown = 0.34;
@@ -895,8 +924,10 @@ impl MirugengApp {
             if let Some((log_pos, sp, rem_hp, broken)) = self.trees.hit_rolling_log(log_idx, power)
             {
                 let (bark_rgb, _) = crate::tree_harvest::tree_species_colors(sp);
+                let inner_wood = [0.76, 0.60, 0.38];
                 if broken {
-                    self.effects.spawn_break_burst(hit_pos, bark_rgb, 16);
+                    self.effects
+                        .spawn_layered_burst(hit_pos, bark_rgb, inner_wood, 26);
                     for _ in 0..3 {
                         self.effects.spawn_drop(
                             crate::inventory::ItemKind::Log,
@@ -906,7 +937,8 @@ impl MirugengApp {
                     }
                     self.inventory.set_toast("KUTUK PARCALANDI! (+3 KUTUK)");
                 } else {
-                    self.effects.spawn_break_burst(hit_pos, bark_rgb, 10);
+                    self.effects
+                        .spawn_layered_burst(hit_pos, bark_rgb, inner_wood, 18);
                     self.inventory.set_toast(format!(
                         "KUTUK [{}/{}]",
                         crate::tree_harvest::ROLLING_LOG_MAX_HP - rem_hp,
@@ -931,8 +963,9 @@ impl MirugengApp {
             {
                 let (bark_rgb, leaf_rgb) = crate::tree_harvest::tree_species_colors(sp);
                 if trimmed {
-                    self.effects.spawn_break_burst(hit_pos, leaf_rgb, 18);
-                    self.effects.spawn_break_burst(center_pos, bark_rgb, 12);
+                    self.effects
+                        .spawn_layered_burst(hit_pos, leaf_rgb, bark_rgb, 26);
+                    self.effects.spawn_break_burst(center_pos, bark_rgb, 14);
                     for _ in 0..2 {
                         self.effects.spawn_drop(
                             crate::inventory::ItemKind::Stick,
@@ -943,7 +976,8 @@ impl MirugengApp {
                     self.inventory
                         .set_toast("DALLAR KIRPILDI! (GOVDE KALDI)");
                 } else {
-                    self.effects.spawn_break_burst(hit_pos, leaf_rgb, 12);
+                    self.effects
+                        .spawn_layered_burst(hit_pos, leaf_rgb, bark_rgb, 20);
                     self.effects.spawn_drop(
                         crate::inventory::ItemKind::Stick,
                         1,
@@ -971,7 +1005,8 @@ impl MirugengApp {
             &self.trees.chopped,
         ) {
             let tree_hit_pos = eye + fwd.as_dvec3() * hit.dist as f64;
-            let (bark_rgb, _) = crate::tree_harvest::tree_species_colors(hit.species_idx);
+            let (bark_rgb, leaf_rgb) = crate::tree_harvest::tree_species_colors(hit.species_idx);
+            let inner_wood = [0.76, 0.60, 0.38];
             self.effects.trigger_swing_styled(style);
             let power = self
                 .inventory
@@ -979,7 +1014,13 @@ impl MirugengApp {
                 .map_or(1, |k| k.tree_chop_power());
             let (dmg, felled) = self.trees.hit_tree(hit.key, power);
             if felled {
-                self.effects.spawn_break_burst(tree_hit_pos, bark_rgb, 14);
+                self.effects
+                    .spawn_layered_burst(tree_hit_pos, bark_rgb, inner_wood, 24);
+                self.effects.spawn_break_burst(
+                    tree_hit_pos + glam::DVec3::new(0.0, 1.5, 0.0),
+                    leaf_rgb,
+                    10,
+                );
                 self.trees.spawn_falling_tree(
                     hit.base_pos,
                     fwd_xz,
@@ -990,7 +1031,13 @@ impl MirugengApp {
                 self.inventory.dirty_gpu = true;
                 self.inventory.set_toast("AGAC DEVRILIYOR!");
             } else {
-                self.effects.spawn_break_burst(tree_hit_pos, bark_rgb, 10);
+                self.effects
+                    .spawn_layered_burst(tree_hit_pos, bark_rgb, inner_wood, 18);
+                self.effects.spawn_break_burst(
+                    tree_hit_pos + glam::DVec3::new(0.0, 1.2, 0.0),
+                    leaf_rgb,
+                    6,
+                );
                 self.inventory.set_toast(format!("AGAC [{}/4]", dmg));
             }
             self.menu_dirty = true;
@@ -1046,31 +1093,37 @@ impl MirugengApp {
                 let res = self.world.carve_sphere(p.as_vec3(), 0.55, can_mine_stone);
                 if res.carved_voxels > 0 {
                     self.upload_carved_chunks(&res.dirty_chunks);
-                    let (drop_item, drop_count) = match res.dominant_material {
+                    let (drop_item, drop_count, sec_rgb) = match res.dominant_material {
                         material::WOOD
                         | material::BIRCH_WOOD
                         | material::LEAVES
                         | material::BIRCH_LEAVES
-                        | material::AUTUMN_LEAVES => (ItemKind::Log, 1),
+                        | material::AUTUMN_LEAVES => (ItemKind::Log, 1, [0.76, 0.60, 0.38]),
                         material::STONE | material::MOSS_STONE | material::WET_GRAVEL => {
-                            (ItemKind::StoneBlock, 1)
+                            (ItemKind::StoneBlock, 1, [0.34, 0.36, 0.40])
                         }
-                        material::BASALT | material::VOLCANIC_SAND => (ItemKind::BasaltBlock, 1),
-                        material::SAND => (ItemKind::SandstoneBlock, 1),
-                        material::SNOW => (ItemKind::SnowBlock, 1),
-                        material::CRYSTAL => (ItemKind::CoolLightBlock, 1),
-                        _ => (ItemKind::GrassBlock, 1),
+                        material::BASALT | material::VOLCANIC_SAND => {
+                            (ItemKind::BasaltBlock, 1, [0.16, 0.17, 0.21])
+                        }
+                        material::SAND => (ItemKind::SandstoneBlock, 1, [0.72, 0.62, 0.38]),
+                        material::SNOW => (ItemKind::SnowBlock, 1, [0.76, 0.86, 0.96]),
+                        material::CRYSTAL => (ItemKind::CoolLightBlock, 1, [0.65, 0.95, 1.0]),
+                        _ => (ItemKind::GrassBlock, 1, [0.38, 0.25, 0.14]),
                     };
                     self.effects
-                        .spawn_break_burst(drop_pos, drop_item.rgb(), 14);
+                        .spawn_layered_burst(drop_pos, drop_item.rgb(), sec_rgb, 24);
                     if self.inventory.survival_mode {
                         for _ in 0..drop_count {
                             self.effects.spawn_drop(drop_item, 1, drop_pos);
                         }
                     }
                 } else if res.hit_hard_rock {
-                    self.effects
-                        .spawn_break_burst(drop_pos, ItemKind::StoneBlock.rgb(), 8);
+                    self.effects.spawn_layered_burst(
+                        drop_pos,
+                        ItemKind::StoneBlock.rgb(),
+                        [0.95, 0.85, 0.55],
+                        14,
+                    );
                     self.inventory.set_toast("TAS ICIN KAZMA GEREKLI!");
                 }
                 self.menu_dirty = true;
@@ -1259,6 +1312,20 @@ impl MirugengApp {
             .inventory
             .active_item()
             .is_some_and(|k| k.is_placeable());
+
+        if let Some(kind) = self.effects.grabbed_item_kind() {
+            if let Some(idx) = self.effects.grabbed_drop {
+                if let Some(d) = self.effects.drops.get(idx) {
+                    return Some((
+                        d.pos,
+                        glam::Vec3::splat(0.24),
+                        3.0,
+                        format!("TASIYOR: {} (SOL:FIRLAT)", kind.short_label()),
+                        HUD_GOLD,
+                    ));
+                }
+            }
+        }
 
         // 1. Canlılar (4.2 m)
         if let Some((c_idx, _, _)) = self.creatures.raycast_creature(eye, fwd, 4.2) {
