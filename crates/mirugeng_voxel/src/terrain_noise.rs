@@ -140,8 +140,107 @@ fn sample_planet_atlas_fast(wx: f32, wz: f32, seed: u64) -> crate::planet_sim::P
 
 /// 4 Aşamalı 3B Küre `PlanetAtlas` tabanlı Dünya iklim modeli (Kuzey/Güney kutbu + rüzgar yağmur gölgesi + irtifa soğuması).
 /// Dönen değerler: `(abs_lat, temp, moisture, raw_lat)` — `raw_lat = +1` Kuzey Kutbu, `0` Ekvator, `-1` Güney Kutbu.
+/// Gerçek motor boru hattıyla (mesher, shader, akış fiziği, su altı) çalışan hazır "Su & Şelale Test Sahnesi" tohumu.
+pub const WATER_TEST_SCENE_SEED: u64 = 0x5741_5445_5200_0001;
+
+#[inline]
+pub fn is_water_test_scene(seed: u64) -> bool {
+    seed == WATER_TEST_SCENE_SEED
+}
+
+/// Referans kanyon/şelale/lagün düzenini gerçek `sample_landscape_full_m` çıkışı olarak üretir:
+/// - Kuzey (`z: -90..-26`): 90 m yüksek kanyon nehri (eğimli akıntı fiziği)
+/// - Üst şelale (`z = -26..-22`): 12.5 m dikey şelale -> 77.5 m orta turkuaz lagün + orta kaya adası
+/// - Ana geniş şelale (`z = +6..+10`): 13.5 m geniş perde şelale -> 64.0 m okyanus koyu
+/// - Güney doğu: yumuşak eğimli kumlu plaj (kıyı köpüğü + sığ-derin Beer-Lambert geçişi)
+/// - Güney batı: 28 m derinlikte su altı dalış havuzu (Snell penceresi, god-rays, kabarcıklar, kostikler)
+fn sample_water_test_scene_m(wx: f32, wz: f32) -> (f32, f32, f32) {
+    let rough = (shared_fbm2(wx * 0.045 + 1.3, wz * 0.045 - 2.1, 3) - 0.5) * 3.2;
+    let fine = (shared_fbm2(wx * 0.14 - 4.7, wz * 0.14 + 3.2, 2) - 0.5) * 0.9;
+
+    // 1. Dış açık okyanus (ada yarıçapı ~115 m dışı)
+    let r_island = (wx * wx + wz * wz).sqrt();
+    if r_island > 125.0 {
+        let deep = (38.0 + rough * 1.4).clamp(32.0, 52.0);
+        return (deep, 0.0, LANDSCAPE_WATER_Y_M);
+    }
+
+    // 2. Kuzey üst kanyon platosu (z < -24) + kıvrımlı akan nehir kanalı
+    if wz < -24.0 {
+        let river_cx = (wz * 0.055).sin() * 12.0;
+        let dx_r = (wx - river_cx).abs();
+        if dx_r < 11.0 {
+            let bank_t = ((dx_r - 6.5) / 4.5).clamp(0.0, 1.0);
+            let bank_s = bank_t * bank_t * (3.0 - 2.0 * bank_t);
+            // Nehir tabanı kuzeyden güneye (-90 -> -24) eğimli akar ki akıntı itmesi test edilsin
+            let down_t = ((wz + 90.0) / 66.0).clamp(0.0, 1.0);
+            let bed_h = 88.0 - down_t * 2.2 + fine * 0.35;
+            let h = bed_h + bank_s * (9.0 + rough * 0.6);
+            return (h, 0.90 * (1.0 - bank_s), 90.0);
+        }
+        // Kanyon duvarı ve üst plato
+        let edge_fade = ((r_island - 85.0) / 40.0).clamp(0.0, 1.0);
+        let plateau = 95.0 + rough * 1.6 + fine * 0.4;
+        let h = plateau * (1.0 - edge_fade) + 42.0 * edge_fade;
+        return (h, 0.0, LANDSCAPE_WATER_Y_M);
+    }
+
+    // 3. Orta teras turkuaz lagün (z: -24..+7, x: -38..+38) + ortada köpük testi için kaya adası
+    if wz <= 7.0 {
+        let in_basin_x = wx.abs() < 38.0;
+        if in_basin_x {
+            // Lagün içi küçük kaya adası (-14, -7)
+            let d_rock = ((wx + 14.0).powi(2) + (wz + 7.0).powi(2)).sqrt();
+            if d_rock < 7.5 {
+                let rt = (1.0 - d_rock / 7.5).clamp(0.0, 1.0);
+                let rock_h = 74.2 + rt.powf(0.75) * 9.5 + fine * 0.5;
+                return (rock_h, 0.35, 77.5);
+            }
+            // Doğu ve batı kanyon duvarlarına yumuşak geçiş
+            let wall_t = ((wx.abs() - 31.0) / 7.0).clamp(0.0, 1.0);
+            let wall_s = wall_t * wall_t * (3.0 - 2.0 * wall_t);
+            // Kuzey şelale dudağına yakın hafif çukur + güney şelale kenarına akış
+            let pool_bed = 74.2 + (wx * 0.08).sin() * 0.6 + fine * 0.35;
+            let h = pool_bed + wall_s * (18.0 + rough);
+            return (h, 0.72 * (1.0 - wall_s), 77.5);
+        }
+        let edge_fade = ((r_island - 85.0) / 40.0).clamp(0.0, 1.0);
+        let cliff = 92.0 + rough * 1.5;
+        let h = cliff * (1.0 - edge_fade) + 42.0 * edge_fade;
+        return (h, 0.0, LANDSCAPE_WATER_Y_M);
+    }
+
+    // 4. Güney alt koy (z > +7): seyir terası, kademeli kumlu plaj ve 28 m derin dalış havuzu
+    // Doğu seyir terası (oyuncu doğuş noktası: 32, 28 -> y ~ 74 m)
+    let d_terrace = ((wx - 34.0).powi(2) + (wz - 28.0).powi(2)).sqrt();
+    if d_terrace < 16.0 {
+        let tt = (1.0 - (d_terrace - 8.0).max(0.0) / 8.0).clamp(0.0, 1.0);
+        let ts = tt * tt * (3.0 - 2.0 * tt);
+        let h = 61.0 + ts * 13.5 + fine * 0.25;
+        return (h, 0.0, LANDSCAPE_WATER_Y_M);
+    }
+
+    // Güney-doğu kademeli sığ kumlu plaj rampası (x: +8..+52, z: +12..+70)
+    if wx > 8.0 && wx < 56.0 && wz < 72.0 {
+        let beach_t = ((wx - 8.0) / 40.0).clamp(0.0, 1.0);
+        let h = 56.5 + beach_t * 11.5 + fine * 0.3;
+        return (h, 0.2, LANDSCAPE_WATER_Y_M);
+    }
+
+    // Güney-batı / merkez derin dalış havuzu (y = 36 m -> 28 m su altı!)
+    let d_dive = ((wx + 10.0).powi(2) + (wz - 34.0).powi(2)).sqrt();
+    let dive_t = (1.0 - (d_dive / 30.0).clamp(0.0, 1.0)).powf(1.2);
+    let bay_bed = 57.5 - dive_t * 21.5 + rough * 0.9;
+    (bay_bed, 0.35, LANDSCAPE_WATER_Y_M)
+}
+
 #[inline]
 pub fn sample_planet_climate(wx: f32, wz: f32, h_m: f32, seed: u64) -> (f32, f32, f32, f32) {
+    if is_water_test_scene(seed) {
+        let alt_above = (h_m - LANDSCAPE_WATER_Y_M).max(0.0);
+        let temp = (0.76 - alt_above / 2600.0).clamp(0.0, 1.0);
+        return (0.20, temp, 0.55, 0.20);
+    }
     let s = sample_planet_atlas_fast(wx, wz, seed);
     let raw_lat = ((crate::planet_sim::PLANET_EQUATOR_Z_M - wz)
         / crate::planet_sim::PLANET_RADIUS_M)
@@ -433,6 +532,9 @@ fn sample_mountain_lake_at(wx: f32, wz: f32, seed: u64) -> Option<(f32, f32, f32
 
 /// Arazi yüksekliği (m), nehir kanalı faktörü (`0.0..1.0`) ve yerel su seviyesi (`64..240 m`) döndürür.
 pub(crate) fn sample_landscape_full_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
+    if is_water_test_scene(seed) {
+        return sample_water_test_scene_m(wx, wz);
+    }
     let (mut h, h_macro, s, land_mask, rolling) = sample_unmodified_terrain_m(wx, wz, seed, true);
     let mut local_water_y = LANDSCAPE_WATER_Y_M;
     let mut river_factor = 0.0f32;

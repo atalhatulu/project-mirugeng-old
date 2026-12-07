@@ -33,6 +33,8 @@ pub use planet_sim::{
     PLANET_HALF_CIRC_M, PLANET_QUARTER_CIRC_M, PLANET_RADIUS_M,
 };
 
+pub use terrain_noise::{is_water_test_scene, WATER_TEST_SCENE_SEED};
+
 pub const DEFAULT_WORLD_SEED: u64 = 42_1337;
 
 /// Metin veya sayısal seed dizesini deterministik `u64` tohumuna çevirir.

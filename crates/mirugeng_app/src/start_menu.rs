@@ -56,7 +56,7 @@ pub fn start_menu_hit_test(
     }
     match screen {
         StartScreen::Home => {
-            let ys = [148, 212, 276];
+            let ys = [142, 200, 258, 316];
             for (i, &y0) in ys.iter().enumerate() {
                 if ly >= y0 && ly < y0 + 46 {
                     return Some(i);
@@ -132,10 +132,11 @@ pub fn draw_start_home(
     } else {
         format!("{save_count} KAYIT")
     };
-    let btns: [(&str, Option<(&str, u8)>, u8, i32); 3] = [
-        ("YENI DUNYA (NEW GAME)", Some(("OLUSTUR", HUD_GREEN)), HUD_GREEN, 148),
-        ("KAYITLI DUNYA (LOAD)", Some((&save_badge, HUD_CYAN)), HUD_WHITE, 212),
-        ("OYUNDAN CIK", None, HUD_RED, 276),
+    let btns: [(&str, Option<(&str, u8)>, u8, i32); 4] = [
+        ("YENI DUNYA (NEW GAME)", Some(("OLUSTUR", HUD_GREEN)), HUD_GREEN, 142),
+        ("KAYITLI DUNYA (LOAD)", Some((&save_badge, HUD_CYAN)), HUD_WHITE, 200),
+        ("SU TEST SAHNESI", Some(("SELALE+SUALTI", HUD_CYAN)), HUD_CYAN, 258),
+        ("OYUNDAN CIK", None, HUD_RED, 316),
     ];
 
     for (i, &(label, val, col, y0)) in btns.iter().enumerate() {
@@ -143,7 +144,7 @@ pub fn draw_start_home(
     }
 
     canvas.fill_rect(24, 428, 464, 1, HUD_BORDER);
-    canvas.draw_text_at(82, 444, "FARE ILE SEC VEYA 1 / 2 TUSUNA BAS", HUD_MUTED, 1);
+    canvas.draw_text_at(70, 444, "FARE ILE SEC VEYA 1 / 2 / 3 TUSUNA BAS", HUD_MUTED, 1);
 }
 
 #[allow(clippy::too_many_arguments)]
