@@ -192,9 +192,12 @@ void main() {
         : 0.135 * smoothstep(0.0, 0.18, -sun_dir.y);
     vec3 direct_col = (is_day ? sun_col : moon_col) * active_int;
 
-    vec3 sky_amb = mix(vec3(0.012, 0.022, 0.052), vec3(0.24, 0.36, 0.58), day_t);
-    vec3 ground_amb = mix(vec3(0.005, 0.007, 0.014), vec3(0.14, 0.12, 0.085), day_t);
+    vec3 sky_amb = mix(vec3(0.012, 0.022, 0.052), vec3(0.22, 0.37, 0.64) * 1.15, day_t);
+    vec3 ground_amb = mix(vec3(0.005, 0.007, 0.014), vec3(0.16, 0.13, 0.09) * 1.20, day_t);
     vec3 hemi_amb = mix(ground_amb, sky_amb, n.y * 0.5 + 0.5) * mix(0.42, 0.68, day_t);
+    // Karşı yönlü sıcak güneş sekme ışığı (gölge tarafındaki ağaç, canlı ve el/aletler düz karanlık kalmaz!)
+    float bounce_f = max(dot(n, normalize(vec3(-light_dir.x, 0.35, -light_dir.z))), 0.0);
+    hemi_amb += (is_day ? sun_col : moon_col) * bounce_f * (is_day ? 0.11 : 0.020);
 
     bool is_placed_solid = (v_uv_kind.z > 3.5 && v_uv_kind.z < 4.5);
     bool is_placed_emissive = (v_uv_kind.z > 4.5 && v_uv_kind.z < 5.5);
@@ -249,6 +252,16 @@ void main() {
 
     float lightning = scene.wind_params.w * smoothstep(0.35, 0.75, v_ao);
     vec3 lit = eff_col * (hemi_amb * root_ao + direct_col * (ndotl * 0.95 + back_lit) * vis + vec3(0.55, 0.72, 1.0) * lightning * (0.35 + 0.65 * max(n.y, 0.15)));
+    // Fresnel kenar ışığı (rim light) + yumuşak yansıma: canlılar, ağaçlar ve 1. şahıs el/aletler arka plandan ayrışır!
+    float ndotv_f = max(dot(n, -rd), 0.0);
+    float rim = pow(1.0 - ndotv_f, 3.4) * smoothstep(-0.2, 0.65, n.y) * root_ao;
+    vec3 rim_col = mix(sky_amb * 0.85, sun_col * 0.55, smoothstep(-0.1, 0.8, dot(rd, light_dir)) * vis);
+    lit += eff_col * rim_col * rim * (is_day ? 0.42 : 0.18);
+    if (v_uv_kind.z < -0.5) {
+        vec3 half_vm = normalize(light_dir - rd);
+        float vm_spec = pow(max(dot(n, half_vm), 0.0), 28.0) * (0.18 + 0.22 * vis);
+        lit += direct_col * vm_spec * 0.14;
+    }
     if (dyn_wet > 0.01) {
         vec3 half_w = normalize(light_dir - rd);
         float w_sp = pow(max(dot(n, half_w), 0.0), 48.0) * dyn_wet * vis;

@@ -577,15 +577,25 @@ void main() {
         ? sun_int * 0.80 * smoothstep(0.0, 0.14, sun_dir.y)
         : 0.135 * smoothstep(0.0, 0.18, -sun_dir.y);
 
-    // Per-vertex Voxel AO temas gölgeleri (blok köşeleri, ağaç dipleri ve taş çevreleri)
-    float ao_lin = pow(clamp(v_ao, 0.28, 1.0), 1.55);
+    // Per-vertex Voxel AO temas gölgeleri + yakın mesafe 12.5 cm mikro-voksel kenar pahı (Teardown/MagicaVoxel derinliği!)
+    float ao_lin = pow(clamp(v_ao, 0.24, 1.0), 1.65);
+    float bevel_fade = (1.0 - smoothstep(10.0, 26.0, dist)) * (1.0 - smoothstep(0.18, 0.40, v_voxel_m));
+    float bevel_edge = 0.0;
+    if (bevel_fade > 0.01 && !is_water && !is_emissive) {
+        vec3 fv = fract(v_tex_pos);
+        vec3 ed = min(fv, 1.0 - fv);
+        float min_e = abs(raw_n.y) > 0.5 ? min(ed.x, ed.z) : (abs(raw_n.x) > 0.5 ? min(ed.y, ed.z) : min(ed.x, ed.y));
+        // İnce kenar pahı: üst/güneş gören kenarda hafif sıcak parıltı, gölgede ince mikro-derz derinliği
+        bevel_edge = (1.0 - smoothstep(0.0, 0.11, min_e)) * bevel_fade;
+        ao_lin *= mix(1.0, 0.90, bevel_edge * (1.0 - shadow * 0.65));
+    }
 
     float hemi = n_lit.y * 0.5 + 0.5;
-    vec3 sky_amb = mix(vec3(0.012, 0.022, 0.052), vec3(0.24, 0.36, 0.58) * 1.15, day_t);
-    vec3 ground_amb = mix(vec3(0.005, 0.007, 0.014), vec3(0.14, 0.12, 0.085) * 1.25, day_t);
-    vec3 ambient = mix(ground_amb, sky_amb, hemi) * mix(0.42, 0.68, day_t);
+    vec3 sky_amb = mix(vec3(0.012, 0.022, 0.052), vec3(0.22, 0.37, 0.64) * 1.18, day_t);
+    vec3 ground_amb = mix(vec3(0.005, 0.007, 0.014), vec3(0.16, 0.13, 0.09) * 1.25, day_t);
+    vec3 ambient = mix(ground_amb, sky_amb, hemi) * mix(0.42, 0.66, day_t);
     float bounce = max(dot(n_lit, normalize(vec3(-light_dir.x, 0.32, -light_dir.z))), 0.0);
-    ambient += light_col * bounce * (is_day ? 0.09 : 0.018);
+    ambient += light_col * bounce * (is_day ? 0.12 : 0.022);
     // Yeraltında (mağara/tünel içi) gökyüzü ortam ışığını ve aşırı parlamayı karart
     float cave_dark = smoothstep(2.0, 22.0, scene.planet_seed_params.w);
     ambient *= mix(1.0, mix(0.06, 0.35, shadow), cave_dark);
@@ -607,7 +617,10 @@ void main() {
 
     vec3 direct = light_col * active_int * (vec3(ndotl * shadow) + sss_glow);
     float lightning = scene.wind_params.w * smoothstep(0.35, 0.75, v_ao);
-    vec3 lit = eff_albedo * (ambient * ao_lin + direct * mix(0.68, 1.0, ao_lin) + vec3(0.55, 0.72, 1.0) * lightning * (0.35 + 0.65 * max(n_lit.y, 0.15)));
+    vec3 lit = eff_albedo * (ambient * ao_lin + direct * mix(0.64, 1.0, ao_lin) + vec3(0.55, 0.72, 1.0) * lightning * (0.35 + 0.65 * max(n_lit.y, 0.15)));
+    if (bevel_edge > 0.005) {
+        lit += eff_albedo * light_col * (bevel_edge * shadow * active_int * 0.14 * max(n_lit.y, 0.25));
+    }
     lit += light_col * sparkle * shadow * active_int * 0.40;
     if (mat_spec > 0.001) {
         vec3 half_m = normalize(light_dir + view_dir);
