@@ -672,6 +672,90 @@ void main() {
             }
         }
 
+        // Su altı gökyüzü: yukarıda Snell Penceresi (kırılmış gökyüzü konisi), çevrede koyu-teal tam iç yansıma (TIR)
+        bool cam_in_water = (scene.planet_seed_params.w < -0.5);
+        if (cam_in_water) {
+            float uw_sub = (cam_y <= 64.5) ? smoothstep(64.20, 63.35, cam_y) : 1.0;
+            if (uw_sub > 0.001) {
+                float water_depth = (cam_y <= 64.5) ? max(64.0 - cam_y, 0.35) : 3.0;
+                float depth_frac = clamp(water_depth / 38.0, 0.0, 1.0);
+
+                // Su yüzeyi dalga normali (Snell penceresi kenarında organik dalga kırılımı)
+                float proj_t = min(water_depth / max(abs(rd.y), 0.12), 48.0);
+                vec2 surf_p = scene.cam_pos_time.xz + rd.xz * proj_t;
+                float w_scale = smoothstep(0.05, 0.45, max(rd.y, 0.0));
+                float rip1 = sin(surf_p.x * 0.85 + time * 1.9 + cos(surf_p.y * 0.72 - time * 1.4));
+                float rip2 = cos(surf_p.y * 1.15 - time * 1.6 + sin(surf_p.x * 0.95 + time * 1.7));
+                float rip_n = (vnoise2(surf_p * 0.42 + vec2(time * 0.55, -time * 0.38)) - 0.5) * 2.0;
+                vec2 wave_grad = vec2(rip1 * 0.055 + rip_n * 0.045, rip2 * 0.055 - rip_n * 0.040) * w_scale;
+                vec3 n_surf = normalize(vec3(wave_grad.x, 1.0, wave_grad.y));
+
+                // Derin okyanus tam iç yansıma (TIR) ve uçurum renk gradyanı
+                vec3 tir_day_hi = vec3(0.016, 0.135, 0.190);
+                vec3 tir_day_mid = vec3(0.007, 0.068, 0.115);
+                vec3 tir_day_lo = vec3(0.002, 0.020, 0.044);
+                vec3 tir_night = vec3(0.0015, 0.006, 0.014);
+                vec3 tir_base = mix(tir_day_lo, tir_day_mid, smoothstep(-0.55, 0.15, rd.y));
+                tir_base = mix(tir_base, tir_day_hi, smoothstep(0.15, 0.65, rd.y));
+                // Üst yüzeyde hafif dalga parıltısı (tam iç yansıma tavan dokusu)
+                float tir_shimmer = (0.86 + 0.28 * clamp((rip1 * rip2) * 0.5 + 0.5, 0.0, 1.0)) * smoothstep(0.0, 0.35, rd.y);
+                tir_base *= mix(1.0, tir_shimmer, 0.55);
+                tir_base = mix(tir_night, tir_base, day_t) * exp(-water_depth * vec3(0.028, 0.012, 0.008));
+
+                // Su altı ileri güneş saçılımı
+                float uw_sdot = max(dot(rd, sun_dir), 0.0);
+                vec3 uw_scatter = mix(vec3(0.04, 0.22, 0.28), vec3(0.12, 0.42, 0.48), exp(-water_depth * 0.06))
+                    * pow(uw_sdot, 5.0) * day_t * (1.0 - precip_overcast * 0.7) * 0.55;
+                vec3 uw_col = tir_base + uw_scatter;
+
+                // Snell Penceresi: kritik açı (~48.6°, cos_c ≈ 0.661) içinden kırılan parlak gökyüzü konisi
+                if (rd.y > 0.0) {
+                    const float COS_CRIT = 0.6614;
+                    float cos_i = dot(rd, n_surf);
+                    vec3 refr_rd = refract(rd, -n_surf, 1.333);
+                    if (dot(refr_rd, refr_rd) > 0.001) {
+                        vec3 sky_rd = normalize(refr_rd);
+                        vec3 refr_sky = compute_rayleigh_mie_sky(
+                            sky_rd,
+                            sun_dir,
+                            fog_lin,
+                            day_t,
+                            sunset_t,
+                            twilight_t,
+                            1.0,
+                            precip_overcast,
+                            scene.wind_params.w
+                        );
+                        // Kırılmış güneş parıltısı (su yüzeyinden süzülen parlak güneş halkası)
+                        if (sun_dir.y > -0.06) {
+                            float rsdot = max(dot(sky_rd, sun_dir), 0.0);
+                            float halo_att = mix(1.0, 0.20, precip_overcast);
+                            vec3 s_col = mix(vec3(1.0, 0.88, 0.68), vec3(1.0, 0.48, 0.20), sunset_t);
+                            refr_sky += s_col * pow(rsdot, 8.0) * 0.65 * halo_att;
+                            refr_sky += vec3(1.0, 0.96, 0.85) * pow(rsdot, 72.0) * 1.85 * halo_att;
+                        }
+                        // Beer-Lambert su sütunu soğurması + yüzey geçirgenliği
+                        vec3 col_absorb = exp(-water_depth * vec3(0.036, 0.011, 0.006));
+                        refr_sky = refr_sky * col_absorb * mix(1.22, 0.88, depth_frac);
+                        // Kırılan gökyüzüne hafif turkuaz yüzey parlaklığı
+                        refr_sky += vec3(0.025, 0.11, 0.14) * day_t * exp(-water_depth * 0.05);
+
+                        float win_t = clamp((cos_i - COS_CRIT) / (1.0 - COS_CRIT), 0.0, 1.0);
+                        float fresnel_tir = 0.02 + 0.98 * pow(1.0 - win_t, 3.0);
+                        uw_col = mix(refr_sky, uw_col, clamp(fresnel_tir, 0.0, 1.0));
+                    }
+
+                    // Snell Penceresi kenarında ışıldayan dalga kırılım halkası
+                    float rim_band = exp(-pow((cos_i - COS_CRIT) / 0.055, 2.0));
+                    float rim_sparkle = 0.55 + 0.45 * clamp(rip1 * 0.5 + rip2 * 0.5 + 0.5, 0.0, 1.0);
+                    vec3 rim_col = mix(vec3(0.04, 0.16, 0.22), vec3(0.28, 0.78, 0.86), day_t);
+                    uw_col += rim_col * rim_band * rim_sparkle * exp(-water_depth * 0.045) * 0.42;
+                }
+
+                col = mix(col, uw_col, uw_sub);
+            }
+        }
+
         // Lineer HDR çıkış: tonemap ve gamma 2.2 yalnızca post_process.frag içinde uygulanır!
         out_color = vec4(max(col, vec3(0.0)), 1.0);
         return;

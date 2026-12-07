@@ -489,7 +489,44 @@ impl VoxelMeshPipeline {
         self.last_cam_y = ubo.cam_pos_time[1];
         self.last_sun_y = ubo.sun_dir_intensity[1];
         self.last_cam_depth = ubo.planet_seed_params[3];
+        self.last_time = ubo.cam_pos_time[3];
         self.last_weather_params = ubo.weather_params;
+
+        // Kırılmış güneş yönünün ekran UV projeksiyonu (su altı ışık huzmeleri için)
+        let sun_dir = glam::Vec3::new(
+            ubo.sun_dir_intensity[0],
+            ubo.sun_dir_intensity[1],
+            ubo.sun_dir_intensity[2],
+        )
+        .normalize_or_zero();
+        let day_t = ((sun_dir.y + 0.10) / 0.34).clamp(0.0, 1.0);
+        let refr_sun = glam::Vec3::new(
+            sun_dir.x * 0.75,
+            (sun_dir.y.max(0.06) * 1.12 + 0.26).min(1.0),
+            sun_dir.z * 0.75,
+        )
+        .normalize_or_zero();
+        let vp = glam::Mat4::from_cols_array_2d(&ubo.view_proj);
+        let clip = vp * glam::Vec4::new(
+            refr_sun.x * 500.0,
+            refr_sun.y * 500.0,
+            refr_sun.z * 500.0,
+            1.0,
+        );
+        let (sun_u, sun_v, sun_vis) = if clip.w > 0.001 {
+            let ndc_x = clip.x / clip.w;
+            let ndc_y = clip.y / clip.w;
+            let u = ndc_x * 0.5 + 0.5;
+            let v = ndc_y * 0.5 + 0.5;
+            let off_dist = ((u - 0.5).powi(2) + (v - 0.5).powi(2)).sqrt();
+            let screen_fade = (1.0 - ((off_dist - 0.85) / 1.35).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+            let elev_fade = ((sun_dir.y + 0.04) / 0.26).clamp(0.0, 1.0);
+            (u.clamp(-0.6, 1.6), v.clamp(-0.6, 1.6), screen_fade * elev_fade)
+        } else {
+            (0.5, 0.1, 0.0)
+        };
+        self.last_sun_screen = [sun_u, sun_v, sun_vis, day_t];
+
         let slot = ctx.current_frame % FRAMES_IN_FLIGHT;
         if let Some(alloc) = self.scene_ubos[slot].allocation.as_mut() {
             if let Some(mapped) = alloc.mapped_slice_mut() {

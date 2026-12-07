@@ -413,6 +413,58 @@ fn compute_column_map(
     dst.min_water_y = min_water_y;
 }
 
+/// Yüksek rakımlı nehir/göl suları (`local_water_y > LANDSCAPE_WATER_Y_M + 1.0` ve `surf_h < local_water_y`)
+/// dik bir yokuş/uçurum düşüşüne komşu olduğunda, havada asılı su kesintisi yerine uçurum boyunca
+/// aşağı dökülen dikey şelale su sütunları üretir.
+fn compute_waterfall_cascade_ys(
+    heights: &[f32; PADDED_SIZE * PADDED_SIZE],
+    water_ys: &[f32; PADDED_SIZE * PADDED_SIZE],
+    voxel_m: f32,
+) -> [f32; PADDED_SIZE * PADDED_SIZE] {
+    let mut cascade = *water_ys;
+    let passes = if voxel_m <= 0.30 { 2 } else { 1 };
+    let steep_drop = (voxel_m * 0.65).max(0.10);
+    let step_drop = (voxel_m * 0.35).min(0.40);
+
+    for _ in 0..passes {
+        let prev = cascade;
+        for lz in 0..PADDED_SIZE {
+            for lx in 0..PADDED_SIZE {
+                let idx = lx + lz * PADDED_SIZE;
+                let surf_h = heights[idx];
+                let mut best_wy = prev[idx];
+
+                const NEIGHBORS: [(isize, isize); 4] = [(-1, 0), (1, 0), (0, -1), (0, 1)];
+                for (dx, dz) in NEIGHBORS {
+                    let nx = lx as isize + dx;
+                    let nz = lz as isize + dz;
+                    if nx < 0
+                        || nx >= PADDED_SIZE as isize
+                        || nz < 0
+                        || nz >= PADDED_SIZE as isize
+                    {
+                        continue;
+                    }
+                    let n_idx = nx as usize + nz as usize * PADDED_SIZE;
+                    let n_wy = prev[n_idx];
+                    if n_wy <= LANDSCAPE_WATER_Y_M + 1.0 {
+                        continue;
+                    }
+                    let n_h = heights[n_idx];
+                    if n_h >= n_wy {
+                        continue;
+                    }
+                    if surf_h < n_h - steep_drop && n_wy - surf_h >= 1.0 && best_wy < n_wy - 0.5 {
+                        best_wy = best_wy.max(n_wy - step_drop);
+                    }
+                }
+                cascade[idx] = best_wy;
+            }
+        }
+    }
+    cascade
+}
+
 /// Bir `(cx, cy, cz)` chunk'ını verilen `voxel_m` ölçeğinde üretir (yakın 12.5cm + orta 50cm + uzak 2m).
 pub fn generate_landscape_chunk(
     cx: i32,
@@ -496,8 +548,13 @@ pub fn generate_landscape_chunk_ex(
 
     let flora_on = ENABLE_FLORA_AND_TREES && detail_flora;
 
-    // 2. Saf arazi, kaya katmanları, sahil, su ve 3B mağaralar/kristal grottolar
+    // 2. Saf arazi, kaya katmanları, sahil, su, şelale dökümü ve 3B mağaralar/kristal grottolar
     if base_y - voxel_m <= max_h.max(max_water_y) {
+        let cascade_water_ys = if max_water_y > LANDSCAPE_WATER_Y_M + 1.0 {
+            compute_waterfall_cascade_ys(&heights, &water_ys, voxel_m)
+        } else {
+            water_ys
+        };
         // LOD 0..4 (<= 64 m chunk): iklim alanını dünya hizalı 4 köşeden örnekleyip bilineer ara değerle (289x daha az atlas araması!)
         let use_corner_climate = voxel_m <= 2.05;
         let corner_clim = if use_corner_climate {
@@ -520,9 +577,12 @@ pub fn generate_landscape_chunk_ex(
             let tz_c = (lz as f32 - 1.0) * inv_chunk_cells;
             for lx in 0..PADDED_SIZE {
                 let wx = base_x + (lx as f32 - 0.5) * voxel_m;
-                let surf_h = heights[lx + lz * PADDED_SIZE];
-                let local_water_y = water_ys[lx + lz * PADDED_SIZE];
-                let col_top = surf_h.max(local_water_y);
+                let col_idx = lx + lz * PADDED_SIZE;
+                let surf_h = heights[col_idx];
+                let local_water_y = water_ys[col_idx];
+                let effective_water_y = cascade_water_ys[col_idx];
+                let is_waterfall_col = effective_water_y > local_water_y + 0.01;
+                let col_top = surf_h.max(effective_water_y);
                 if base_y - voxel_m > col_top {
                     continue;
                 }
@@ -692,8 +752,8 @@ pub fn generate_landscape_chunk_ex(
                             material::DIRT
                         };
                         chunk.set(lx, ly, lz, mat);
-                    } else if wy <= local_water_y {
-                        if is_polar_ice_c && wy > local_water_y - 1.2 {
+                    } else if wy <= effective_water_y {
+                        if is_polar_ice_c && !is_waterfall_col && wy > local_water_y - 1.2 {
                             let ice_mat = if wy > local_water_y - 0.35 {
                                 material::SNOW
                             } else {
@@ -1131,5 +1191,33 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn test_waterfall_cascade_fills_steep_cliff_drop_without_flooding_flat_valley() {
+        let mut heights = [110.0f32; PADDED_SIZE * PADDED_SIZE];
+        let mut water_ys = [LANDSCAPE_WATER_Y_M; PADDED_SIZE * PADDED_SIZE];
+
+        // Sol yarıda (lx <= 16) yüksek dağ nehri: taban 118 m, su yüzeyi 120 m; sağ yarıda (lx >= 17) 110 m düz vadi
+        for lz in 0..PADDED_SIZE {
+            for lx in 0..=16 {
+                heights[lx + lz * PADDED_SIZE] = 118.0;
+                water_ys[lx + lz * PADDED_SIZE] = 120.0;
+            }
+        }
+
+        let cascade = compute_waterfall_cascade_ys(&heights, &water_ys, 0.125);
+        // Uçurum kenarındaki (lx = 17) sütun şelale perdesi olarak ~120 m'ye kadar suyla dolmalı
+        let cliff_y = cascade[17 + 10 * PADDED_SIZE];
+        assert!(
+            cliff_y > 119.5,
+            "Ucurum kenarindaki selale sutunu 120m'ye yakin olmali, alinan: {cliff_y}"
+        );
+        // Düz vadi tabanı (lx = 18) eğimsiz olduğundan su basmamalı
+        let flat_y = cascade[18 + 10 * PADDED_SIZE];
+        assert!(
+            (flat_y - LANDSCAPE_WATER_Y_M).abs() < 1e-4,
+            "Duz vadi tabani selale tarafindan basilmamali, alinan: {flat_y}"
+        );
     }
 }

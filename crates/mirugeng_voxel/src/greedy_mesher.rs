@@ -354,7 +354,9 @@ pub fn greedy_mesh_chunk(
     let mut cols_x = [[0u64; PADDED_SIZE]; PADDED_SIZE];
     let mut cols_y = [[0u64; PADDED_SIZE]; PADDED_SIZE];
     let mut cols_z = [[0u64; PADDED_SIZE]; PADDED_SIZE];
+    let mut water_x = [[0u64; PADDED_SIZE]; PADDED_SIZE];
     let mut water_y = [[0u64; PADDED_SIZE]; PADDED_SIZE];
+    let mut water_z = [[0u64; PADDED_SIZE]; PADDED_SIZE];
     let mut has_water = false;
 
     for z in 0..PADDED_SIZE {
@@ -376,7 +378,9 @@ pub fn greedy_mesh_chunk(
                         naive_solid_voxels += 1;
                     }
                 } else if m == material::WATER {
+                    water_x[y][z] |= 1u64 << x;
                     water_y[x][z] |= 1u64 << y;
+                    water_z[x][y] |= 1u64 << z;
                     has_water = true;
                 }
             }
@@ -660,118 +664,176 @@ pub fn greedy_mesh_chunk(
         out.dir_index_counts[face_dir as usize] = (out.indices.len() - dir_start) as u32;
     }
 
-    // 3. Yansımalı sakin su yüzeyi (+Y üst yüzleri, 2B greedy birleştirilmiş!)
+    // 3. Yansımalı sakin su yüzeyi (+Y üst yüzleri) ve şelale / yüksek akarsu dikey yan duvarları (±X, ±Z)
+    // İç su-su ve su-opak yüzleri elenir; yalnızca `WATER` -> `AIR` sınırlarında 2B greedy birleştirilmiş yüz üretilir.
     if has_water {
-        let mut water_active_mask = 0u64;
-        for z in 0..GREEDY_CHUNK_SIZE {
-            for x in 0..GREEDY_CHUNK_SIZE {
-                let col_w = water_y[x + 1][z + 1];
-                if col_w != 0 {
-                    let col_o = cols_y[x + 1][z + 1];
-                    water_active_mask |= (col_w & !((col_w | col_o) >> 1)) & INNER_MASK;
-                }
-            }
-        }
+        let mut wvis_cols = [0u64; GREEDY_CHUNK_SIZE * GREEDY_CHUNK_SIZE];
         let mut wmask = [false; GREEDY_CHUNK_SIZE * GREEDY_CHUNK_SIZE];
-        let rgba = material_color_rgba(material::WATER, LANDSCAPE_WATER_Y_M, 2);
-        for slice in 0..GREEDY_CHUNK_SIZE {
-            let p_slice = slice + 1;
-            if (water_active_mask & (1u64 << p_slice)) == 0 {
-                continue;
-            }
-            let mut any_w = false;
-            wmask.fill(false);
 
-            for z in 0..GREEDY_CHUNK_SIZE {
-                for x in 0..GREEDY_CHUNK_SIZE {
-                    let col_w = water_y[x + 1][z + 1];
-                    let col_o = cols_y[x + 1][z + 1];
-                    let above_empty = ((col_w | col_o) & (1u64 << (p_slice + 1))) == 0;
-                    if (col_w & (1u64 << p_slice)) != 0 && above_empty {
-                        wmask[x + z * GREEDY_CHUNK_SIZE] = true;
-                        any_w = true;
-                        out.culled_quad_count += 1;
-                    }
+        for &face_dir in &[2u32, 0, 1, 4, 5] {
+            let axis = (face_dir / 2) as usize; // 0=X, 1=Y, 2=Z
+            let is_pos = (face_dir & 1) == 0;
+            let mut water_active_mask = 0u64;
+
+            for v in 0..GREEDY_CHUNK_SIZE {
+                let pv = v + 1;
+                for u in 0..GREEDY_CHUNK_SIZE {
+                    let pu = u + 1;
+                    let (col_w, col_o) = match axis {
+                        0 => (water_x[pu][pv], cols_x[pu][pv]),
+                        1 => (water_y[pu][pv], cols_y[pu][pv]),
+                        _ => (water_z[pu][pv], cols_z[pu][pv]),
+                    };
+                    let vis_bits = if col_w != 0 {
+                        let occupied = col_w | col_o;
+                        let raw_vis = if is_pos {
+                            col_w & !(occupied >> 1)
+                        } else {
+                            col_w & !(occupied << 1)
+                        };
+                        raw_vis & INNER_MASK
+                    } else {
+                        0
+                    };
+                    wvis_cols[u + v * GREEDY_CHUNK_SIZE] = vis_bits;
+                    water_active_mask |= vis_bits;
                 }
             }
-            if !any_w {
+            if water_active_mask == 0 {
                 continue;
             }
-            let sy = (slice + 1) as u32;
-            for z in 0..GREEDY_CHUNK_SIZE {
-                let mut x = 0;
-                while x < GREEDY_CHUNK_SIZE {
-                    if !wmask[x + z * GREEDY_CHUNK_SIZE] {
-                        x += 1;
-                        continue;
+
+            let rgba = material_color_rgba(material::WATER, LANDSCAPE_WATER_Y_M, face_dir);
+            let flip_winding = match face_dir {
+                0 | 3 | 4 => false, // +X, -Y, +Z
+                _ => true,          // -X, +Y, -Z
+            };
+
+            for slice in 0..GREEDY_CHUNK_SIZE {
+                let p_slice = slice + 1;
+                let slice_bit = 1u64 << p_slice;
+                if (water_active_mask & slice_bit) == 0 {
+                    continue;
+                }
+                let mut any_w = false;
+                wmask.fill(false);
+
+                for v in 0..GREEDY_CHUNK_SIZE {
+                    for u in 0..GREEDY_CHUNK_SIZE {
+                        if (wvis_cols[u + v * GREEDY_CHUNK_SIZE] & slice_bit) != 0 {
+                            wmask[u + v * GREEDY_CHUNK_SIZE] = true;
+                            any_w = true;
+                            out.culled_quad_count += 1;
+                        }
                     }
-                    let mut w = 1;
-                    while x + w < GREEDY_CHUNK_SIZE && wmask[(x + w) + z * GREEDY_CHUNK_SIZE] {
-                        w += 1;
+                }
+                if !any_w {
+                    continue;
+                }
+
+                let s_coord = (slice + if is_pos { 1 } else { 0 }) as u32;
+                let make_pos = |uc: u32, vc: u32| -> (u32, u32, u32) {
+                    match axis {
+                        0 => (s_coord, uc, vc),
+                        1 => (uc, s_coord, vc),
+                        _ => (uc, vc, s_coord),
                     }
-                    let mut h = 1;
-                    'grow_wh: while z + h < GREEDY_CHUNK_SIZE {
-                        for k in 0..w {
-                            if !wmask[(x + k) + (z + h) * GREEDY_CHUNK_SIZE] {
-                                break 'grow_wh;
+                };
+
+                for v in 0..GREEDY_CHUNK_SIZE {
+                    let mut u = 0;
+                    while u < GREEDY_CHUNK_SIZE {
+                        if !wmask[u + v * GREEDY_CHUNK_SIZE] {
+                            u += 1;
+                            continue;
+                        }
+                        let mut w = 1;
+                        while u + w < GREEDY_CHUNK_SIZE && wmask[(u + w) + v * GREEDY_CHUNK_SIZE] {
+                            w += 1;
+                        }
+                        let mut h = 1;
+                        'grow_wh: while v + h < GREEDY_CHUNK_SIZE {
+                            for k in 0..w {
+                                if !wmask[(u + k) + (v + h) * GREEDY_CHUNK_SIZE] {
+                                    break 'grow_wh;
+                                }
+                            }
+                            h += 1;
+                        }
+                        for dv in 0..h {
+                            for du in 0..w {
+                                wmask[(u + du) + (v + dv) * GREEDY_CHUNK_SIZE] = false;
                             }
                         }
-                        h += 1;
-                    }
-                    for dz in 0..h {
-                        for dx in 0..w {
-                            wmask[(x + dx) + (z + dz) * GREEDY_CHUNK_SIZE] = false;
+
+                        let u0 = u as u32;
+                        let u1 = (u + w) as u32;
+                        let v0 = v as u32;
+                        let v1 = (v + h) as u32;
+                        let p00 = make_pos(u0, v0);
+                        let p10 = make_pos(u1, v0);
+                        let p11 = make_pos(u1, v1);
+                        let p01 = make_pos(u0, v1);
+
+                        let base = out.water_vertices.len() as u32;
+                        out.water_vertices.push(VoxelVertex::pack(
+                            p00.0,
+                            p00.1,
+                            p00.2,
+                            face_dir,
+                            3,
+                            material::WATER as u32,
+                            rgba,
+                        ));
+                        out.water_vertices.push(VoxelVertex::pack(
+                            p10.0,
+                            p10.1,
+                            p10.2,
+                            face_dir,
+                            3,
+                            material::WATER as u32,
+                            rgba,
+                        ));
+                        out.water_vertices.push(VoxelVertex::pack(
+                            p11.0,
+                            p11.1,
+                            p11.2,
+                            face_dir,
+                            3,
+                            material::WATER as u32,
+                            rgba,
+                        ));
+                        out.water_vertices.push(VoxelVertex::pack(
+                            p01.0,
+                            p01.1,
+                            p01.2,
+                            face_dir,
+                            3,
+                            material::WATER as u32,
+                            rgba,
+                        ));
+                        if !flip_winding {
+                            out.water_indices.extend_from_slice(&[
+                                base,
+                                base + 1,
+                                base + 2,
+                                base,
+                                base + 2,
+                                base + 3,
+                            ]);
+                        } else {
+                            out.water_indices.extend_from_slice(&[
+                                base,
+                                base + 2,
+                                base + 1,
+                                base,
+                                base + 3,
+                                base + 2,
+                            ]);
                         }
+                        out.greedy_quad_count += 1;
+                        u += w;
                     }
-                    let base = out.water_vertices.len() as u32;
-                    let (x0, x1) = (x as u32, (x + w) as u32);
-                    let (z0, z1) = (z as u32, (z + h) as u32);
-                    out.water_vertices.push(VoxelVertex::pack(
-                        x0,
-                        sy,
-                        z0,
-                        2,
-                        3,
-                        material::WATER as u32,
-                        rgba,
-                    ));
-                    out.water_vertices.push(VoxelVertex::pack(
-                        x1,
-                        sy,
-                        z0,
-                        2,
-                        3,
-                        material::WATER as u32,
-                        rgba,
-                    ));
-                    out.water_vertices.push(VoxelVertex::pack(
-                        x1,
-                        sy,
-                        z1,
-                        2,
-                        3,
-                        material::WATER as u32,
-                        rgba,
-                    ));
-                    out.water_vertices.push(VoxelVertex::pack(
-                        x0,
-                        sy,
-                        z1,
-                        2,
-                        3,
-                        material::WATER as u32,
-                        rgba,
-                    ));
-                    out.water_indices.extend_from_slice(&[
-                        base,
-                        base + 2,
-                        base + 1,
-                        base,
-                        base + 3,
-                        base + 2,
-                    ]);
-                    out.greedy_quad_count += 1;
-                    x += w;
                 }
             }
         }
@@ -970,5 +1032,70 @@ mod tests {
         assert_eq!(mesh.greedy_quad_count, 6);
         let mat_in_packed = (mesh.vertices[0].packed0 >> 23) & 0xFF;
         assert_eq!(mat_in_packed, material::STONE as u32);
+    }
+
+    #[test]
+    fn test_water_side_faces_emit_on_air_and_cull_internal_water_and_solid() {
+        // 4x6x4 şelale sütunu: etrafı tamamen hava -> +Y üst yüzü + 4 dikey yan yüz (+X, -X, +Z, -Z) = 5 greedy quad!
+        let mut column = PaddedChunk::new_empty();
+        for z in 5..=8 {
+            for y in 2..=7 {
+                for x in 5..=8 {
+                    column.set(x, y, z, material::WATER);
+                }
+            }
+        }
+        let mesh = greedy_mesh_chunk(&column, 0.0, MICRO_VOXEL_M);
+        assert_eq!(
+            mesh.water_indices.len(),
+            5 * 6,
+            "Su sutunu 1 ust (+Y) + 4 yan (+X,-X,+Z,-Z) olmak uzere tam 5 greedy quad uretmeli"
+        );
+        let mut normal_counts = [0usize; 6];
+        for v in mesh.water_vertices.chunks_exact(4) {
+            let nid = ((v[0].packed0 >> 18) & 0x7) as usize;
+            normal_counts[nid] += 1;
+        }
+        assert_eq!(normal_counts[0], 1, "+X selale yan yuzu uretilmeli");
+        assert_eq!(normal_counts[1], 1, "-X selale yan yuzu uretilmeli");
+        assert_eq!(normal_counts[2], 1, "+Y su ust yuzu uretilmeli");
+        assert_eq!(normal_counts[3], 0, "-Y alt yuz uretilmemeli");
+        assert_eq!(normal_counts[4], 1, "+Z selale yan yuzu uretilmeli");
+        assert_eq!(normal_counts[5], 1, "-Z selale yan yuzu uretilmeli");
+
+        // Tamamen su ile dolu 34x34x34 tabaka (y = 0..=8): iç su-su yan yüzleri tamamen elenmeli, yalnızca +Y üst yüzü kalmalı
+        let mut flat_ocean = PaddedChunk::new_empty();
+        for z in 0..PADDED_SIZE {
+            for y in 0..=8 {
+                for x in 0..PADDED_SIZE {
+                    flat_ocean.set(x, y, z, material::WATER);
+                }
+            }
+        }
+        let ocean_mesh = greedy_mesh_chunk(&flat_ocean, 0.0, MICRO_VOXEL_M);
+        assert_eq!(
+            ocean_mesh.water_indices.len(),
+            6,
+            "Duz okyanusta ic su-su yan yuzleri elenmeli, yalnizca 1 (+Y) ust quad kalmali"
+        );
+        let nid = (ocean_mesh.water_vertices[0].packed0 >> 18) & 0x7;
+        assert_eq!(nid, 2);
+
+        // Taş duvarla çevrili su havuzu: taşla komşu yan yüzler elenmeli, yalnızca +Y üst yüzü üretilmeli
+        let mut pool = PaddedChunk::new_empty();
+        for z in 4..=9 {
+            for y in 2..=6 {
+                for x in 4..=9 {
+                    let is_wall = x == 4 || x == 9 || z == 4 || z == 9;
+                    pool.set(x, y, z, if is_wall { material::STONE } else { material::WATER });
+                }
+            }
+        }
+        let pool_mesh = greedy_mesh_chunk(&pool, 0.0, MICRO_VOXEL_M);
+        assert_eq!(
+            pool_mesh.water_indices.len(),
+            6,
+            "Tas duvarla cevrili su havuzunda opak duvara bakan su yan yuzleri elenmeli"
+        );
     }
 }

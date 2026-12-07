@@ -440,6 +440,18 @@ impl VoxelMeshPipeline {
                 overcast,
                 wireframe,
             );
+            let (uw_sub_t, uw_depth_m) = if !wireframe && self.last_cam_depth < -0.5 {
+                if self.last_cam_y <= 64.5 {
+                    let s = ((64.20 - self.last_cam_y) / 0.85).clamp(0.0, 1.0);
+                    let sub_t = s * s * (3.0 - 2.0 * s);
+                    (sub_t, (64.0 - self.last_cam_y).max(0.0))
+                } else {
+                    (1.0, 3.0)
+                }
+            } else {
+                (0.0, 0.0)
+            };
+            let underwater_params = [self.last_cam_depth, uw_depth_m, self.last_time, uw_sub_t];
             self.post_process.record_post_passes(
                 ctx,
                 cmd,
@@ -448,6 +460,8 @@ impl VoxelMeshPipeline {
                 color_sub,
                 exposure,
                 wireframe,
+                underwater_params,
+                self.last_sun_screen,
             );
 
             // Pass 3 (LDR `post_target` üzerinde, en son): Debug HUD + Nişangah + Menü (FXAA/Bloom'dan keskin korunur)

@@ -94,26 +94,29 @@ void main() {
     }
 
     uint flags_low = (in_color_rgba >> 24u) & 0x0Fu;
-    if ((flags_low & 1u) != 0u) {
+    if ((flags_low & 1u) != 0u && normal.y > 0.5) {
         float cam_dist = length(rel_pos);
-        float detail_near = exp(-cam_dist * 0.0085) * (1.0 - smoothstep(140.0, 260.0, cam_dist));
-        float shore_damp = smoothstep(0.65, 0.98, ao);
+        float detail_near = exp(-cam_dist * 0.0075) * (1.0 - smoothstep(140.0, 260.0, cam_dist));
+        float shore_damp = smoothstep(0.68, 0.98, ao);
         float lod_damp = 1.0 - smoothstep(1.0, 4.0, origin_scale.w);
         if (detail_near > 0.002 && shore_damp > 0.002 && lod_damp > 0.002) {
             vec2 wp = rel_pos.xz + scene.cam_pos_time.xz;
+            float world_y = rel_pos.y + scene.cam_pos_time.y;
+            float river_damp = mix(1.0, 0.45, smoothstep(64.5, 66.0, world_y));
             float t = scene.cam_pos_time.w;
             vec2 wind_v = scene.wind_params.xy;
             float wind_spd = length(wind_v);
             vec2 wind_dir = (wind_spd > 0.05) ? (wind_v / wind_spd) : vec2(0.92, 0.39);
             vec2 wind_perp = vec2(-wind_dir.y, wind_dir.x);
-            float wave_amp = clamp(0.065 + wind_spd * 0.018, 0.055, 0.22);
+            float wave_amp = clamp(0.055 + wind_spd * 0.016, 0.045, 0.20);
             vec2 w_drift = wind_dir * (t * (0.65 + wind_spd * 0.28));
             float wu = dot(wp - w_drift, wind_dir);
             float wv = dot(wp - w_drift, wind_perp);
-            float w1 = sin(wu * 0.42 + wv * 0.14 + t * 1.45);
-            float w2 = cos(wv * 0.65 - wu * 0.22 - t * 1.15) * 0.55;
-            float w3 = sin((wu + wv) * 0.95 + t * 2.15) * 0.28;
-            float wave_disp = (w1 + w2 + w3) * (wave_amp * 0.55) * shore_damp * detail_near * lod_damp;
+            float w1 = sin(wu * 0.38 + wv * 0.12 + t * 1.35);
+            float w2 = cos(wv * 0.58 - wu * 0.20 - t * 1.10) * 0.52;
+            float w3 = sin((wu + wv) * 0.88 + t * 1.95) * 0.26;
+            float w4 = cos((wu * 0.72 - wv * 1.05) - t * 1.65) * 0.16;
+            float wave_disp = (w1 + w2 + w3 + w4) * (wave_amp * 0.48) * shore_damp * detail_near * lod_damp * river_damp;
             rel_pos.y += wave_disp;
         }
     }

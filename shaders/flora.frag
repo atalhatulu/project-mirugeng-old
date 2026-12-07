@@ -44,6 +44,30 @@ float noise2(vec2 p) {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
+// Su altı bitkileri için çift-katmanlı Voronoi + dalga girişimli kostik ağı
+float flora_caustic_voronoi(vec2 p, float t) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    float d1 = 8.0;
+    float d2 = 8.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            vec2 g = vec2(float(x), float(y));
+            vec2 o = vec2(hash21(i + g), hash21(i + g + vec2(37.2, 91.7)));
+            vec2 r = g + 0.5 + 0.40 * sin(o * 6.2831853 + t * 1.15) - f;
+            float d = dot(r, r);
+            if (d < d1) {
+                d2 = d1;
+                d1 = d;
+            } else if (d < d2) {
+                d2 = d;
+            }
+        }
+    }
+    float edge = sqrt(d2) - sqrt(d1);
+    return pow(clamp(1.0 - edge * 2.15, 0.0, 1.0), 2.8);
+}
+
 // voxel_mesh.frag & volumetric_clouds.frag ile %100 senkron bulut gölgesi
 float compute_cloud_shadow(vec3 world_pos, vec3 light_dir, float time) {
     float height_fade = smoothstep(2600.0, 1750.0, world_pos.y);
@@ -208,9 +232,37 @@ void main() {
         lit += direct_col * w_sp * 0.35;
     }
     if (in_underwater_flora) {
+        float t_uw = scene.cam_pos_time.w;
         float water_ref_y = (scene.cam_pos_time.y > 64.5 && cam_in_water) ? (scene.cam_pos_time.y + 1.5) : 64.0;
-        float uw_d = clamp((water_ref_y - v_world_pos.y) / 28.0, 0.0, 1.0);
-        lit = mix(lit, lit * vec3(0.42, 0.78, 0.88), uw_d * 0.75);
+        float depth_under = max(water_ref_y - v_world_pos.y, 0.25);
+        float uw_d = clamp(depth_under / 28.0, 0.0, 1.0);
+
+        // Güneş yönüyle hizalı çift-katmanlı animasyonlu su altı kostikleri (deniz tabanı ile uyumlu)
+        vec2 cp = v_world_pos.xz + light_dir.xz * (depth_under / max(light_dir.y, 0.22));
+        float vor1 = flora_caustic_voronoi(cp * 0.48 + vec2(t_uw * 0.14, -t_uw * 0.09), t_uw);
+        vec2 cp2 = vec2(cp.x * 0.80 - cp.y * 0.60, cp.x * 0.60 + cp.y * 0.80);
+        float w1 = sin(cp2.x * 2.1 + t_uw * 1.7 + sin(cp2.y * 1.6 - t_uw * 1.2));
+        float w2 = cos(cp2.y * 2.3 - t_uw * 1.5 + cos(cp2.x * 1.7 + t_uw * 1.4));
+        float w3 = sin((cp2.x - cp2.y) * 2.9 + t_uw * 2.0);
+        float c_r = pow(clamp((w1 * w2) * 0.5 + 0.5, 0.0, 1.0), 3.4);
+        float c_g = pow(clamp((w2 * w3) * 0.5 + 0.5, 0.0, 1.0), 3.8);
+        float c_b = pow(clamp((w3 * w1) * 0.5 + 0.5, 0.0, 1.0), 4.1);
+        vec3 caustic_pattern = vec3(
+            vor1 * 0.65 + c_r * 0.55,
+            vor1 * 0.72 + c_g * 0.60,
+            vor1 * 0.78 + c_b * 0.58 + c_g * 0.14
+        );
+
+        float sun_elev = smoothstep(0.02, 0.24, light_dir.y);
+        float leaf_catch = clamp(n.y * 0.45 + 0.55 + back_lit * 0.65, 0.25, 1.0);
+        float depth_att = exp(-depth_under * 0.042);
+        vec3 light_col = is_day ? sun_col : moon_col;
+        lit += eff_col * light_col * caustic_pattern * vis * active_int * sun_elev * leaf_catch * depth_att * 0.95;
+
+        // Beer-Lambert su altı renk soğurması (sığ mercanlar canlı, derin yosunlar okyanus mavisi)
+        vec3 absorb = exp(-depth_under * vec3(0.032, 0.011, 0.006));
+        lit *= mix(vec3(1.0), absorb, 0.65);
+        lit = mix(lit, lit * vec3(0.42, 0.78, 0.88), uw_d * 0.55);
     }
     if (v_uv_kind.z < -3.5) {
         // Ateşböceği: gece/alacakaranlıkta HDR lineer emisyon parıltısı (1.6..3.7 -> Bloom tetikler!)

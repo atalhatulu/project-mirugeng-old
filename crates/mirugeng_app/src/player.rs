@@ -3,7 +3,9 @@
 use std::collections::HashSet;
 
 use glam::{DVec3, Mat4, Vec3};
-use mirugeng_voxel::{EditableMicroWorld, LANDSCAPE_WATER_Y_M, MICRO_VOXEL_M};
+use mirugeng_voxel::{
+    sample_landscape_height_m, EditableMicroWorld, LANDSCAPE_WATER_Y_M, MICRO_VOXEL_M,
+};
 use winit::keyboard::KeyCode;
 
 const PLAYER_HEIGHT: f32 = 1.95;
@@ -37,6 +39,8 @@ pub struct PlayerController {
     pub last_fly_speed_mps: f32,
     bob_phase: f32,
     bob_amp: f32,
+    water_bob_phase: f32,
+    water_vel: Vec3,
     landing_dip: f32,
     water_splash_timer: f32,
     coyote_timer: f32,
@@ -71,6 +75,8 @@ impl PlayerController {
             last_fly_speed_mps: 60.0,
             bob_phase: 0.0,
             bob_amp: 0.0,
+            water_bob_phase: 0.0,
+            water_vel: Vec3::ZERO,
             landing_dip: 0.0,
             water_splash_timer: 0.0,
             coyote_timer: 0.0,
@@ -237,20 +243,44 @@ impl PlayerController {
     }
 
     pub fn update(&mut self, dt: f32, keys: &HashSet<KeyCode>, world: &EditableMicroWorld) {
-        self.update_with_queries(
+        let seed = world.seed();
+        self.update_with_terrain_queries(
             dt,
             keys,
             |p| world.is_solid_at(p),
             |p| world.is_water_at(p),
+            |x, z| sample_landscape_height_m(x, z, seed),
         );
     }
 
+    #[cfg(test)]
     pub fn update_with_queries<F: Fn(Vec3) -> bool, W: Fn(Vec3) -> bool>(
         &mut self,
         dt: f32,
         keys: &HashSet<KeyCode>,
         is_solid: F,
         is_water: W,
+    ) {
+        self.update_with_terrain_queries(
+            dt,
+            keys,
+            is_solid,
+            is_water,
+            |_, _| LANDSCAPE_WATER_Y_M,
+        );
+    }
+
+    pub fn update_with_terrain_queries<
+        F: Fn(Vec3) -> bool,
+        W: Fn(Vec3) -> bool,
+        H: Fn(f32, f32) -> f32,
+    >(
+        &mut self,
+        dt: f32,
+        keys: &HashSet<KeyCode>,
+        is_solid: F,
+        is_water: W,
+        sample_height: H,
     ) {
         let speed_fov_bonus = if self.glide_mode {
             ((self.glide_vel.length() - 22.0).max(0.0) * 0.24).clamp(0.0, 18.0)
@@ -273,6 +303,7 @@ impl PlayerController {
             self.bob_amp += (0.0 - self.bob_amp) * (dt * 12.0).min(1.0);
             self.was_grounded = false;
             self.was_in_water = false;
+            self.water_vel = Vec3::ZERO;
             self.update_glide(dt, keys, &is_solid);
             return;
         }
@@ -285,6 +316,7 @@ impl PlayerController {
             self.bob_amp += (0.0 - self.bob_amp) * (dt * 12.0).min(1.0);
             self.was_grounded = false;
             self.was_in_water = false;
+            self.water_vel = Vec3::ZERO;
             self.crouching = false;
             self.eye_height += (PLAYER_EYE_HEIGHT - self.eye_height) * (dt * 12.0).min(1.0);
             let mut m = Vec3::ZERO;
@@ -329,15 +361,16 @@ impl PlayerController {
         }
 
         let feet_v = self.feet_pos.as_vec3();
+        const SUBMERSION_SAMPLES: usize = 8;
         let mut water_hits = 0usize;
-        for i in 0..5 {
-            let frac = (i as f32 + 0.5) / 5.0;
+        for i in 0..SUBMERSION_SAMPLES {
+            let frac = (i as f32 + 0.5) / SUBMERSION_SAMPLES as f32;
             if is_water(Vec3::new(feet_v.x, feet_v.y + PLAYER_HEIGHT * frac, feet_v.z)) {
                 water_hits += 1;
             }
         }
-        let submersion = water_hits as f32 / 5.0;
-        let in_water = submersion >= 0.40;
+        let submersion = water_hits as f32 / SUBMERSION_SAMPLES as f32;
+        let in_water = submersion >= 0.375;
         if in_water {
             if !self.was_in_water {
                 let impact_v = self.vel_y.min(self.prev_vel_y);
@@ -348,12 +381,14 @@ impl PlayerController {
                     self.water_splash_timer = 0.28;
                 }
                 self.vel_y *= 0.42;
+                self.water_vel = Vec3::ZERO;
             }
             self.was_in_water = true;
             self.was_grounded = false;
             self.coyote_timer = 0.0;
-            self.bob_amp += (0.0 - self.bob_amp) * (dt * 8.0).min(1.0);
-            // Gerçekçi su içi fiziği: Arşimet kaldırma kuvveti, su direnci ve dalış/yüzey çıkışı
+            self.water_bob_phase = (self.water_bob_phase + dt * 2.4) % std::f32::consts::TAU;
+
+            // Gerçekçi su içi fiziği: Arşimet kaldırma kuvveti, doğal su direnci, dalış/çıkış ve nehir akıntısı
             self.crouching = false;
             self.eye_height += (PLAYER_EYE_HEIGHT - self.eye_height) * (dt * 10.0).min(1.0);
             let mut swim = Vec3::ZERO;
@@ -370,29 +405,84 @@ impl PlayerController {
                 swim -= right;
             }
             let sprint = keys.contains(&KeyCode::ShiftLeft) || keys.contains(&KeyCode::ShiftRight);
-            let swim_speed = if sprint { 10.5 } else { 5.8 };
+            let swim_speed = if sprint { 9.8 } else { 5.6 };
             let horiz = Vec3::new(swim.x, 0.0, swim.z);
-            let horiz_v = if horiz.length_squared() > 0.0 {
+            let swim_horiz = if horiz.length_squared() > 0.0 {
                 horiz.normalize() * swim_speed
             } else {
                 Vec3::ZERO
             };
 
-            // Kaldırma kuvveti: su yüzeyinde (~0.55 batma) dengede kalır, tam batmada yukarı iter
-            let buoyancy_accel = (submersion - 0.52) * 14.0;
-            let mut vert_accel = buoyancy_accel - 2.2;
-            if keys.contains(&KeyCode::Space) {
+            // Yüksek rakımlı nehir/şelale akıntısı: yerel arazi eğimini (dh/dx, dh/dz) örnekleyip yokuş aşağı sürükle
+            let mut flow_horiz = Vec3::ZERO;
+            let mut waterfall_down_pull = 0.0f32;
+            if self.feet_pos.y as f32 > LANDSCAPE_WATER_Y_M + 1.5 {
+                const GRAD_EPS: f32 = 1.5;
+                let dh_dx = (sample_height(feet_v.x + GRAD_EPS, feet_v.z)
+                    - sample_height(feet_v.x - GRAD_EPS, feet_v.z))
+                    / (2.0 * GRAD_EPS);
+                let dh_dz = (sample_height(feet_v.x, feet_v.z + GRAD_EPS)
+                    - sample_height(feet_v.x, feet_v.z - GRAD_EPS))
+                    / (2.0 * GRAD_EPS);
+                let slope = (dh_dx * dh_dx + dh_dz * dh_dz).sqrt();
+                if slope > 0.02 {
+                    let flow_speed =
+                        (slope * 10.0).clamp(0.0, 7.5) * submersion.clamp(0.4, 1.0);
+                    flow_horiz =
+                        Vec3::new((-dh_dx / slope) * flow_speed, 0.0, (-dh_dz / slope) * flow_speed);
+                    if slope > 0.65 {
+                        waterfall_down_pull = (slope - 0.65).min(1.5) * 4.0;
+                    }
+                }
+            }
+
+            // Doğal su direnci ve ivmelenme (tuş bırakıldığında yumuşakça süzülüp yavaşlar)
+            let target_horiz = swim_horiz + flow_horiz;
+            if target_horiz.length_squared() > 1e-4 {
+                let blend = 1.0 - (-6.5 * dt).exp();
+                self.water_vel += (target_horiz - self.water_vel) * blend;
+            } else {
+                self.water_vel *= (-3.4 * dt).exp();
+            }
+
+            let ascending = keys.contains(&KeyCode::Space);
+            let diving =
+                keys.contains(&KeyCode::ControlLeft) || keys.contains(&KeyCode::ControlRight);
+            let near_surface = submersion <= 0.875;
+
+            // Kaldırma kuvveti: ~0.66 batmada dengede kalır, yüzeyde yumuşak dalga salınımı yapar, tam batmada yüzeye çıkarır
+            let surface_bob = if near_surface && !ascending && !diving {
+                self.water_bob_phase.sin() * 1.15
+            } else {
+                0.0
+            };
+            let buoyancy_accel = (submersion - 0.62) * 18.0 + surface_bob;
+            let mut vert_accel = buoyancy_accel - 0.8;
+            if !ascending {
+                vert_accel -= waterfall_down_pull;
+            }
+            if ascending {
                 // Yüzeye yakınken zıplayarak kıyıya/havaya çıkabilme desteği
                 let at_surface = !is_water(Vec3::new(feet_v.x, feet_v.y + PLAYER_HEIGHT * 0.9, feet_v.z));
-                vert_accel += if at_surface { 26.0 } else { 18.0 };
+                vert_accel += if at_surface { 28.0 } else { 20.0 };
             }
-            if keys.contains(&KeyCode::ControlLeft) || keys.contains(&KeyCode::ControlRight) {
-                vert_accel -= 18.0;
+            if diving {
+                vert_accel -= 22.0;
             }
-            let vert_drive = swim.y * swim_speed * 1.4;
-            self.vel_y = (self.vel_y + (vert_accel + vert_drive) * dt) * (-3.2 * dt).exp();
+            let vert_drive = swim.y * swim_speed * 1.6;
+            self.vel_y = (self.vel_y + (vert_accel + vert_drive) * dt) * (-3.8 * dt).exp();
             self.vel_y = self.vel_y.clamp(-10.5, 9.5);
-            let move_v = Vec3::new(horiz_v.x, self.vel_y, horiz_v.z);
+
+            // Yüzeyde yüzerken hafif su salınımı kamera hissi
+            let target_water_bob = if near_surface && !ascending && !diving {
+                0.024
+            } else {
+                0.0
+            };
+            self.bob_amp += (target_water_bob - self.bob_amp) * (dt * 6.0).min(1.0);
+            self.bob_phase = self.water_bob_phase;
+
+            let move_v = Vec3::new(self.water_vel.x, self.vel_y, self.water_vel.z);
             let h = PLAYER_HEIGHT;
             let substeps = ((dt * 60.0).ceil() as u32).clamp(1, 4);
             let sub_dt = dt / substeps as f32;
@@ -418,6 +508,7 @@ impl PlayerController {
             return;
         }
         self.was_in_water = false;
+        self.water_vel = Vec3::ZERO;
 
         let wants_crouch =
             keys.contains(&KeyCode::ControlLeft) || keys.contains(&KeyCode::ControlRight);
@@ -645,5 +736,122 @@ mod tests {
             p.update_with_queries(1.0 / 60.0, &keys, |_p| false, deep_water);
         }
         assert!(p.water_splash_intensity() > 0.0);
+    }
+
+    #[test]
+    fn test_water_buoyancy_bobbing_and_dive_ascend_controls() {
+        let mut p = PlayerController::new(Vec3::new(0.0, 56.0, 0.0), Vec3::new(10.0, 56.0, 0.0));
+        let mut keys = HashSet::new();
+        let no_solid = |_pos: Vec3| false;
+        let sea_water = |pos: Vec3| pos.y < LANDSCAPE_WATER_Y_M;
+
+        // Derin su altında tuşsuz -> pozitif kaldırma kuvveti oyuncuyu yukarı (yüzeye) itmeli
+        let start_y = p.feet_pos.y;
+        for _ in 0..60 {
+            p.update_with_queries(1.0 / 60.0, &keys, no_solid, sea_water);
+        }
+        assert!(
+            p.feet_pos.y > start_y + 0.5,
+            "Derin su altinda kaldirma kuvveti oyuncuyu yukari itmeli: start={start_y}, end={}",
+            p.feet_pos.y
+        );
+
+        // Yüzey dengesinde yüzerken batmamalı ve hafif yüzey salınımı oluşmalı
+        p.feet_pos.y = (LANDSCAPE_WATER_Y_M - 1.2) as f64;
+        p.vel_y = 0.0;
+        let mut min_y = f64::MAX;
+        let mut max_y = f64::MIN;
+        for _ in 0..180 {
+            p.update_with_queries(1.0 / 60.0, &keys, no_solid, sea_water);
+            min_y = min_y.min(p.feet_pos.y);
+            max_y = max_y.max(p.feet_pos.y);
+        }
+        assert!(
+            p.feet_pos.y > (LANDSCAPE_WATER_Y_M - 2.0) as f64
+                && p.feet_pos.y < LANDSCAPE_WATER_Y_M as f64,
+            "Yuzeyde dengede kalmali, feet_y={}",
+            p.feet_pos.y
+        );
+        assert!(
+            (max_y - min_y) > 0.01,
+            "Yuzeyde yumusak kaldirma salinimi olmali, delta={}",
+            max_y - min_y
+        );
+
+        // Ctrl ile dalış -> aşağı inmeli
+        let before_dive_y = p.feet_pos.y;
+        keys.insert(KeyCode::ControlLeft);
+        for _ in 0..45 {
+            p.update_with_queries(1.0 / 60.0, &keys, no_solid, sea_water);
+        }
+        assert!(
+            p.feet_pos.y < before_dive_y - 1.0,
+            "Ctrl ile dalis asagi inmeli: before={before_dive_y}, after={}",
+            p.feet_pos.y
+        );
+
+        // Space ile yüzeye çıkış -> yukarı çıkmalı
+        keys.clear();
+        keys.insert(KeyCode::Space);
+        let before_ascend_y = p.feet_pos.y;
+        for _ in 0..45 {
+            p.update_with_queries(1.0 / 60.0, &keys, no_solid, sea_water);
+        }
+        assert!(
+            p.feet_pos.y > before_ascend_y + 1.0,
+            "Space ile cikis yukari cikmali: before={before_ascend_y}, after={}",
+            p.feet_pos.y
+        );
+    }
+
+    #[test]
+    fn test_elevated_river_current_pushes_player_downstream() {
+        let keys = HashSet::new();
+        let no_solid = |_pos: Vec3| false;
+        // +X yönünde eğimli vadi (dh/dx = -0.4 -> akıntı +X yönünde itmeli)
+        let sloped_terrain = |x: f32, _z: f32| 100.0 - x * 0.4;
+
+        // 1. Yüksek nehir suyu (y = 100 m > LANDSCAPE_WATER_Y_M + 1.5): tuşa basmadan +X yönüne sürüklenmeli
+        let mut river_p =
+            PlayerController::new(Vec3::new(0.0, 100.0, 0.0), Vec3::new(0.0, 100.0, 10.0));
+        let river_water = |pos: Vec3| pos.y < 102.0;
+        for _ in 0..60 {
+            river_p.update_with_terrain_queries(
+                1.0 / 60.0,
+                &keys,
+                no_solid,
+                river_water,
+                sloped_terrain,
+            );
+        }
+        assert!(
+            river_p.feet_pos.x > 1.0,
+            "Yuksek nehir akintisi oyuncuyu yokus asagi (+X) suruklemeli, x={}",
+            river_p.feet_pos.x
+        );
+        assert!(
+            river_p.feet_pos.z.abs() < 0.05,
+            "Z yonunde egim yokken yan suruklenme olmamali, z={}",
+            river_p.feet_pos.z
+        );
+
+        // 2. Deniz seviyesi suyu (y = 62.8 m <= LANDSCAPE_WATER_Y_M + 1.5): aynı eğimde akıntı itmemeli
+        let mut sea_p =
+            PlayerController::new(Vec3::new(0.0, 62.8, 0.0), Vec3::new(0.0, 62.8, 10.0));
+        let sea_water = |pos: Vec3| pos.y < LANDSCAPE_WATER_Y_M;
+        for _ in 0..60 {
+            sea_p.update_with_terrain_queries(
+                1.0 / 60.0,
+                &keys,
+                no_solid,
+                sea_water,
+                sloped_terrain,
+            );
+        }
+        assert!(
+            sea_p.feet_pos.x.abs() < 1e-3,
+            "Deniz seviyesinde nehir akintisi uygulanmamali, x={}",
+            sea_p.feet_pos.x
+        );
     }
 }

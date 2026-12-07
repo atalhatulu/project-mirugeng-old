@@ -18,6 +18,10 @@ struct PostPushConstants {
     params: [f32; 4],
     /// `x`: 1/src_w, `y`: 1/src_h, `z`: fxaa_enabled (1/0), `w`: vignette_strength
     texel_fxaa: [f32; 4],
+    /// `x`: cam_depth (< -0.5 su altı), `y`: water_depth_m (yüzeyden derinlik), `z`: time, `w`: submerge_t (0..1)
+    underwater: [f32; 4],
+    /// `xy`: kırılmış güneş ekran UV'si, `z`: güneş görünürlüğü (0..1), `w`: day_t (0..1)
+    sun_screen: [f32; 4],
 }
 
 pub(super) struct PostProcessResources {
@@ -343,6 +347,8 @@ impl PostProcessResources {
         color_sub: vk::ImageSubresourceRange,
         exposure: f32,
         wireframe: bool,
+        underwater: [f32; 4],
+        sun_screen: [f32; 4],
     ) {
         let b_ext = self.bloom_a.extent;
         let full_vp = vk::Viewport {
@@ -419,6 +425,8 @@ impl PostProcessResources {
                 &PostPushConstants {
                     params: [0.0, exposure, bloom_str, 1.05],
                     texel_fxaa: [inv_full[0], inv_full[1], 0.0, 0.0],
+                    underwater: [0.0; 4],
+                    sun_screen: [0.0; 4],
                 },
             );
 
@@ -461,6 +469,8 @@ impl PostProcessResources {
                 &PostPushConstants {
                     params: [1.0, exposure, bloom_str, 1.05],
                     texel_fxaa: [inv_bloom[0], inv_bloom[1], 0.0, 0.0],
+                    underwater: [0.0; 4],
+                    sun_screen: [0.0; 4],
                 },
             );
 
@@ -503,6 +513,8 @@ impl PostProcessResources {
                 &PostPushConstants {
                     params: [2.0, exposure, bloom_str, 1.05],
                     texel_fxaa: [inv_bloom[0], inv_bloom[1], 0.0, 0.0],
+                    underwater: [0.0; 4],
+                    sun_screen: [0.0; 4],
                 },
             );
 
@@ -545,6 +557,8 @@ impl PostProcessResources {
                 &PostPushConstants {
                     params: [3.0, exposure, bloom_str, 1.05],
                     texel_fxaa: [inv_full[0], inv_full[1], fxaa_on, vig_str],
+                    underwater,
+                    sun_screen,
                 },
             );
         }

@@ -8,6 +8,8 @@ layout(set = 0, binding = 1) uniform sampler2D aux_tex;
 layout(push_constant) uniform PostPush {
     vec4 params;     // x: mode (0=down, 1=blurH, 2=blurV, 3=final), y: exposure, z: bloom_str, w: threshold
     vec4 texel_fxaa; // x: 1/w, y: 1/h, z: fxaa_on, w: vignette_str
+    vec4 underwater; // x: cam_depth (< -0.5 su altı), y: water_depth_m, z: time, w: submerge_t (0..1)
+    vec4 sun_screen; // xy: kırılmış güneş ekran UV, z: güneş görünürlüğü (0..1), w: day_t (0..1)
 } pc;
 
 layout(location = 0) out vec4 out_color;
@@ -27,6 +29,109 @@ float luma_srgb(vec3 c) {
 
 vec3 sample_ldr(vec2 uv, vec3 bloom_val, float exposure) {
     vec3 hdr = max(texture(src_tex, uv).rgb, vec3(0.0)) * exposure + bloom_val;
+    vec3 tm = aces_tonemap(hdr);
+    return pow(tm, vec3(1.0 / 2.2));
+}
+
+float uw_hash21(vec2 p) {
+    p = fract(p * vec2(127.1, 311.7));
+    p += dot(p, p + 34.53);
+    return fract(p.x * p.y);
+}
+
+vec2 uw_refract_uv(vec2 uv, float depth_m, float t, float sub_t) {
+    float surf_str = mix(0.36, 1.0, exp(-depth_m * 0.085));
+    float edge = smoothstep(0.0, 0.07, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
+    vec2 w1 = vec2(
+        sin(uv.y * 17.0 + t * 2.1 + cos(uv.x * 11.0 - t * 1.4)),
+        cos(uv.x * 15.0 - t * 1.8 + sin(uv.y * 13.0 + t * 1.6))
+    );
+    vec2 w2 = vec2(
+        cos(uv.y * 31.0 - t * 2.9 + uv.x * 9.0),
+        sin(uv.x * 27.0 + t * 2.4 - uv.y * 8.0)
+    );
+    vec2 off = (w1 * 0.68 + w2 * 0.32) * 0.0026 * surf_str * edge * sub_t;
+    return clamp(uv + off, vec2(0.001), vec2(0.999));
+}
+
+vec3 uw_god_rays(vec2 uv, float aspect, float depth_m, float t, float sub_t) {
+    float sun_vis = pc.sun_screen.z;
+    float day_t = pc.sun_screen.w;
+    if (sun_vis <= 0.005 || day_t <= 0.02) {
+        return vec3(0.0);
+    }
+    vec2 sun_uv = pc.sun_screen.xy;
+    vec2 to_sun = uv - sun_uv;
+    vec2 to_sun_a = vec2(to_sun.x * aspect, to_sun.y);
+    float dist = length(to_sun_a);
+    float ang = atan(to_sun_a.y, to_sun_a.x);
+
+    // Yüzey dalgalarıyla titreşen çoklu hacimsel güneş huzmeleri (crepuscular shafts)
+    float s1 = sin(ang * 9.0 + t * 0.55) * 0.5 + 0.5;
+    float s2 = sin(ang * 17.0 - t * 0.82 + 1.7) * 0.5 + 0.5;
+    float s3 = cos(ang * 25.0 + t * 1.15 - dist * 3.5) * 0.5 + 0.5;
+    float shafts = pow(s1 * 0.50 + s2 * 0.32 + s3 * 0.18, 2.2);
+
+    // Bloom tamponundan güneşe doğru 3 adımlı radyal parlaklık örneklemesi (Snell penceresi uyumu)
+    float sky_occ = 0.0;
+    vec2 step_uv = (sun_uv - uv) * 0.18;
+    vec2 su = uv;
+    for (int i = 0; i < 3; ++i) {
+        su = clamp(su + step_uv, vec2(0.01), vec2(0.99));
+        vec3 b = max(texture(aux_tex, su).rgb, vec3(0.0));
+        sky_occ += max(b.r, max(b.g, b.b));
+    }
+    sky_occ = clamp(sky_occ * 0.38 + 0.32, 0.25, 1.35);
+
+    float radial_fade = exp(-dist * 1.45) * smoothstep(1.65, 0.05, dist);
+    float depth_fade = exp(-depth_m * 0.042);
+    float strength = shafts * radial_fade * sky_occ * sun_vis * day_t * depth_fade * sub_t * 0.42;
+    vec3 ray_col = mix(vec3(0.28, 0.82, 0.90), vec3(0.72, 0.98, 0.96), clamp(exp(-depth_m * 0.09), 0.0, 1.0));
+    return ray_col * strength;
+}
+
+vec3 uw_motes(vec2 uv, float aspect, float t, float day_t, float depth_m, float sub_t) {
+    vec3 acc = vec3(0.0);
+    float light_level = mix(0.14, 1.0, day_t) * exp(-depth_m * 0.025);
+    vec3 mote_col = mix(vec3(0.24, 0.62, 0.76), vec3(0.74, 0.98, 1.00), exp(-depth_m * 0.08));
+
+    for (int layer = 0; layer < 2; ++layer) {
+        float scale = (layer == 0) ? 14.0 : 24.0;
+        float speed = (layer == 0) ? 0.036 : 0.022;
+        vec2 p = vec2(uv.x * aspect, uv.y) * scale;
+        p.y += t * speed * scale; // Yükselen mikro kabarcıklar / planktonlar
+        vec2 cell = floor(p);
+        vec2 f = fract(p) - 0.5;
+
+        float r1 = uw_hash21(cell + float(layer) * 41.3);
+        if (r1 > 0.84) {
+            float r2 = uw_hash21(cell + vec2(17.7, 63.1) + float(layer) * 19.1);
+            float r3 = uw_hash21(cell + vec2(91.3, 12.9) + float(layer) * 7.7);
+            vec2 center = vec2(
+                (r2 - 0.5) * 0.58 + sin(t * (0.9 + r3 * 1.1) + r1 * 62.8) * 0.12,
+                (r3 - 0.5) * 0.58
+            );
+            float d = length(f - center);
+            float rad = mix(0.035, 0.085, (r1 - 0.84) / 0.16);
+            float glow = smoothstep(rad, rad * 0.15, d);
+            float pulse = 0.65 + 0.35 * sin(t * (1.8 + r2 * 2.4) + r3 * 40.0);
+            float layer_w = (layer == 0) ? 0.24 : 0.14;
+            acc += mote_col * glow * pulse * layer_w;
+        }
+    }
+    return acc * light_level * sub_t;
+}
+
+vec3 sample_ldr_uw(vec2 uv, vec3 bloom_val, float exposure, vec3 uw_tint, vec3 uw_add, float sub_t) {
+    vec3 raw_hdr = max(texture(src_tex, uv).rgb, vec3(0.0));
+    if (sub_t > 0.001) {
+        vec2 dv = uv - vec2(0.5);
+        vec2 ca_off = dv * (0.0022 * sub_t);
+        float r_ch = max(texture(src_tex, clamp(uv + ca_off, vec2(0.001), vec2(0.999))).r, 0.0);
+        float b_ch = max(texture(src_tex, clamp(uv - ca_off, vec2(0.001), vec2(0.999))).b, 0.0);
+        raw_hdr = vec3(mix(raw_hdr.r, r_ch, 0.55), raw_hdr.g, mix(raw_hdr.b, b_ch, 0.55));
+    }
+    vec3 hdr = (raw_hdr * exposure + bloom_val) * uw_tint + uw_add;
     vec3 tm = aces_tonemap(hdr);
     return pow(tm, vec3(1.0 / 2.2));
 }
@@ -74,24 +179,67 @@ void main() {
         return;
     }
 
-    // Mod 3: Lineer HDR + Bloom -> Auto-Exposure -> ACES Filmic + Gamma 2.2 -> FXAA
+    // Mod 3: Lineer HDR + Bloom -> Auto-Exposure -> ACES Filmic + Gamma 2.2 -> FXAA (+ Su Altı Efektleri)
     float exposure = pc.params.y;
     float bloom_str = pc.params.z;
-    vec3 bloom_val = max(texture(aux_tex, v_uv).rgb, vec3(0.0)) * bloom_str;
-    vec3 rgbM = sample_ldr(v_uv, bloom_val, exposure);
+    float uw_sub = pc.underwater.w;
+    float uw_depth = pc.underwater.y;
+    float uw_time = pc.underwater.z;
+
+    vec2 base_uv = (uw_sub > 0.001) ? uw_refract_uv(v_uv, uw_depth, uw_time, uw_sub) : v_uv;
+    vec3 bloom_val = max(texture(aux_tex, base_uv).rgb, vec3(0.0)) * bloom_str;
+
+    vec3 uw_tint = vec3(1.0);
+    vec3 uw_add = vec3(0.0);
+    vec3 uw_vig_col = vec3(0.0);
+    float uw_vig_mix = 0.0;
+
+    if (uw_sub > 0.001) {
+        float aspect = ts.y / max(ts.x, 1e-6);
+        float day_t = pc.sun_screen.w;
+        // Beer-Lambert derinlik soğurması: yüzeyde parlak turkuaz -> derinde zengin okyanus teal-mavisi
+        vec3 shallow_tint = vec3(0.76, 0.99, 1.02);
+        vec3 deep_absorb = exp(-max(uw_depth, 0.5) * vec3(0.052, 0.013, 0.007));
+        vec3 deep_tint = max(deep_absorb, vec3(0.16, 0.54, 0.70));
+        vec3 target_tint = mix(shallow_tint, deep_tint, smoothstep(0.0, 22.0, uw_depth));
+        uw_tint = mix(vec3(1.0), target_tint, uw_sub * 0.68);
+
+        uw_add = uw_god_rays(base_uv, aspect, uw_depth, uw_time, uw_sub)
+               + uw_motes(v_uv, aspect, uw_time, day_t, uw_depth, uw_sub);
+
+        vec2 dv_uw = v_uv - vec2(0.5);
+        float d2_uw = dot(dv_uw, dv_uw);
+        float depth_frac = clamp(uw_depth / 32.0, 0.0, 1.0);
+        uw_vig_mix = clamp(d2_uw * (0.58 + 0.42 * depth_frac) * uw_sub, 0.0, 0.42);
+        uw_vig_col = mix(vec3(0.006, 0.032, 0.055), vec3(0.018, 0.115, 0.165), day_t * (1.0 - depth_frac * 0.65));
+    }
+
+    vec3 rgbM = (uw_sub > 0.001)
+        ? sample_ldr_uw(base_uv, bloom_val, exposure, uw_tint, uw_add, uw_sub)
+        : sample_ldr(base_uv, bloom_val, exposure);
 
     vec2 dv = v_uv - vec2(0.5);
     float vig = 1.0 - dot(dv, dv) * pc.texel_fxaa.w;
 
     if (pc.texel_fxaa.z < 0.5) {
-        out_color = vec4(rgbM * vig, 1.0);
+        vec3 c_out = rgbM * vig;
+        if (uw_vig_mix > 0.001) c_out = mix(c_out, uw_vig_col, uw_vig_mix);
+        out_color = vec4(c_out, 1.0);
         return;
     }
 
-    vec3 rgbN = sample_ldr(v_uv + vec2(0.0, -ts.y), bloom_val, exposure);
-    vec3 rgbS = sample_ldr(v_uv + vec2(0.0,  ts.y), bloom_val, exposure);
-    vec3 rgbW = sample_ldr(v_uv + vec2(-ts.x, 0.0), bloom_val, exposure);
-    vec3 rgbE = sample_ldr(v_uv + vec2( ts.x, 0.0), bloom_val, exposure);
+    vec3 rgbN = (uw_sub > 0.001)
+        ? sample_ldr_uw(base_uv + vec2(0.0, -ts.y), bloom_val, exposure, uw_tint, uw_add, 0.0)
+        : sample_ldr(base_uv + vec2(0.0, -ts.y), bloom_val, exposure);
+    vec3 rgbS = (uw_sub > 0.001)
+        ? sample_ldr_uw(base_uv + vec2(0.0,  ts.y), bloom_val, exposure, uw_tint, uw_add, 0.0)
+        : sample_ldr(base_uv + vec2(0.0,  ts.y), bloom_val, exposure);
+    vec3 rgbW = (uw_sub > 0.001)
+        ? sample_ldr_uw(base_uv + vec2(-ts.x, 0.0), bloom_val, exposure, uw_tint, uw_add, 0.0)
+        : sample_ldr(base_uv + vec2(-ts.x, 0.0), bloom_val, exposure);
+    vec3 rgbE = (uw_sub > 0.001)
+        ? sample_ldr_uw(base_uv + vec2( ts.x, 0.0), bloom_val, exposure, uw_tint, uw_add, 0.0)
+        : sample_ldr(base_uv + vec2( ts.x, 0.0), bloom_val, exposure);
 
     float lumaM = luma_srgb(rgbM);
     float lumaN = luma_srgb(rgbN);
@@ -105,14 +253,24 @@ void main() {
 
     // Düz gökyüzü/arazi alanlarında erken çıkış (0 ekstra doku okuması)
     if (lumaRange < max(0.0312, lumaMax * 0.125)) {
-        out_color = vec4(rgbM * vig, 1.0);
+        vec3 c_out = rgbM * vig;
+        if (uw_vig_mix > 0.001) c_out = mix(c_out, uw_vig_col, uw_vig_mix);
+        out_color = vec4(c_out, 1.0);
         return;
     }
 
-    float lumaNW = luma_srgb(sample_ldr(v_uv + vec2(-ts.x, -ts.y), bloom_val, exposure));
-    float lumaNE = luma_srgb(sample_ldr(v_uv + vec2( ts.x, -ts.y), bloom_val, exposure));
-    float lumaSW = luma_srgb(sample_ldr(v_uv + vec2(-ts.x,  ts.y), bloom_val, exposure));
-    float lumaSE = luma_srgb(sample_ldr(v_uv + vec2( ts.x,  ts.y), bloom_val, exposure));
+    float lumaNW = luma_srgb((uw_sub > 0.001)
+        ? sample_ldr_uw(base_uv + vec2(-ts.x, -ts.y), bloom_val, exposure, uw_tint, uw_add, 0.0)
+        : sample_ldr(base_uv + vec2(-ts.x, -ts.y), bloom_val, exposure));
+    float lumaNE = luma_srgb((uw_sub > 0.001)
+        ? sample_ldr_uw(base_uv + vec2( ts.x, -ts.y), bloom_val, exposure, uw_tint, uw_add, 0.0)
+        : sample_ldr(base_uv + vec2( ts.x, -ts.y), bloom_val, exposure));
+    float lumaSW = luma_srgb((uw_sub > 0.001)
+        ? sample_ldr_uw(base_uv + vec2(-ts.x,  ts.y), bloom_val, exposure, uw_tint, uw_add, 0.0)
+        : sample_ldr(base_uv + vec2(-ts.x,  ts.y), bloom_val, exposure));
+    float lumaSE = luma_srgb((uw_sub > 0.001)
+        ? sample_ldr_uw(base_uv + vec2( ts.x,  ts.y), bloom_val, exposure, uw_tint, uw_add, 0.0)
+        : sample_ldr(base_uv + vec2( ts.x,  ts.y), bloom_val, exposure));
 
     float lumaNS = lumaN + lumaS;
     float lumaWE = lumaW + lumaE;
@@ -152,7 +310,7 @@ void main() {
     float subpixD = ((-2.0 * subpixC) + 3.0) * (subpixC * subpixC);
     float subpixBlend = subpixD * subpixD * 0.68;
 
-    vec2 posB = v_uv;
+    vec2 posB = base_uv;
     if (!horzSpan) posB.x += lengthSign * 0.5;
     if (horzSpan)  posB.y += lengthSign * 0.5;
 
@@ -162,8 +320,12 @@ void main() {
 
     vec2 posN = posB - offNP;
     vec2 posP = posB + offNP;
-    float lumaEndN = luma_srgb(sample_ldr(posN, bloom_val, exposure)) - lumaLocalAvg;
-    float lumaEndP = luma_srgb(sample_ldr(posP, bloom_val, exposure)) - lumaLocalAvg;
+    float lumaEndN = luma_srgb((uw_sub > 0.001)
+        ? sample_ldr_uw(posN, bloom_val, exposure, uw_tint, uw_add, 0.0)
+        : sample_ldr(posN, bloom_val, exposure)) - lumaLocalAvg;
+    float lumaEndP = luma_srgb((uw_sub > 0.001)
+        ? sample_ldr_uw(posP, bloom_val, exposure, uw_tint, uw_add, 0.0)
+        : sample_ldr(posP, bloom_val, exposure)) - lumaLocalAvg;
     bool doneN = abs(lumaEndN) >= gradientScaled;
     bool doneP = abs(lumaEndP) >= gradientScaled;
 
@@ -172,18 +334,22 @@ void main() {
         if (doneN && doneP) break;
         if (!doneN) {
             posN -= offNP * STEPS[i];
-            lumaEndN = luma_srgb(sample_ldr(posN, bloom_val, exposure)) - lumaLocalAvg;
+            lumaEndN = luma_srgb((uw_sub > 0.001)
+                ? sample_ldr_uw(posN, bloom_val, exposure, uw_tint, uw_add, 0.0)
+                : sample_ldr(posN, bloom_val, exposure)) - lumaLocalAvg;
             doneN = abs(lumaEndN) >= gradientScaled;
         }
         if (!doneP) {
             posP += offNP * STEPS[i];
-            lumaEndP = luma_srgb(sample_ldr(posP, bloom_val, exposure)) - lumaLocalAvg;
+            lumaEndP = luma_srgb((uw_sub > 0.001)
+                ? sample_ldr_uw(posP, bloom_val, exposure, uw_tint, uw_add, 0.0)
+                : sample_ldr(posP, bloom_val, exposure)) - lumaLocalAvg;
             doneP = abs(lumaEndP) >= gradientScaled;
         }
     }
 
-    float dstN = horzSpan ? (v_uv.x - posN.x) : (v_uv.y - posN.y);
-    float dstP = horzSpan ? (posP.x - v_uv.x) : (posP.y - v_uv.y);
+    float dstN = horzSpan ? (base_uv.x - posN.x) : (base_uv.y - posN.y);
+    float dstP = horzSpan ? (posP.x - base_uv.x) : (posP.y - base_uv.y);
     bool goodSpanN = (lumaEndN < 0.0) != ((lumaM - lumaLocalAvg) < 0.0);
     bool goodSpanP = (lumaEndP < 0.0) != ((lumaM - lumaLocalAvg) < 0.0);
     float spanLen = max(dstP + dstN, 1e-5);
@@ -193,10 +359,14 @@ void main() {
     float pixelOffset = goodSpan ? (0.5 - dst / spanLen) : 0.0;
     float finalOffset = max(pixelOffset, subpixBlend);
 
-    vec2 finalUv = v_uv;
+    vec2 finalUv = base_uv;
     if (!horzSpan) finalUv.x += finalOffset * lengthSign;
     if (horzSpan)  finalUv.y += finalOffset * lengthSign;
 
-    vec3 aa_col = sample_ldr(finalUv, bloom_val, exposure);
-    out_color = vec4(aa_col * vig, 1.0);
+    vec3 aa_col = (uw_sub > 0.001)
+        ? sample_ldr_uw(finalUv, bloom_val, exposure, uw_tint, uw_add, uw_sub)
+        : sample_ldr(finalUv, bloom_val, exposure);
+    vec3 c_final = aa_col * vig;
+    if (uw_vig_mix > 0.001) c_final = mix(c_final, uw_vig_col, uw_vig_mix);
+    out_color = vec4(c_final, 1.0);
 }
