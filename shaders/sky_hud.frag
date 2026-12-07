@@ -857,18 +857,66 @@ void main() {
         return;
     }
 
-    // Ekran ortasinda ince nisangah (+)
+    // 1. Ekran ortasında yüksek kontrastlı nişangah (Crosshair: siyah kenarlık + parlak beyaz artı + merkez nokta)
     ivec2 center = img_size / 2;
     ivec2 d = abs(pixel - center);
-    bool on_cross = ((d.x <= 8 && d.x >= 2 && d.y == 0) || (d.y <= 8 && d.y >= 2 && d.x == 0));
-    bool on_outline = ((d.x <= 9 && d.x >= 1 && d.y == 1) || (d.y <= 9 && d.y >= 1 && d.x == 1));
-    if (on_cross) {
-        out_color = vec4(1.0, 1.0, 1.0, 0.85);
+    bool on_dot = (d.x <= 1 && d.y <= 1);
+    bool on_arms = ((d.x >= 4 && d.x <= 11 && d.y <= 0) || (d.y >= 4 && d.y <= 11 && d.x <= 0));
+    bool on_outline = ((d.x >= 3 && d.x <= 12 && d.y <= 1) || (d.y >= 3 && d.y <= 12 && d.x <= 1) || (d.x <= 2 && d.y <= 2));
+    if (on_dot || on_arms) {
+        out_color = vec4(1.0, 1.0, 1.0, 0.94);
         return;
     }
     if (on_outline) {
-        out_color = vec4(0.0, 0.0, 0.0, 0.65);
+        out_color = vec4(0.0, 0.0, 0.0, 0.72);
         return;
+    }
+
+    // 2. Ekran altında ortalı 9-slotlu Hotbar HUD (hud_data satır 400..480 -> her çözünürlükte alt orta!)
+    {
+        ivec2 hb_orig = ivec2((img_size.x - 512) / 2, img_size.y - 84);
+        ivec2 hp = pixel - hb_orig;
+        if (hp.x >= 0 && hp.x < 512 && hp.y >= 0 && hp.y < 80) {
+            uint idx = uint((400 + hp.y) * 512 + hp.x);
+            uint code = (hud_data[idx >> 2u] >> ((idx & 3u) * 8u)) & 0xFFu;
+            if (code == 1u) {
+                out_color = vec4(0.05, 0.075, 0.13, 0.86);
+                return;
+            } else if (code == 2u) {
+                out_color = vec4(0.01, 0.02, 0.04, 0.90);
+                return;
+            } else if (code == 3u) {
+                out_color = vec4(0.96, 0.98, 1.00, 1.0);
+                return;
+            } else if (code == 4u) {
+                out_color = vec4(1.00, 0.86, 0.38, 1.0);
+                return;
+            } else if (code == 5u) {
+                out_color = vec4(0.42, 0.95, 0.58, 1.0);
+                return;
+            } else if (code == 6u) {
+                out_color = vec4(0.12, 0.17, 0.26, 0.92);
+                return;
+            } else if (code == 7u) {
+                out_color = vec4(0.24, 0.36, 0.56, 0.96);
+                return;
+            } else if (code == 8u) {
+                out_color = vec4(0.96, 0.80, 0.42, 0.92);
+                return;
+            } else if (code == 9u) {
+                out_color = vec4(0.98, 0.38, 0.36, 1.0);
+                return;
+            } else if (code == 10u) {
+                out_color = vec4(0.09, 0.13, 0.22, 0.90);
+                return;
+            } else if (code == 11u) {
+                out_color = vec4(0.32, 0.88, 0.98, 1.0);
+                return;
+            } else if (code == 12u) {
+                out_color = vec4(0.68, 0.75, 0.86, 1.0);
+                return;
+            }
+        }
     }
 
     if (scene.screen_hud_params.z > 0.5 && pixel.x < 512 && pixel.y < 176) {
@@ -892,95 +940,49 @@ void main() {
         }
     }
 
-    // 3B Küpçüklü (Vokselize) İşlem Hacmi Önizlemesi (12.5 cm .. 5.0 m, pürüzsüz değil gerçek voksel küre!)
+    // 3B Blok / Nesne Yerleştirme Önizleme Çerçevesi (12-kenarlı keskin 3B AABB Outline!)
     if (scene.brush_sphere.w > 0.01) {
         vec2 ndc = v_uv * 2.0 - 1.0;
         vec4 p_far = scene.inv_view_proj * vec4(ndc, 0.5, 1.0);
         vec3 rd = normalize(p_far.xyz / p_far.w);
-        vec3 C_rel = scene.brush_sphere.xyz;
-        float R = scene.brush_sphere.w;
-        float v_sz = (R <= 1.6) ? 0.125 : 0.25;
-        float R_bound = R + v_sz * 1.1;
-        float b = dot(rd, C_rel);
-        float c = dot(C_rel, C_rel) - R_bound * R_bound;
-        float disc = b * b - c;
-        if (disc >= 0.0) {
-            float sq = sqrt(disc);
-            float t_enter = max(b - sq, 0.05);
-            float t_exit = b + sq;
-            if (t_exit > t_enter) {
-                vec3 cam_w = scene.cam_pos_time.xyz;
-                vec3 C_w = cam_w + C_rel;
-                vec3 p_start = (cam_w + rd * (t_enter + 0.001)) / v_sz;
-                vec3 C_vox = C_w / v_sz;
-                float R_vox = R / v_sz;
+        vec3 b_center = scene.brush_sphere.xyz;
+        float he = scene.brush_sphere.w;
+        vec3 b_min = b_center - vec3(he);
+        vec3 b_max = b_center + vec3(he);
 
-                vec3 safe_rd = vec3(
-                    abs(rd.x) < 1e-5 ? (rd.x >= 0.0 ? 1e-5 : -1e-5) : rd.x,
-                    abs(rd.y) < 1e-5 ? (rd.y >= 0.0 ? 1e-5 : -1e-5) : rd.y,
-                    abs(rd.z) < 1e-5 ? (rd.z >= 0.0 ? 1e-5 : -1e-5) : rd.z
-                );
-                vec3 inv_rd = 1.0 / safe_rd;
-                ivec3 cell = ivec3(floor(p_start));
-                ivec3 step_i = ivec3(sign(safe_rd));
-                vec3 t_delta = abs(inv_rd);
-                vec3 next_b = vec3(cell) + max(vec3(step_i), vec3(0.0));
-                vec3 t_max = (next_b - p_start) * inv_rd;
-                float t_cur = 0.0;
-                vec3 hit_n = -rd;
-                bool hit_vox = false;
+        vec3 safe_rd = vec3(
+            abs(rd.x) < 1e-6 ? (rd.x >= 0.0 ? 1e-6 : -1e-6) : rd.x,
+            abs(rd.y) < 1e-6 ? (rd.y >= 0.0 ? 1e-6 : -1e-6) : rd.y,
+            abs(rd.z) < 1e-6 ? (rd.z >= 0.0 ? 1e-6 : -1e-6) : rd.z
+        );
+        vec3 inv_rd = 1.0 / safe_rd;
+        vec3 t0 = b_min * inv_rd;
+        vec3 t1 = b_max * inv_rd;
+        vec3 t_lo = min(t0, t1);
+        vec3 t_hi = max(t0, t1);
+        float t_enter = max(max(t_lo.x, t_lo.y), t_lo.z);
+        float t_exit = min(min(t_hi.x, t_hi.y), t_hi.z);
 
-                for (int s = 0; s < 56; ++s) {
-                    vec3 d_c = (vec3(cell) + 0.5) - C_vox;
-                    if (dot(d_c, d_c) <= R_vox * R_vox) {
-                        hit_vox = true;
-                        break;
-                    }
-                    if (t_enter + t_cur * v_sz > t_exit) {
-                        break;
-                    }
-                    if (t_max.x < t_max.y) {
-                        if (t_max.x < t_max.z) {
-                            t_cur = t_max.x;
-                            t_max.x += t_delta.x;
-                            cell.x += step_i.x;
-                            hit_n = vec3(-float(step_i.x), 0.0, 0.0);
-                        } else {
-                            t_cur = t_max.z;
-                            t_max.z += t_delta.z;
-                            cell.z += step_i.z;
-                            hit_n = vec3(0.0, 0.0, -float(step_i.z));
-                        }
-                    } else {
-                        if (t_max.y < t_max.z) {
-                            t_cur = t_max.y;
-                            t_max.y += t_delta.y;
-                            cell.y += step_i.y;
-                            hit_n = vec3(0.0, -float(step_i.y), 0.0);
-                        } else {
-                            t_cur = t_max.z;
-                            t_max.z += t_delta.z;
-                            cell.z += step_i.z;
-                            hit_n = vec3(0.0, 0.0, -float(step_i.z));
-                        }
-                    }
-                }
+        if (t_exit > max(t_enter, 0.05)) {
+            float edge_w = max(0.032, he * 0.055);
+            // Ön yüz (t_enter) ve arka yüz (t_exit) kenar uzaklığı: 12 kenarın tamamı net görünür
+            vec3 p_front = abs(rd * max(t_enter, 0.0) - b_center);
+            vec3 d_front = max(vec3(he) - p_front, vec3(0.0));
+            // Bir noktada 3 eksenden en az 2'si kenara yakınsa o nokta 12 kenardan birindedir
+            float f_e1 = min(max(d_front.x, d_front.y), min(max(d_front.y, d_front.z), max(d_front.x, d_front.z)));
+            float wire_front = 1.0 - smoothstep(edge_w * 0.45, edge_w, f_e1);
 
-                if (hit_vox) {
-                    vec3 hit_p = p_start + rd * t_cur;
-                    vec3 f_uv = fract(hit_p);
-                    float edge_x = min(f_uv.x, 1.0 - f_uv.x);
-                    float edge_y = min(f_uv.y, 1.0 - f_uv.y);
-                    float edge_z = min(f_uv.z, 1.0 - f_uv.z);
-                    float min_e = (abs(hit_n.x) > 0.5) ? min(edge_y, edge_z)
-                                : ((abs(hit_n.y) > 0.5) ? min(edge_x, edge_z) : min(edge_x, edge_y));
-                    float wire = smoothstep(0.11, 0.02, min_e);
-                    float shade = 0.58 + 0.42 * abs(hit_n.y) + 0.16 * hit_n.x;
-                    vec3 col = mix(vec3(0.16, 0.82, 1.0) * shade, vec3(0.95, 0.99, 1.0), wire);
-                    float alpha = clamp(0.14 + wire * 0.58, 0.0, 0.76);
-                    out_color = vec4(col, alpha);
-                    return;
-                }
+            vec3 p_back = abs(rd * t_exit - b_center);
+            vec3 d_back = max(vec3(he) - p_back, vec3(0.0));
+            float b_e1 = min(max(d_back.x, d_back.y), min(max(d_back.y, d_back.z), max(d_back.x, d_back.z)));
+            float wire_back = (1.0 - smoothstep(edge_w * 0.45, edge_w, b_e1)) * 0.40;
+
+            float wire = max(wire_front, wire_back);
+            if (wire > 0.02 || t_enter > 0.05) {
+                vec3 outline_col = mix(vec3(0.18, 0.86, 1.0), vec3(1.0, 0.95, 0.65), wire_front);
+                float alpha = clamp(0.07 + wire * 0.88, 0.0, 0.95);
+                out_color = vec4(outline_col, alpha);
+                return;
             }
         }
     }

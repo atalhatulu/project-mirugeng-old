@@ -648,7 +648,8 @@ impl MirugengApp {
         }
     }
 
-    fn try_place_active_item(&mut self) {
+    /// Aktif hotbar öğesinin nereye koyulacağını hesaplar (sağ tık ve 3B yerleştirme outline önizlemesi paylaşır).
+    pub(crate) fn compute_place_target(&self) -> Option<(glam::DVec3, glam::Vec3)> {
         let eye = self.player.eye_position_f64();
         let (fwd, _, _) = self.player.basis();
         let item = self.inventory.active_item();
@@ -682,7 +683,6 @@ impl MirugengApp {
         }
 
         let place_pos = if let Some((_, hit_p, norm)) = terrain_hit {
-            // Araziye yasla: 1 m bloklar tam 0.5 m / 1 m ızgaraya, meşale/fener tam yüzeye oturur
             let raw = hit_p + norm.as_dvec3() * 0.02;
             let bottom_y = if norm.y > 0.5 {
                 raw.y
@@ -717,9 +717,16 @@ impl MirugengApp {
             };
             glam::DVec3::new(nx, ny, nz)
         } else {
-            return;
+            return None;
         };
 
-        self.inventory.place(item, place_pos, -self.player.yaw);
+        Some((place_pos, he))
+    }
+
+    fn try_place_active_item(&mut self) {
+        if let Some((place_pos, _)) = self.compute_place_target() {
+            let item = self.inventory.active_item();
+            self.inventory.place(item, place_pos, -self.player.yaw);
+        }
     }
 }

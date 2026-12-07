@@ -80,11 +80,10 @@ impl MirugengApp {
                 self.refresh_menu();
                 self.hud_timer = Instant::now();
             }
-        } else if self.show_hud
-            && (self.total_frames == 0
-                || self.menu_dirty
-                || (self.screenshot_path.is_some() && self.total_frames == 30)
-                || self.hud_timer.elapsed().as_secs_f32() >= 0.12)
+        } else if self.total_frames == 0
+            || self.menu_dirty
+            || (self.screenshot_path.is_some() && self.total_frames == 30)
+            || (self.show_hud && self.hud_timer.elapsed().as_secs_f32() >= 0.12)
         {
             if let Some(state) = self.render.as_ref() {
                 if self.current_fps < 1.0 && self.fps_frames > 0 {
@@ -112,6 +111,17 @@ impl MirugengApp {
         let overlay_open =
             self.menu_open || self.map_open || self.inventory.open || self.start_screen.is_some();
         let (seed_ox, seed_oz) = seed_planet_offset(self.seed);
+        let brush_sphere = if !overlay_open {
+            self.compute_place_target()
+                .map(|(pos, he)| {
+                    let center = glam::DVec3::new(pos.x, pos.y + he.y as f64, pos.z);
+                    let rel = (center - eye_f64).as_vec3();
+                    [rel.x, rel.y, rel.z, he.x.max(he.y).max(he.z)]
+                })
+                .unwrap_or([0.0; 4])
+        } else {
+            [0.0; 4]
+        };
 
         let Some(state) = self.render.as_mut() else {
             return;
@@ -167,8 +177,6 @@ impl MirugengApp {
             2 => 0.00024, // YUKSEK (~12.3 km)
             _ => 0.00014, // ULTRA (~24.6 km)
         } * (1.0 + overcast * 1.65);
-
-        let brush_sphere = [0.0; 4];
 
         let cam_surf_y = sample_landscape_height_m(eye.x, eye.z, self.seed);
         let in_or_near_water = self.world.is_water_at(eye)
