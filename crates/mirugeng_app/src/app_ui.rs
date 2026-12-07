@@ -288,6 +288,14 @@ impl MirugengApp {
             discovery_label,
         };
         draw_debug_hud(&mut self.hud_canvas, &view);
+        if let Some((ref label, accent)) = self.look_label {
+            let w = (label.chars().count() * 6 + 14).min(276);
+            self.hud_canvas
+                .fill_rect(0, 178, w, 18, mirugeng_render::HUD_BG);
+            self.hud_canvas.fill_rect(0, 178, 3, 18, accent);
+            self.hud_canvas
+                .draw_text_at(7, 183, label, mirugeng_render::HUD_WHITE, 1);
+        }
         crate::inventory::draw_hotbar_strip(&mut self.hud_canvas, &self.inventory);
         crate::console::draw_console_overlay(&mut self.hud_canvas, &self.console);
         if let Some(state) = self.render.as_mut() {

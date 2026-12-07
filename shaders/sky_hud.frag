@@ -1008,6 +1008,41 @@ void main() {
         }
     }
 
+    // 3b. Crosshair sağ kenarında bakılan hedef etiketi (hud_data satır 176..200)
+    {
+        ivec2 tip_orig = ivec2(img_size.x / 2 + 18, img_size.y / 2 - 11);
+        ivec2 tp = pixel - tip_orig;
+        if (tp.x >= 0 && tp.x < 280 && tp.y >= 0 && tp.y < 24) {
+            uint idx = uint((176 + tp.y) * 512 + tp.x);
+            uint code = (hud_data[idx >> 2u] >> ((idx & 3u) * 8u)) & 0xFFu;
+            if (code == 1u) {
+                out_color = vec4(0.03, 0.05, 0.09, 0.80);
+                return;
+            } else if (code == 2u) {
+                out_color = vec4(0.01, 0.02, 0.04, 0.92);
+                return;
+            } else if (code == 3u) {
+                out_color = vec4(0.96, 0.98, 1.00, 1.0);
+                return;
+            } else if (code == 4u) {
+                out_color = vec4(1.00, 0.86, 0.38, 1.0);
+                return;
+            } else if (code == 5u) {
+                out_color = vec4(0.42, 0.95, 0.58, 1.0);
+                return;
+            } else if (code == 9u) {
+                out_color = vec4(0.98, 0.38, 0.36, 1.0);
+                return;
+            } else if (code == 11u) {
+                out_color = vec4(0.32, 0.88, 0.98, 1.0);
+                return;
+            } else if (code == 12u) {
+                out_color = vec4(0.68, 0.75, 0.86, 1.0);
+                return;
+            }
+        }
+    }
+
     if (scene.screen_hud_params.z > 0.5 && pixel.x < 512 && pixel.y < 176) {
         uint idx = uint(pixel.y * 512 + pixel.x);
         uint code = (hud_data[idx >> 2u] >> ((idx & 3u) * 8u)) & 0xFFu;
@@ -1035,7 +1070,8 @@ void main() {
         vec4 p_far = scene.inv_view_proj * vec4(ndc, 0.5, 1.0);
         vec3 rd = normalize(p_far.xyz / p_far.w);
         vec3 b_center = scene.brush_sphere.xyz;
-        bool is_break_box = (scene.brush_sphere.w > 1.5);
+        bool is_inspect_box = (scene.brush_sphere.w > 2.5);
+        bool is_break_box = (!is_inspect_box && scene.brush_sphere.w > 1.5);
         vec3 he = max(scene.point_light_meta.yzw, vec3(0.08));
         vec3 b_min = b_center - he;
         vec3 b_max = b_center + he;
@@ -1054,7 +1090,8 @@ void main() {
         float t_exit = min(min(t_hi.x, t_hi.y), t_hi.z);
 
         if (t_exit > max(t_enter, 0.05)) {
-            float edge_w = 0.036;
+            float min_he = min(he.x, min(he.y, he.z));
+            float edge_w = is_inspect_box ? clamp(min_he * 0.12, 0.012, 0.032) : 0.036;
             vec3 p_front = abs(rd * max(t_enter, 0.0) - b_center);
             vec3 d_front = max(he - p_front, vec3(0.0));
             float f_e1 = min(max(d_front.x, d_front.y), min(max(d_front.y, d_front.z), max(d_front.x, d_front.z)));
@@ -1063,26 +1100,28 @@ void main() {
             vec3 p_back = abs(rd * t_exit - b_center);
             vec3 d_back = max(he - p_back, vec3(0.0));
             float b_e1 = min(max(d_back.x, d_back.y), min(max(d_back.y, d_back.z), max(d_back.x, d_back.z)));
-            float wire_back = (1.0 - smoothstep(edge_w * 0.45, edge_w, b_e1)) * 0.40;
+            float wire_back = (1.0 - smoothstep(edge_w * 0.45, edge_w, b_e1)) * (is_inspect_box ? 0.25 : 0.40);
 
-            // Çoklu blok sürüklerken yüzeyde 1 m alt-ızgara çizgileri göster
+            // Çoklu blok sürüklerken yüzeyde 1 m alt-ızgara çizgileri göster (hedef çerçevesinde değil)
             float grid_line = 0.0;
-            if (he.x > 0.6 || he.y > 0.6 || he.z > 0.6) {
+            if (!is_inspect_box && (he.x > 0.6 || he.y > 0.6 || he.z > 0.6)) {
                 vec3 pf_loc = (rd * max(t_enter, 0.0) - b_min);
                 vec3 gf = abs(fract(pf_loc + 0.5) - 0.5);
-                float g_min = min(gf.x, min(gf.y, gf.z));
-                // Kutu yüzeyi boyunca ikincil 1 m ızgara
                 float g2 = (d_front.x < 0.01) ? min(gf.y, gf.z) : ((d_front.y < 0.01) ? min(gf.x, gf.z) : min(gf.x, gf.y));
                 grid_line = (1.0 - smoothstep(0.012, 0.028, g2)) * 0.45;
-                float _unused = g_min;
             }
 
             float wire = max(max(wire_front, wire_back), grid_line);
-            if (wire > 0.02 || t_enter > 0.05) {
-                vec3 fill_c = is_break_box ? vec3(0.96, 0.24, 0.18) : vec3(0.18, 0.86, 1.0);
-                vec3 edge_c = is_break_box ? vec3(1.0, 0.55, 0.38) : vec3(1.0, 0.95, 0.65);
+            if (wire > 0.02 || (!is_inspect_box && t_enter > 0.05)) {
+                vec3 fill_c = is_inspect_box
+                    ? vec3(0.95, 0.97, 1.0)
+                    : (is_break_box ? vec3(0.96, 0.24, 0.18) : vec3(0.18, 0.86, 1.0));
+                vec3 edge_c = is_inspect_box
+                    ? vec3(1.0, 0.96, 0.72)
+                    : (is_break_box ? vec3(1.0, 0.55, 0.38) : vec3(1.0, 0.95, 0.65));
                 vec3 outline_col = mix(fill_c, edge_c, wire_front);
-                float alpha = clamp(0.08 + wire * 0.88, 0.0, 0.95);
+                float base_fill = is_inspect_box ? 0.02 : 0.08;
+                float alpha = clamp(base_fill + wire * 0.88, 0.0, 0.95);
                 out_color = vec4(outline_col, alpha);
                 return;
             }

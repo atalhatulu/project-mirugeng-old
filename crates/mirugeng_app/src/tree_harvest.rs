@@ -14,6 +14,21 @@ pub const TREE_MAX_HP: u8 = 4;
 pub const FALLEN_BRANCH_MAX_HP: u8 = 3;
 pub const ROLLING_LOG_MAX_HP: u8 = 3;
 
+/// Ağaç tür indeksine göre Türkçe görünen adını döndürür.
+#[inline]
+pub fn tree_species_label(species_idx: usize) -> &'static str {
+    let kind_idx = species_idx.saturating_sub(SPECIES_TREE_BASE) / TREE_LOD_COUNT;
+    match kind_idx {
+        1 => "HUS AGACI",
+        2 => "SONBAHAR MESESI",
+        3 => "SALKIM SOGUT",
+        4 => "CAM AGACI",
+        5 => "ORMAN AGACI",
+        6 => "AKASYA AGACI",
+        _ => "MESE AGACI",
+    }
+}
+
 /// Ağaç tür indeksine göre `(kabuk_rgb, yaprak_rgb)` parçacık ve gövde rengi döndürür.
 #[inline]
 pub fn tree_species_colors(species_idx: usize) -> ([f32; 3], [f32; 3]) {

@@ -175,6 +175,21 @@ impl MirugengApp {
             }
         }
 
+        let overlay_open =
+            self.menu_open || self.map_open || self.inventory.open || self.start_screen.is_some();
+        let look_target = if !overlay_open && !self.console.open {
+            self.compute_look_target()
+        } else {
+            None
+        };
+        let new_look_label = look_target
+            .as_ref()
+            .map(|(_, _, _, lbl, acc)| (lbl.clone(), *acc));
+        if new_look_label != self.look_label {
+            self.look_label = new_look_label;
+            self.menu_dirty = true;
+        }
+
         if self.start_screen.is_some() {
             if self.start_screen == Some(crate::start_menu::StartScreen::Loading)
                 || self.menu_dirty
@@ -223,32 +238,25 @@ impl MirugengApp {
         let show_hud = self.show_hud;
         let shadows_enabled = self.shadows_enabled;
         let cloud_mode = self.cloud_mode;
-        let overlay_open =
-            self.menu_open || self.map_open || self.inventory.open || self.start_screen.is_some();
         let (seed_ox, seed_oz) = seed_planet_offset(self.seed);
-        let (brush_sphere, preview_he) = if !overlay_open {
-            if let Some((center, he, is_break)) = self.compute_active_outline() {
-                if self.inventory.drag_place_start.is_some() {
-                    let s = self.inventory.build_scale().max(0.125);
-                    let dims = (
-                        ((he.x * 2.0) / s).round() as i32,
-                        ((he.y * 2.0) / s).round() as i32,
-                        ((he.z * 2.0) / s).round() as i32,
-                    );
-                    if self.inventory.drag_dims != Some(dims) {
-                        self.inventory.drag_dims = Some(dims);
-                        self.menu_dirty = true;
-                    }
-                } else if self.inventory.drag_dims.is_some() {
-                    self.inventory.drag_dims = None;
+        let (brush_sphere, preview_he) = if let Some((center, he, mode_w, _, _)) = look_target {
+            if self.inventory.drag_place_start.is_some() {
+                let s = self.inventory.build_scale().max(0.125);
+                let dims = (
+                    ((he.x * 2.0) / s).round() as i32,
+                    ((he.y * 2.0) / s).round() as i32,
+                    ((he.z * 2.0) / s).round() as i32,
+                );
+                if self.inventory.drag_dims != Some(dims) {
+                    self.inventory.drag_dims = Some(dims);
                     self.menu_dirty = true;
                 }
-                let rel = (center - eye_f64).as_vec3();
-                let mode_w = if is_break { 2.0 } else { 1.0 };
-                ([rel.x, rel.y, rel.z, mode_w], [he.x, he.y, he.z])
-            } else {
-                ([0.0; 4], [0.0; 3])
+            } else if self.inventory.drag_dims.is_some() {
+                self.inventory.drag_dims = None;
+                self.menu_dirty = true;
             }
+            let rel = (center - eye_f64).as_vec3();
+            ([rel.x, rel.y, rel.z, mode_w], [he.x, he.y, he.z])
         } else {
             ([0.0; 4], [0.0; 3])
         };

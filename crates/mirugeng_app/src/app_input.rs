@@ -1227,8 +1227,11 @@ impl MirugengApp {
         }
     }
 
-    /// Aktif önizleme / sürükleme kutusunun `(merkez, yarı_boyutlar, kırma_modu_mu)` bilgisini döndürür.
-    pub(crate) fn compute_active_outline(&self) -> Option<(glam::DVec3, glam::Vec3, bool)> {
+    /// Crosshair altındaki hedefi (canlı, yerleştirilmiş blok, devrik gövde/ağaç, dikili ağaç,
+    /// düşmüş eşya veya doğal arazi) tespit edip 3B outline kutusu + Türkçe etiketi döndürür.
+    /// `(merkez, yarı_boyutlar, mode_w [1=inşa, 2=kır, 3=hedef], etiket, vurgu_renk_kodu)`.
+    pub(crate) fn compute_look_target(&self) -> Option<(glam::DVec3, glam::Vec3, f32, String, u8)> {
+        use mirugeng_render::{HUD_CYAN, HUD_GOLD, HUD_GREEN, HUD_RED};
         let step = self.inventory.build_scale() as f64;
         let max_span = if step <= 0.25 { 16 } else { 12 };
         if let Some(start) = self.inventory.drag_break_start {
@@ -1241,16 +1244,199 @@ impl MirugengApp {
                 .unwrap_or(start);
             let (center, he, _) =
                 crate::inventory::InventoryState::compute_drag_cells(start, end, step, max_span);
-            return Some((center, he, true));
+            return Some((center, he, 2.0, "KIRMA ALANI".to_string(), HUD_RED));
         }
         if let Some(start) = self.inventory.drag_place_start {
             let end = self.compute_drag_place_end(start);
             let (center, he, _) =
                 crate::inventory::InventoryState::compute_drag_cells(start, end, step, max_span);
-            return Some((center, he, false));
+            return Some((center, he, 1.0, "INSA ALANI".to_string(), HUD_CYAN));
         }
-        self.compute_place_target()
-            .map(|(pos, he)| (glam::DVec3::new(pos.x, pos.y + he.y as f64, pos.z), he, false))
+
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        let holding_placeable = self
+            .inventory
+            .active_item()
+            .is_some_and(|k| k.is_placeable());
+
+        // 1. Canlılar (4.2 m)
+        if let Some((c_idx, _, _)) = self.creatures.raycast_creature(eye, fwd, 4.2) {
+            if let Some(c) = self.creatures.creatures.get(c_idx) {
+                let r = match c.kind {
+                    crate::creatures::CreatureKind::Butterfly => 0.30,
+                    crate::creatures::CreatureKind::Rabbit
+                    | crate::creatures::CreatureKind::Duck => 0.38,
+                    crate::creatures::CreatureKind::Fox => 0.52,
+                    crate::creatures::CreatureKind::Deer => 0.68,
+                } * c.scale;
+                let h = match c.kind {
+                    crate::creatures::CreatureKind::Butterfly => 0.24,
+                    crate::creatures::CreatureKind::Rabbit
+                    | crate::creatures::CreatureKind::Duck => 0.36,
+                    crate::creatures::CreatureKind::Fox => 0.48,
+                    crate::creatures::CreatureKind::Deer => 0.85,
+                } * c.scale;
+                let center = glam::DVec3::new(c.pos.x, c.pos.y + h as f64, c.pos.z);
+                return Some((
+                    center,
+                    glam::Vec3::new(r, h, r),
+                    3.0,
+                    format!("{} {}/{}", c.kind.label_tr(), c.hp, c.max_hp),
+                    HUD_RED,
+                ));
+            }
+        }
+
+        // 2. Yerdeki yatay ağaç gövdesi (5.5 m)
+        if let Some((log_idx, _, _)) = self.trees.raycast_rolling_log(eye, fwd, 5.5) {
+            if let Some(log) = self.trees.rolling_logs.get(log_idx) {
+                let hx = (log.axis_dir.x.abs() * log.length * 0.5).max(0.30);
+                let hz = (log.axis_dir.y.abs() * log.length * 0.5).max(0.30);
+                return Some((
+                    log.pos,
+                    glam::Vec3::new(hx, 0.28, hz),
+                    3.0,
+                    format!("AGAC GOVDESI {}/{}", log.hp, log.max_hp),
+                    HUD_GOLD,
+                ));
+            }
+        }
+
+        // 3. Yerdeki devrik ağaç (dalları kırpılmamış, 6.0 m)
+        if let Some((ft_idx, _, hit_pos)) = self.trees.raycast_fallen_tree(eye, fwd, 6.0) {
+            if let Some(ft) = self.trees.falling.get(ft_idx) {
+                return Some((
+                    hit_pos,
+                    glam::Vec3::splat(0.75),
+                    3.0,
+                    format!(
+                        "{} (DAL {}/{})",
+                        crate::tree_harvest::tree_species_label(ft.species_idx),
+                        ft.branch_hp,
+                        crate::tree_harvest::FALLEN_BRANCH_MAX_HP
+                    ),
+                    HUD_GREEN,
+                ));
+            }
+        }
+
+        // 4. Dikili ağaç gövdesi (6.5 m)
+        if let Some(hit) = crate::tree_harvest::raycast_tree_trunk(
+            eye,
+            fwd,
+            6.5,
+            self.cached_flora_anchor,
+            &self.cached_base_flora,
+            &self.trees.chopped,
+        ) {
+            let cy = eye
+                .y
+                .clamp(hit.base_pos.y + 0.75, hit.base_pos.y + 3.2 * hit.scale as f64);
+            let center = glam::DVec3::new(hit.base_pos.x, cy, hit.base_pos.z);
+            let he = glam::Vec3::new(0.55 * hit.scale, 0.90 * hit.scale, 0.55 * hit.scale);
+            return Some((
+                center,
+                he,
+                3.0,
+                crate::tree_harvest::tree_species_label(hit.species_idx).to_string(),
+                HUD_GREEN,
+            ));
+        }
+
+        // 5. Yerdeki düşmüş 3B eşyalar (4.5 m)
+        if let Some((d_idx, _, d_pos)) = self.effects.raycast_drop(eye, fwd, 4.5) {
+            if let Some(drop) = self.effects.drops.get(d_idx) {
+                return Some((
+                    d_pos,
+                    glam::Vec3::splat(0.24),
+                    3.0,
+                    format!("{} X{}", drop.kind.short_label(), drop.count),
+                    HUD_GOLD,
+                ));
+            }
+        }
+
+        // 6. Oyuncunun yerleştirdiği blok / cisim (8.0 m)
+        if let Some((o_idx, _, _)) = self.inventory.raycast_objects(eye, fwd, 8.0) {
+            if let Some(obj) = self.inventory.objects.get(o_idx) {
+                let lbl = obj.kind.short_label().to_string();
+                if holding_placeable {
+                    if let Some((pos, he)) = self.compute_place_target() {
+                        return Some((
+                            glam::DVec3::new(pos.x, pos.y + he.y as f64, pos.z),
+                            he,
+                            1.0,
+                            lbl,
+                            HUD_CYAN,
+                        ));
+                    }
+                }
+                let ohe = obj.half_extents();
+                return Some((
+                    glam::DVec3::new(obj.pos.x, obj.pos.y + ohe.y as f64, obj.pos.z),
+                    ohe + glam::Vec3::splat(0.015),
+                    3.0,
+                    lbl,
+                    HUD_CYAN,
+                ));
+            }
+        }
+
+        // 7. Doğal arazi (6.5 m)
+        let mut t = 0.4f32;
+        while t < 6.5 {
+            let p = eye + fwd.as_dvec3() * t as f64;
+            if self.world.is_solid_at(p.as_vec3()) {
+                let vx = (p.x / 0.125).floor() as i32;
+                let vy = (p.y / 0.125).floor() as i32;
+                let vz = (p.z / 0.125).floor() as i32;
+                let mat = self.world.get_voxel(vx, vy, vz);
+                use mirugeng_voxel::material;
+                let (lbl, accent) = match mat {
+                    material::STONE | material::MOSS_STONE | material::WET_GRAVEL => {
+                        ("TAS (KAZMA)", HUD_GOLD)
+                    }
+                    material::BASALT | material::VOLCANIC_SAND => ("BAZALT (KAZMA)", HUD_GOLD),
+                    material::CRYSTAL => ("KRISTAL (KAZMA)", HUD_CYAN),
+                    material::SAND => ("KUM", HUD_GOLD),
+                    material::SNOW => ("KAR", HUD_CYAN),
+                    material::WOOD
+                    | material::BIRCH_WOOD
+                    | material::LEAVES
+                    | material::BIRCH_LEAVES
+                    | material::AUTUMN_LEAVES => ("ODUN", HUD_GREEN),
+                    material::DIRT => ("TOPRAK", HUD_GREEN),
+                    _ => ("CIMEN / TOPRAK", HUD_GREEN),
+                };
+                if holding_placeable {
+                    if let Some((pos, he)) = self.compute_place_target() {
+                        return Some((
+                            glam::DVec3::new(pos.x, pos.y + he.y as f64, pos.z),
+                            he,
+                            1.0,
+                            lbl.to_string(),
+                            accent,
+                        ));
+                    }
+                }
+                return Some((p, glam::Vec3::splat(0.55), 3.0, lbl.to_string(), accent));
+            }
+            t += 0.08;
+        }
+
+        if holding_placeable {
+            return self.compute_place_target().map(|(pos, he)| {
+                (
+                    glam::DVec3::new(pos.x, pos.y + he.y as f64, pos.z),
+                    he,
+                    1.0,
+                    "YERLESTIR".to_string(),
+                    HUD_CYAN,
+                )
+            });
+        }
+        None
     }
 
     /// Aktif hotbar öğesinin nereye koyulacağını hesaplar (sağ tık ve 3B yerleştirme outline önizlemesi paylaşır).

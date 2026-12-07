@@ -271,6 +271,39 @@ impl WorldEffects {
 
     /// Aktif düşen eşya, parçacık veya viewmodel animasyonu varsa `true` döndürür.
     #[inline]
+    /// Oyuncu görüş ışınına denk gelen yerdeki en yakın düşmüş eşyayı (`idx, dist, pos`) döndürür.
+    pub fn raycast_drop(
+        &self,
+        origin: DVec3,
+        dir: Vec3,
+        max_dist: f32,
+    ) -> Option<(usize, f32, DVec3)> {
+        let d = dir.normalize_or_zero().as_dvec3();
+        if d.length_squared() < 1e-12 || max_dist <= 0.0 {
+            return None;
+        }
+        let max_d = max_dist as f64;
+        let radius = 0.28f64;
+        let mut best: Option<(usize, f32, DVec3)> = None;
+        for (idx, drop) in self.drops.iter().enumerate() {
+            let oc = origin - drop.pos;
+            let b = oc.dot(d);
+            let c = oc.length_squared() - radius * radius;
+            let disc = b * b - c;
+            if disc < 0.0 {
+                continue;
+            }
+            let t = (-b - disc.sqrt()).max(0.0);
+            if t <= max_d && (-b + disc.sqrt()) >= 0.0 {
+                let dist = t as f32;
+                if best.map_or(true, |(_, bd, _)| dist < bd) {
+                    best = Some((idx, dist, drop.pos));
+                }
+            }
+        }
+        best
+    }
+
     pub fn has_active_fx(&self) -> bool {
         !self.drops.is_empty() || !self.particles.is_empty() || self.viewmodel.is_animating()
     }
