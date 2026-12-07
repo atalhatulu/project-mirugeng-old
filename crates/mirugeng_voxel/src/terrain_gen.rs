@@ -12,6 +12,8 @@ use crate::terrain_noise::{
 const ENABLE_FLORA_AND_TREES: bool = true;
 /// Prosedürel ağaçlar artık arazi chunk'larına gömülmez; chunk'tan bağımsız çok-LOD'lu instanced sistemde çizilir.
 const ENABLE_TERRAIN_TREES: bool = false;
+/// Düz dikey şelale perdesi şimdilik kapalı (gerçek dinamik sıvı akışı eklendiğinde açılacak).
+const ENABLE_WATERFALL_CASCADES: bool = false;
 
 #[inline]
 #[allow(clippy::too_many_arguments)]
@@ -416,6 +418,7 @@ fn compute_column_map(
 /// Yüksek rakımlı nehir/göl suları (`local_water_y > LANDSCAPE_WATER_Y_M + 1.0` ve `surf_h < local_water_y`)
 /// dik bir yokuş/uçurum düşüşüne komşu olduğunda, havada asılı su kesintisi yerine uçurum boyunca
 /// aşağı dökülen dikey şelale su sütunları üretir.
+#[cfg_attr(not(test), allow(dead_code))]
 fn compute_waterfall_cascade_ys(
     heights: &[f32; PADDED_SIZE * PADDED_SIZE],
     water_ys: &[f32; PADDED_SIZE * PADDED_SIZE],
@@ -550,7 +553,7 @@ pub fn generate_landscape_chunk_ex(
 
     // 2. Saf arazi, kaya katmanları, sahil, su, şelale dökümü ve 3B mağaralar/kristal grottolar
     if base_y - voxel_m <= max_h.max(max_water_y) {
-        let cascade_water_ys = if max_water_y > LANDSCAPE_WATER_Y_M + 1.0 {
+        let cascade_water_ys = if ENABLE_WATERFALL_CASCADES && max_water_y > LANDSCAPE_WATER_Y_M + 1.0 {
             compute_waterfall_cascade_ys(&heights, &water_ys, voxel_m)
         } else {
             water_ys
