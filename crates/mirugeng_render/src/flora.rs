@@ -819,13 +819,13 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         let cuff = [0.14, 0.24, 0.36];
         let bracer = [0.42, 0.26, 0.14];
         let buckle = [0.78, 0.64, 0.32];
-        // Katmanlı gömlek kolu & dikişli manşet
+        // Katmanlı gömlek kolu & dikişli manşet (+X = sağ elin iç/sol tarafı, sağ-elli baz [-R, +U, +F])
         add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.14, 0.098, 0.15, -0.098, 0.098, 0.0, 0.0, 0.90, 0.96, sleeve, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, -0.04, -0.14, 0.045, 0.145, 0.075, 0.104, 0.0, 0.0, 0.94, 0.99, sleeve_hi, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.04, -0.14, 0.045, 0.145, 0.075, 0.104, 0.0, 0.0, 0.94, 0.99, sleeve_hi, 0.0);
         add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.015, 0.105, 0.032, -0.105, 0.105, 0.0, 0.0, 0.92, 0.98, cuff, 0.0);
         // Deri bileklik & pirinç toka
         add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.075, 0.088, 0.034, -0.088, 0.088, 0.0, 0.0, 0.92, 0.98, bracer, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, -0.085, 0.075, 0.012, 0.018, -0.022, 0.022, 0.0, 0.0, 0.96, 1.0, buckle, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.085, 0.075, 0.012, 0.018, -0.022, 0.022, 0.0, 0.0, 0.96, 1.0, buckle, 0.0);
         // Önkol (üst tonlu + alt gölgeli kas kütlesi)
         add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.21, 0.080, 0.115, -0.040, 0.082, 0.0, 0.0, 0.94, 1.0, skin, 0.0);
         add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.20, 0.078, 0.115, -0.082, -0.038, 0.0, 0.0, 0.90, 0.95, skin_shade, 0.0);
@@ -835,12 +835,12 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         for fi in 0..4 {
             let fy = 0.056 - (fi as f32) * 0.038;
             let fz = 0.445 - (fi as f32) * 0.005;
-            add_voxel_box(&mut verts, &mut idxs, base_v, -0.01, fz, 0.068, 0.028, fy - 0.016, fy + 0.016, 0.0, 0.0, 0.94, 1.0, skin, 0.0);
-            add_voxel_box(&mut verts, &mut idxs, base_v, -0.062, fz - 0.015, 0.022, 0.022, fy - 0.014, fy + 0.014, 0.0, 0.0, 0.91, 0.96, skin_shade, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.01, fz, 0.068, 0.028, fy - 0.016, fy + 0.016, 0.0, 0.0, 0.94, 1.0, skin, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.062, fz - 0.015, 0.022, 0.022, fy - 0.014, fy + 0.014, 0.0, 0.0, 0.91, 0.96, skin_shade, 0.0);
         }
         // Belirgin başparmak + tırnak
-        add_voxel_box(&mut verts, &mut idxs, base_v, -0.090, 0.355, 0.030, 0.052, 0.028, 0.095, 0.0, 0.0, 0.95, 1.0, skin_hi, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, -0.092, 0.398, 0.024, 0.018, 0.068, 0.098, 0.0, 0.0, 0.96, 1.0, skin_shade, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.090, 0.355, 0.030, 0.052, 0.028, 0.095, 0.0, 0.0, 0.95, 1.0, skin_hi, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.092, 0.398, 0.024, 0.018, 0.068, 0.098, 0.0, 0.0, 0.96, 1.0, skin_shade, 0.0);
         finish_species(SPECIES_VM_HAND, vs, is, &idxs);
     }
 

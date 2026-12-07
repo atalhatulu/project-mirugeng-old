@@ -76,8 +76,8 @@ void main() {
         } else {
             pitch = inst_rot_color.x;
         }
-        vec3 swung = rotate_vm_euler(local, pitch, yaw, roll);
-        vec3 swung_n = normalize(rotate_vm_euler(n_loc, pitch, yaw, roll));
+        vec3 swung = rotate_vm_euler(local, pitch, -yaw, -roll);
+        vec3 swung_n = normalize(rotate_vm_euler(n_loc, pitch, -yaw, -roll));
 
         vec4 p_c = scene.inv_view_proj * vec4(0.0, 0.0, 0.5, 1.0);
         vec3 cam_fwd = normalize(p_c.xyz / p_c.w);
@@ -85,11 +85,12 @@ void main() {
         vec3 cam_right = normalize(cross(cam_fwd, up_ref));
         vec3 cam_up = normalize(cross(cam_right, cam_fwd));
 
-        vec3 rel_pos = cam_right * (inst_pos_scale.x + swung.x)
+        // Sağ-elli ortonormal baz: [-cam_right, +cam_up, +cam_fwd] (det = +1 -> üçgen sarımı ve ön yüzler korunur!)
+        vec3 rel_pos = cam_right * (inst_pos_scale.x - swung.x)
                      + cam_up    * (inst_pos_scale.y + swung.y)
                      + cam_fwd   * (inst_pos_scale.z + swung.z);
         vec3 world_pos = scene.cam_pos_time.xyz + rel_pos;
-        vec3 rot_n = normalize(cam_right * swung_n.x + cam_up * swung_n.y + cam_fwd * swung_n.z);
+        vec3 rot_n = normalize(-cam_right * swung_n.x + cam_up * swung_n.y + cam_fwd * swung_n.z);
 
         v_rel_pos = rel_pos;
         v_world_pos = world_pos;
