@@ -239,6 +239,66 @@ impl MirugengApp {
                                 }
                                 return;
                             }
+                            // Minecraft tarzı komut/sohbet konsolu açıkken tüm klavye metin girişine gider
+                            if self.console.open {
+                                if event.state == ElementState::Pressed {
+                                    match code {
+                                        KeyCode::Escape => {
+                                            self.console.close();
+                                            self.set_cursor_lock(true);
+                                            self.menu_dirty = true;
+                                        }
+                                        KeyCode::Enter | KeyCode::NumpadEnter => {
+                                            if let Some(act) = self.console.submit() {
+                                                self.execute_console_action(act);
+                                            }
+                                            self.set_cursor_lock(true);
+                                            self.menu_dirty = true;
+                                        }
+                                        KeyCode::Backspace => {
+                                            self.console.backspace();
+                                            self.menu_dirty = true;
+                                        }
+                                        KeyCode::ArrowUp => {
+                                            self.console.history_up();
+                                            self.menu_dirty = true;
+                                        }
+                                        KeyCode::ArrowDown => {
+                                            self.console.history_down();
+                                            self.menu_dirty = true;
+                                        }
+                                        _ => {
+                                            if let Some(txt) = event.text.as_ref() {
+                                                for ch in txt.chars() {
+                                                    self.console.push_char(ch);
+                                                }
+                                                self.menu_dirty = true;
+                                            }
+                                        }
+                                    }
+                                }
+                                return;
+                            }
+                            // Komut satırını aç (`/` veya `Enter` — Türkçe Q klavyede Shift+7 dahil!)
+                            if event.state == ElementState::Pressed
+                                && !event.repeat
+                                && !self.menu_open
+                                && !self.map_open
+                                && !self.inventory.open
+                            {
+                                let is_slash = code == KeyCode::Slash
+                                    || code == KeyCode::NumpadDivide
+                                    || event.text.as_deref() == Some("/");
+                                let is_enter =
+                                    code == KeyCode::Enter || code == KeyCode::NumpadEnter;
+                                if is_slash || is_enter {
+                                    self.console.open_with(if is_slash { "/" } else { "" });
+                                    self.pressed_keys.clear();
+                                    self.set_cursor_lock(false);
+                                    self.menu_dirty = true;
+                                    return;
+                                }
+                            }
                             if code == KeyCode::Escape {
                                 if !event.repeat {
                                     if self.map_open {
@@ -682,6 +742,7 @@ impl MirugengApp {
                 && !self.menu_open
                 && !self.map_open
                 && !self.inventory.open
+                && !self.console.open
                 && (self.cursor_locked || self.right_mouse_looking)
             {
                 self.saw_raw_motion = true;
@@ -1034,6 +1095,94 @@ impl MirugengApp {
             }
             self.inventory.place(item, place_pos, yaw, scale);
             self.menu_dirty = true;
+        }
+    }
+
+    fn execute_console_action(&mut self, action: crate::console::ConsoleAction) {
+        use crate::console::ConsoleAction;
+        match action {
+            ConsoleAction::SetGameMode { survival } => {
+                self.inventory.survival_mode = survival;
+                if !survival {
+                    self.console
+                        .push_log("OYUN MODU: YARATICI (CREATIVE - SINIRSIZ)", false);
+                    self.inventory.set_toast("MOD: YARATICI");
+                } else {
+                    self.player.fly_mode = false;
+                    self.console
+                        .push_log("OYUN MODU: HAYATTA KALMA (SURVIVAL)", false);
+                    self.inventory.set_toast("MOD: HAYATTA KALMA");
+                }
+            }
+            ConsoleAction::SetTime(ang) => {
+                self.sun_angle = ang;
+                self.console
+                    .push_log(format!("SAAT GUNCELLENDI (GUNES={:.2})", ang), false);
+            }
+            ConsoleAction::SetWeather(mode) => {
+                self.weather.mode = mode;
+                self.console
+                    .push_log(format!("HAVA DURUMU: {}", mode.label()), false);
+            }
+            ConsoleAction::GiveItem { item, count } => {
+                if let Some(kind) = item {
+                    self.inventory.add_item(kind, count);
+                    self.console.push_log(
+                        format!("VERILDI: {} X{}", kind.short_label(), count),
+                        false,
+                    );
+                    self.inventory
+                        .set_toast(format!("+{} {}", count, kind.short_label()));
+                } else {
+                    for &kind in &crate::inventory::ALL_ITEMS {
+                        self.inventory.add_item(kind, count);
+                    }
+                    self.console
+                        .push_log(format!("TUM ESYALARDAN X{} VERILDI", count), false);
+                    self.inventory.set_toast(format!("+{} TUM ESYALAR", count));
+                }
+            }
+            ConsoleAction::Teleport(x, y, z) => {
+                self.player.feet_pos = glam::DVec3::new(x, y, z);
+                self.player.vel_y = 0.0;
+                self.player.grounded = false;
+                self.console
+                    .push_log(format!("ISINLANDI: {:.1}, {:.1}, {:.1}", x, y, z), false);
+            }
+            ConsoleAction::ToggleFly => {
+                self.player.fly_mode = !self.player.fly_mode;
+                self.player.vel_y = 0.0;
+                self.console.push_log(
+                    if self.player.fly_mode {
+                        "UCUS MODU: ACIK"
+                    } else {
+                        "UCUS MODU: KAPALI"
+                    },
+                    false,
+                );
+            }
+            ConsoleAction::ClearLog => {
+                self.console.log.clear();
+            }
+            ConsoleAction::Help => {
+                self.console.push_log(
+                    "/GAMEMODE CREATIVE|SURVIVAL (/GM C|S|0|1)",
+                    false,
+                );
+                self.console
+                    .push_log("/GIVE TAS|AHSAP|FENER|ALL [ADET]  |  /FLY", false);
+                self.console.push_log(
+                    "/TIME SET DAY|NOON|SUNSET|NIGHT  |  /WEATHER CLEAR|RAIN|SNOW",
+                    false,
+                );
+                self.console.push_log("/TP X Y Z  |  /CLEAR", false);
+            }
+            ConsoleAction::Chat(msg) => {
+                self.console.push_log(format!("SEN: {}", msg), false);
+            }
+            ConsoleAction::Error(err) => {
+                self.console.push_log(err, true);
+            }
         }
     }
 }

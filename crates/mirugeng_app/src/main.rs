@@ -9,6 +9,7 @@ mod app_input;
 mod app_render;
 mod app_ui;
 mod app_world;
+mod console;
 mod creatures;
 mod inventory;
 mod player;
@@ -139,6 +140,7 @@ pub(crate) struct MirugengApp {
         mirugeng_render::flora::FLORA_SPECIES_COUNT],
     pub(crate) creatures: creatures::CreatureSystem,
     pub(crate) inventory: inventory::InventoryState,
+    pub(crate) console: console::ConsoleState,
     pub(crate) cursor_pos: (f32, f32),
     pub(crate) hovered_menu_idx: Option<usize>,
     pub(crate) weather: WeatherSystem,
@@ -343,6 +345,7 @@ impl MirugengApp {
             merged_flora_scratch: std::array::from_fn(|_| Vec::new()),
             creatures: creatures::CreatureSystem::new(seed),
             inventory: inventory::InventoryState::new(),
+            console: console::ConsoleState::new(),
             cursor_pos: (0.0, 0.0),
             hovered_menu_idx: None,
             weather: WeatherSystem::default(),

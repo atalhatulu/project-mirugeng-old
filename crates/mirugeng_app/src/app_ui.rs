@@ -289,6 +289,7 @@ impl MirugengApp {
         };
         draw_debug_hud(&mut self.hud_canvas, &view);
         crate::inventory::draw_hotbar_strip(&mut self.hud_canvas, &self.inventory);
+        crate::console::draw_console_overlay(&mut self.hud_canvas, &self.console);
         if let Some(state) = self.render.as_mut() {
             state.pipeline.update_hud(self.hud_canvas.as_bytes());
         }
