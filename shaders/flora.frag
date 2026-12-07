@@ -342,25 +342,31 @@ void main() {
         lit = firefly_glow * (0.35 + 2.4 * v_ao) * night_boost;
     }
 
-    // Sabah/akşam vadi sisi + Rayleigh/Mie güneş in-scattering (voxel_mesh.frag ile uyumlu HDR lineer çıkış)
+    // Adaptif orman & vadi sisi + Rayleigh/Mie güneş in-scattering (voxel_mesh.frag ile %100 uyumlu!)
     float time = scene.cam_pos_time.w;
-    float twilight_mist = smoothstep(-0.14, 0.06, sun_dir.y) * (1.0 - smoothstep(0.16, 0.44, sun_dir.y));
-    float mist_boost = 1.0 + twilight_mist * 1.45 + scene.weather_params.x * 0.65;
-    float mist_wisp = 0.82 + 0.36 * noise2(v_world_pos.xz * 0.0028 + vec2(time * 0.015, -time * 0.009));
-    float h_falloff = exp(-max(v_world_pos.y - 64.0, 0.0) * 0.0052);
-    float fog_f = 1.0 - exp(-max(dist - 36.0, 0.0) * scene.fog_color_density.w * (0.85 + 0.55 * h_falloff * mist_boost * mist_wisp));
+    float twilight_mist = smoothstep(-0.14, 0.06, sun_dir.y) * (1.0 - smoothstep(0.16, 0.48, sun_dir.y));
+    float mist_boost = 1.0 + twilight_mist * 1.55 + scene.weather_params.x * 0.85;
+    vec2 mist_drift = vec2(time * 0.022, -time * 0.014);
+    float mist_wisp = 0.72
+        + 0.34 * noise2(v_world_pos.xz * 0.0085 + mist_drift)
+        + 0.22 * noise2(v_world_pos.xz * 0.024 - mist_drift * 1.6);
+    float h_falloff = exp(-max(v_world_pos.y - 64.0, 0.0) * 0.0095);
+    float cam_h_thin = exp(-max(scene.cam_pos_time.y - 64.0, 0.0) * 0.008);
+    float near_haze = max(dist - 22.0, 0.0) * 0.00185 * h_falloff * cam_h_thin * mist_boost * mist_wisp;
+    float far_haze = max(dist - 32.0, 0.0) * scene.fog_color_density.w * (0.85 + 0.55 * h_falloff * mist_boost);
+    float fog_f = 1.0 - exp(-(near_haze + far_haze));
 
     float sdot_raw = dot(rd, sun_dir);
     const float g_mie = 0.76;
     float hg_mie = (1.0 - g_mie * g_mie) / (4.0 * 3.14159265 * pow(max(1.0 + g_mie * g_mie - 2.0 * g_mie * sdot_raw, 0.01), 1.5));
     float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
-    float sun_scatter = clamp(pow(max(dot(rd, light_dir), 0.0), 5.0) * 0.65 + hg_mie * 0.16, 0.0, 1.0) * mix(0.25, 1.0, vis);
-    vec3 mist_sun_tint = mix(vec3(0.68, 0.76, 0.88), vec3(1.00, 0.76, 0.56), twilight_mist * smoothstep(-0.3, 0.8, sdot_raw));
-    vec3 valley_mist_col = mix(vec3(0.010, 0.018, 0.040), mist_sun_tint, day_t);
-    vec3 fog_base = mix(scene.fog_color_density.xyz, valley_mist_col, h_falloff * (0.35 + 0.25 * twilight_mist));
-    vec3 scatter_col = is_day ? mix(vec3(1.00, 0.84, 0.60), vec3(1.06, 0.54, 0.22), sunset_t) : vec3(0.14, 0.22, 0.44);
-    vec3 fog_col = mix(fog_base, scatter_col, sun_scatter * (is_day ? 0.34 : 0.14) * (1.0 - overcast * 0.80));
-    vec3 col = mix(lit, fog_col, clamp(fog_f, 0.0, 0.88));
+    float sun_scatter = clamp(pow(max(dot(rd, light_dir), 0.0), 4.0) * 0.72 + hg_mie * 0.18, 0.0, 1.0) * mix(0.32, 1.0, vis);
+    vec3 mist_sun_tint = mix(vec3(0.70, 0.78, 0.90), vec3(1.04, 0.78, 0.54), max(twilight_mist, 0.28) * smoothstep(-0.3, 0.8, sdot_raw));
+    vec3 valley_mist_col = mix(vec3(0.012, 0.020, 0.044), mist_sun_tint, day_t);
+    vec3 fog_base = mix(scene.fog_color_density.xyz, valley_mist_col, h_falloff * (0.42 + 0.28 * twilight_mist));
+    vec3 scatter_col = is_day ? mix(vec3(1.04, 0.86, 0.58), vec3(1.08, 0.58, 0.26), sunset_t) : vec3(0.14, 0.22, 0.44);
+    vec3 fog_col = mix(fog_base, scatter_col, sun_scatter * (is_day ? 0.44 : 0.16) * (1.0 - overcast * 0.78));
+    vec3 col = mix(lit, fog_col, clamp(fog_f, 0.0, 0.90));
 
     out_color = vec4(max(col, vec3(0.0)), 1.0);
 }

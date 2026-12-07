@@ -975,21 +975,25 @@ void main() {
         : 1.0 - 0.5 * b_dy;
     float valley_optical = fog_dist * (base_sigma * 0.42) * exp(-H_FALLOFF * cam_h) * clamp(height_integral, 0.0, 2.4);
 
-    // Sabah / akşam nemli vadi sisi (alçak vadilerde yoğunlaşan organik pus katmanı)
-    float twilight_mist = smoothstep(-0.14, 0.06, sun_dir.y) * (1.0 - smoothstep(0.16, 0.44, sun_dir.y));
-    float mist_boost = 1.0 + twilight_mist * 1.45 + scene.weather_params.x * 0.65;
-    const float MIST_H_FALLOFF = 0.0068;
+    // Sabah / akşam + yakın-orta orman zeminine süzülen canlı adaptif pus katmanı (22..220 m derinlik ayrımı!)
+    float twilight_mist = smoothstep(-0.14, 0.06, sun_dir.y) * (1.0 - smoothstep(0.16, 0.48, sun_dir.y));
+    float mist_boost = 1.0 + twilight_mist * 1.55 + scene.weather_params.x * 0.85;
+    const float MIST_H_FALLOFF = 0.0095;
     float mist_b_dy = MIST_H_FALLOFF * dy;
     float mist_integral = (abs(mist_b_dy) > 0.001)
         ? (1.0 - exp(-mist_b_dy)) / mist_b_dy
         : 1.0 - 0.5 * mist_b_dy;
-    float mist_wisp = 0.82 + 0.36 * noise2(v_world_pos.xz * 0.0028 + vec2(time * 0.015, -time * 0.009));
-    float valley_mist_opt = max(dist - 42.0, 0.0)
-        * (min(base_sigma, 0.00036) * 0.72 * mist_boost * mist_wisp)
+    vec2 mist_drift = vec2(time * 0.022, -time * 0.014);
+    float mist_wisp = 0.72
+        + 0.34 * noise2(v_world_pos.xz * 0.0085 + mist_drift)
+        + 0.22 * noise2(v_world_pos.xz * 0.024 - mist_drift * 1.6);
+    float ground_haze_sigma = 0.00185 * mist_boost * mist_wisp * exp(-max(cam_pos.y - 64.0, 0.0) * 0.008);
+    float valley_mist_opt = max(dist - 22.0, 0.0)
+        * ground_haze_sigma
         * exp(-MIST_H_FALLOFF * cam_h) * clamp(mist_integral, 0.0, 2.2);
 
     float strato_thin = exp(-max(cam_pos.y - 1400.0, 0.0) / 7500.0);
-    float aerial_optical = max(dist - 180.0, 0.0) * (base_sigma * 0.38) * strato_thin;
+    float aerial_optical = max(dist - 150.0, 0.0) * (base_sigma * 0.44) * strato_thin;
     float total_optical = valley_optical + valley_mist_opt + aerial_optical;
     float base_hor_end = 2.25 / max(base_sigma, 0.00010);
     float high_alt_hor = smoothstep(900.0, 2600.0, cam_pos.y);
