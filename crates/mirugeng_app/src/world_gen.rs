@@ -29,6 +29,150 @@ pub fn build_landscape_parallel(seed: u64, center: Vec3) -> BuiltLandscape {
     build_landscape_parallel_with_progress(seed, center, None, None)
 }
 
+/// Gezegen sistemi ve sonsuz akış olmadan yalnızca sınırlı `64 m × 64 m` (`LOD 0`, 12.5 cm)
+/// Su & Şelale Test Sahnesi dioramasını paralel olarak üretir (< 0.3 sn).
+pub fn build_water_test_diorama_with_progress(
+    seed: u64,
+    done_counter: Option<&AtomicU32>,
+    total_counter: Option<&AtomicU32>,
+) -> BuiltLandscape {
+    let lod = 0usize;
+    let vox_m = LOD_VOXEL_M[lod];
+    let span = GREEDY_CHUNK_SIZE as f32 * vox_m; // 4.0 m
+    let mut jobs: Vec<(ChunkKey, bool)> = Vec::new();
+    // 16 × 16 chunk = 64 m × 64 m (-32..+32 m), y: 40..92 m (cy: 10..=22)
+    for cz in -8..8 {
+        let wz0 = cz as f32 * span;
+        for cx in -8..8 {
+            let wx0 = cx as f32 * span;
+            let mut col_min_h = f32::MAX;
+            let mut col_max_h = LANDSCAPE_WATER_Y_M;
+            for &(ox, oz) in &[(0.0f32, 0.0f32), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0), (0.5, 0.5)] {
+                let h = sample_landscape_height_m(wx0 + ox * span, wz0 + oz * span, seed);
+                col_min_h = col_min_h.min(h);
+                col_max_h = col_max_h.max(h);
+            }
+            let cy_min = (((col_min_h - 4.0) / span).floor() as i32).clamp(9, 22);
+            let cy_max = (((col_max_h.max(84.0) + 4.0) / span).floor() as i32).clamp(cy_min, 23);
+            for cy in cy_min..=cy_max {
+                jobs.push(((0u8, cx, cy, cz), false));
+            }
+        }
+    }
+
+    if let Some(tc) = total_counter {
+        tc.store(jobs.len().max(1) as u32, Ordering::Relaxed);
+    }
+
+    let workers = thread::available_parallelism()
+        .map(|n| n.get().clamp(2, 16))
+        .unwrap_or(4);
+    let chunk_size = jobs.len().div_ceil(workers).max(1);
+
+    type WorkerOut = Vec<(ChunkKey, [f32; 3], f32, GreedyChunkMesh, Option<PaddedChunk>)>;
+    let mut per_worker_results: Vec<WorkerOut> = Vec::with_capacity(workers);
+
+    thread::scope(|s| {
+        let mut handles = Vec::new();
+        for slice in jobs.chunks(chunk_size) {
+            handles.push(s.spawn(move || {
+                let mut local = Vec::new();
+                for &((lod_u8, cx, cy, cz), _) in slice {
+                    let origin = [cx as f32 * span, cy as f32 * span, cz as f32 * span];
+                    let padded = generate_landscape_chunk_ex(
+                        cx, cy, cz, vox_m, seed, true, false, false,
+                    );
+                    let mesh = greedy_mesh_chunk(&padded, origin[1], vox_m);
+                    let keep = if mesh.is_empty() { None } else { Some(padded) };
+                    if let Some(dc) = done_counter {
+                        dc.fetch_add(1, Ordering::Relaxed);
+                    }
+                    local.push(((lod_u8, cx, cy, cz), origin, vox_m, mesh, keep));
+                }
+                local
+            }));
+        }
+        for h in handles {
+            if let Ok(res) = h.join() {
+                per_worker_results.push(res);
+            }
+        }
+    });
+
+    let mut vertices = Vec::with_capacity(512_000);
+    let mut indices = Vec::with_capacity(768_000);
+    let mut chunks = Vec::with_capacity(jobs.len());
+    let mut initial_keys = Vec::with_capacity(jobs.len());
+    let mut near_chunks = HashMap::with_capacity(jobs.len());
+    let mut total_naive_quads = 0u64;
+    let mut total_greedy_quads = 0u64;
+
+    for worker_vec in per_worker_results {
+        for (key, origin, voxel_m, mesh, keep) in worker_vec {
+            initial_keys.push(key);
+            if let Some(p) = keep {
+                near_chunks.insert((key.1, key.2, key.3), p);
+            }
+            if mesh.is_empty() {
+                continue;
+            }
+            total_naive_quads += mesh.naive_quad_count as u64;
+            total_greedy_quads += mesh.greedy_quad_count as u64;
+            let vertex_offset = vertices.len() as i32;
+            let index_offset = indices.len() as u32;
+            let vertex_count = mesh.vertices.len() as u32;
+            let index_count = mesh.indices.len() as u32;
+            let dir_index_counts = mesh.dir_index_counts;
+            let local_aabb_min = mesh.local_aabb_min;
+            let local_aabb_max = mesh.local_aabb_max;
+            vertices.extend_from_slice(&mesh.vertices);
+            indices.extend_from_slice(&mesh.indices);
+            let water_vertex_offset = vertices.len() as i32;
+            let water_index_offset = indices.len() as u32;
+            let water_vertex_count = mesh.water_vertices.len() as u32;
+            let water_index_count = mesh.water_indices.len() as u32;
+            vertices.extend_from_slice(&mesh.water_vertices);
+            indices.extend_from_slice(&mesh.water_indices);
+            chunks.push(ChunkDrawRecord {
+                key,
+                disabled: false,
+                origin,
+                voxel_m,
+                aabb_min: [
+                    origin[0] + local_aabb_min[0],
+                    origin[1] + local_aabb_min[1],
+                    origin[2] + local_aabb_min[2],
+                ],
+                aabb_max: [
+                    origin[0] + local_aabb_max[0],
+                    origin[1] + local_aabb_max[1],
+                    origin[2] + local_aabb_max[2],
+                ],
+                vertex_offset,
+                vertex_count,
+                index_offset,
+                index_count,
+                dir_index_counts,
+                water_vertex_offset,
+                water_vertex_count,
+                water_index_offset,
+                water_index_count,
+                voxel_count: mesh.naive_quad_count / 6,
+            });
+        }
+    }
+
+    BuiltLandscape {
+        vertices,
+        indices,
+        chunks,
+        initial_keys,
+        near_chunks,
+        total_naive_quads,
+        total_greedy_quads,
+    }
+}
+
 /// İlerleme sayaçlarıyla (`done_counter`, `total_counter`) paralel sıkı `5×5` başlangıç arazi üretimi.
 pub fn build_landscape_parallel_with_progress(
     seed: u64,

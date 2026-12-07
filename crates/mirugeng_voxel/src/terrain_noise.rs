@@ -148,89 +148,71 @@ pub fn is_water_test_scene(seed: u64) -> bool {
     seed == WATER_TEST_SCENE_SEED
 }
 
-/// Referans kanyon/şelale/lagün düzenini gerçek `sample_landscape_full_m` çıkışı olarak üretir:
-/// - Kuzey (`z: -90..-26`): 90 m yüksek kanyon nehri (eğimli akıntı fiziği)
-/// - Üst şelale (`z = -26..-22`): 12.5 m dikey şelale -> 77.5 m orta turkuaz lagün + orta kaya adası
-/// - Ana geniş şelale (`z = +6..+10`): 13.5 m geniş perde şelale -> 64.0 m okyanus koyu
-/// - Güney doğu: yumuşak eğimli kumlu plaj (kıyı köpüğü + sığ-derin Beer-Lambert geçişi)
-/// - Güney batı: 28 m derinlikte su altı dalış havuzu (Snell penceresi, god-rays, kabarcıklar, kostikler)
+/// Sınırlı `64 m × 64 m` (`[-32..+32]`) kompakt Su & Şelale Test Sahnesi (gezegen sistemi olmadan):
+/// - Kuzey (`z: -32..-11`): 82.5 m kanyon nehri (eğimli akıntı fiziği)
+/// - Üst şelale (`z = -11..-9`): 8.5 m şelale -> 74.0 m orta turkuaz lagün + kaya adası
+/// - Ana geniş şelale (`z = +2..+4`): 36 m geniş 10 m perde şelale -> 64.0 m okyanus koyu
+/// - Güney-doğu: seyir terası + kademeli kumlu plaj (kıyı köpüğü + sığ-derin geçişi)
+/// - Güney-batı: 22 m derinlikte su altı dalış havuzu (Snell penceresi, god-rays, kabarcıklar, kostikler)
 fn sample_water_test_scene_m(wx: f32, wz: f32) -> (f32, f32, f32) {
-    let rough = (shared_fbm2(wx * 0.045 + 1.3, wz * 0.045 - 2.1, 3) - 0.5) * 3.2;
-    let fine = (shared_fbm2(wx * 0.14 - 4.7, wz * 0.14 + 3.2, 2) - 0.5) * 0.9;
+    let rough = (shared_fbm2(wx * 0.08 + 1.3, wz * 0.08 - 2.1, 3) - 0.5) * 2.2;
+    let fine = (shared_fbm2(wx * 0.22 - 4.7, wz * 0.22 + 3.2, 2) - 0.5) * 0.65;
 
-    // 1. Dış açık okyanus (ada yarıçapı ~115 m dışı)
-    let r_island = (wx * wx + wz * wz).sqrt();
-    if r_island > 125.0 {
-        let deep = (38.0 + rough * 1.4).clamp(32.0, 52.0);
-        return (deep, 0.0, LANDSCAPE_WATER_Y_M);
-    }
-
-    // 2. Kuzey üst kanyon platosu (z < -24) + kıvrımlı akan nehir kanalı
-    if wz < -24.0 {
-        let river_cx = (wz * 0.055).sin() * 12.0;
+    // 1. Kuzey üst kanyon platosu (z < -10) + kıvrımlı akan nehir kanalı
+    if wz < -10.0 {
+        let river_cx = (wz * 0.11).sin() * 6.0;
         let dx_r = (wx - river_cx).abs();
-        if dx_r < 11.0 {
-            let bank_t = ((dx_r - 6.5) / 4.5).clamp(0.0, 1.0);
+        if dx_r < 7.5 {
+            let bank_t = ((dx_r - 4.2) / 3.3).clamp(0.0, 1.0);
             let bank_s = bank_t * bank_t * (3.0 - 2.0 * bank_t);
-            // Nehir tabanı kuzeyden güneye (-90 -> -24) eğimli akar ki akıntı itmesi test edilsin
-            let down_t = ((wz + 90.0) / 66.0).clamp(0.0, 1.0);
-            let bed_h = 88.0 - down_t * 2.2 + fine * 0.35;
-            let h = bed_h + bank_s * (9.0 + rough * 0.6);
-            return (h, 0.90 * (1.0 - bank_s), 90.0);
+            let down_t = ((wz + 32.0) / 22.0).clamp(0.0, 1.0);
+            let bed_h = 80.6 - down_t * 1.8 + fine * 0.25;
+            let h = bed_h + bank_s * (6.0 + rough * 0.45);
+            return (h, 0.90 * (1.0 - bank_s), 82.5);
         }
-        // Kanyon duvarı ve üst plato
-        let edge_fade = ((r_island - 85.0) / 40.0).clamp(0.0, 1.0);
-        let plateau = 95.0 + rough * 1.6 + fine * 0.4;
-        let h = plateau * (1.0 - edge_fade) + 42.0 * edge_fade;
-        return (h, 0.0, LANDSCAPE_WATER_Y_M);
+        let plateau = 85.5 + rough * 1.2 + fine * 0.35;
+        return (plateau, 0.0, LANDSCAPE_WATER_Y_M);
     }
 
-    // 3. Orta teras turkuaz lagün (z: -24..+7, x: -38..+38) + ortada köpük testi için kaya adası
-    if wz <= 7.0 {
-        let in_basin_x = wx.abs() < 38.0;
-        if in_basin_x {
-            // Lagün içi küçük kaya adası (-14, -7)
-            let d_rock = ((wx + 14.0).powi(2) + (wz + 7.0).powi(2)).sqrt();
-            if d_rock < 7.5 {
-                let rt = (1.0 - d_rock / 7.5).clamp(0.0, 1.0);
-                let rock_h = 74.2 + rt.powf(0.75) * 9.5 + fine * 0.5;
-                return (rock_h, 0.35, 77.5);
+    // 2. Orta teras turkuaz lagün (z: -10..+3, x: -20..+20) + ortada köpük testi için kaya adası
+    if wz <= 3.0 {
+        if wx.abs() < 22.0 {
+            let d_rock = ((wx + 8.0).powi(2) + (wz + 3.0).powi(2)).sqrt();
+            if d_rock < 4.5 {
+                let rt = (1.0 - d_rock / 4.5).clamp(0.0, 1.0);
+                let rock_h = 71.2 + rt.powf(0.75) * 6.5 + fine * 0.35;
+                return (rock_h, 0.35, 74.0);
             }
-            // Doğu ve batı kanyon duvarlarına yumuşak geçiş
-            let wall_t = ((wx.abs() - 31.0) / 7.0).clamp(0.0, 1.0);
+            let wall_t = ((wx.abs() - 17.0) / 5.0).clamp(0.0, 1.0);
             let wall_s = wall_t * wall_t * (3.0 - 2.0 * wall_t);
-            // Kuzey şelale dudağına yakın hafif çukur + güney şelale kenarına akış
-            let pool_bed = 74.2 + (wx * 0.08).sin() * 0.6 + fine * 0.35;
-            let h = pool_bed + wall_s * (18.0 + rough);
-            return (h, 0.72 * (1.0 - wall_s), 77.5);
+            let pool_bed = 71.2 + (wx * 0.14).sin() * 0.45 + fine * 0.25;
+            let h = pool_bed + wall_s * (13.0 + rough * 0.7);
+            return (h, 0.75 * (1.0 - wall_s), 74.0);
         }
-        let edge_fade = ((r_island - 85.0) / 40.0).clamp(0.0, 1.0);
-        let cliff = 92.0 + rough * 1.5;
-        let h = cliff * (1.0 - edge_fade) + 42.0 * edge_fade;
-        return (h, 0.0, LANDSCAPE_WATER_Y_M);
+        let cliff = 84.0 + rough * 1.1;
+        return (cliff, 0.0, LANDSCAPE_WATER_Y_M);
     }
 
-    // 4. Güney alt koy (z > +7): seyir terası, kademeli kumlu plaj ve 28 m derin dalış havuzu
-    // Doğu seyir terası (oyuncu doğuş noktası: 32, 28 -> y ~ 74 m)
-    let d_terrace = ((wx - 34.0).powi(2) + (wz - 28.0).powi(2)).sqrt();
-    if d_terrace < 16.0 {
-        let tt = (1.0 - (d_terrace - 8.0).max(0.0) / 8.0).clamp(0.0, 1.0);
+    // 3. Güney alt koy (z > +3): seyir terası, kademeli kumlu plaj ve 22 m derin dalış havuzu
+    let d_terrace = ((wx - 19.0).powi(2) + (wz - 18.0).powi(2)).sqrt();
+    if d_terrace < 10.0 {
+        let tt = (1.0 - (d_terrace - 5.0).max(0.0) / 5.0).clamp(0.0, 1.0);
         let ts = tt * tt * (3.0 - 2.0 * tt);
-        let h = 61.0 + ts * 13.5 + fine * 0.25;
+        let h = 60.5 + ts * 10.5 + fine * 0.2;
         return (h, 0.0, LANDSCAPE_WATER_Y_M);
     }
 
-    // Güney-doğu kademeli sığ kumlu plaj rampası (x: +8..+52, z: +12..+70)
-    if wx > 8.0 && wx < 56.0 && wz < 72.0 {
-        let beach_t = ((wx - 8.0) / 40.0).clamp(0.0, 1.0);
-        let h = 56.5 + beach_t * 11.5 + fine * 0.3;
+    // Güney-doğu kademeli sığ kumlu plaj rampası (x: +5..+32, z: +6..+32)
+    if wx > 5.0 {
+        let beach_t = ((wx - 5.0) / 24.0).clamp(0.0, 1.0);
+        let h = 58.0 + beach_t * 9.5 + fine * 0.25;
         return (h, 0.2, LANDSCAPE_WATER_Y_M);
     }
 
-    // Güney-batı / merkez derin dalış havuzu (y = 36 m -> 28 m su altı!)
-    let d_dive = ((wx + 10.0).powi(2) + (wz - 34.0).powi(2)).sqrt();
-    let dive_t = (1.0 - (d_dive / 30.0).clamp(0.0, 1.0)).powf(1.2);
-    let bay_bed = 57.5 - dive_t * 21.5 + rough * 0.9;
+    // Güney-batı / merkez 22 m derin dalış havuzu (y = 42 m -> 22 m su altı!)
+    let d_dive = ((wx + 7.0).powi(2) + (wz - 17.0).powi(2)).sqrt();
+    let dive_t = (1.0 - (d_dive / 18.0).clamp(0.0, 1.0)).powf(1.15);
+    let bay_bed = 58.5 - dive_t * 16.5 + rough * 0.65;
     (bay_bed, 0.35, LANDSCAPE_WATER_Y_M)
 }
 

@@ -69,10 +69,10 @@ pub fn find_biome_teleport_target(origin: Vec3, seed: u64, target: BiomeId) -> O
 /// Başlangıçta su kenarına/biyom manzarasına bakan yüksek, düz ve güvenli bir seyir noktası seçer.
 pub fn find_scenic_spawn(seed: u64) -> (Vec3, Vec3) {
     if mirugeng_voxel::is_water_test_scene(seed) {
-        let sx = 32.0f32;
-        let sz = 28.0f32;
+        let sx = 19.0f32;
+        let sz = 18.0f32;
         let sy = sample_landscape_height_m(sx, sz, seed) + 2.2;
-        return (Vec3::new(sx, sy, sz), Vec3::new(-0.74, -0.14, -0.66).normalize());
+        return (Vec3::new(sx, sy, sz), Vec3::new(-4.0, 68.0, -4.0));
     }
     let mut best_score = f32::NEG_INFINITY;
     let mut best_pos = Vec3::new(-8.0, LANDSCAPE_WATER_Y_M + 4.0, 8.0);

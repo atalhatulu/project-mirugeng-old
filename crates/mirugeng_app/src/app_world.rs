@@ -106,12 +106,18 @@ impl MirugengApp {
         let tot_bg = Arc::clone(&total_chunks);
         thread::spawn(move || {
             let t0 = Instant::now();
+            let is_test = mirugeng_voxel::is_water_test_scene(new_seed);
             st_bg.store(0, Ordering::Relaxed);
-            let atlas = get_or_build_atlas(new_seed);
-            let atlas_gpu = atlas.to_gpu_rgba32f().to_vec();
+            // Test sahnesinde gezegen tektonik/hidroloji atlası üretilmez!
+            let atlas_gpu = if is_test {
+                Vec::new()
+            } else {
+                let atlas = get_or_build_atlas(new_seed);
+                atlas.to_gpu_rgba32f().to_vec()
+            };
 
             st_bg.store(1, Ordering::Relaxed);
-            let (center, spawn_override) = if !keep_player && !fly_or_glide {
+            let (center, spawn_override) = if is_test || (!keep_player && !fly_or_glide) {
                 let (scenic_feet, scenic_target) = find_scenic_spawn(new_seed);
                 let dir = (scenic_target - (scenic_feet + Vec3::Y * 1.75)).normalize_or_zero();
                 let pitch = dir.y.clamp(-0.99, 0.99).asin();
@@ -130,12 +136,20 @@ impl MirugengApp {
             };
 
             st_bg.store(2, Ordering::Relaxed);
-            let built = build_landscape_parallel_with_progress(
-                new_seed,
-                center,
-                Some(&done_bg),
-                Some(&tot_bg),
-            );
+            let built = if is_test {
+                crate::world_gen::build_water_test_diorama_with_progress(
+                    new_seed,
+                    Some(&done_bg),
+                    Some(&tot_bg),
+                )
+            } else {
+                build_landscape_parallel_with_progress(
+                    new_seed,
+                    center,
+                    Some(&done_bg),
+                    Some(&tot_bg),
+                )
+            };
             let elapsed_ms = t0.elapsed().as_secs_f32() * 1000.0;
             let _ = tx.send(WorldBuildResult {
                 seed: new_seed,
@@ -207,7 +221,17 @@ impl MirugengApp {
             ) {
                 eprintln!("[Mirugeng] GPU dunya tampon sifirlama hatasi: {e}");
             }
-            state.pipeline.update_planet_atlas(&res.atlas_gpu);
+            if !res.atlas_gpu.is_empty() {
+                state.pipeline.update_planet_atlas(&res.atlas_gpu);
+            }
+            if mirugeng_voxel::is_water_test_scene(res.seed) {
+                let empty_flora: [Vec<mirugeng_render::flora::FloraInstance>;
+                    mirugeng_render::flora::FLORA_SPECIES_COUNT] =
+                    std::array::from_fn(|_| Vec::new());
+                state
+                    .pipeline
+                    .update_flora_instances(glam::DVec3::ZERO, &empty_flora);
+            }
         }
 
         self.start_screen = None;
@@ -228,7 +252,10 @@ impl MirugengApp {
     }
 
     pub(crate) fn pump_infinite_streaming(&mut self) {
-        if self.start_screen.is_some() || self.frozen_cull_vp.is_some() {
+        if self.start_screen.is_some()
+            || self.frozen_cull_vp.is_some()
+            || mirugeng_voxel::is_water_test_scene(self.seed)
+        {
             self.stream_pending = 0;
             self.stream_vis_pending = 0;
             self.stream_unseen_pending = 0;

@@ -275,6 +275,7 @@ impl MirugengApp {
 
         if self.start_screen.is_none()
             && self.frozen_cull_vp.is_none()
+            && !mirugeng_voxel::is_water_test_scene(self.seed)
             && eye_f64.y < 1550.0
             && self.flora_rx.is_none()
         {
