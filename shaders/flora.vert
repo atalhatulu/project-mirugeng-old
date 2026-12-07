@@ -99,7 +99,7 @@ void main() {
         v_ao = clamp(in_norm_ao.w, 0.55, 1.0);
         v_translucency = 0.0;
         bool is_emissive_vm = (in_color_tint.a > 2.5);
-        v_uv_kind = vec3(0.5, 1.0, is_emissive_vm ? 5.0 : -1.5);
+        v_uv_kind = vec3(0.5, 1.0, is_emissive_vm ? 5.0 : -6.0);
 
         gl_Position = scene.view_proj * vec4(rel_pos, 1.0);
         gl_Position.z *= 0.12;
@@ -313,6 +313,8 @@ void main() {
     if (is_placed_obj) {
         bool is_emissive_obj = (inst_pos_scale.w < 0.0) || (in_color_tint.a > 2.5);
         v_uv_kind = vec3(in_pos_wind.x + 0.5, in_pos_wind.y, is_emissive_obj ? 5.0 : 4.0);
+    } else if (is_atomic_tree) {
+        v_uv_kind = vec3(0.5, 1.0, 6.0);
     } else if (is_billboard) {
         float bb_v = (tag >= 11.5) ? clamp(tag - 12.0, 0.0, 1.0) : clamp(tag - 10.0, 0.0, 1.0);
         float bb_kind = (tag >= 11.5) ? 11.0 : 10.0;

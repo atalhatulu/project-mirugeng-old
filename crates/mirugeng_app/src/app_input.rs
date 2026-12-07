@@ -1335,7 +1335,7 @@ impl MirugengApp {
                     return Some((
                         d.pos,
                         glam::Vec3::splat(0.45),
-                        4.0,
+                        6.0,
                         format!("TASIYOR: {} (SOL:FIRLAT)", kind.short_label()),
                         HUD_GOLD,
                     ));
@@ -1364,7 +1364,7 @@ impl MirugengApp {
                 return Some((
                     center,
                     glam::Vec3::new(r, h, r),
-                    4.0,
+                    5.0,
                     format!("{} {}/{}", c.kind.label_tr(), c.hp, c.max_hp),
                     HUD_RED,
                 ));
@@ -1379,7 +1379,7 @@ impl MirugengApp {
                 return Some((
                     log.pos,
                     glam::Vec3::new(hx, 0.55, hz),
-                    4.0,
+                    6.0,
                     format!("AGAC GOVDESI {}/{}", log.hp, log.max_hp),
                     HUD_GOLD,
                 ));
@@ -1434,7 +1434,7 @@ impl MirugengApp {
                 return Some((
                     d_pos,
                     glam::Vec3::splat(0.45),
-                    4.0,
+                    6.0,
                     format!("{} X{}", drop.kind.short_label(), drop.count),
                     HUD_GOLD,
                 ));
@@ -1460,7 +1460,7 @@ impl MirugengApp {
                 return Some((
                     glam::DVec3::new(obj.pos.x, obj.pos.y + ohe.y as f64, obj.pos.z),
                     ohe + glam::Vec3::splat(0.08),
-                    4.0,
+                    6.0,
                     lbl,
                     HUD_CYAN,
                 ));
