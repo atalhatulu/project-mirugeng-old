@@ -180,6 +180,8 @@ pub struct InventoryState {
     pub open: bool,
     pub hovered_item: Option<usize>,
     pub place_rot_steps: u8,
+    pub drag_place_start: Option<DVec3>,
+    pub drag_break_start: Option<DVec3>,
     pub objects: Vec<PlacedObject>,
     pub dirty_gpu: bool,
 }
@@ -208,6 +210,8 @@ impl InventoryState {
             open: false,
             hovered_item: None,
             place_rot_steps: 0,
+            drag_place_start: None,
+            drag_break_start: None,
             objects: Vec::new(),
             dirty_gpu: true,
         }
@@ -306,7 +310,81 @@ impl InventoryState {
 
     pub fn clear_objects(&mut self) {
         self.objects.clear();
+        self.drag_place_start = None;
+        self.drag_break_start = None;
         self.dirty_gpu = true;
+    }
+
+    /// Sürükle-inşa / sürükle-kır için başlangıç ve bitiş 1 m hücreleri arasındaki tüm 1 m konumları,
+    /// toplam kutu merkezini ve yarı-boyutlarını `(center, half_extents, cells)` döndürür.
+    pub fn compute_drag_cells(
+        start: DVec3,
+        end: DVec3,
+        max_span: i32,
+    ) -> (DVec3, Vec3, Vec<DVec3>) {
+        let sx = (start.x - 0.5).round() as i32;
+        let sy = start.y.round() as i32;
+        let sz = (start.z - 0.5).round() as i32;
+        let ex = ((end.x - 0.5).round() as i32).clamp(sx - max_span, sx + max_span);
+        let ey = (end.y.round() as i32).clamp(sy - max_span, sy + max_span);
+        let ez = ((end.z - 0.5).round() as i32).clamp(sz - max_span, sz + max_span);
+
+        let (x0, x1) = (sx.min(ex), sx.max(ex));
+        let (y0, y1) = (sy.min(ey), sy.max(ey));
+        let (z0, z1) = (sz.min(ez), sz.max(ez));
+
+        let cx = (x0 + x1) as f64 * 0.5 + 0.5;
+        let cy = (y0 + y1) as f64 * 0.5 + 0.5;
+        let cz = (z0 + z1) as f64 * 0.5 + 0.5;
+        let he = Vec3::new(
+            (x1 - x0 + 1) as f32 * 0.5,
+            (y1 - y0 + 1) as f32 * 0.5,
+            (z1 - z0 + 1) as f32 * 0.5,
+        );
+
+        let mut cells = Vec::new();
+        for y in y0..=y1 {
+            for z in z0..=z1 {
+                for x in x0..=x1 {
+                    if cells.len() >= 256 {
+                        return (DVec3::new(cx, cy, cz), he, cells);
+                    }
+                    cells.push(DVec3::new(x as f64 + 0.5, y as f64, z as f64 + 0.5));
+                }
+            }
+        }
+        (DVec3::new(cx, cy, cz), he, cells)
+    }
+
+    /// Verilen 3B kutu içindeki tüm yerleştirilmiş nesneleri tek hamlede kaldırır.
+    pub fn remove_in_box(&mut self, center: DVec3, he: Vec3) -> usize {
+        let eps = 0.05f64;
+        let bmin = DVec3::new(
+            center.x - he.x as f64 - eps,
+            center.y - he.y as f64 - eps,
+            center.z - he.z as f64 - eps,
+        );
+        let bmax = DVec3::new(
+            center.x + he.x as f64 + eps,
+            center.y + he.y as f64 + eps,
+            center.z + he.z as f64 + eps,
+        );
+        let before = self.objects.len();
+        self.objects.retain(|obj| {
+            let ohe = obj.kind.half_extents();
+            let c = DVec3::new(obj.pos.x, obj.pos.y + ohe.y as f64, obj.pos.z);
+            !(c.x >= bmin.x
+                && c.x <= bmax.x
+                && c.y >= bmin.y
+                && c.y <= bmax.y
+                && c.z >= bmin.z
+                && c.z <= bmax.z)
+        });
+        let removed = before - self.objects.len();
+        if removed > 0 {
+            self.dirty_gpu = true;
+        }
+        removed
     }
 
     /// Yerleştirilen tüm atomik nesnelere karşı kesin ışın-AABB kesişimi: `(nesne_indeksi, mesafe, normal)`.
@@ -600,5 +678,25 @@ mod tests {
         // Oyuncu çarpışma sorgusu blok içini katı saymalı
         assert!(inv.is_solid_at(Vec3::new(0.5, 64.5, 0.5)));
         assert!(!inv.is_solid_at(Vec3::new(1.5, 64.5, 0.5)));
+    }
+
+    #[test]
+    fn test_drag_build_volume_and_bulk_break() {
+        let mut inv = InventoryState::new();
+        let (center, he, cells) = InventoryState::compute_drag_cells(
+            DVec3::new(0.5, 64.0, 0.5),
+            DVec3::new(3.5, 65.0, 0.5),
+            12,
+        );
+        assert_eq!(cells.len(), 8); // 4 × 2 × 1 duvar
+        assert_eq!(he, Vec3::new(2.0, 1.0, 0.5));
+        assert!((center - DVec3::new(2.0, 65.0, 0.5)).length() < 1e-4);
+        for c in cells {
+            inv.place(ItemKind::StoneBlock, c, 0.0);
+        }
+        assert_eq!(inv.objects.len(), 8);
+        let removed = inv.remove_in_box(center, he);
+        assert_eq!(removed, 8);
+        assert!(inv.objects.is_empty());
     }
 }

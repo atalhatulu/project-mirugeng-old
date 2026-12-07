@@ -15,6 +15,7 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 brush_sphere;       // xyz: kamera-göreli küre merkezi (m), w: yarıçap (m)
     vec4 weather_params;     // x: rain, y: snow, z: wetness, w: snow_cover
     vec4 wind_params;        // x: wind_x, y: wind_z, z: precip_time, w: lightning_flash
+    vec4 point_light_meta;   // x: light_count, yzw: 3D preview box half_extents (hx, hy, hz)
 } scene;
 
 layout(std430, set = 0, binding = 1) readonly buffer HudOverlay {
@@ -940,15 +941,16 @@ void main() {
         }
     }
 
-    // 3B Blok / Nesne Yerleştirme Önizleme Çerçevesi (12-kenarlı keskin 3B AABB Outline!)
+    // 3B Blok / Sürükle-İnşa & Sürükle-Kır Hacim Önizleme Çerçevesi (12-kenarlı + 1m ızgaralı AABB Outline!)
     if (scene.brush_sphere.w > 0.01) {
         vec2 ndc = v_uv * 2.0 - 1.0;
         vec4 p_far = scene.inv_view_proj * vec4(ndc, 0.5, 1.0);
         vec3 rd = normalize(p_far.xyz / p_far.w);
         vec3 b_center = scene.brush_sphere.xyz;
-        float he = scene.brush_sphere.w;
-        vec3 b_min = b_center - vec3(he);
-        vec3 b_max = b_center + vec3(he);
+        bool is_break_box = (scene.brush_sphere.w > 1.5);
+        vec3 he = max(scene.point_light_meta.yzw, vec3(0.08));
+        vec3 b_min = b_center - he;
+        vec3 b_max = b_center + he;
 
         vec3 safe_rd = vec3(
             abs(rd.x) < 1e-6 ? (rd.x >= 0.0 ? 1e-6 : -1e-6) : rd.x,
@@ -964,23 +966,35 @@ void main() {
         float t_exit = min(min(t_hi.x, t_hi.y), t_hi.z);
 
         if (t_exit > max(t_enter, 0.05)) {
-            float edge_w = max(0.032, he * 0.055);
-            // Ön yüz (t_enter) ve arka yüz (t_exit) kenar uzaklığı: 12 kenarın tamamı net görünür
+            float edge_w = 0.036;
             vec3 p_front = abs(rd * max(t_enter, 0.0) - b_center);
-            vec3 d_front = max(vec3(he) - p_front, vec3(0.0));
-            // Bir noktada 3 eksenden en az 2'si kenara yakınsa o nokta 12 kenardan birindedir
+            vec3 d_front = max(he - p_front, vec3(0.0));
             float f_e1 = min(max(d_front.x, d_front.y), min(max(d_front.y, d_front.z), max(d_front.x, d_front.z)));
             float wire_front = 1.0 - smoothstep(edge_w * 0.45, edge_w, f_e1);
 
             vec3 p_back = abs(rd * t_exit - b_center);
-            vec3 d_back = max(vec3(he) - p_back, vec3(0.0));
+            vec3 d_back = max(he - p_back, vec3(0.0));
             float b_e1 = min(max(d_back.x, d_back.y), min(max(d_back.y, d_back.z), max(d_back.x, d_back.z)));
             float wire_back = (1.0 - smoothstep(edge_w * 0.45, edge_w, b_e1)) * 0.40;
 
-            float wire = max(wire_front, wire_back);
+            // Çoklu blok sürüklerken yüzeyde 1 m alt-ızgara çizgileri göster
+            float grid_line = 0.0;
+            if (he.x > 0.6 || he.y > 0.6 || he.z > 0.6) {
+                vec3 pf_loc = (rd * max(t_enter, 0.0) - b_min);
+                vec3 gf = abs(fract(pf_loc + 0.5) - 0.5);
+                float g_min = min(gf.x, min(gf.y, gf.z));
+                // Kutu yüzeyi boyunca ikincil 1 m ızgara
+                float g2 = (d_front.x < 0.01) ? min(gf.y, gf.z) : ((d_front.y < 0.01) ? min(gf.x, gf.z) : min(gf.x, gf.y));
+                grid_line = (1.0 - smoothstep(0.012, 0.028, g2)) * 0.45;
+                float _unused = g_min;
+            }
+
+            float wire = max(max(wire_front, wire_back), grid_line);
             if (wire > 0.02 || t_enter > 0.05) {
-                vec3 outline_col = mix(vec3(0.18, 0.86, 1.0), vec3(1.0, 0.95, 0.65), wire_front);
-                float alpha = clamp(0.07 + wire * 0.88, 0.0, 0.95);
+                vec3 fill_c = is_break_box ? vec3(0.96, 0.24, 0.18) : vec3(0.18, 0.86, 1.0);
+                vec3 edge_c = is_break_box ? vec3(1.0, 0.55, 0.38) : vec3(1.0, 0.95, 0.65);
+                vec3 outline_col = mix(fill_c, edge_c, wire_front);
+                float alpha = clamp(0.08 + wire * 0.88, 0.0, 0.95);
                 out_color = vec4(outline_col, alpha);
                 return;
             }

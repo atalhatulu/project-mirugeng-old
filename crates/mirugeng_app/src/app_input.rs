@@ -534,13 +534,23 @@ impl MirugengApp {
                 MouseButton::Right => {
                     if !self.cursor_locked {
                         self.right_mouse_looking = state == ElementState::Pressed;
-                    } else if state == ElementState::Pressed
-                        && self.start_screen.is_none()
+                    } else if self.start_screen.is_none()
                         && !self.menu_open
                         && !self.map_open
                         && !self.inventory.open
                     {
-                        self.try_place_active_item();
+                        if state == ElementState::Pressed {
+                            let item = self.inventory.active_item();
+                            if item.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE {
+                                if let Some((pos, _)) = self.compute_place_target() {
+                                    self.inventory.drag_place_start = Some(pos);
+                                }
+                            } else {
+                                self.try_place_active_item();
+                            }
+                        } else if state == ElementState::Released {
+                            self.finish_drag_place();
+                        }
                     }
                 }
                 MouseButton::Left => {
@@ -619,8 +629,10 @@ impl MirugengApp {
                         if !self.cursor_locked {
                             self.set_cursor_lock(true);
                         } else {
-                            self.try_break_placed_object();
+                            self.begin_drag_break();
                         }
+                    } else if state == ElementState::Released && self.cursor_locked {
+                        self.finish_drag_break();
                     }
                 }
                 _ => {}
@@ -644,12 +656,83 @@ impl MirugengApp {
         }
     }
 
-    fn try_break_placed_object(&mut self) {
+    fn begin_drag_break(&mut self) {
         let eye = self.player.eye_position_f64();
         let (fwd, _, _) = self.player.basis();
         if let Some((idx, _, _)) = self.inventory.raycast_objects(eye, fwd, 24.0) {
-            self.inventory.remove(idx);
+            let obj = self.inventory.objects[idx];
+            if obj.kind.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE {
+                self.inventory.drag_break_start = Some(obj.pos);
+            } else {
+                self.inventory.remove(idx);
+            }
         }
+    }
+
+    fn finish_drag_break(&mut self) {
+        let Some(start) = self.inventory.drag_break_start.take() else {
+            return;
+        };
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        let end = self
+            .inventory
+            .raycast_objects(eye, fwd, 24.0)
+            .map(|(idx, _, _)| self.inventory.objects[idx].pos)
+            .unwrap_or(start);
+        let (center, he, _) = crate::inventory::InventoryState::compute_drag_cells(start, end, 12);
+        self.inventory.remove_in_box(center, he);
+    }
+
+    fn finish_drag_place(&mut self) {
+        let Some(start) = self.inventory.drag_place_start.take() else {
+            return;
+        };
+        let end = self.compute_place_target().map(|(p, _)| p).unwrap_or(start);
+        let (_, _, cells) = crate::inventory::InventoryState::compute_drag_cells(start, end, 12);
+        let item = self.inventory.active_item();
+        let he = item.half_extents();
+        let pf = self.player.feet_pos;
+        let pr = 0.30f64;
+        for pos in cells {
+            if self.inventory.overlaps_any(pos, he) {
+                continue;
+            }
+            let bmin = glam::DVec3::new(pos.x - 0.5, pos.y, pos.z - 0.5);
+            let bmax = glam::DVec3::new(pos.x + 0.5, pos.y + 1.0, pos.z + 0.5);
+            if pf.x + pr > bmin.x
+                && pf.x - pr < bmax.x
+                && pf.y + 1.75 > bmin.y
+                && pf.y < bmax.y
+                && pf.z + pr > bmin.z
+                && pf.z - pr < bmax.z
+            {
+                continue;
+            }
+            self.inventory.place(item, pos, 0.0);
+        }
+    }
+
+    /// Aktif önizleme / sürükleme kutusunun `(merkez, yarı_boyutlar, kırma_modu_mu)` bilgisini döndürür.
+    pub(crate) fn compute_active_outline(&self) -> Option<(glam::DVec3, glam::Vec3, bool)> {
+        if let Some(start) = self.inventory.drag_break_start {
+            let eye = self.player.eye_position_f64();
+            let (fwd, _, _) = self.player.basis();
+            let end = self
+                .inventory
+                .raycast_objects(eye, fwd, 24.0)
+                .map(|(idx, _, _)| self.inventory.objects[idx].pos)
+                .unwrap_or(start);
+            let (center, he, _) = crate::inventory::InventoryState::compute_drag_cells(start, end, 12);
+            return Some((center, he, true));
+        }
+        if let Some(start) = self.inventory.drag_place_start {
+            let end = self.compute_place_target().map(|(p, _)| p).unwrap_or(start);
+            let (center, he, _) = crate::inventory::InventoryState::compute_drag_cells(start, end, 12);
+            return Some((center, he, false));
+        }
+        self.compute_place_target()
+            .map(|(pos, he)| (glam::DVec3::new(pos.x, pos.y + he.y as f64, pos.z), he, false))
     }
 
     /// Aktif hotbar öğesinin nereye koyulacağını hesaplar (sağ tık ve 3B yerleştirme outline önizlemesi paylaşır).

@@ -121,16 +121,16 @@ impl MirugengApp {
         let overlay_open =
             self.menu_open || self.map_open || self.inventory.open || self.start_screen.is_some();
         let (seed_ox, seed_oz) = seed_planet_offset(self.seed);
-        let brush_sphere = if !overlay_open {
-            self.compute_place_target()
-                .map(|(pos, he)| {
-                    let center = glam::DVec3::new(pos.x, pos.y + he.y as f64, pos.z);
+        let (brush_sphere, preview_he) = if !overlay_open {
+            self.compute_active_outline()
+                .map(|(center, he, is_break)| {
                     let rel = (center - eye_f64).as_vec3();
-                    [rel.x, rel.y, rel.z, he.x.max(he.y).max(he.z)]
+                    let mode_w = if is_break { 2.0 } else { 1.0 };
+                    ([rel.x, rel.y, rel.z, mode_w], [he.x, he.y, he.z])
                 })
-                .unwrap_or([0.0; 4])
+                .unwrap_or(([0.0; 4], [0.0; 3]))
         } else {
-            [0.0; 4]
+            ([0.0; 4], [0.0; 3])
         };
 
         let Some(state) = self.render.as_mut() else {
@@ -199,8 +199,11 @@ impl MirugengApp {
             (cam_surf_y - eye.y).max(0.0)
         };
 
-        let (point_light_meta, point_lights_pos_rad, point_lights_col_int) =
+        let (mut point_light_meta, point_lights_pos_rad, point_lights_col_int) =
             self.inventory.build_point_lights(eye_f64, elapsed);
+        point_light_meta[1] = preview_he[0];
+        point_light_meta[2] = preview_he[1];
+        point_light_meta[3] = preview_he[2];
         let ubo = MeshSceneUniforms {
             view_proj: vp.to_cols_array_2d(),
             inv_view_proj: inv_vp.to_cols_array_2d(),
