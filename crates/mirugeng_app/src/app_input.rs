@@ -77,14 +77,19 @@ impl MirugengApp {
                             ext.width,
                             ext.height,
                         );
-                        let hover_idx = match hit {
-                            Some(crate::inventory::InventoryHit::CatalogItem(item)) => {
-                                crate::inventory::ALL_ITEMS.iter().position(|&k| k == item)
-                            }
-                            _ => None,
+                        let (hover_idx, hover_recipe) = match hit {
+                            Some(crate::inventory::InventoryHit::CatalogItem(item)) => (
+                                crate::inventory::ALL_ITEMS.iter().position(|&k| k == item),
+                                None,
+                            ),
+                            Some(crate::inventory::InventoryHit::CraftRecipe(r)) => (None, Some(r)),
+                            _ => (None, None),
                         };
-                        if hover_idx != self.inventory.hovered_item {
+                        if hover_idx != self.inventory.hovered_item
+                            || hover_recipe != self.inventory.hovered_recipe
+                        {
                             self.inventory.hovered_item = hover_idx;
+                            self.inventory.hovered_recipe = hover_recipe;
                             self.menu_dirty = true;
                         }
                     }
@@ -456,6 +461,10 @@ impl MirugengApp {
                                         self.inventory.cycle_build_axis();
                                         self.menu_dirty = true;
                                     }
+                                    KeyCode::KeyH => {
+                                        self.inventory.toggle_survival_mode();
+                                        self.menu_dirty = true;
+                                    }
                                     KeyCode::KeyQ => {
                                         self.inventory.place_rot_steps =
                                             (self.inventory.place_rot_steps + 1) & 3;
@@ -611,6 +620,10 @@ impl MirugengApp {
                                             self.inventory.assign_item_to_active(item);
                                             self.menu_dirty = true;
                                         }
+                                        crate::inventory::InventoryHit::CraftRecipe(r_idx) => {
+                                            self.inventory.craft(r_idx);
+                                            self.menu_dirty = true;
+                                        }
                                         crate::inventory::InventoryHit::HotbarSlot(slot) => {
                                             self.inventory.select_slot(slot);
                                             self.menu_dirty = true;
@@ -684,9 +697,72 @@ impl MirugengApp {
             let obj = self.inventory.objects[idx];
             if obj.kind.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE {
                 self.inventory.drag_break_start = Some(obj.pos);
-            } else {
-                self.inventory.remove(idx);
+            } else if let Some(removed) = self.inventory.remove(idx) {
+                if self.inventory.survival_mode {
+                    self.inventory.add_item(removed.kind, 1);
+                    self.inventory
+                        .set_toast(format!("+1 {}", removed.kind.short_label()));
+                    self.menu_dirty = true;
+                }
             }
+        } else {
+            self.try_gather_terrain_resource();
+        }
+    }
+
+    /// Doğal araziye sol tıklandığında bakılan voksel malzemesine göre kaynak toplar.
+    fn try_gather_terrain_resource(&mut self) {
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        let mut t = 0.4f32;
+        while t < 9.0 {
+            let p = eye + fwd.as_dvec3() * t as f64;
+            if self.world.is_solid_at(p.as_vec3()) {
+                let vx = (p.x / 0.125).floor() as i32;
+                let vy = (p.y / 0.125).floor() as i32;
+                let vz = (p.z / 0.125).floor() as i32;
+                let mat = self.world.get_voxel(vx, vy, vz);
+                use crate::inventory::ItemKind;
+                use mirugeng_voxel::material;
+                match mat {
+                    material::WOOD
+                    | material::BIRCH_WOOD
+                    | material::LEAVES
+                    | material::BIRCH_LEAVES
+                    | material::AUTUMN_LEAVES => {
+                        self.inventory.add_item(ItemKind::WoodBlock, 2);
+                        self.inventory.set_toast("+2 AHSAP");
+                    }
+                    material::STONE | material::MOSS_STONE | material::WET_GRAVEL => {
+                        self.inventory.add_item(ItemKind::StoneBlock, 2);
+                        self.inventory.set_toast("+2 TAS");
+                    }
+                    material::BASALT | material::VOLCANIC_SAND => {
+                        self.inventory.add_item(ItemKind::BasaltBlock, 2);
+                        self.inventory.set_toast("+2 BAZALT");
+                    }
+                    material::SAND => {
+                        self.inventory.add_item(ItemKind::SandstoneBlock, 2);
+                        self.inventory.set_toast("+2 KUMTASI");
+                    }
+                    material::SNOW => {
+                        self.inventory.add_item(ItemKind::SnowBlock, 2);
+                        self.inventory.set_toast("+2 KAR");
+                    }
+                    material::CRYSTAL => {
+                        self.inventory.add_item(ItemKind::CoolLightBlock, 1);
+                        self.inventory.set_toast("+1 MAVI ISIK");
+                    }
+                    _ => {
+                        self.inventory.add_item(ItemKind::WoodBlock, 1);
+                        self.inventory.add_item(ItemKind::GrassBlock, 1);
+                        self.inventory.set_toast("+1 AHSAP +1 CIMEN");
+                    }
+                }
+                self.menu_dirty = true;
+                return;
+            }
+            t += 0.08;
         }
     }
 
@@ -763,6 +839,12 @@ impl MirugengApp {
                 && pf.z - pr < bmax.z
             {
                 continue;
+            }
+            if !self.inventory.consume_item(item, 1) {
+                self.inventory
+                    .set_toast(format!("YETERSIZ: {}", item.short_label()));
+                self.menu_dirty = true;
+                break;
             }
             self.inventory.place(item, pos, 0.0, scale);
         }
@@ -944,7 +1026,14 @@ impl MirugengApp {
             } else {
                 self.inventory.place_rot_steps as f32 * std::f32::consts::FRAC_PI_2
             };
+            if !self.inventory.consume_item(item, 1) {
+                self.inventory
+                    .set_toast(format!("YETERSIZ: {}", item.short_label()));
+                self.menu_dirty = true;
+                return;
+            }
             self.inventory.place(item, place_pos, yaw, scale);
+            self.menu_dirty = true;
         }
     }
 }

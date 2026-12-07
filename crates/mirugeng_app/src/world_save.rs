@@ -5,6 +5,16 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct SavedObject {
+    pub kind_idx: usize,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub yaw: f32,
+    pub scale: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct SavedWorld {
     pub slug: String,
     pub name: String,
@@ -16,6 +26,10 @@ pub struct SavedWorld {
     pub pitch: f32,
     pub fly_mode: bool,
     pub updated_epoch: u64,
+    pub survival_mode: bool,
+    pub hotbar: Vec<usize>,
+    pub counts: Vec<u32>,
+    pub objects: Vec<SavedObject>,
 }
 
 impl SavedWorld {
@@ -27,8 +41,8 @@ impl SavedWorld {
     }
 
     pub fn serialize(&self) -> String {
-        format!(
-            "name={}\nseed={}\npos_x={:.3}\npos_y={:.3}\npos_z={:.3}\nyaw={:.5}\npitch={:.5}\nfly={}\nupdated={}\n",
+        let mut out = format!(
+            "name={}\nseed={}\npos_x={:.3}\npos_y={:.3}\npos_z={:.3}\nyaw={:.5}\npitch={:.5}\nfly={}\nupdated={}\nsurvival={}\n",
             self.name.replace('\n', " "),
             self.seed,
             self.pos_x,
@@ -37,8 +51,24 @@ impl SavedWorld {
             self.yaw,
             self.pitch,
             if self.fly_mode { 1 } else { 0 },
-            self.updated_epoch
-        )
+            self.updated_epoch,
+            if self.survival_mode { 1 } else { 0 },
+        );
+        if !self.hotbar.is_empty() {
+            let hb: Vec<String> = self.hotbar.iter().map(|v| v.to_string()).collect();
+            out.push_str(&format!("hotbar={}\n", hb.join(",")));
+        }
+        if !self.counts.is_empty() {
+            let ct: Vec<String> = self.counts.iter().map(|v| v.to_string()).collect();
+            out.push_str(&format!("counts={}\n", ct.join(",")));
+        }
+        for o in &self.objects {
+            out.push_str(&format!(
+                "obj={},{:.4},{:.4},{:.4},{:.4},{:.4}\n",
+                o.kind_idx, o.x, o.y, o.z, o.yaw, o.scale
+            ));
+        }
+        out
     }
 
     pub fn deserialize(slug: String, raw: &str) -> Option<Self> {
@@ -51,6 +81,10 @@ impl SavedWorld {
         let mut pitch = 0.0;
         let mut fly_mode = false;
         let mut updated_epoch = 0;
+        let mut survival_mode = true;
+        let mut hotbar = Vec::new();
+        let mut counts = Vec::new();
+        let mut objects = Vec::new();
 
         for line in raw.lines() {
             let Some((k, v)) = line.split_once('=') else {
@@ -67,6 +101,41 @@ impl SavedWorld {
                 "pitch" => pitch = v.parse::<f32>().unwrap_or(0.0),
                 "fly" => fly_mode = v == "1" || v.eq_ignore_ascii_case("true"),
                 "updated" => updated_epoch = v.parse::<u64>().unwrap_or(0),
+                "survival" => survival_mode = v == "1" || v.eq_ignore_ascii_case("true"),
+                "hotbar" => {
+                    hotbar = v
+                        .split(',')
+                        .filter_map(|s| s.trim().parse::<usize>().ok())
+                        .collect();
+                }
+                "counts" => {
+                    counts = v
+                        .split(',')
+                        .filter_map(|s| s.trim().parse::<u32>().ok())
+                        .collect();
+                }
+                "obj" => {
+                    let parts: Vec<&str> = v.split(',').collect();
+                    if parts.len() >= 6 {
+                        if let (Ok(kind_idx), Ok(x), Ok(y), Ok(z), Ok(oyaw), Ok(scale)) = (
+                            parts[0].trim().parse::<usize>(),
+                            parts[1].trim().parse::<f64>(),
+                            parts[2].trim().parse::<f64>(),
+                            parts[3].trim().parse::<f64>(),
+                            parts[4].trim().parse::<f32>(),
+                            parts[5].trim().parse::<f32>(),
+                        ) {
+                            objects.push(SavedObject {
+                                kind_idx,
+                                x,
+                                y,
+                                z,
+                                yaw: oyaw,
+                                scale,
+                            });
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -82,6 +151,10 @@ impl SavedWorld {
             pitch,
             fly_mode,
             updated_epoch,
+            survival_mode,
+            hotbar,
+            counts,
+            objects,
         })
     }
 }
@@ -164,6 +237,17 @@ mod tests {
             pitch: -0.1,
             fly_mode: false,
             updated_epoch: 100,
+            survival_mode: true,
+            hotbar: vec![7, 6, 3, 5, 4, 8, 10, 0, 1],
+            counts: vec![0, 0, 0, 4, 1, 1, 12, 16, 6, 0, 6, 0],
+            objects: vec![SavedObject {
+                kind_idx: 6,
+                x: 12.5,
+                y: 70.0,
+                z: -40.5,
+                yaw: 0.0,
+                scale: 0.5,
+            }],
         };
         let w2 = SavedWorld {
             slug: sanitize_slug("Ikinci Dunya"),
@@ -176,6 +260,10 @@ mod tests {
             pitch: 0.2,
             fly_mode: true,
             updated_epoch: 200,
+            survival_mode: false,
+            hotbar: Vec::new(),
+            counts: Vec::new(),
+            objects: Vec::new(),
         };
         save_world_in(&dir, &w1).unwrap();
         save_world_in(&dir, &w2).unwrap();
@@ -185,7 +273,12 @@ mod tests {
         assert_eq!(list[0].name, "Ikinci Dunya");
         assert_eq!(list[0].seed, 987654);
         assert!(list[0].fly_mode);
+        assert!(!list[0].survival_mode);
         assert_eq!(list[1].name, "Ilk Dunya");
+        assert!(list[1].survival_mode);
+        assert_eq!(list[1].objects.len(), 1);
+        assert_eq!(list[1].objects[0].kind_idx, 6);
+        assert_eq!(list[1].counts[7], 16);
 
         let _ = fs::remove_dir_all(&dir);
     }

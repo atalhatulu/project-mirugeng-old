@@ -46,6 +46,31 @@ pub const ALL_ITEMS: [ItemKind; 12] = [
 ];
 
 impl ItemKind {
+    pub const fn index(self) -> usize {
+        match self {
+            Self::WarmLightBlock => 0,
+            Self::CoolLightBlock => 1,
+            Self::EmeraldLightBlock => 2,
+            Self::Torch => 3,
+            Self::Lantern => 4,
+            Self::Campfire => 5,
+            Self::StoneBlock => 6,
+            Self::WoodBlock => 7,
+            Self::SandstoneBlock => 8,
+            Self::BasaltBlock => 9,
+            Self::GrassBlock => 10,
+            Self::SnowBlock => 11,
+        }
+    }
+
+    pub const fn from_index(idx: usize) -> Option<Self> {
+        if idx < ALL_ITEMS.len() {
+            Some(ALL_ITEMS[idx])
+        } else {
+            None
+        }
+    }
+
     pub const fn label(self) -> &'static str {
         match self {
             Self::WarmLightBlock => "SICAK ISIK 1M",
@@ -220,11 +245,62 @@ impl PlacedObject {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct CraftingRecipe {
+    pub output: ItemKind,
+    pub output_qty: u32,
+    pub inputs: [(ItemKind, u32); 2],
+    pub summary: &'static str,
+}
+
+pub const CRAFTING_RECIPES: [CraftingRecipe; 6] = [
+    CraftingRecipe {
+        output: ItemKind::Torch,
+        output_qty: 2,
+        inputs: [(ItemKind::WoodBlock, 1), (ItemKind::StoneBlock, 1)],
+        summary: "1 AHSAP + 1 TAS -> 2 MESALE",
+    },
+    CraftingRecipe {
+        output: ItemKind::Campfire,
+        output_qty: 1,
+        inputs: [(ItemKind::WoodBlock, 3), (ItemKind::StoneBlock, 2)],
+        summary: "3 AHSAP + 2 TAS -> 1 KAMP",
+    },
+    CraftingRecipe {
+        output: ItemKind::Lantern,
+        output_qty: 1,
+        inputs: [(ItemKind::StoneBlock, 2), (ItemKind::Torch, 1)],
+        summary: "2 TAS + 1 MESALE -> 1 FENER",
+    },
+    CraftingRecipe {
+        output: ItemKind::WarmLightBlock,
+        output_qty: 2,
+        inputs: [(ItemKind::SandstoneBlock, 2), (ItemKind::Torch, 1)],
+        summary: "2 KUM + 1 MESALE -> 2 S.ISIK",
+    },
+    CraftingRecipe {
+        output: ItemKind::CoolLightBlock,
+        output_qty: 2,
+        inputs: [(ItemKind::BasaltBlock, 2), (ItemKind::Lantern, 1)],
+        summary: "2 BAZALT + 1 FENER -> 2 M.ISIK",
+    },
+    CraftingRecipe {
+        output: ItemKind::EmeraldLightBlock,
+        output_qty: 2,
+        inputs: [(ItemKind::GrassBlock, 2), (ItemKind::Lantern, 1)],
+        summary: "2 CIMEN + 1 FENER -> 2 Z.ISIK",
+    },
+];
+
 pub struct InventoryState {
     pub hotbar: [ItemKind; 9],
     pub active_slot: usize,
     pub open: bool,
     pub hovered_item: Option<usize>,
+    pub hovered_recipe: Option<usize>,
+    pub survival_mode: bool,
+    pub counts: [u32; ALL_ITEMS.len()],
+    pub toast: Option<(String, std::time::Instant)>,
     pub place_rot_steps: u8,
     pub build_scale_idx: usize,
     pub build_axis: BuildAxisMode,
@@ -243,22 +319,37 @@ impl Default for InventoryState {
 }
 
 impl InventoryState {
+    pub fn starter_counts() -> [u32; ALL_ITEMS.len()] {
+        let mut c = [0u32; ALL_ITEMS.len()];
+        c[ItemKind::WoodBlock.index()] = 16;
+        c[ItemKind::StoneBlock.index()] = 12;
+        c[ItemKind::SandstoneBlock.index()] = 6;
+        c[ItemKind::GrassBlock.index()] = 6;
+        c[ItemKind::Torch.index()] = 4;
+        c[ItemKind::Campfire.index()] = 1;
+        c
+    }
+
     pub fn new() -> Self {
         Self {
             hotbar: [
+                ItemKind::WoodBlock,
+                ItemKind::StoneBlock,
+                ItemKind::Torch,
+                ItemKind::Campfire,
+                ItemKind::Lantern,
+                ItemKind::SandstoneBlock,
+                ItemKind::GrassBlock,
                 ItemKind::WarmLightBlock,
                 ItemKind::CoolLightBlock,
-                ItemKind::Torch,
-                ItemKind::Lantern,
-                ItemKind::Campfire,
-                ItemKind::EmeraldLightBlock,
-                ItemKind::StoneBlock,
-                ItemKind::WoodBlock,
-                ItemKind::SandstoneBlock,
             ],
             active_slot: 0,
             open: false,
             hovered_item: None,
+            hovered_recipe: None,
+            survival_mode: true,
+            counts: Self::starter_counts(),
+            toast: None,
             place_rot_steps: 0,
             build_scale_idx: 0,
             build_axis: BuildAxisMode::Auto,
@@ -269,6 +360,97 @@ impl InventoryState {
             objects: Vec::new(),
             dirty_gpu: true,
         }
+    }
+
+    pub fn set_toast(&mut self, msg: impl Into<String>) {
+        self.toast = Some((msg.into(), std::time::Instant::now()));
+    }
+
+    pub fn active_toast(&self) -> Option<&str> {
+        self.toast.as_ref().and_then(|(msg, t)| {
+            if t.elapsed().as_secs_f32() < 2.4 {
+                Some(msg.as_str())
+            } else {
+                None
+            }
+        })
+    }
+
+    #[inline]
+    pub fn count_of(&self, item: ItemKind) -> u32 {
+        self.counts[item.index()]
+    }
+
+    pub fn add_item(&mut self, item: ItemKind, amount: u32) {
+        let idx = item.index();
+        self.counts[idx] = self.counts[idx].saturating_add(amount).min(999);
+    }
+
+    pub fn consume_item(&mut self, item: ItemKind, amount: u32) -> bool {
+        if !self.survival_mode {
+            return true;
+        }
+        let idx = item.index();
+        if self.counts[idx] >= amount {
+            self.counts[idx] -= amount;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn can_craft(&self, recipe_idx: usize) -> bool {
+        let Some(r) = CRAFTING_RECIPES.get(recipe_idx) else {
+            return false;
+        };
+        if !self.survival_mode {
+            return true;
+        }
+        r.inputs
+            .iter()
+            .all(|&(item, qty)| self.count_of(item) >= qty)
+    }
+
+    pub fn craft(&mut self, recipe_idx: usize) -> bool {
+        let Some(r) = CRAFTING_RECIPES.get(recipe_idx).copied() else {
+            return false;
+        };
+        if !self.can_craft(recipe_idx) {
+            self.set_toast("YETERSIZ MALZEME");
+            return false;
+        }
+        if self.survival_mode {
+            for (item, qty) in r.inputs {
+                self.counts[item.index()] -= qty;
+            }
+        }
+        self.add_item(r.output, r.output_qty);
+        self.set_toast(format!(
+            "URETILDI: {} X{}",
+            r.output.short_label(),
+            r.output_qty
+        ));
+        true
+    }
+
+    pub fn toggle_survival_mode(&mut self) {
+        self.survival_mode = !self.survival_mode;
+        self.set_toast(if self.survival_mode {
+            "MOD: HAYATTA KALMA"
+        } else {
+            "MOD: YARATICI (SINIRSIZ)"
+        });
+    }
+
+    pub fn reset_for_new_world(&mut self) {
+        self.clear_objects();
+        self.counts = Self::starter_counts();
+        self.survival_mode = true;
+        self.open = false;
+        self.drag_place_start = None;
+        self.drag_break_start = None;
+        self.drag_extra_y = 0;
+        self.drag_dims = None;
     }
 
     #[inline]
@@ -534,7 +716,7 @@ impl InventoryState {
         (DVec3::new(cx, cy, cz), he, cells)
     }
 
-    /// Verilen 3B kutu içindeki tüm yerleştirilmiş nesneleri tek hamlede kaldırır.
+    /// Verilen 3B kutu içindeki tüm yerleştirilmiş nesneleri tek hamlede kaldırır ve hayatta kalma modunda iade eder.
     pub fn remove_in_box(&mut self, center: DVec3, he: Vec3) -> usize {
         let eps = 0.02f64;
         let bmin = DVec3::new(
@@ -547,19 +729,29 @@ impl InventoryState {
             center.y + he.y as f64 + eps,
             center.z + he.z as f64 + eps,
         );
+        let mut refunded: Vec<ItemKind> = Vec::new();
         let before = self.objects.len();
         self.objects.retain(|obj| {
             let ohe = obj.half_extents();
             let c = DVec3::new(obj.pos.x, obj.pos.y + ohe.y as f64, obj.pos.z);
-            !(c.x >= bmin.x
+            let inside = c.x >= bmin.x
                 && c.x <= bmax.x
                 && c.y >= bmin.y
                 && c.y <= bmax.y
                 && c.z >= bmin.z
-                && c.z <= bmax.z)
+                && c.z <= bmax.z;
+            if inside {
+                refunded.push(obj.kind);
+            }
+            !inside
         });
         let removed = before - self.objects.len();
         if removed > 0 {
+            if self.survival_mode {
+                for kind in refunded {
+                    self.add_item(kind, 1);
+                }
+            }
             self.dirty_gpu = true;
         }
         removed
@@ -735,6 +927,15 @@ pub fn draw_hotbar_strip(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
     let x0 = (HUD_WIDTH - total_w) / 2;
     let y0 = HUD_HEIGHT - 56;
 
+    if let Some(toast) = inv.active_toast() {
+        let tw = (toast.len() * 6 + 16).clamp(120, 320);
+        let tx = (HUD_WIDTH - tw) / 2;
+        canvas.fill_rect(tx, y0 - 40, tw, 16, HUD_BG);
+        canvas.draw_rect_border(tx, y0 - 40, tw, 16, 1, HUD_CYAN);
+        canvas.draw_text_at(tx + 8, y0 - 36, toast, HUD_CYAN, 1);
+    }
+
+    let mode_tag = if inv.survival_mode { "HK" } else { "YR" };
     let title = if let Some((w, h, d)) = inv.drag_dims {
         format!(
             "INSA {}X{}X{} [{}] X:{} (TEKER:+Y)",
@@ -746,13 +947,14 @@ pub fn draw_hotbar_strip(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
         )
     } else {
         format!(
-            "{} [{}] X:{} (B/X)",
+            "[{}] {} [{}] X:{} (H/B/X)",
+            mode_tag,
             inv.active_item().label(),
             inv.build_scale_label(),
             inv.build_axis.label()
         )
     };
-    canvas.fill_rect(x0 - 4, y0 - 20, 380, 15, HUD_BG);
+    canvas.fill_rect(x0 - 4, y0 - 20, total_w + 8, 15, HUD_BG);
     canvas.draw_text_at(x0, y0 - 16, &title, HUD_GOLD, 1);
     canvas.fill_rect(x0 - 4, y0 - 4, total_w + 8, 50, HUD_BG);
     canvas.draw_rect_border(x0 - 4, y0 - 4, total_w + 8, 50, 1, HUD_BORDER);
@@ -761,6 +963,8 @@ pub fn draw_hotbar_strip(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
         let sx = x0 + i * (slot_w + gap);
         let active = i == inv.active_slot;
         let item = inv.hotbar[i];
+        let count = inv.count_of(item);
+        let empty_in_surv = inv.survival_mode && count == 0;
         let bg = if active { HUD_BTN_HOVER } else { HUD_HEADER };
         let border = if active { HUD_GOLD } else { HUD_BORDER };
         canvas.fill_rect(sx, y0, slot_w, 42, bg);
@@ -770,25 +974,55 @@ pub fn draw_hotbar_strip(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
         let num = format!("{}", i + 1);
         canvas.draw_text_at(sx + 4, y0 + 4, &num, if active { HUD_GOLD } else { HUD_MUTED }, 1);
         canvas.fill_rect(sx + slot_w - 14, y0 + 5, 9, 9, item.hud_swatch_color());
-        canvas.draw_text_at(sx + 4, y0 + 24, item.short_label(), HUD_WHITE, 1);
+        canvas.draw_text_at(
+            sx + 4,
+            y0 + 18,
+            item.short_label(),
+            if empty_in_surv { HUD_MUTED } else { HUD_WHITE },
+            1,
+        );
+        let qty = if inv.survival_mode {
+            format!("X{}", count)
+        } else {
+            "INF".to_string()
+        };
+        canvas.draw_text_at(
+            sx + 4,
+            y0 + 30,
+            &qty,
+            if empty_in_surv {
+                HUD_MUTED
+            } else if inv.survival_mode {
+                HUD_CYAN
+            } else {
+                HUD_GOLD
+            },
+            1,
+        );
     }
 }
 
-/// `E` tuşu ile açılan Yaratıcı İtem Seçici menüsünü çizer.
+/// `E` tuşu ile açılan Envanter ve Üretim (Crafting) menüsünü çizer.
 pub fn draw_inventory_overlay(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
     canvas.clear();
+    let header = if inv.survival_mode {
+        "ENVANTER & URETIM (E) - HAYATTA KALMA"
+    } else {
+        "ENVANTER & URETIM (E) - YARATICI MOD"
+    };
     canvas.draw_panel_frame(
-        "ENVANTER (E) - ITEM SECICI",
-        Some("TIKLA -> AKTIF SLOTA ATA | 1-9 SLOT SEC"),
+        header,
+        Some("TIKLA: SLOTA ATA / URET | H: MOD DEGISTIR"),
     );
 
-    let cols = 3usize;
-    let card_w = 148usize;
-    let card_h = 56usize;
-    let gap_x = 10usize;
-    let gap_y = 10usize;
-    let start_x = 24usize;
-    let start_y = 84usize;
+    // 1. Üst Bölüm: 4x3 Envanter Kartları (12 öğe + canlı adet)
+    let cols = 4usize;
+    let card_w = 114usize;
+    let card_h = 44usize;
+    let gap_x = 6usize;
+    let gap_y = 6usize;
+    let start_x = 18usize;
+    let start_y = 74usize;
 
     for (idx, &item) in ALL_ITEMS.iter().enumerate() {
         let col = idx % cols;
@@ -797,6 +1031,8 @@ pub fn draw_inventory_overlay(canvas: &mut DebugHudCanvas, inv: &InventoryState)
         let y = start_y + row * (card_h + gap_y);
         let hovered = inv.hovered_item == Some(idx);
         let selected = inv.active_item() == item;
+        let count = inv.count_of(item);
+        let empty = inv.survival_mode && count == 0;
         let bg = if hovered { HUD_BTN_HOVER } else { HUD_HEADER };
         let border = if selected {
             HUD_GOLD
@@ -807,29 +1043,87 @@ pub fn draw_inventory_overlay(canvas: &mut DebugHudCanvas, inv: &InventoryState)
         };
         canvas.fill_rect(x, y, card_w, card_h, bg);
         canvas.draw_rect_border(x, y, card_w, card_h, if selected || hovered { 2 } else { 1 }, border);
-        canvas.fill_rect(x + 8, y + 10, 12, 12, item.hud_swatch_color());
-        canvas.draw_text_at(x + 26, y + 12, item.short_label(), HUD_WHITE, 1);
-        let sub = if item.point_light().is_some() {
-            "DINAMIK ISIK"
+        canvas.fill_rect(x + 6, y + 8, 10, 10, item.hud_swatch_color());
+        canvas.draw_text_at(
+            x + 20,
+            y + 9,
+            item.short_label(),
+            if empty { HUD_MUTED } else { HUD_WHITE },
+            1,
+        );
+        let qty = if inv.survival_mode {
+            format!("ADET: {}", count)
         } else {
-            "ATOMIK BLOK"
+            "SINIRSIZ".to_string()
         };
-        canvas.draw_text_at(x + 8, y + 34, sub, if item.point_light().is_some() { HUD_GOLD } else { HUD_MUTED }, 1);
+        canvas.draw_text_at(
+            x + 6,
+            y + 27,
+            &qty,
+            if empty { HUD_MUTED } else { HUD_CYAN },
+            1,
+        );
+    }
+
+    // 2. Alt Bölüm: 2x3 Üretim (Crafting) Tarifleri
+    canvas.draw_text_at(18, 228, "URETIM TARIFLERI (TIKLA -> URET):", HUD_GOLD, 1);
+    let rcols = 2usize;
+    let rcard_w = 234usize;
+    let rcard_h = 46usize;
+    let rgap_x = 8usize;
+    let rgap_y = 6usize;
+    let rstart_x = 18usize;
+    let rstart_y = 244usize;
+
+    for (r_idx, recipe) in CRAFTING_RECIPES.iter().enumerate() {
+        let col = r_idx % rcols;
+        let row = r_idx / rcols;
+        let x = rstart_x + col * (rcard_w + rgap_x);
+        let y = rstart_y + row * (rcard_h + rgap_y);
+        let can = inv.can_craft(r_idx);
+        let hovered = inv.hovered_recipe == Some(r_idx);
+        let bg = if hovered && can { HUD_BTN_HOVER } else { HUD_HEADER };
+        let border = if hovered && can {
+            HUD_GOLD
+        } else if can {
+            HUD_CYAN
+        } else {
+            HUD_BORDER
+        };
+        canvas.fill_rect(x, y, rcard_w, rcard_h, bg);
+        canvas.draw_rect_border(x, y, rcard_w, rcard_h, if hovered || can { 2 } else { 1 }, border);
+        canvas.fill_rect(x + 7, y + 8, 10, 10, recipe.output.hud_swatch_color());
+        let title = format!("{} X{}", recipe.output.label(), recipe.output_qty);
+        canvas.draw_text_at(
+            x + 22,
+            y + 9,
+            &title,
+            if can { HUD_WHITE } else { HUD_MUTED },
+            1,
+        );
+        canvas.draw_text_at(
+            x + 7,
+            y + 28,
+            recipe.summary,
+            if can { HUD_GOLD } else { HUD_MUTED },
+            1,
+        );
     }
 
     canvas.draw_text_at(
-        24,
-        368,
-        "SAG TIK: KOY | SOL TIK: NESNE KIR | E: KAPAT",
+        18,
+        404,
+        "SOL TIK: TOPLA/KIR | SAG TIK: INSA | H: MOD | E: KAPAT",
         HUD_CYAN,
         1,
     );
     draw_hotbar_strip(canvas, inv);
 }
 
-/// `E` menüsünde tıklanan öğe veya alt hotbar slotunu döndürür.
+/// `E` menüsünde tıklanan öğe, üretim tarifi veya alt hotbar slotunu döndürür.
 pub enum InventoryHit {
     CatalogItem(ItemKind),
+    CraftRecipe(usize),
     HotbarSlot(usize),
 }
 
@@ -839,14 +1133,14 @@ pub fn inventory_hit_test(px: f32, py: f32, ext_w: u32, ext_h: u32) -> Option<In
     let lx = px as i32 - ox;
     let ly = py as i32 - oy;
 
-    // Katalog kartları (3x4)
-    let cols = 3i32;
-    let card_w = 148i32;
-    let card_h = 56i32;
-    let gap_x = 10i32;
-    let gap_y = 10i32;
-    let start_x = 24i32;
-    let start_y = 84i32;
+    // 1. Katalog kartları (4x3)
+    let cols = 4i32;
+    let card_w = 114i32;
+    let card_h = 44i32;
+    let gap_x = 6i32;
+    let gap_y = 6i32;
+    let start_x = 18i32;
+    let start_y = 74i32;
     for (idx, &item) in ALL_ITEMS.iter().enumerate() {
         let col = idx as i32 % cols;
         let row = idx as i32 / cols;
@@ -854,6 +1148,24 @@ pub fn inventory_hit_test(px: f32, py: f32, ext_w: u32, ext_h: u32) -> Option<In
         let y = start_y + row * (card_h + gap_y);
         if lx >= x && lx < x + card_w && ly >= y && ly < y + card_h {
             return Some(InventoryHit::CatalogItem(item));
+        }
+    }
+
+    // 2. Üretim tarifleri (2x3)
+    let rcols = 2i32;
+    let rcard_w = 234i32;
+    let rcard_h = 46i32;
+    let rgap_x = 8i32;
+    let rgap_y = 6i32;
+    let rstart_x = 18i32;
+    let rstart_y = 244i32;
+    for r_idx in 0..CRAFTING_RECIPES.len() {
+        let col = r_idx as i32 % rcols;
+        let row = r_idx as i32 / rcols;
+        let x = rstart_x + col * (rcard_w + rgap_x);
+        let y = rstart_y + row * (rcard_h + rgap_y);
+        if lx >= x && lx < x + rcard_w && ly >= y && ly < y + rcard_h {
+            return Some(InventoryHit::CraftRecipe(r_idx));
         }
     }
 
@@ -1003,5 +1315,36 @@ mod tests {
         );
         assert!((end_bridge.y - (start.y + 2.0)).abs() < 1e-4);
         assert!(end_bridge.x > start.x + 1.0);
+    }
+
+    #[test]
+    fn test_survival_crafting_consumption_and_refund() {
+        let mut inv = InventoryState::new();
+        assert!(inv.survival_mode);
+        let start_wood = inv.count_of(ItemKind::WoodBlock);
+        let start_stone = inv.count_of(ItemKind::StoneBlock);
+        let start_torch = inv.count_of(ItemKind::Torch);
+
+        // Tarif 0: 1 AHSAP + 1 TAS -> 2 MESALE
+        assert!(inv.can_craft(0));
+        assert!(inv.craft(0));
+        assert_eq!(inv.count_of(ItemKind::WoodBlock), start_wood - 1);
+        assert_eq!(inv.count_of(ItemKind::StoneBlock), start_stone - 1);
+        assert_eq!(inv.count_of(ItemKind::Torch), start_torch + 2);
+
+        // Yerleştir + kır -> iade edildiğini doğrula
+        assert!(inv.consume_item(ItemKind::StoneBlock, 1));
+        inv.place(ItemKind::StoneBlock, DVec3::new(0.5, 70.0, 0.5), 0.0, 1.0);
+        let after_place = inv.count_of(ItemKind::StoneBlock);
+        let removed = inv.remove_in_box(DVec3::new(0.5, 70.5, 0.5), Vec3::splat(0.6));
+        assert_eq!(removed, 1);
+        assert_eq!(inv.count_of(ItemKind::StoneBlock), after_place + 1);
+
+        // Yaratıcı modda malzeme 0 olsa bile tüketim başarılı olmalı
+        inv.counts[ItemKind::Lantern.index()] = 0;
+        assert!(!inv.consume_item(ItemKind::Lantern, 1));
+        inv.toggle_survival_mode();
+        assert!(!inv.survival_mode);
+        assert!(inv.consume_item(ItemKind::Lantern, 1));
     }
 }

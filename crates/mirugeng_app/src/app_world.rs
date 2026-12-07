@@ -15,7 +15,7 @@ use mirugeng_voxel::{
 use crate::spawn::{ensure_safe_spawn_above_world, find_scenic_spawn};
 use crate::start_menu::StartScreen;
 use crate::world_gen::build_landscape_parallel_with_progress;
-use crate::world_save::{sanitize_slug, save_world, SavedWorld};
+use crate::world_save::{sanitize_slug, save_world, SavedObject, SavedWorld};
 use crate::{MirugengApp, PendingWorldLoad, WorldBuildResult};
 
 impl MirugengApp {
@@ -34,6 +34,22 @@ impl MirugengApp {
             pitch: self.player.pitch,
             fly_mode: self.player.fly_mode,
             updated_epoch: SavedWorld::now_epoch(),
+            survival_mode: self.inventory.survival_mode,
+            hotbar: self.inventory.hotbar.iter().map(|k| k.index()).collect(),
+            counts: self.inventory.counts.to_vec(),
+            objects: self
+                .inventory
+                .objects
+                .iter()
+                .map(|o| SavedObject {
+                    kind_idx: o.kind.index(),
+                    x: o.pos.x,
+                    y: o.pos.y,
+                    z: o.pos.z,
+                    yaw: o.yaw,
+                    scale: o.scale,
+                })
+                .collect(),
         };
         if let Err(e) = save_world(&save) {
             eprintln!("[Mirugeng] Dunya kayit hatasi: {e}");
@@ -74,7 +90,31 @@ impl MirugengApp {
         self.player.glide_mode = false;
         self.player.fly_mode = w.fly_mode;
         self.hovered_menu_idx = None;
+        let saved_survival = w.survival_mode;
+        let saved_hotbar = w.hotbar;
+        let saved_counts = w.counts;
+        let saved_objects = w.objects;
         self.start_async_world_load(w.seed, true, false);
+        self.inventory.survival_mode = saved_survival;
+        for (i, &kidx) in saved_hotbar.iter().take(9).enumerate() {
+            if let Some(kind) = crate::inventory::ItemKind::from_index(kidx) {
+                self.inventory.hotbar[i] = kind;
+            }
+        }
+        if saved_counts.len() == self.inventory.counts.len() {
+            self.inventory.counts.copy_from_slice(&saved_counts);
+        }
+        for o in saved_objects {
+            if let Some(kind) = crate::inventory::ItemKind::from_index(o.kind_idx) {
+                self.inventory.place(
+                    kind,
+                    glam::DVec3::new(o.x, o.y, o.z),
+                    o.yaw,
+                    o.scale.clamp(0.125, 1.0),
+                );
+            }
+        }
+        self.inventory.dirty_gpu = true;
     }
 
     /// Minecraft tarzı asenkron dünya oluşturma/yükleme başlatır; ana pencere asla donmaz.
@@ -95,8 +135,7 @@ impl MirugengApp {
         self.cached_flora_anchor = glam::DVec3::ZERO;
         self.cached_base_flora = std::array::from_fn(|_| Vec::new());
         self.creatures.clear(new_seed);
-        self.inventory.clear_objects();
-        self.inventory.open = false;
+        self.inventory.reset_for_new_world();
         self.set_cursor_lock(false);
 
         let cur_pos = self.player.feet_position_f32();
