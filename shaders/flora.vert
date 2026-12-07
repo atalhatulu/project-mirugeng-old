@@ -54,6 +54,7 @@ void main() {
     bool is_fish = (tag < -2.5 && tag >= -3.5);
     bool is_firefly = (!is_billboard && tag < -3.5);
 
+    bool is_atomic_tree = (pc.cascade_pad.y != 0u);
     vec3 base_rel = pc.anchor_fade.xyz + inst_pos_scale.xyz;
     float dist = length(base_rel);
     float max_d = (pc.anchor_fade.w > 1.0) ? pc.anchor_fade.w : (is_bird ? 280.0 : 160.0);
@@ -61,7 +62,17 @@ void main() {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
     }
-    if (is_billboard) {
+    if (is_atomic_tree) {
+        // Bağımsız çok-LOD'lu voksel ağaçlar: yakında seyreltme yok, yalnızca en uzak ufuk kenarında yumuşak geçiş
+        float tree_fade_start = max_d * 0.90;
+        if (dist > tree_fade_start) {
+            float tf = 1.0 - smoothstep(tree_fade_start, max_d, dist);
+            if (hash_inst(uint(gl_InstanceIndex)) > tf) {
+                gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+                return;
+            }
+        }
+    } else if (is_billboard) {
         if (dist < 55.0) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
@@ -171,6 +182,12 @@ void main() {
         base_tint_rgb = vec3(0.92, 0.86, 0.78);
     }
     v_color = base_tint_rgb * mix(vec3(1.0), inst_hue, clamp(in_color_tint.a, 0.0, 1.0));
+    if (is_atomic_tree && abs(scene.planet_seed_params.z - 1.0) < 0.25) {
+        // L (LOD Hata Ayıklama) modunda her ağaç bütün olarak tek LOD renginde görünür
+        vec3 lod_dbg = (pc.cascade_pad.z == 1u) ? vec3(0.15, 0.92, 0.35)
+            : ((pc.cascade_pad.z == 2u) ? vec3(0.12, 0.72, 0.96) : vec3(0.95, 0.82, 0.16));
+        v_color = mix(v_color, lod_dbg, 0.72);
+    }
     v_ao = is_billboard ? 0.88 : (is_firefly ? firefly_pulse : (is_creature ? 0.95 : in_norm_ao.w));
     v_translucency = is_billboard ? 0.25 : min(in_color_tint.a, 1.0);
     if (is_billboard) {

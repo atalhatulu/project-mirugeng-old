@@ -16,7 +16,10 @@ fn exact_voxel_top_12_5cm(surf_h: f32) -> f32 {
     ((surf_h + MICRO_VOXEL_M * 0.5) / MICRO_VOXEL_M).floor() * MICRO_VOXEL_M
 }
 
-pub const FLORA_SPECIES_COUNT: usize = 15;
+pub const SPECIES_TREE_BASE: usize = 15;
+pub const TREE_LOD_COUNT: usize = crate::procedural_trees::TREE_LOD_COUNT;
+pub const FLORA_SPECIES_COUNT: usize =
+    SPECIES_TREE_BASE + crate::procedural_trees::TREE_ATLAS_SLOTS;
 /// Çevresel canlıları (kuş, balık, kelebek, yusufçuk, ateşböceği) geçici olarak aç/kapat.
 pub const ENABLE_LIVING_CREATURES: bool = false;
 
@@ -97,23 +100,15 @@ pub fn generate_flora_around(
     anchor_z: f64,
     seed: u64,
 ) -> [Vec<FloraInstanceRaw>; FLORA_SPECIES_COUNT] {
-    let mut lists: [Vec<FloraInstanceRaw>; FLORA_SPECIES_COUNT] = [
-        Vec::with_capacity(16384),
-        Vec::with_capacity(3072),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        Vec::with_capacity(2048),
-        Vec::with_capacity(256),
-        Vec::with_capacity(512),
-        Vec::with_capacity(512),
-        Vec::with_capacity(512),
-        Vec::with_capacity(256),
-        Vec::with_capacity(2048),
-        Vec::with_capacity(2048),
-    ];
+    let mut lists: [Vec<FloraInstanceRaw>; FLORA_SPECIES_COUNT] = std::array::from_fn(|sp| match sp {
+        SPECIES_GRASS => Vec::with_capacity(16384),
+        SPECIES_FLOWER => Vec::with_capacity(3072),
+        SPECIES_BOULDER => Vec::with_capacity(2048),
+        SPECIES_BIRD | SPECIES_CORAL => Vec::with_capacity(256),
+        SPECIES_FISH | SPECIES_FIREFLY | SPECIES_KELP => Vec::with_capacity(512),
+        s if s >= SPECIES_TREE_BASE => Vec::with_capacity(256),
+        _ => Vec::new(),
+    });
 
     // 1. MİKRO-VOKSEL ÇİMEN, ÇİÇEK, EĞRELTİ, SAZLIK & BİYOM KAYALARI
     {
@@ -528,7 +523,126 @@ pub fn generate_flora_around(
         }
     }
 
-    // Uzak ağaçlar artık LOD 0..6 boyunca gerçek 3B voksel ağaç olarak üretildiği için yakın/orta mesafede 2D kart basılmaz.
+    // 3. BAĞIMSIZ ATOMİK ÇOK-LOD'LU VOKSEL AĞAÇLAR (0..560 m):
+    // Her ağaç arazi chunk'larından bağımsız tek örnek olarak yerleştirilir; mesafeye göre
+    // tüm ağaç için TEK bir voksel LOD (0: 20 cm, 1: 40 cm, 2: 80 cm) seçilir -> sıfır bölünme!
+    {
+        use crate::biome_gen::{classify_biome_dithered, pick_temperate_feature, BiomeId, ForestFeature};
+        use crate::procedural_trees::{tree_kind_index, ProcTreeKind};
+
+        let tree_cell = 10.5f64;
+        let tree_rad = 54i32; // ~567 m yarıçap
+        let tcx0 = (anchor_x / tree_cell).floor() as i32;
+        let tcz0 = (anchor_z / tree_cell).floor() as i32;
+        for dz in -tree_rad..=tree_rad {
+            for dx in -tree_rad..=tree_rad {
+                if dx * dx + dz * dz > tree_rad * tree_rad {
+                    continue;
+                }
+                let gx = tcx0 + dx;
+                let gz = tcz0 + dz;
+                let mut h_rng = hash_cell(gx, gz, 0x7A3E_0001, seed);
+                let h0 = rand_u64(&mut h_rng);
+                if h0 < 0.52 {
+                    continue;
+                }
+                let jx = (rand_u64(&mut h_rng) - 0.5) * 6.0;
+                let jz = (rand_u64(&mut h_rng) - 0.5) * 6.0;
+                let wx = (gx as f64 + 0.5) * tree_cell + jx as f64;
+                let wz = (gz as f64 + 0.5) * tree_cell + jz as f64;
+                let wx_f = wx as f32;
+                let wz_f = wz as f32;
+
+                // Doğuş noktasını açık bırak
+                if wx_f * wx_f + wz_f * wz_f < 49.0 {
+                    continue;
+                }
+
+                let rx = (wx - anchor_x) as f32;
+                let rz = (wz - anchor_z) as f32;
+                let dist2 = rx * rx + rz * rz;
+                if dist2 > 560.0 * 560.0 {
+                    continue;
+                }
+
+                let (surf_h, _, local_water_y) = sample_landscape_full_m(wx_f, wz_f, seed);
+                if surf_h < local_water_y + 1.2 || surf_h > 1020.0 {
+                    continue;
+                }
+                let slope = approx_slope(wx_f, wz_f, surf_h, 1.5, seed);
+                if slope > 0.95 {
+                    continue;
+                }
+                let (abs_lat, temp, moist, _) = sample_planet_climate(wx_f, wz_f, surf_h, seed);
+                let biome = classify_biome_dithered(abs_lat, temp, moist, wx_f, wz_f, seed);
+                if matches!(biome, BiomeId::Desert | BiomeId::Tundra) {
+                    continue;
+                }
+
+                let h_feat = rand_u64(&mut h_rng);
+                let kind = match biome {
+                    BiomeId::TemperateForest => match pick_temperate_feature(h_feat) {
+                        ForestFeature::Oak => ProcTreeKind::Oak,
+                        ForestFeature::Birch => ProcTreeKind::Birch,
+                        ForestFeature::AutumnOak => ProcTreeKind::AutumnOak,
+                        ForestFeature::WeepingWillow => ProcTreeKind::WeepingWillow,
+                        _ => continue,
+                    },
+                    BiomeId::Jungle => {
+                        if h_feat < 0.72 {
+                            ProcTreeKind::Jungle
+                        } else {
+                            ProcTreeKind::WeepingWillow
+                        }
+                    }
+                    BiomeId::Savanna => {
+                        if h0 < 0.72 {
+                            continue;
+                        }
+                        ProcTreeKind::Acacia
+                    }
+                    BiomeId::Taiga => {
+                        if h_feat < 0.24 {
+                            ProcTreeKind::Birch
+                        } else {
+                            ProcTreeKind::Pine
+                        }
+                    }
+                    _ => {
+                        if h0 < 0.66 {
+                            continue;
+                        }
+                        if temp < 0.38 || surf_h > 420.0 || h_feat < 0.35 {
+                            ProcTreeKind::Pine
+                        } else {
+                            ProcTreeKind::Oak
+                        }
+                    }
+                };
+
+                let lod_idx = if dist2 < 75.0 * 75.0 {
+                    0usize
+                } else if dist2 < 200.0 * 200.0 {
+                    1usize
+                } else {
+                    2usize
+                };
+                let sp = SPECIES_TREE_BASE + tree_kind_index(kind) * TREE_LOD_COUNT + lod_idx;
+                let yaw = rand_u64(&mut h_rng) * std::f32::consts::TAU;
+                let scale = 0.86 + rand_u64(&mut h_rng) * 0.34;
+                let tint_r = 0.90 + rand_u64(&mut h_rng) * 0.20;
+                let tint_g = 0.90 + rand_u64(&mut h_rng) * 0.20;
+                let tint_b = 0.90 + rand_u64(&mut h_rng) * 0.20;
+                let base_y = exact_voxel_top_12_5cm(surf_h) - 0.30;
+
+                lists[sp].push(FloraInstanceRaw {
+                    pos_scale: [rx, base_y, rz, scale],
+                    rot_color: [yaw, tint_r, tint_g, tint_b],
+                });
+            }
+        }
+    }
+
     lists
 }
 
@@ -576,6 +690,23 @@ mod tests {
             !land_lists[SPECIES_GRASS].is_empty(),
             "Kara uzerinde cimen ornekleri uretilmeli"
         );
+        let total_trees: usize = (SPECIES_TREE_BASE..FLORA_SPECIES_COUNT)
+            .map(|sp| land_lists[sp].len())
+            .sum();
+        assert!(
+            total_trees > 0,
+            "Kara uzerinde bagimsiz cok-LOD'lu voksel agaclar uretilmeli"
+        );
+        let baked = crate::procedural_trees::bake_procedural_tree_lod_meshes();
+        for ki in 0..crate::procedural_trees::TREE_KIND_COUNT {
+            let c0 = baked.ranges[ki * TREE_LOD_COUNT].index_count;
+            let c1 = baked.ranges[ki * TREE_LOD_COUNT + 1].index_count;
+            let c2 = baked.ranges[ki * TREE_LOD_COUNT + 2].index_count;
+            assert!(
+                c0 > c1 && c1 > c2 && c2 > 0,
+                "Tur {ki} icin LOD indeks sayisi azalmali: {c0} > {c1} > {c2} > 0"
+            );
+        }
         if ENABLE_LIVING_CREATURES {
             assert!(
                 !land_lists[SPECIES_BIRD].is_empty(),

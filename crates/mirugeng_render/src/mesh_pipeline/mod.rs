@@ -44,8 +44,8 @@ use pipelines::{
 };
 use post_process::PostProcessResources;
 
-/// Maksimum GPU-Instanced bitki/ağaç/çimen örneği (32,768 × 32 B = 1.0 MB).
-pub const MAX_FLORA_INSTANCES: usize = 32_768;
+/// Maksimum GPU-Instanced bitki/ağaç/çimen örneği (65,536 × 32 B = 2.0 MB).
+pub const MAX_FLORA_INSTANCES: usize = 65_536;
 
 /// Gölge haritası çözünürlüğü (2048x2048 x 2 kademe, donanımsal PCF).
 pub const SHADOW_MAP_RES: u32 = 2048;

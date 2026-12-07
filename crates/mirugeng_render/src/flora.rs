@@ -2,7 +2,11 @@
 
 use bytemuck::{Pod, Zeroable};
 
-pub const FLORA_SPECIES_COUNT: usize = 15;
+pub const SPECIES_TREE_BASE: usize = 15;
+pub const TREE_KIND_COUNT: usize = 7;
+pub const TREE_LOD_COUNT: usize = 3;
+pub const TREE_ATLAS_SLOTS: usize = TREE_KIND_COUNT * TREE_LOD_COUNT;
+pub const FLORA_SPECIES_COUNT: usize = SPECIES_TREE_BASE + TREE_ATLAS_SLOTS;
 
 pub const SPECIES_GRASS: usize = 0;
 pub const SPECIES_FLOWER: usize = 1;

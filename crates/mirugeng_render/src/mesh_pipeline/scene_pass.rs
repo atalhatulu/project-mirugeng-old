@@ -5,7 +5,7 @@ use bytemuck;
 use glam::DVec3;
 
 use crate::context::VulkanContext;
-use crate::flora::FLORA_SPECIES_COUNT;
+use crate::flora::{FLORA_SPECIES_COUNT, SPECIES_TREE_BASE, TREE_LOD_COUNT};
 
 use super::culling::MeshFrameStats;
 use super::{MeshPushConstants, VoxelMeshPipeline};
@@ -174,7 +174,7 @@ impl VoxelMeshPipeline {
 
             // A.5) GPU-Instanced Mikro-Voksel Çimen, Çiçek & Çakıl (0-50m tam, 50-160m seyreltme)
             if cam_pos.y <= 1650.0 && !wireframe {
-                const FLORA_FADE: [f32; FLORA_SPECIES_COUNT] = [
+                const BASE_FADE: [f32; SPECIES_TREE_BASE] = [
                     160.0, 160.0, 160.0, 160.0, 160.0, 160.0, 160.0, 160.0, 280.0, 120.0, 120.0,
                     120.0, 120.0, 820.0, 820.0,
                 ];
@@ -205,14 +205,24 @@ impl VoxelMeshPipeline {
                         continue;
                     }
                     let rng = self.flora_ranges[sp];
+                    if rng.index_count == 0 {
+                        continue;
+                    }
+                    let is_tree = sp >= SPECIES_TREE_BASE;
+                    let fade_dist = if is_tree { 620.0 } else { BASE_FADE[sp] };
+                    let tree_lod_tag = if is_tree {
+                        (((sp - SPECIES_TREE_BASE) % TREE_LOD_COUNT) + 1) as u32
+                    } else {
+                        0u32
+                    };
                     let push = MeshPushConstants {
                         origin_scale: [
                             rel_anc.x as f32,
                             rel_anc.y as f32,
                             rel_anc.z as f32,
-                            FLORA_FADE[sp],
+                            fade_dist,
                         ],
-                        cascade_pad: [0, 0, 0, 0],
+                        cascade_pad: [0, if is_tree { 1 } else { 0 }, tree_lod_tag, 0],
                     };
                     ctx.device.cmd_push_constants(
                         cmd,

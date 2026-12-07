@@ -231,16 +231,17 @@ impl MirugengApp {
                         let gpu_lists: [Vec<mirugeng_render::flora::FloraInstance>;
                             mirugeng_render::flora::FLORA_SPECIES_COUNT] =
                             std::array::from_fn(|sp| {
-                                let skip_solid_check = matches!(
-                                    sp,
-                                    mirugeng_render::flora::SPECIES_BIRD
-                                        | mirugeng_render::flora::SPECIES_FISH
-                                        | mirugeng_render::flora::SPECIES_FIREFLY
-                                        | mirugeng_render::flora::SPECIES_JUNGLE
-                                        | mirugeng_render::flora::SPECIES_CACTUS
-                                        | mirugeng_render::flora::SPECIES_DISTANT_TREE
-                                        | mirugeng_render::flora::SPECIES_DISTANT_PINE
-                                );
+                                let skip_solid_check = sp >= mirugeng_render::flora::SPECIES_TREE_BASE
+                                    || matches!(
+                                        sp,
+                                        mirugeng_render::flora::SPECIES_BIRD
+                                            | mirugeng_render::flora::SPECIES_FISH
+                                            | mirugeng_render::flora::SPECIES_FIREFLY
+                                            | mirugeng_render::flora::SPECIES_JUNGLE
+                                            | mirugeng_render::flora::SPECIES_CACTUS
+                                            | mirugeng_render::flora::SPECIES_DISTANT_TREE
+                                            | mirugeng_render::flora::SPECIES_DISTANT_PINE
+                                    );
                                 raw_lists[sp]
                                     .iter()
                                     .filter(|r| {

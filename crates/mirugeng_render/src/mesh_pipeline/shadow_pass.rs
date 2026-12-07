@@ -169,6 +169,9 @@ impl VoxelMeshPipeline {
                                 continue;
                             }
                             let rng = self.flora_ranges[sp];
+                            if rng.index_count == 0 {
+                                continue;
+                            }
                             let push = MeshPushConstants {
                                 origin_scale: [
                                     rel_anc.x as f32,

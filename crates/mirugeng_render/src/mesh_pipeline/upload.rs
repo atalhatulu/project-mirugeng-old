@@ -7,10 +7,11 @@ use gpu_allocator::MemoryLocation;
 
 use crate::context::{VulkanContext, FRAMES_IN_FLIGHT};
 use crate::flora::{
-    FloraInstance, FLORA_SPECIES_COUNT, SPECIES_BIRD, SPECIES_BOULDER, SPECIES_BUSH,
-    SPECIES_CACTUS, SPECIES_CORAL, SPECIES_DISTANT_PINE, SPECIES_DISTANT_TREE, SPECIES_FIREFLY,
-    SPECIES_FISH, SPECIES_FLOWER, SPECIES_GRASS, SPECIES_JUNGLE, SPECIES_KELP, SPECIES_OAK,
-    SPECIES_PINE,
+    build_flora_mesh_atlas, FloraInstance, FloraMeshRange, FloraVertex, FLORA_SPECIES_COUNT,
+    SPECIES_BIRD, SPECIES_BOULDER, SPECIES_BUSH, SPECIES_CACTUS, SPECIES_CORAL,
+    SPECIES_DISTANT_PINE, SPECIES_DISTANT_TREE, SPECIES_FIREFLY, SPECIES_FISH, SPECIES_FLOWER,
+    SPECIES_GRASS, SPECIES_JUNGLE, SPECIES_KELP, SPECIES_OAK, SPECIES_PINE, SPECIES_TREE_BASE,
+    TREE_ATLAS_SLOTS,
 };
 use crate::hud::HUD_BYTES;
 
@@ -37,15 +38,58 @@ impl VoxelMeshPipeline {
         }
     }
 
-    /// 13 biyom bitki/canlı/kaya türünün GPU-Instanced tamponunu günceller (< 0.1 ms, zero-stall, FRAMES_IN_FLIGHT güvenli).
-    /// Öncelik sırası: canlılar, su altı (yosun/mercan) ve nadir türler önce paketlenir; `MAX_FLORA_INSTANCES`
+    /// Bağımsız prosedürel voksel ağaç LOD mesh'lerini (7 tür × 3 LOD = 21 slot) statik flora atlasına ekler.
+    pub fn set_extra_flora_tree_meshes(
+        &mut self,
+        ctx: &VulkanContext,
+        tree_verts: &[FloraVertex],
+        tree_idxs: &[u32],
+        tree_ranges: &[FloraMeshRange; TREE_ATLAS_SLOTS],
+    ) -> Result<(), String> {
+        let (mut verts, mut idxs, mut ranges) = build_flora_mesh_atlas();
+        let v_base = verts.len() as i32;
+        let i_base = idxs.len() as u32;
+        verts.extend_from_slice(tree_verts);
+        idxs.extend_from_slice(tree_idxs);
+        for (k, r) in tree_ranges.iter().enumerate() {
+            ranges[SPECIES_TREE_BASE + k] = FloraMeshRange {
+                index_offset: i_base + r.index_offset,
+                index_count: r.index_count,
+                vertex_offset: v_base + r.vertex_offset,
+            };
+        }
+        unsafe {
+            let _ = ctx.device.device_wait_idle();
+        }
+        let new_vb = GpuBuf::upload_gpu_only(
+            ctx,
+            bytemuck::cast_slice(&verts),
+            vk::BufferUsageFlags::VERTEX_BUFFER,
+            "flora_vb_trees",
+        )?;
+        let new_ib = GpuBuf::upload_gpu_only(
+            ctx,
+            bytemuck::cast_slice(&idxs),
+            vk::BufferUsageFlags::INDEX_BUFFER,
+            "flora_ib_trees",
+        )?;
+        let mut old_vb = std::mem::replace(&mut self.flora_vertex_buffer, new_vb);
+        let mut old_ib = std::mem::replace(&mut self.flora_index_buffer, new_ib);
+        old_vb.destroy(ctx);
+        old_ib.destroy(ctx);
+        self.flora_ranges = ranges;
+        Ok(())
+    }
+
+    /// Biyom bitki/ağaç/canlı/kaya türlerinin GPU-Instanced tamponunu günceller (< 0.1 ms, zero-stall, FRAMES_IN_FLIGHT güvenli).
+    /// Öncelik sırası: canlılar, bağımsız voksel ağaçlar ve nadir türler önce paketlenir; `MAX_FLORA_INSTANCES`
     /// dolarsa yalnızca fazla çimen kırpılır.
     pub fn update_flora_instances(
         &mut self,
         anchor: DVec3,
         species_lists: &[Vec<FloraInstance>; FLORA_SPECIES_COUNT],
     ) {
-        const PACK_ORDER: [usize; FLORA_SPECIES_COUNT] = [
+        const BASE_ORDER: [usize; SPECIES_TREE_BASE] = [
             SPECIES_BIRD,
             SPECIES_FISH,
             SPECIES_FIREFLY,
@@ -64,7 +108,18 @@ impl VoxelMeshPipeline {
         ];
         self.flora_anchor = anchor;
         self.flora_packed_cpu.clear();
-        for &sp in &PACK_ORDER {
+        // 1. Önce bağımsız çok-LOD'lu voksel ağaçlar paketlenir (asla kırpılmaz!)
+        for sp in SPECIES_TREE_BASE..FLORA_SPECIES_COUNT {
+            let start = self.flora_packed_cpu.len() as u32;
+            let avail = MAX_FLORA_INSTANCES.saturating_sub(self.flora_packed_cpu.len());
+            let take = species_lists[sp].len().min(avail);
+            self.flora_packed_cpu
+                .extend_from_slice(&species_lists[sp][..take]);
+            self.flora_offsets[sp] = start;
+            self.flora_counts[sp] = take as u32;
+        }
+        // 2. Sonra canlılar, çiçek, çalı, kaya ve çimenler
+        for &sp in &BASE_ORDER {
             let start = self.flora_packed_cpu.len() as u32;
             let avail = MAX_FLORA_INSTANCES.saturating_sub(self.flora_packed_cpu.len());
             let take = species_lists[sp].len().min(avail);

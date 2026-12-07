@@ -8,8 +8,10 @@ use crate::terrain_noise::{
     sample_landscape_height_m, sample_planet_climate,
 };
 
-/// Gerçek 12.5 cm / 25 cm voksel çimen, çiçek, taş/kaya ve ağaç üretimi aktif.
+/// Gerçek 12.5 cm / 25 cm voksel çimen, çiçek, taş/kaya üretimi aktif.
 const ENABLE_FLORA_AND_TREES: bool = true;
+/// Prosedürel ağaçlar artık arazi chunk'larına gömülmez; chunk'tan bağımsız çok-LOD'lu instanced sistemde çizilir.
+const ENABLE_TERRAIN_TREES: bool = false;
 
 #[inline]
 #[allow(clippy::too_many_arguments)]
@@ -178,6 +180,7 @@ fn stamp_coarse_tree(
 
 #[inline]
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(test), allow(dead_code))]
 fn emit_tree(
     chunk: &mut PaddedChunk,
     kind: crate::procedural_trees::ProcTreeKind,
@@ -461,9 +464,11 @@ pub fn generate_landscape_chunk_ex(
         (slot.max_h, slot.min_h, slot.max_water_y, slot.min_water_y)
     });
 
-    // Gerçek 3B voksel ağaçlar LOD 0..6 (<= 8.0 m voksel, ~1.5 km+ ufuk!) boyunca aktif; yakında 2D kart yok
-    let sky_margin = if ENABLE_FLORA_AND_TREES && voxel_m <= 8.5 {
+    // Ağaçlar artık arazi chunk'larından bağımsız çizildiği için gökyüzü erken-çıkış payı 6 m'ye indirildi
+    let sky_margin = if ENABLE_FLORA_AND_TREES && ENABLE_TERRAIN_TREES && voxel_m <= 8.5 {
         22.0
+    } else if ENABLE_FLORA_AND_TREES && voxel_m <= 0.30 {
+        6.0
     } else {
         voxel_m * 2.0
     };
@@ -809,22 +814,24 @@ pub fn generate_landscape_chunk_ex(
                         _ => None,
                     };
                     if let Some(pk) = proc_kind {
-                        emit_tree(
-                            &mut chunk,
-                            pk,
-                            tree_seed,
-                            tx,
-                            ty,
-                            tz,
-                            base_x,
-                            base_y,
-                            base_z,
-                            voxel_m,
-                            chunk_m,
-                            tcx.wrapping_mul(17) ^ tcz.wrapping_mul(31),
-                            false,
-                            flora_on,
-                        );
+                        if ENABLE_TERRAIN_TREES {
+                            emit_tree(
+                                &mut chunk,
+                                pk,
+                                tree_seed,
+                                tx,
+                                ty,
+                                tz,
+                                base_x,
+                                base_y,
+                                base_z,
+                                voxel_m,
+                                chunk_m,
+                                tcx.wrapping_mul(17) ^ tcz.wrapping_mul(31),
+                                false,
+                                flora_on,
+                            );
+                        }
                         continue;
                     } else {
                         if !flora_on {
@@ -895,22 +902,24 @@ pub fn generate_landscape_chunk_ex(
                     };
                     let snow_pine = pk == crate::procedural_trees::ProcTreeKind::Pine
                         && (temp_t < 0.26 || ty > 380.0);
-                    emit_tree(
-                        &mut chunk,
-                        pk,
-                        tree_seed,
-                        tx,
-                        ty,
-                        tz,
-                        base_x,
-                        base_y,
-                        base_z,
-                        voxel_m,
-                        chunk_m,
-                        tcx.wrapping_mul(23) ^ tcz.wrapping_mul(37),
-                        snow_pine,
-                        flora_on,
-                    );
+                    if ENABLE_TERRAIN_TREES {
+                        emit_tree(
+                            &mut chunk,
+                            pk,
+                            tree_seed,
+                            tx,
+                            ty,
+                            tz,
+                            base_x,
+                            base_y,
+                            base_z,
+                            voxel_m,
+                            chunk_m,
+                            tcx.wrapping_mul(23) ^ tcz.wrapping_mul(37),
+                            snow_pine,
+                            flora_on,
+                        );
+                    }
                     continue;
                 }
 
@@ -935,42 +944,46 @@ pub fn generate_landscape_chunk_ex(
                     VoxelPrefab::Boulder => 1.2 + hash2_seed(tcx, tcz, seed ^ 0xAAAA) * 1.4,
                     VoxelPrefab::Cactus => 2.8 + hash2_seed(tcx, tcz, seed ^ 0xAAAA) * 1.6,
                     VoxelPrefab::Oak => {
-                        emit_tree(
-                            &mut chunk,
-                            crate::procedural_trees::ProcTreeKind::Oak,
-                            tree_seed,
-                            tx,
-                            ty,
-                            tz,
-                            base_x,
-                            base_y,
-                            base_z,
-                            voxel_m,
-                            chunk_m,
-                            tcx.wrapping_mul(17) ^ tcz.wrapping_mul(31),
-                            false,
-                            flora_on,
-                        );
+                        if ENABLE_TERRAIN_TREES {
+                            emit_tree(
+                                &mut chunk,
+                                crate::procedural_trees::ProcTreeKind::Oak,
+                                tree_seed,
+                                tx,
+                                ty,
+                                tz,
+                                base_x,
+                                base_y,
+                                base_z,
+                                voxel_m,
+                                chunk_m,
+                                tcx.wrapping_mul(17) ^ tcz.wrapping_mul(31),
+                                false,
+                                flora_on,
+                            );
+                        }
                         continue;
                     }
                     VoxelPrefab::Pine => {
                         let snow_pine = temp_t < 0.26 || ty > 380.0;
-                        emit_tree(
-                            &mut chunk,
-                            crate::procedural_trees::ProcTreeKind::Pine,
-                            tree_seed,
-                            tx,
-                            ty,
-                            tz,
-                            base_x,
-                            base_y,
-                            base_z,
-                            voxel_m,
-                            chunk_m,
-                            tcx.wrapping_mul(19) ^ tcz.wrapping_mul(29),
-                            snow_pine,
-                            flora_on,
-                        );
+                        if ENABLE_TERRAIN_TREES {
+                            emit_tree(
+                                &mut chunk,
+                                crate::procedural_trees::ProcTreeKind::Pine,
+                                tree_seed,
+                                tx,
+                                ty,
+                                tz,
+                                base_x,
+                                base_y,
+                                base_z,
+                                voxel_m,
+                                chunk_m,
+                                tcx.wrapping_mul(19) ^ tcz.wrapping_mul(29),
+                                snow_pine,
+                                flora_on,
+                            );
+                        }
                         continue;
                     }
                 };

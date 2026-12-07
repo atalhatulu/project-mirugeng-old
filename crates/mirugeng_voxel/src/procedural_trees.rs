@@ -11,6 +11,56 @@ use glam::{Vec3, Vec3Swizzles};
 use crate::greedy_mesher::{PaddedChunk, PADDED_SIZE};
 use crate::{hash3_f32, material};
 
+/// 7 bağımsız prosedürel ağaç türü ve her tür için 3 atomik voksel LOD seviyesi (şekil değişmez, voksel büyür).
+pub const TREE_KIND_COUNT: usize = 7;
+pub const TREE_LOD_COUNT: usize = 3;
+pub const TREE_ATLAS_SLOTS: usize = TREE_KIND_COUNT * TREE_LOD_COUNT;
+pub const TREE_LOD_VOXEL_M: [f32; TREE_LOD_COUNT] = [0.20, 0.40, 0.80];
+
+pub const ALL_TREE_KINDS: [ProcTreeKind; TREE_KIND_COUNT] = [
+    ProcTreeKind::Oak,
+    ProcTreeKind::Birch,
+    ProcTreeKind::AutumnOak,
+    ProcTreeKind::WeepingWillow,
+    ProcTreeKind::Pine,
+    ProcTreeKind::Jungle,
+    ProcTreeKind::Acacia,
+];
+
+#[inline]
+pub const fn tree_kind_index(kind: ProcTreeKind) -> usize {
+    match kind {
+        ProcTreeKind::Oak => 0,
+        ProcTreeKind::Birch => 1,
+        ProcTreeKind::AutumnOak => 2,
+        ProcTreeKind::WeepingWillow => 3,
+        ProcTreeKind::Pine => 4,
+        ProcTreeKind::Jungle => 5,
+        ProcTreeKind::Acacia => 6,
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BakedTreeVertex {
+    pub pos_wind: [f32; 4],
+    pub norm_ao: [f32; 4],
+    pub color_tint: [f32; 4],
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BakedTreeRange {
+    pub index_offset: u32,
+    pub index_count: u32,
+    pub vertex_offset: i32,
+}
+
+pub struct BakedTreeAtlas {
+    pub vertices: Vec<BakedTreeVertex>,
+    pub indices: Vec<u32>,
+    pub ranges: [BakedTreeRange; TREE_ATLAS_SLOTS],
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProcTreeKind {
     Oak,
@@ -626,6 +676,266 @@ pub fn build_tree_skeleton(kind: ProcTreeKind, tree_seed: u64, voxel_m: f32) -> 
         willow_strands,
         max_radius: max_r.min(rad_cap),
         total_height: (max_y + 0.5).max(height + 1.5),
+    }
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn sample_tree_voxel(
+    skel: &TreeSkeleton,
+    p: Vec3,
+    ix: i32,
+    iy: i32,
+    iz: i32,
+    voxel_m: f32,
+    strand_r2: f32,
+    seed_hash: i32,
+    snow_dusted: bool,
+) -> u8 {
+    if p.y < -0.35 || p.y > skel.total_height {
+        return material::AIR;
+    }
+
+    for &(a, b, ra, rb) in &skel.trunk_segs {
+        let (d2, t) = dist_sq_point_segment(p, a, b);
+        let r = ra + (rb - ra) * t;
+        if d2 <= r * r {
+            return skel.trunk_mat;
+        }
+    }
+
+    let mut min_d = 9.0f32;
+    let mut best_upper = false;
+    let mut canopy_noise_cached: Option<(f32, f32)> = None;
+
+    for shelf in &skel.leaf_shelves {
+        let rel = p - shelf.center;
+        if rel.x.abs() > shelf.aabb_half.x
+            || rel.y.abs() > shelf.aabb_half.y
+            || rel.z.abs() > shelf.aabb_half.z
+        {
+            continue;
+        }
+
+        let (n_coarse, n_fine) = *canopy_noise_cached.get_or_insert_with(|| {
+            let nc = value_noise_3d(p * 1.18, seed_hash);
+            let nf = value_noise_3d(p * 2.55, seed_hash.wrapping_add(73));
+            (nc, nf)
+        });
+
+        let u = rel.dot(shelf.forward);
+        let w = rel.dot(shelf.right);
+        let v = rel.dot(shelf.up);
+
+        let nu = u.abs() / shelf.half_extents.x;
+        let nw = w.abs() / shelf.half_extents.z;
+        let r_uw = (nu * nu + nw * nw).sqrt().min(1.6);
+
+        let v_eff = v + shelf.droop * r_uw * r_uw;
+        let nv = v_eff / shelf.half_extents.y;
+
+        let h_angular = nu.max(nw) * 0.72 + (nu + nw) * 0.22;
+        let step_q = (p.y / (voxel_m * 2.0)).floor() + (shelf.seed_offset & 7) as f32;
+        let terrace_shift = (step_q * 1.618).sin() * 0.16;
+
+        let v_dist = if nv < 0.0 {
+            let tooth = if n_fine < -0.26 { -0.22 } else { 0.0 };
+            (-nv) * 1.55 + tooth
+        } else {
+            nv * 1.05
+        };
+
+        let base_d = (h_angular + terrace_shift).max(v_dist) * 0.78 + (h_angular + v_dist) * 0.18;
+        let d = base_d + n_coarse * 0.42 + n_fine * 0.24;
+
+        if d < min_d {
+            min_d = d;
+            best_upper = nv > 0.22;
+        }
+    }
+
+    let mut willow_hang = false;
+    if (skel.kind == ProcTreeKind::WeepingWillow || skel.kind == ProcTreeKind::Jungle)
+        && min_d > 1.0
+        && p.y > 1.1
+    {
+        for &(anchor, drop_len, s_off) in &skel.willow_strands {
+            if p.y <= anchor.y + 0.15 && p.y >= (anchor.y - drop_len).max(1.1) {
+                let drop_t = (anchor.y - p.y).max(0.0);
+                let sway_x = (drop_t * 1.7 + s_off as f32).sin() * voxel_m * 0.55;
+                let sway_z = (drop_t * 1.4 - s_off as f32).cos() * voxel_m * 0.55;
+                let ddx = p.x - (anchor.x + sway_x);
+                let ddz = p.z - (anchor.z + sway_z);
+                if ddx * ddx + ddz * ddz <= strand_r2 {
+                    let gap = hash3_f32(ix + s_off, iy, iz - s_off);
+                    if gap > 0.18 {
+                        willow_hang = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    if min_d <= 1.0 || willow_hang {
+        let (n_coarse, n_fine) = *canopy_noise_cached.get_or_insert_with(|| {
+            let nc = value_noise_3d(p * 1.18, seed_hash);
+            let nf = value_noise_3d(p * 2.55, seed_hash.wrapping_add(73));
+            (nc, nf)
+        });
+        let sky_pocket = !willow_hang && n_coarse > 0.34 && n_fine > 0.08;
+        if !sky_pocket {
+            let edge_rnd = hash3_f32(ix + seed_hash, iy, iz - seed_hash);
+            if willow_hang || min_d < 0.72 || edge_rnd > 0.24 {
+                return if snow_dusted && best_upper && !willow_hang && min_d > 0.52 {
+                    material::SNOW
+                } else {
+                    skel.leaf_mat
+                };
+            }
+        }
+    }
+
+    material::AIR
+}
+
+/// 7 ağaç türünün tamamını 3 atomik voksel LOD kademesinde (`0.20 m`, `0.40 m`, `0.80 m`) tek seferde pişirir.
+/// Her türün 3 LOD'u aynı iskeletten üretildiği için geçişlerde şekil bozulmaz ve ağaçlar chunk sınırında bölünmez.
+pub fn bake_procedural_tree_lod_meshes() -> BakedTreeAtlas {
+    let mut vertices = Vec::with_capacity(120_000);
+    let mut indices = Vec::with_capacity(180_000);
+    let mut ranges = [BakedTreeRange::default(); TREE_ATLAS_SLOTS];
+
+    const FACE_DIRS: [([i32; 3], [f32; 3], [[f32; 3]; 4], u32); 6] = [
+        ([1, 0, 0], [1.0, 0.0, 0.0], [[1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [1.0, 1.0, 1.0], [1.0, 0.0, 1.0]], 0),
+        ([-1, 0, 0], [-1.0, 0.0, 0.0], [[0.0, 0.0, 1.0], [0.0, 1.0, 1.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0]], 1),
+        ([0, 1, 0], [0.0, 1.0, 0.0], [[0.0, 1.0, 0.0], [0.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 1.0, 0.0]], 2),
+        ([0, -1, 0], [0.0, -1.0, 0.0], [[0.0, 0.0, 1.0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0]], 3),
+        ([0, 0, 1], [0.0, 0.0, 1.0], [[1.0, 0.0, 1.0], [1.0, 1.0, 1.0], [0.0, 1.0, 1.0], [0.0, 0.0, 1.0]], 4),
+        ([0, 0, -1], [0.0, 0.0, -1.0], [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0], [1.0, 0.0, 0.0]], 5),
+    ];
+
+    for (ki, &kind) in ALL_TREE_KINDS.iter().enumerate() {
+        let canonical_seed =
+            0x5452_4545_0000_0001u64.wrapping_add((ki as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let seed_hash = (ki as i32 + 1).wrapping_mul(73);
+        for (li, &vox_m) in TREE_LOD_VOXEL_M.iter().enumerate() {
+            let slot = ki * TREE_LOD_COUNT + li;
+            let skel = build_tree_skeleton(kind, canonical_seed, vox_m);
+            let r_cells = (skel.max_radius / vox_m).ceil() as i32 + 1;
+            let y_min_c = (-0.5 / vox_m).floor() as i32;
+            let y_max_c = (skel.total_height / vox_m).ceil() as i32 + 1;
+            let nx = (r_cells * 2 + 1) as usize;
+            let ny = (y_max_c - y_min_c + 1) as usize;
+            let nz = nx;
+            let mut grid = vec![material::AIR; nx * ny * nz];
+            let strand_r = (vox_m * 0.78).max(0.14);
+            let strand_r2 = strand_r * strand_r;
+
+            for iz in 0..nz {
+                let gz = iz as i32 - r_cells;
+                let pz = (gz as f32 + 0.5) * vox_m;
+                for iy in 0..ny {
+                    let gy = iy as i32 + y_min_c;
+                    let py = (gy as f32 + 0.5) * vox_m;
+                    for ix in 0..nx {
+                        let gx = ix as i32 - r_cells;
+                        let px = (gx as f32 + 0.5) * vox_m;
+                        let mat = sample_tree_voxel(
+                            &skel,
+                            Vec3::new(px, py, pz),
+                            gx,
+                            gy,
+                            gz,
+                            vox_m,
+                            strand_r2,
+                            seed_hash,
+                            false,
+                        );
+                        if mat != material::AIR {
+                            grid[ix + (iy * nz + iz) * nx] = mat;
+                        }
+                    }
+                }
+            }
+
+            let base_v = vertices.len() as u32;
+            let base_i = indices.len() as u32;
+            let inv_h = 1.0 / skel.total_height.max(1.0);
+
+            for iz in 0..nz {
+                let gz = iz as i32 - r_cells;
+                for iy in 0..ny {
+                    let gy = iy as i32 + y_min_c;
+                    let h_frac = ((gy as f32 * vox_m) * inv_h).clamp(0.0, 1.0);
+                    for ix in 0..nx {
+                        let mat = grid[ix + (iy * nz + iz) * nx];
+                        if mat == material::AIR {
+                            continue;
+                        }
+                        let gx = ix as i32 - r_cells;
+                        let is_wood = mat == skel.trunk_mat;
+                        let tint_mask = if is_wood { 0.0 } else { 1.0 };
+
+                        for &(d, norm, corners, face_id) in &FACE_DIRS {
+                            let nix = ix as i32 + d[0];
+                            let niy = iy as i32 + d[1];
+                            let niz = iz as i32 + d[2];
+                            let solid_n = nix >= 0
+                                && (nix as usize) < nx
+                                && niy >= 0
+                                && (niy as usize) < ny
+                                && niz >= 0
+                                && (niz as usize) < nz
+                                && grid[nix as usize + (niy as usize * nz + niz as usize) * nx]
+                                    != material::AIR;
+                            if solid_n {
+                                continue;
+                            }
+                            let rgba =
+                                crate::greedy_mesher::material_color_rgba(mat, 80.0, face_id);
+                            let col = [
+                                rgba[0] as f32 / 255.0,
+                                rgba[1] as f32 / 255.0,
+                                rgba[2] as f32 / 255.0,
+                            ];
+                            let dir_ao = match face_id {
+                                2 => 1.0,
+                                3 => 0.62,
+                                _ => 0.82,
+                            };
+                            let ao = (dir_ao * (0.74 + 0.26 * h_frac)).clamp(0.50, 1.0);
+                            let v0 = (vertices.len() as u32) - base_v;
+                            for c in corners {
+                                vertices.push(BakedTreeVertex {
+                                    pos_wind: [
+                                        (gx as f32 + c[0]) * vox_m,
+                                        (gy as f32 + c[1]) * vox_m,
+                                        (gz as f32 + c[2]) * vox_m,
+                                        0.0,
+                                    ],
+                                    norm_ao: [norm[0], norm[1], norm[2], ao],
+                                    color_tint: [col[0], col[1], col[2], tint_mask],
+                                });
+                            }
+                            indices.extend_from_slice(&[v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3]);
+                        }
+                    }
+                }
+            }
+
+            ranges[slot] = BakedTreeRange {
+                index_offset: base_i,
+                index_count: (indices.len() as u32) - base_i,
+                vertex_offset: base_v as i32,
+            };
+        }
+    }
+
+    BakedTreeAtlas {
+        vertices,
+        indices,
+        ranges,
     }
 }
 
