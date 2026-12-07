@@ -1064,8 +1064,9 @@ void main() {
         }
     }
 
-    // 3B Blok / Sürükle-İnşa & Sürükle-Kır Hacim Önizleme Çerçevesi (12-kenarlı + 1m ızgaralı AABB Outline!)
-    if (scene.brush_sphere.w > 0.01) {
+    // 3B Blok / Sürükle-İnşa & Sürükle-Kır Hacim Önizleme Çerçevesi (yalnızca inşa/kırma modunda: w = 1.0 veya 2.0)
+    // Hedef inceleme modları (w >= 3.0) artık kutu çizmez; doğrudan yüzey/silüet dış hattı olarak çizilir!
+    if (scene.brush_sphere.w > 0.01 && scene.brush_sphere.w < 2.5) {
         vec2 ndc = v_uv * 2.0 - 1.0;
         vec4 p_far = scene.inv_view_proj * vec4(ndc, 0.5, 1.0);
         vec3 rd = normalize(p_far.xyz / p_far.w);

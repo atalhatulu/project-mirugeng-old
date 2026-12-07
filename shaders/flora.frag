@@ -369,5 +369,17 @@ void main() {
     vec3 fog_col = mix(fog_base, scatter_col, sun_scatter * (is_day ? 0.44 : 0.16) * (1.0 - overcast * 0.78));
     vec3 col = mix(lit, fog_col, clamp(fog_f, 0.0, 0.90));
 
+    // Hedeflenen canlı / ağaç / kütük / cisim için gerçek 3B silüet dış hattı (mode = 4.0, boş kutu yok!)
+    if (scene.brush_sphere.w > 3.5 && v_uv_kind.z >= -1.0) {
+        vec3 d_ent = abs(v_rel_pos - scene.brush_sphere.xyz);
+        vec3 he_ent = max(scene.point_light_meta.yzw, vec3(0.18));
+        if (d_ent.x <= he_ent.x && d_ent.y <= he_ent.y && d_ent.z <= he_ent.z) {
+            float ndotv_hl = max(dot(n, -rd), 0.0);
+            float sil_rim = smoothstep(0.24, 0.74, pow(1.0 - ndotv_hl, 2.2));
+            vec3 hl_col = vec3(1.15, 1.04, 0.68);
+            col = mix(col, hl_col, clamp(sil_rim * 0.78 + 0.10, 0.0, 0.85));
+        }
+    }
+
     out_color = vec4(max(col, vec3(0.0)), 1.0);
 }

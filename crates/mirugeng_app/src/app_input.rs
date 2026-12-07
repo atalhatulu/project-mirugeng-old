@@ -1334,8 +1334,8 @@ impl MirugengApp {
                 if let Some(d) = self.effects.drops.get(idx) {
                     return Some((
                         d.pos,
-                        glam::Vec3::splat(0.24),
-                        3.0,
+                        glam::Vec3::splat(0.45),
+                        4.0,
                         format!("TASIYOR: {} (SOL:FIRLAT)", kind.short_label()),
                         HUD_GOLD,
                     ));
@@ -1347,24 +1347,24 @@ impl MirugengApp {
         if let Some((c_idx, _, _)) = self.creatures.raycast_creature(eye, fwd, 4.2) {
             if let Some(c) = self.creatures.creatures.get(c_idx) {
                 let r = match c.kind {
-                    crate::creatures::CreatureKind::Butterfly => 0.30,
+                    crate::creatures::CreatureKind::Butterfly => 0.45,
                     crate::creatures::CreatureKind::Rabbit
-                    | crate::creatures::CreatureKind::Duck => 0.38,
-                    crate::creatures::CreatureKind::Fox => 0.52,
-                    crate::creatures::CreatureKind::Deer => 0.68,
+                    | crate::creatures::CreatureKind::Duck => 0.58,
+                    crate::creatures::CreatureKind::Fox => 0.82,
+                    crate::creatures::CreatureKind::Deer => 1.15,
                 } * c.scale;
                 let h = match c.kind {
-                    crate::creatures::CreatureKind::Butterfly => 0.24,
+                    crate::creatures::CreatureKind::Butterfly => 0.40,
                     crate::creatures::CreatureKind::Rabbit
-                    | crate::creatures::CreatureKind::Duck => 0.36,
-                    crate::creatures::CreatureKind::Fox => 0.48,
-                    crate::creatures::CreatureKind::Deer => 0.85,
+                    | crate::creatures::CreatureKind::Duck => 0.55,
+                    crate::creatures::CreatureKind::Fox => 0.72,
+                    crate::creatures::CreatureKind::Deer => 1.25,
                 } * c.scale;
-                let center = glam::DVec3::new(c.pos.x, c.pos.y + h as f64, c.pos.z);
+                let center = glam::DVec3::new(c.pos.x, c.pos.y + h as f64 * 0.75, c.pos.z);
                 return Some((
                     center,
                     glam::Vec3::new(r, h, r),
-                    3.0,
+                    4.0,
                     format!("{} {}/{}", c.kind.label_tr(), c.hp, c.max_hp),
                     HUD_RED,
                 ));
@@ -1374,12 +1374,12 @@ impl MirugengApp {
         // 2. Yerdeki yatay ağaç gövdesi (5.5 m)
         if let Some((log_idx, _, _)) = self.trees.raycast_rolling_log(eye, fwd, 5.5) {
             if let Some(log) = self.trees.rolling_logs.get(log_idx) {
-                let hx = (log.axis_dir.x.abs() * log.length * 0.5).max(0.30);
-                let hz = (log.axis_dir.y.abs() * log.length * 0.5).max(0.30);
+                let hx = (log.axis_dir.x.abs() * log.length * 0.55).max(0.55);
+                let hz = (log.axis_dir.y.abs() * log.length * 0.55).max(0.55);
                 return Some((
                     log.pos,
-                    glam::Vec3::new(hx, 0.28, hz),
-                    3.0,
+                    glam::Vec3::new(hx, 0.55, hz),
+                    4.0,
                     format!("AGAC GOVDESI {}/{}", log.hp, log.max_hp),
                     HUD_GOLD,
                 ));
@@ -1391,8 +1391,8 @@ impl MirugengApp {
             if let Some(ft) = self.trees.falling.get(ft_idx) {
                 return Some((
                     hit_pos,
-                    glam::Vec3::splat(0.75),
-                    3.0,
+                    glam::Vec3::splat(3.5 * ft.scale),
+                    4.0,
                     format!(
                         "{} (DAL {}/{})",
                         crate::tree_harvest::tree_species_label(ft.species_idx),
@@ -1404,7 +1404,7 @@ impl MirugengApp {
             }
         }
 
-        // 4. Dikili ağaç gövdesi (6.5 m)
+        // 4. Dikili ağaç gövdesi (6.5 m) — bütün ağacın silüeti parlasın!
         if let Some(hit) = crate::tree_harvest::raycast_tree_trunk(
             eye,
             fwd,
@@ -1413,15 +1413,16 @@ impl MirugengApp {
             &self.cached_base_flora,
             &self.trees.chopped,
         ) {
-            let cy = eye
-                .y
-                .clamp(hit.base_pos.y + 0.75, hit.base_pos.y + 3.2 * hit.scale as f64);
-            let center = glam::DVec3::new(hit.base_pos.x, cy, hit.base_pos.z);
-            let he = glam::Vec3::new(0.55 * hit.scale, 0.90 * hit.scale, 0.55 * hit.scale);
+            let center = glam::DVec3::new(
+                hit.base_pos.x,
+                hit.base_pos.y + 4.5 * hit.scale as f64,
+                hit.base_pos.z,
+            );
+            let he = glam::Vec3::new(3.8 * hit.scale, 5.5 * hit.scale, 3.8 * hit.scale);
             return Some((
                 center,
                 he,
-                3.0,
+                4.0,
                 crate::tree_harvest::tree_species_label(hit.species_idx).to_string(),
                 HUD_GREEN,
             ));
@@ -1432,8 +1433,8 @@ impl MirugengApp {
             if let Some(drop) = self.effects.drops.get(d_idx) {
                 return Some((
                     d_pos,
-                    glam::Vec3::splat(0.24),
-                    3.0,
+                    glam::Vec3::splat(0.45),
+                    4.0,
                     format!("{} X{}", drop.kind.short_label(), drop.count),
                     HUD_GOLD,
                 ));
@@ -1458,8 +1459,8 @@ impl MirugengApp {
                 let ohe = obj.half_extents();
                 return Some((
                     glam::DVec3::new(obj.pos.x, obj.pos.y + ohe.y as f64, obj.pos.z),
-                    ohe + glam::Vec3::splat(0.015),
-                    3.0,
+                    ohe + glam::Vec3::splat(0.08),
+                    4.0,
                     lbl,
                     HUD_CYAN,
                 ));
