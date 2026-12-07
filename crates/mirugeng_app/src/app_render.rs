@@ -448,9 +448,8 @@ impl MirugengApp {
         } else {
             Vec::new()
         };
-        for pos in &landed_impacts {
-            self.effects
-                .spawn_break_burst(*pos, [0.28, 0.54, 0.22], 14);
+        for &(pos, leaf_rgb) in &landed_impacts {
+            self.effects.spawn_break_burst(pos, leaf_rgb, 14);
         }
         let trees_dirty =
             was_tree_moving || self.trees.has_active_motion() || !landed_impacts.is_empty();

@@ -13,11 +13,11 @@ use mirugeng_voxel::sample_landscape_height_m;
 use crate::inventory::{InventoryState, ItemKind};
 
 pub const SWING_DURATION: f32 = 0.30;
-pub const DROP_PICKUP_DELAY: f32 = 0.35;
+pub const DROP_PICKUP_DELAY: f32 = 1.15;
 const EQUIP_RAISE_DURATION: f32 = 0.20;
 const DROP_GROUND_OFFSET: f64 = 0.18;
-const DROP_MAGNET_RADIUS: f64 = 2.8;
-const DROP_COLLECT_RADIUS: f64 = 1.25;
+const DROP_MAGNET_RADIUS: f64 = 1.15;
+const DROP_COLLECT_RADIUS: f64 = 0.68;
 const DROP_MAX_AGE: f32 = 300.0;
 const MAX_DROPS: usize = 128;
 const MAX_PARTICLES: usize = 256;
@@ -698,15 +698,22 @@ mod tests {
             "yerdeki esya donuyor olmali"
         );
 
-        // Oyuncu 2.2 m yakınına geldiğinde mıknatıslı çekimle envantere toplanmalı
-        let near_player = DVec3::new(landed.pos.x + 2.2, expected_y + 0.5, landed.pos.z);
+        // Oyuncu 2.2 m uzaktayken eşya yerde kalmalı, hemen envantere çekilmemeli
+        let mid_player = DVec3::new(landed.pos.x + 2.2, expected_y + 0.5, landed.pos.z);
+        for _ in 0..10 {
+            assert!(!fx.update(0.025, mid_player, true, false, seed, &mut inv));
+        }
+        assert_eq!(fx.drops.len(), 1);
+
+        // Oyuncu 0.95 m yakınına (üstüne) yürüdüğünde envantere toplanmalı
+        let near_player = DVec3::new(landed.pos.x + 0.95, expected_y + 0.4, landed.pos.z);
         let mut collected = false;
         for _ in 0..45 {
             if fx.update(0.025, near_player, true, false, seed, &mut inv) {
                 collected = true;
             }
         }
-        assert!(collected, "esya miknatis cekimiyle toplanmali");
+        assert!(collected, "esya uzerine yuruyunce toplanmali");
         assert!(fx.drops.is_empty(), "toplanan esya listeden silinmeli");
         assert_eq!(inv.counts[ItemKind::Log.index()], before_logs + 3);
     }

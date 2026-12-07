@@ -885,19 +885,18 @@ impl MirugengApp {
             return;
         }
 
-        // 2. Öncelik: Yerdeki yatay yuvarlanabilir kütüğü parçalama (5.5 m menzil)
+        // 2. Öncelik: Yerdeki yatay ağaç gövdesini parçalama (5.5 m menzil)
         if let Some((log_idx, _, hit_pos)) = self.trees.raycast_rolling_log(eye, fwd, 5.5) {
             self.effects.trigger_swing_styled(style);
             let power = self
                 .inventory
                 .active_item()
                 .map_or(1, |k| k.tree_chop_power());
-            if let Some((log_pos, rem_hp, broken)) =
-                self.trees.hit_rolling_log(log_idx, fwd_xz, power)
+            if let Some((log_pos, sp, rem_hp, broken)) = self.trees.hit_rolling_log(log_idx, power)
             {
+                let (bark_rgb, _) = crate::tree_harvest::tree_species_colors(sp);
                 if broken {
-                    self.effects
-                        .spawn_break_burst(hit_pos, [0.46, 0.28, 0.14], 16);
+                    self.effects.spawn_break_burst(hit_pos, bark_rgb, 16);
                     for _ in 0..3 {
                         self.effects.spawn_drop(
                             crate::inventory::ItemKind::Log,
@@ -907,8 +906,7 @@ impl MirugengApp {
                     }
                     self.inventory.set_toast("KUTUK PARCALANDI! (+3 KUTUK)");
                 } else {
-                    self.effects
-                        .spawn_break_burst(hit_pos, [0.46, 0.28, 0.14], 10);
+                    self.effects.spawn_break_burst(hit_pos, bark_rgb, 10);
                     self.inventory.set_toast(format!(
                         "KUTUK [{}/{}]",
                         crate::tree_harvest::ROLLING_LOG_MAX_HP - rem_hp,
@@ -928,14 +926,13 @@ impl MirugengApp {
                 .inventory
                 .active_item()
                 .map_or(1, |k| k.tree_chop_power());
-            if let Some((center_pos, rem_hp, trimmed)) =
+            if let Some((center_pos, sp, rem_hp, trimmed)) =
                 self.trees.trim_fallen_tree(ft_idx, power, self.seed)
             {
+                let (bark_rgb, leaf_rgb) = crate::tree_harvest::tree_species_colors(sp);
                 if trimmed {
-                    self.effects
-                        .spawn_break_burst(hit_pos, [0.24, 0.56, 0.20], 18);
-                    self.effects
-                        .spawn_break_burst(center_pos, [0.46, 0.28, 0.14], 12);
+                    self.effects.spawn_break_burst(hit_pos, leaf_rgb, 18);
+                    self.effects.spawn_break_burst(center_pos, bark_rgb, 12);
                     for _ in 0..2 {
                         self.effects.spawn_drop(
                             crate::inventory::ItemKind::Stick,
@@ -944,10 +941,9 @@ impl MirugengApp {
                         );
                     }
                     self.inventory
-                        .set_toast("DALLAR KIRPILDI! (KUTUK KALDI)");
+                        .set_toast("DALLAR KIRPILDI! (GOVDE KALDI)");
                 } else {
-                    self.effects
-                        .spawn_break_burst(hit_pos, [0.26, 0.58, 0.22], 12);
+                    self.effects.spawn_break_burst(hit_pos, leaf_rgb, 12);
                     self.effects.spawn_drop(
                         crate::inventory::ItemKind::Stick,
                         1,
@@ -975,6 +971,7 @@ impl MirugengApp {
             &self.trees.chopped,
         ) {
             let tree_hit_pos = eye + fwd.as_dvec3() * hit.dist as f64;
+            let (bark_rgb, _) = crate::tree_harvest::tree_species_colors(hit.species_idx);
             self.effects.trigger_swing_styled(style);
             let power = self
                 .inventory
@@ -982,8 +979,7 @@ impl MirugengApp {
                 .map_or(1, |k| k.tree_chop_power());
             let (dmg, felled) = self.trees.hit_tree(hit.key, power);
             if felled {
-                self.effects
-                    .spawn_break_burst(tree_hit_pos, [0.42, 0.26, 0.14], 14);
+                self.effects.spawn_break_burst(tree_hit_pos, bark_rgb, 14);
                 self.trees.spawn_falling_tree(
                     hit.base_pos,
                     fwd_xz,
@@ -994,8 +990,7 @@ impl MirugengApp {
                 self.inventory.dirty_gpu = true;
                 self.inventory.set_toast("AGAC DEVRILIYOR!");
             } else {
-                self.effects
-                    .spawn_break_burst(tree_hit_pos, [0.42, 0.26, 0.14], 10);
+                self.effects.spawn_break_burst(tree_hit_pos, bark_rgb, 10);
                 self.inventory.set_toast(format!("AGAC [{}/4]", dmg));
             }
             self.menu_dirty = true;
