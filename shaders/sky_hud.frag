@@ -873,12 +873,12 @@ void main() {
         return;
     }
 
-    // 2. Ekran altında ortalı 9-slotlu Hotbar HUD (hud_data satır 400..480 -> her çözünürlükte alt orta!)
+    // 2. Ekran altında ortalı 9-slotlu Hotbar HUD (hud_data satır 380..480 -> toast + banner + 9 slot!)
     {
-        ivec2 hb_orig = ivec2((img_size.x - 512) / 2, img_size.y - 84);
+        ivec2 hb_orig = ivec2((img_size.x - 512) / 2, img_size.y - 104);
         ivec2 hp = pixel - hb_orig;
-        if (hp.x >= 0 && hp.x < 512 && hp.y >= 0 && hp.y < 80) {
-            uint idx = uint((400 + hp.y) * 512 + hp.x);
+        if (hp.x >= 0 && hp.x < 512 && hp.y >= 0 && hp.y < 100) {
+            uint idx = uint((380 + hp.y) * 512 + hp.x);
             uint code = (hud_data[idx >> 2u] >> ((idx & 3u) * 8u)) & 0xFFu;
             if (code == 1u) {
                 out_color = vec4(0.05, 0.075, 0.13, 0.86);
@@ -915,6 +915,50 @@ void main() {
                 return;
             } else if (code == 12u) {
                 out_color = vec4(0.68, 0.75, 0.86, 1.0);
+                return;
+            } else if (code == 13u) {
+                out_color = vec4(0.03, 0.05, 0.09, 0.94);
+                return;
+            }
+        }
+    }
+
+    // 3. Ekranın sol altında Minecraft tarzı Sohbet & Komut Konsolu (hud_data satır 200..372)
+    {
+        ivec2 con_orig = ivec2(16, img_size.y - 284);
+        ivec2 cp = pixel - con_orig;
+        if (cp.x >= 0 && cp.x < 512 && cp.y >= 0 && cp.y < 172) {
+            uint idx = uint((200 + cp.y) * 512 + cp.x);
+            uint code = (hud_data[idx >> 2u] >> ((idx & 3u) * 8u)) & 0xFFu;
+            if (code == 1u) {
+                out_color = vec4(0.03, 0.05, 0.09, 0.80);
+                return;
+            } else if (code == 2u) {
+                out_color = vec4(0.01, 0.02, 0.04, 0.90);
+                return;
+            } else if (code == 3u) {
+                out_color = vec4(0.96, 0.98, 1.00, 1.0);
+                return;
+            } else if (code == 4u) {
+                out_color = vec4(1.00, 0.86, 0.38, 1.0);
+                return;
+            } else if (code == 5u) {
+                out_color = vec4(0.42, 0.95, 0.58, 1.0);
+                return;
+            } else if (code == 8u) {
+                out_color = vec4(0.96, 0.80, 0.42, 0.92);
+                return;
+            } else if (code == 9u) {
+                out_color = vec4(0.98, 0.38, 0.36, 1.0);
+                return;
+            } else if (code == 11u) {
+                out_color = vec4(0.32, 0.88, 0.98, 1.0);
+                return;
+            } else if (code == 12u) {
+                out_color = vec4(0.68, 0.75, 0.86, 1.0);
+                return;
+            } else if (code == 13u) {
+                out_color = vec4(0.02, 0.04, 0.08, 0.95);
                 return;
             }
         }

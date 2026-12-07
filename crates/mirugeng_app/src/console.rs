@@ -157,18 +157,21 @@ fn parse_item_alias(s: &str) -> Option<ItemKind> {
     }
 }
 
-/// Minecraft tarzı komut metnini ayrıştırır.
+/// Minecraft tarzı komut metnini ayrıştırır (`/` ile veya `/` olmadan doğrudan çalışır).
 pub fn parse_command(raw: &str) -> ConsoleAction {
     let trimmed = raw.trim();
-    if !trimmed.starts_with('/') {
-        return ConsoleAction::Chat(trimmed.to_string());
-    }
-    let parts: Vec<String> = trimmed[1..]
+    let has_slash = trimmed.starts_with('/');
+    let body = if has_slash { &trimmed[1..] } else { trimmed };
+    let parts: Vec<String> = body
         .split_whitespace()
         .map(|s| s.to_ascii_lowercase())
         .collect();
     if parts.is_empty() {
-        return ConsoleAction::Help;
+        return if has_slash {
+            ConsoleAction::Help
+        } else {
+            ConsoleAction::Chat(String::new())
+        };
     }
 
     match parts[0].as_str() {
@@ -179,7 +182,7 @@ pub fn parse_command(raw: &str) -> ConsoleAction {
             Some("survival" | "s" | "0" | "hayatta") => {
                 ConsoleAction::SetGameMode { survival: true }
             }
-            _ => ConsoleAction::Error("KULLANIM: /GAMEMODE CREATIVE | SURVIVAL".to_string()),
+            _ => ConsoleAction::Error("KULLANIM: GAMEMODE CREATIVE | SURVIVAL".to_string()),
         },
         "time" => {
             let arg = if parts.get(1).map(|s| s.as_str()) == Some("set") {
@@ -194,14 +197,13 @@ pub fn parse_command(raw: &str) -> ConsoleAction {
                 Some("night" | "gece") => ConsoleAction::SetTime(-0.75),
                 Some(num) => match num.parse::<f32>() {
                     Ok(ticks) => {
-                        // Minecraft 0..24000 tick -> güneş açısı radyanı
                         let norm = (ticks.rem_euclid(24000.0)) / 24000.0;
                         let ang = norm * std::f32::consts::TAU;
                         ConsoleAction::SetTime(ang)
                     }
-                    Err(_) => ConsoleAction::Error("KULLANIM: /TIME SET DAY|NOON|SUNSET|NIGHT".to_string()),
+                    Err(_) => ConsoleAction::Error("KULLANIM: TIME DAY|NOON|SUNSET|NIGHT".to_string()),
                 },
-                None => ConsoleAction::Error("KULLANIM: /TIME SET DAY|NOON|SUNSET|NIGHT".to_string()),
+                None => ConsoleAction::Error("KULLANIM: TIME DAY|NOON|SUNSET|NIGHT".to_string()),
             }
         }
         "weather" => match parts.get(1).map(|s| s.as_str()) {
@@ -210,11 +212,11 @@ pub fn parse_command(raw: &str) -> ConsoleAction {
             Some("storm" | "thunder" | "firtina") => ConsoleAction::SetWeather(WeatherMode::Storm),
             Some("snow" | "kar") => ConsoleAction::SetWeather(WeatherMode::Snow),
             Some("auto" | "oto") => ConsoleAction::SetWeather(WeatherMode::AutoBiome),
-            _ => ConsoleAction::Error("KULLANIM: /WEATHER CLEAR|RAIN|STORM|SNOW|AUTO".to_string()),
+            _ => ConsoleAction::Error("KULLANIM: WEATHER CLEAR|RAIN|STORM|SNOW|AUTO".to_string()),
         },
         "give" => {
             let Some(item_str) = parts.get(1).map(|s| s.as_str()) else {
-                return ConsoleAction::Error("KULLANIM: /GIVE TAS|AHSAP|FENER|ALL [ADET]".to_string());
+                return ConsoleAction::Error("KULLANIM: GIVE TAS|AHSAP|FENER|ALL [ADET]".to_string());
             };
             let count = parts
                 .get(2)
@@ -242,20 +244,27 @@ pub fn parse_command(raw: &str) -> ConsoleAction {
                     return ConsoleAction::Teleport(x, y, z);
                 }
             }
-            ConsoleAction::Error("KULLANIM: /TP <X> <Y> <Z>".to_string())
+            ConsoleAction::Error("KULLANIM: TP <X> <Y> <Z>".to_string())
         }
         "fly" => ConsoleAction::ToggleFly,
         "clear" => ConsoleAction::ClearLog,
         "help" | "?" => ConsoleAction::Help,
-        other => ConsoleAction::Error(format!("BILINMEYEN KOMUT: /{} (/HELP)", other)),
+        other => {
+            if has_slash {
+                ConsoleAction::Error(format!("BILINMEYEN KOMUT: /{} (HELP)", other))
+            } else {
+                ConsoleAction::Chat(trimmed.to_string())
+            }
+        }
     }
 }
 
-/// Hotbar üzerinde Minecraft tarzı sohbet geçmişini ve aktif komut giriş çubuğunu çizer.
+/// Ekranın sol altında Minecraft tarzı sohbet geçmişini ve aktif komut giriş çubuğunu çizer
+/// (`sky_hud.frag` satır `200..372` dilimini sol alta aktarır).
 pub fn draw_console_overlay(canvas: &mut DebugHudCanvas, console: &ConsoleState) {
-    let x0 = 14usize;
-    let box_w = HUD_WIDTH - 28; // 484 px
-    let input_y = 376usize;
+    let x0 = 4usize;
+    let box_w = HUD_WIDTH - 8; // 504 px
+    let input_y = 344usize; // 344..368 (24 px giriş kutusu)
 
     // 1. Yakın mesaj geçmişi (konsol kapalıyken son 7 sn görünür, açıkken hepsi görünür)
     let visible: Vec<&ConsoleMessage> = console
@@ -264,14 +273,14 @@ pub fn draw_console_overlay(canvas: &mut DebugHudCanvas, console: &ConsoleState)
         .filter(|m| console.open || m.created.elapsed().as_secs_f32() < 7.0)
         .collect();
     if !visible.is_empty() {
-        let line_h = 13usize;
+        let line_h = 14usize;
         let log_h = visible.len() * line_h + 6;
-        let log_y = input_y.saturating_sub(log_h + 4);
+        let log_y = input_y.saturating_sub(log_h + 4).max(202);
         canvas.fill_rect(x0, log_y, box_w, log_h, HUD_BG);
         for (i, msg) in visible.iter().enumerate() {
             let col = if msg.is_error { HUD_RED } else { HUD_WHITE };
-            let shown = if msg.text.len() > 74 {
-                &msg.text[..74]
+            let shown = if msg.text.len() > 78 {
+                &msg.text[..78]
             } else {
                 msg.text.as_str()
             };
@@ -281,20 +290,20 @@ pub fn draw_console_overlay(canvas: &mut DebugHudCanvas, console: &ConsoleState)
 
     // 2. Açık komut giriş kutusu
     if console.open {
-        canvas.fill_rect(x0, input_y, box_w, 22, HUD_INPUT_BG);
-        canvas.draw_rect_border(x0, input_y, box_w, 22, 2, HUD_GOLD);
+        canvas.fill_rect(x0, input_y, box_w, 24, HUD_INPUT_BG);
+        canvas.draw_rect_border(x0, input_y, box_w, 24, 2, HUD_GOLD);
         let display = format!("> {}_", console.input.to_ascii_uppercase());
-        let shown = if display.len() > 74 {
-            &display[display.len() - 74..]
+        let shown = if display.len() > 78 {
+            &display[display.len() - 78..]
         } else {
             display.as_str()
         };
-        canvas.draw_text_at(x0 + 6, input_y + 7, shown, HUD_CYAN, 1);
+        canvas.draw_text_at(x0 + 8, input_y + 8, shown, HUD_CYAN, 1);
         if console.input.is_empty() || console.input == "/" {
             canvas.draw_text_at(
-                x0 + 90,
-                input_y + 7,
-                "/GAMEMODE CREATIVE|SURVIVAL  /GIVE  /TIME  /HELP",
+                x0 + 44,
+                input_y + 8,
+                "GM C | GM S | GIVE TAS 64 | TIME DAY | HELP",
                 HUD_MUTED,
                 1,
             );
@@ -311,6 +320,21 @@ mod tests {
         assert_eq!(
             parse_command("/gamemode creative"),
             ConsoleAction::SetGameMode { survival: false }
+        );
+        assert_eq!(
+            parse_command("gm c"),
+            ConsoleAction::SetGameMode { survival: false }
+        );
+        assert_eq!(
+            parse_command("gamemode survival"),
+            ConsoleAction::SetGameMode { survival: true }
+        );
+        assert_eq!(
+            parse_command("give tas 32"),
+            ConsoleAction::GiveItem {
+                item: Some(ItemKind::StoneBlock),
+                count: 32
+            }
         );
         assert_eq!(
             parse_command("/gm 0"),
