@@ -1064,29 +1064,90 @@ void main() {
         }
     }
 
-    // 3B Kırılacak Alan Voksel Küre Önizlemesi (mode = 3.0: zemin ve ağaç üzerinde oyulacak gerçek küre!)
+    // 3B Gerçek 12.5 cm Basamaklı Voksel Küre Önizlemesi (mode = 3.0, pürüzsüz daire değil, 3B DDA voksel küpleri!)
     if (scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 3.25) {
         vec2 ndc = v_uv * 2.0 - 1.0;
         vec4 p_far = scene.inv_view_proj * vec4(ndc, 0.5, 1.0);
         vec3 rd = normalize(p_far.xyz / p_far.w);
-        vec3 c = scene.brush_sphere.xyz;
+        vec3 c_rel = scene.brush_sphere.xyz;
         float r = max(scene.point_light_meta.y, 0.16);
-        float b = dot(rd, c);
-        float c_term = dot(c, c) - r * r;
-        float disc = b * b - c_term;
-        if (disc > 0.0) {
-            float s = sqrt(disc);
-            float t_hit = b - s;
-            if (t_hit > 0.08) {
-                vec3 rel_p = rd * t_hit;
-                vec3 n_s = normalize(rel_p - c);
-                float rim = pow(1.0 - max(dot(n_s, -rd), 0.0), 2.2);
-                // 12.5 cm dünya voksel ızgarası izdüşümü -> gerçek 3B voksel küre görünümü!
-                vec3 wp = scene.cam_pos_time.xyz + rel_p;
-                vec3 gf = abs(fract(wp * 8.0 + 0.5) - 0.5);
-                float vox_grid = 1.0 - smoothstep(0.03, 0.09, min(min(gf.x, gf.y), gf.z));
-                float alpha = clamp(rim * 0.68 + vox_grid * 0.34 + 0.05, 0.0, 0.85);
-                vec3 col = mix(vec3(0.40, 0.88, 1.00), vec3(1.00, 0.96, 0.72), rim);
+        float pad = r + 0.14;
+        vec3 b_min = c_rel - vec3(pad);
+        vec3 b_max = c_rel + vec3(pad);
+        vec3 safe_rd = vec3(
+            abs(rd.x) < 1e-6 ? (rd.x >= 0.0 ? 1e-6 : -1e-6) : rd.x,
+            abs(rd.y) < 1e-6 ? (rd.y >= 0.0 ? 1e-6 : -1e-6) : rd.y,
+            abs(rd.z) < 1e-6 ? (rd.z >= 0.0 ? 1e-6 : -1e-6) : rd.z
+        );
+        vec3 inv_rd = 1.0 / safe_rd;
+        vec3 t0 = b_min * inv_rd;
+        vec3 t1 = b_max * inv_rd;
+        float t_enter = max(max(min(t0.x, t1.x), min(t0.y, t1.y)), min(t0.z, t1.z));
+        float t_exit = min(min(max(t0.x, t1.x), max(t0.y, t1.y)), max(t0.z, t1.z));
+        if (t_exit > max(t_enter, 0.06)) {
+            float t_cur = max(t_enter, 0.06);
+            vec3 cam_w = scene.cam_pos_time.xyz;
+            vec3 c_world = cam_w + c_rel;
+            vec3 p_w = cam_w + rd * (t_cur + 0.0005);
+            ivec3 cell = ivec3(floor(p_w * 8.0));
+            ivec3 step_v = ivec3(sign(safe_rd));
+            vec3 next_b = (vec3(cell) + max(vec3(step_v), vec3(0.0))) * 0.125;
+            vec3 t_max = (next_b - cam_w) * inv_rd;
+            vec3 t_delta = abs(0.125 * inv_rd);
+            float r2 = r * r;
+            vec3 hit_n = vec3(0.0, 1.0, 0.0);
+            bool hit_vox = false;
+
+            for (int step_i = 0; step_i < 24; ++step_i) {
+                vec3 cc = (vec3(cell) + 0.5) * 0.125;
+                vec3 dc = cc - c_world;
+                if (dot(dc, dc) <= r2) {
+                    hit_vox = true;
+                    break;
+                }
+                if (t_max.x < t_max.y) {
+                    if (t_max.x < t_max.z) {
+                        t_cur = t_max.x;
+                        t_max.x += t_delta.x;
+                        cell.x += step_v.x;
+                        hit_n = vec3(-float(step_v.x), 0.0, 0.0);
+                    } else {
+                        t_cur = t_max.z;
+                        t_max.z += t_delta.z;
+                        cell.z += step_v.z;
+                        hit_n = vec3(0.0, 0.0, -float(step_v.z));
+                    }
+                } else {
+                    if (t_max.y < t_max.z) {
+                        t_cur = t_max.y;
+                        t_max.y += t_delta.y;
+                        cell.y += step_v.y;
+                        hit_n = vec3(0.0, -float(step_v.y), 0.0);
+                    } else {
+                        t_cur = t_max.z;
+                        t_max.z += t_delta.z;
+                        cell.z += step_v.z;
+                        hit_n = vec3(0.0, 0.0, -float(step_v.z));
+                    }
+                }
+                if (t_cur > t_exit) {
+                    break;
+                }
+            }
+
+            if (hit_vox) {
+                vec3 hit_w = cam_w + rd * t_cur;
+                vec3 lf = fract(hit_w * 8.0);
+                vec3 ed = min(lf, 1.0 - lf);
+                float edge_d = (abs(hit_n.x) > 0.5)
+                    ? min(ed.y, ed.z)
+                    : ((abs(hit_n.y) > 0.5) ? min(ed.x, ed.z) : min(ed.x, ed.y));
+                float wire = 1.0 - smoothstep(0.04, 0.11, edge_d);
+                float shade = 0.72 + 0.28 * max(hit_n.y, 0.0);
+                vec3 fill_c = vec3(0.28, 0.84, 1.00) * shade;
+                vec3 edge_c = vec3(1.00, 0.96, 0.72);
+                vec3 col = mix(fill_c, edge_c, wire);
+                float alpha = clamp(0.14 + wire * 0.68, 0.0, 0.84);
                 out_color = vec4(col, alpha);
                 return;
             }
