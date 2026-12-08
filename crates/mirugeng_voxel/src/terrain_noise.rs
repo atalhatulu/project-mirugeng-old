@@ -58,14 +58,14 @@ impl WorldGenConfig {
         }
     }
 
-    /// Seçili gezegen yarıçapı (metre): `2 km`, `8 km`, `32 km`, `128 km`, `1,737.4 km (Ay)`.
+    /// Seçili gezegen yarıçapı (metre): en az `100 km` -> `100 / 250 / 500 / 1000 / 1737.4 km`.
     #[inline]
     pub const fn planet_radius_m(self) -> f32 {
         match self.size_idx {
-            0 => 2_000.0,     // R = 2 km (çevre ~12.6 km)
-            1 => 8_000.0,     // R = 8 km (çevre ~50 km)
-            2 => 32_000.0,    // R = 32 km (çevre ~201 km)
-            3 => 128_000.0,   // R = 128 km (çevre ~804 km)
+            0 => 100_000.0,   // R = 100 km
+            1 => 250_000.0,   // R = 250 km
+            2 => 500_000.0,   // R = 500 km
+            3 => 1_000_000.0, // R = 1,000 km
             _ => crate::planet_sim::PLANET_RADIUS_M, // R = 1,737.4 km (Ay)
         }
     }
@@ -98,10 +98,10 @@ impl WorldGenConfig {
     #[inline]
     pub const fn size_label(self) -> &'static str {
         match self.size_idx {
-            0 => "R=2 KM (MINIK)",
-            1 => "R=8 KM (KUCUK)",
-            2 => "R=32 KM (ORTA)",
-            3 => "R=128 KM (BUYUK)",
+            0 => "R=100 KM (KUCUK)",
+            1 => "R=250 KM (ORTA)",
+            2 => "R=500 KM (GENIS)",
+            3 => "R=1000 KM (DEV)",
             _ => "R=1737 KM (AY)",
         }
     }

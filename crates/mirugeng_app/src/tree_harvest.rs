@@ -682,7 +682,7 @@ pub fn raycast_tree_trunk(
                 continue;
             }
 
-            let radius = 0.65 * scale as f64;
+            let radius = 0.95 * scale as f64;
             let height = 6.5 * scale as f64;
             let y_min = wy;
             let y_max = wy + height;

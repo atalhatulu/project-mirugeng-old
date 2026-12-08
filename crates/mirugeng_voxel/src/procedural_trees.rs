@@ -318,13 +318,13 @@ pub(crate) fn sample_tree_dims(
     let lean_z = (rng_f32(&mut rng) - 0.5) * 0.14;
 
     let (trunk_mat, leaf_mat, h_min, h_max, base_r): (u8, u8, f32, f32, f32) = match kind {
-        ProcTreeKind::Oak => (material::WOOD, material::LEAVES, 9.0, 14.2, 0.44),
-        ProcTreeKind::Birch => (material::BIRCH_WOOD, material::BIRCH_LEAVES, 8.0, 12.4, 0.24),
-        ProcTreeKind::AutumnOak => (material::WOOD, material::AUTUMN_LEAVES, 8.4, 13.4, 0.40),
-        ProcTreeKind::WeepingWillow => (material::WOOD, material::LEAVES, 8.6, 12.6, 0.46),
-        ProcTreeKind::Pine => (material::WOOD, material::LEAVES, 9.8, 15.6, 0.36),
-        ProcTreeKind::Jungle => (material::WOOD, material::LEAVES, 12.4, 17.6, 0.56),
-        ProcTreeKind::Acacia => (material::WOOD, material::LEAVES, 7.0, 10.6, 0.34),
+        ProcTreeKind::Oak => (material::WOOD, material::LEAVES, 9.0, 14.2, 0.64),
+        ProcTreeKind::Birch => (material::BIRCH_WOOD, material::BIRCH_LEAVES, 8.0, 12.4, 0.38),
+        ProcTreeKind::AutumnOak => (material::WOOD, material::AUTUMN_LEAVES, 8.4, 13.4, 0.58),
+        ProcTreeKind::WeepingWillow => (material::WOOD, material::LEAVES, 8.6, 12.6, 0.66),
+        ProcTreeKind::Pine => (material::WOOD, material::LEAVES, 9.8, 15.6, 0.54),
+        ProcTreeKind::Jungle => (material::WOOD, material::LEAVES, 12.4, 17.6, 0.80),
+        ProcTreeKind::Acacia => (material::WOOD, material::LEAVES, 7.0, 10.6, 0.50),
     };
 
     let height = h_min + rng_f32(&mut rng) * (h_max - h_min);
