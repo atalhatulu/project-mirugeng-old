@@ -49,10 +49,10 @@ impl MirugengApp {
             } else {
                 &self.pressed_keys
             };
-            self.player.update_with_terrain_queries(
+            self.player.update_with_terrain_queries_f64(
                 dt,
                 keys_ref,
-                |p| world_ref.is_solid_at(p) || inv_ref.is_solid_at(p),
+                |p| world_ref.is_solid_at_f64(p) || inv_ref.is_solid_at(p.as_vec3()),
                 |p| world_ref.is_water_at(p),
                 |x, z| sample_landscape_height_m(x, z, seed),
             );

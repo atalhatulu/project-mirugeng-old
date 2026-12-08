@@ -42,6 +42,7 @@ pub struct PlayerController {
     water_bob_phase: f32,
     water_vel: Vec3,
     landing_dip: f32,
+    step_smooth_y: f32,
     water_splash_timer: f32,
     coyote_timer: f32,
     was_grounded: bool,
@@ -78,6 +79,7 @@ impl PlayerController {
             water_bob_phase: 0.0,
             water_vel: Vec3::ZERO,
             landing_dip: 0.0,
+            step_smooth_y: 0.0,
             water_splash_timer: 0.0,
             coyote_timer: 0.0,
             was_grounded: false,
@@ -124,7 +126,8 @@ impl PlayerController {
         } else {
             0.0
         };
-        let cam_offset_y = (self.eye_height + bob_y + self.landing_dip + splash_y).max(0.35);
+        let cam_offset_y =
+            (self.eye_height + bob_y + self.landing_dip + self.step_smooth_y + splash_y).max(0.35);
         self.feet_pos + DVec3::new(0.0, cam_offset_y as f64, 0.0)
     }
 
@@ -191,9 +194,9 @@ impl PlayerController {
         }
     }
 
-    fn collides<F: Fn(Vec3) -> bool>(is_solid: &F, feet: Vec3, height: f32) -> bool {
-        let r = PLAYER_HALF_WIDTH;
-        let h_steps = [0.06, height * 0.35, height * 0.68, height - 0.05];
+    fn collides<F: Fn(DVec3) -> bool>(is_solid: &F, feet: DVec3, height: f32) -> bool {
+        let r = PLAYER_HALF_WIDTH as f64;
+        let h_steps = [0.06f64, (height * 0.35) as f64, (height * 0.68) as f64, (height - 0.05) as f64];
         let offsets = [
             (0.0, 0.0),
             (r, 0.0),
@@ -208,7 +211,7 @@ impl PlayerController {
         for &h in &h_steps {
             let y = feet.y + h;
             for &(ox, oz) in &offsets {
-                if is_solid(Vec3::new(feet.x + ox, y, feet.z + oz)) {
+                if is_solid(DVec3::new(feet.x + ox, y, feet.z + oz)) {
                     return true;
                 }
             }
@@ -216,7 +219,7 @@ impl PlayerController {
         false
     }
 
-    fn try_move_axis<F: Fn(Vec3) -> bool>(&mut self, is_solid: &F, dx: f32, dz: f32) {
+    fn try_move_axis<F: Fn(DVec3) -> bool>(&mut self, is_solid: &F, dx: f32, dz: f32) {
         if dx.abs() < 1e-6 && dz.abs() < 1e-6 {
             return;
         }
@@ -226,7 +229,7 @@ impl PlayerController {
             self.feet_pos.y,
             self.feet_pos.z + dz as f64,
         );
-        if !Self::collides(is_solid, cand.as_vec3(), h) {
+        if !Self::collides(is_solid, cand, h) {
             self.feet_pos = cand;
             return;
         }
@@ -237,8 +240,10 @@ impl PlayerController {
                     break;
                 }
                 let stepped = DVec3::new(cand.x, cand.y + lift as f64, cand.z);
-                if !Self::collides(is_solid, stepped.as_vec3(), h) {
+                if !Self::collides(is_solid, stepped, h) {
                     self.feet_pos = stepped;
+                    // 12.5 cm basamak çıkarken kamera aniden zıplamasın; yumuşakça süzülsün!
+                    self.step_smooth_y = (self.step_smooth_y - lift).clamp(-0.55, 0.55);
                     return;
                 }
             }
@@ -248,10 +253,10 @@ impl PlayerController {
     #[allow(dead_code)]
     pub fn update(&mut self, dt: f32, keys: &HashSet<KeyCode>, world: &EditableMicroWorld) {
         let seed = world.seed();
-        self.update_with_terrain_queries(
+        self.update_with_terrain_queries_f64(
             dt,
             keys,
-            |p| world.is_solid_at(p),
+            |p| world.is_solid_at_f64(p),
             |p| world.is_water_at(p),
             |x, z| sample_landscape_height_m(x, z, seed),
         );
@@ -274,8 +279,30 @@ impl PlayerController {
         );
     }
 
+    #[allow(dead_code)]
     pub fn update_with_terrain_queries<
         F: Fn(Vec3) -> bool,
+        W: Fn(Vec3) -> bool,
+        H: Fn(f32, f32) -> f32,
+    >(
+        &mut self,
+        dt: f32,
+        keys: &HashSet<KeyCode>,
+        is_solid: F,
+        is_water: W,
+        sample_height: H,
+    ) {
+        self.update_with_terrain_queries_f64(
+            dt,
+            keys,
+            |p| is_solid(p.as_vec3()),
+            is_water,
+            sample_height,
+        );
+    }
+
+    pub fn update_with_terrain_queries_f64<
+        F: Fn(DVec3) -> bool,
         W: Fn(Vec3) -> bool,
         H: Fn(f32, f32) -> f32,
     >(
@@ -299,6 +326,10 @@ impl PlayerController {
         self.fov_y_radians += (target_fov - self.fov_y_radians) * (dt * 10.0).min(1.0);
 
         self.landing_dip += (0.0 - self.landing_dip) * (dt * 12.0).min(1.0);
+        self.step_smooth_y *= (-dt * 18.0).exp();
+        if self.step_smooth_y.abs() < 1e-4 {
+            self.step_smooth_y = 0.0;
+        }
         if self.water_splash_timer > 0.0 {
             self.water_splash_timer = (self.water_splash_timer - dt).max(0.0);
         }
@@ -498,7 +529,7 @@ impl PlayerController {
                     self.feet_pos.y + (move_v.y * sub_dt) as f64,
                     self.feet_pos.z,
                 );
-                if !Self::collides(&is_solid, next_y.as_vec3(), h) {
+                if !Self::collides(&is_solid, next_y, h) {
                     self.feet_pos = next_y;
                     self.grounded = false;
                 } else {
@@ -518,7 +549,7 @@ impl PlayerController {
             keys.contains(&KeyCode::ControlLeft) || keys.contains(&KeyCode::ControlRight);
         if wants_crouch {
             self.crouching = true;
-        } else if self.crouching && !Self::collides(&is_solid, self.feet_pos.as_vec3(), PLAYER_HEIGHT) {
+        } else if self.crouching && !Self::collides(&is_solid, self.feet_pos, PLAYER_HEIGHT) {
             self.crouching = false;
         }
         let target_eye = if self.crouching {
@@ -565,10 +596,13 @@ impl PlayerController {
             self.coyote_timer = (self.coyote_timer - dt).max(0.0);
         }
 
+        let started_grounded = self.grounded;
+        let mut jumped = false;
         if (self.grounded || self.coyote_timer > 0.0) && keys.contains(&KeyCode::Space) {
             self.vel_y = JUMP_VELOCITY;
             self.grounded = false;
             self.coyote_timer = 0.0;
+            jumped = true;
         }
         self.prev_vel_y = self.vel_y;
         self.vel_y = (self.vel_y + GRAVITY * dt).max(-30.0);
@@ -586,7 +620,7 @@ impl PlayerController {
                 self.feet_pos.y + (self.vel_y * sub_dt) as f64,
                 self.feet_pos.z,
             );
-            if !Self::collides(&is_solid, next_y.as_vec3(), h) {
+            if !Self::collides(&is_solid, next_y, h) {
                 self.feet_pos = next_y;
                 self.grounded = false;
             } else {
@@ -594,6 +628,31 @@ impl PlayerController {
                     self.grounded = true;
                 }
                 self.vel_y = 0.0;
+            }
+        }
+
+        // Küçük 12.5 cm basamaklardan aşağı inerken zemine yapışık kal (mikro-düşüş & zıplama SIFIR!)
+        if started_grounded && !jumped && !self.grounded && self.vel_y <= 0.0 {
+            let start_y = self.feet_pos.y;
+            let probe_step = (MICRO_VOXEL_M * 0.5) as f64;
+            let max_drop = PLAYER_STEP_HEIGHT as f64;
+            let mut drop = probe_step;
+            let mut last_free_y = start_y;
+            while drop <= max_drop + 1e-4 {
+                let test = DVec3::new(self.feet_pos.x, start_y - drop, self.feet_pos.z);
+                if Self::collides(&is_solid, test, h) {
+                    let actual_drop = (start_y - last_free_y) as f32;
+                    self.feet_pos.y = last_free_y;
+                    self.grounded = true;
+                    self.vel_y = 0.0;
+                    if actual_drop > 0.001 {
+                        self.step_smooth_y =
+                            (self.step_smooth_y + actual_drop).clamp(-0.55, 0.55);
+                    }
+                    break;
+                }
+                last_free_y = test.y;
+                drop += probe_step;
             }
         }
 
@@ -618,7 +677,7 @@ impl PlayerController {
         }
     }
 
-    fn update_glide<F: Fn(Vec3) -> bool>(&mut self, dt: f32, keys: &HashSet<KeyCode>, is_solid: &F) {
+    fn update_glide<F: Fn(DVec3) -> bool>(&mut self, dt: f32, keys: &HashSet<KeyCode>, is_solid: &F) {
         self.crouching = false;
         self.eye_height += (PLAYER_EYE_HEIGHT - self.eye_height) * (dt * 12.0).min(1.0);
 
@@ -676,7 +735,7 @@ impl PlayerController {
         let h = PLAYER_HEIGHT;
         for _ in 0..substeps {
             let next_pos = self.feet_pos + self.glide_vel.as_dvec3() * sub_dt as f64;
-            if !Self::collides(is_solid, next_pos.as_vec3(), h) {
+            if !Self::collides(is_solid, next_pos, h) {
                 self.feet_pos = next_pos;
             } else {
                 self.glide_mode = false;
