@@ -153,12 +153,15 @@ impl PlayerController {
 
     /// Kamera-merkezli (RTE / Floating Origin) projeksiyon: kamera her zaman (0, 0, 0) noktasındadır.
     /// 2.600 km yörüngede ve yüzlerce km uzakta bile 0 kayan nokta titremesi ve tam 24-bit hassasiyet!
-    pub fn view_proj(&self, aspect: f32) -> (Mat4, Mat4) {
+    /// `z_near` deniz seviyesine değil YERDEN YÜKSEKLİĞE (`eye_y - ground_y`) bağlıdır;
+    /// böylece 800..3000 m dağ tepesinde yürürken taş/duvar içine girip yer altını göstermez!
+    pub fn view_proj(&self, aspect: f32, ground_y: f32) -> (Mat4, Mat4) {
         let eye_y = self.eye_position_f64().y as f32;
+        let alt_agl = (eye_y - ground_y).max(0.0);
         let (forward, _, up) = self.basis();
         let view = Mat4::look_to_rh(Vec3::ZERO, forward, up);
-        // 75 km gezegen LOD ufku + 25.000 km yörünge görüşü için dinamik z_near/z_far!
-        let z_near = (0.22 + (eye_y - 400.0).max(0.0) * 0.002).min(250.0);
+        // 0.10 m yakın düzlem köşe mesafesi (~0.17 m) < PLAYER_HALF_WIDTH (0.36 m) -> taş/duvar içi kesilme 0!
+        let z_near = (0.10 + (alt_agl - 400.0).max(0.0) * 0.002).min(250.0);
         let z_far = (110_000.0 + eye_y.max(0.0) * 12.0).min(25_000_000.0);
         let mut proj = Mat4::perspective_rh(self.fov_y_radians, aspect.max(0.1), z_near, z_far);
         proj.y_axis.y *= -1.0; // Vulkan NDC Y-down

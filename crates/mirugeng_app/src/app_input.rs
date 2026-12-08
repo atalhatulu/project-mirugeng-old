@@ -595,6 +595,20 @@ impl MirugengApp {
                                             ));
                                         }
                                     }
+                                    KeyCode::F11 => {
+                                        if let Some(st) = self.render.as_ref() {
+                                            if st.window.fullscreen().is_some() {
+                                                st.window.set_fullscreen(None);
+                                                let _ = st.window.request_inner_size(
+                                                    winit::dpi::LogicalSize::new(1920, 1080),
+                                                );
+                                            } else {
+                                                st.window.set_fullscreen(Some(
+                                                    winit::window::Fullscreen::Borderless(None),
+                                                ));
+                                            }
+                                        }
+                                    }
                                     KeyCode::Tab => self.set_cursor_lock(!self.cursor_locked),
                                     KeyCode::PageUp | KeyCode::Equal => {
                                         self.player.adjust_fly_speed(2.0);

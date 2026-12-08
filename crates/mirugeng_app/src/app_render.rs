@@ -295,7 +295,8 @@ impl MirugengApp {
         state.pipeline.flush_retired(&state.ctx);
         let ext = state.ctx.swapchain.extent;
         let aspect = ext.width as f32 / ext.height.max(1) as f32;
-        let (vp, inv_vp) = self.player.view_proj(aspect);
+        let ground_y = mirugeng_voxel::sample_landscape_height_m(eye.x, eye.z, self.seed);
+        let (vp, inv_vp) = self.player.view_proj(aspect, ground_y);
         self.last_vp = vp;
         let (cull_vp, cull_cam) = self.frozen_cull_vp.unwrap_or((vp, eye_f64));
 

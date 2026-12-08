@@ -460,7 +460,8 @@ impl ApplicationHandler for MirugengApp {
         }
         let attrs = Window::default_attributes()
             .with_title("Mirugeng 0.4 — Greedy-Meshed Micro-Voxel Engine (Vulkan 1.3)")
-            .with_inner_size(LogicalSize::new(1280, 720));
+            .with_inner_size(LogicalSize::new(1920, 1080))
+            .with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
 
         let window = Arc::new(
             event_loop
