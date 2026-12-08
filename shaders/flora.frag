@@ -383,14 +383,14 @@ void main() {
     vec3 fog_col = mix(fog_base, scatter_col, sun_scatter * (is_day ? 0.44 : 0.16) * (1.0 - overcast * 0.78));
     vec3 col = mix(lit, fog_col, clamp(fog_f, 0.0, 0.90));
 
-    // Kırılacak gerçek ağaç voksellerinin yüzeyi üzerinde voksel-kutu önizlemesi (havada yüzen küre yok!)
+    // Kırılacak gerçek ağaç voksellerinin yüzeyi üzerinde %100 tam voksel-kutu önizlemesi (yarım kesik kutu SIFIR!)
     if (is_atomic_tree_f && scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 3.25) {
-        vec3 c_world = scene.cam_pos_time.xyz + scene.brush_sphere.xyz;
         float r = max(scene.point_light_meta.y, 0.16);
-        vec3 vox_cell_c = (floor((v_world_pos - n * 0.015) * 8.0) + 0.5) * 0.125;
-        vec3 dv = vox_cell_c - c_world;
+        vec3 ln = normalize(v_local_norm);
+        vec3 cell_idx = floor(v_local_vox.xyz - ln * 0.25);
+        vec3 cell_center_rel = v_rel_pos + ((cell_idx + 0.5) - v_local_vox.xyz) * 0.125;
+        vec3 dv = cell_center_rel - scene.brush_sphere.xyz;
         if (dot(dv, dv) <= r * r) {
-            vec3 ln = normalize(v_local_norm);
             vec3 fv = fract(v_local_vox.xyz);
             vec3 ed = min(fv, 1.0 - fv);
             float min_e = (abs(ln.y) > 0.5) ? min(ed.x, ed.z) : ((abs(ln.x) > 0.5) ? min(ed.y, ed.z) : min(ed.x, ed.y));

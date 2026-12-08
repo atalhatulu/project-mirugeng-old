@@ -1124,12 +1124,12 @@ void main() {
 
     vec3 col = mix(lit, fog_col, clamp(fog_t, 0.0, 1.0));
 
-    // Kırılacak gerçek arazi / ağaç voksellerinin yüzeyi üzerinde 12.5 cm voksel-kutu önizlemesi!
+    // Kırılacak gerçek arazi / ağaç voksellerinin yüzeyi üzerinde %100 tam 12.5 cm voksel-kutu önizlemesi!
     if (!is_water && scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 3.25) {
-        vec3 c_world = cam_pos + scene.brush_sphere.xyz;
         float r = max(scene.point_light_meta.y, 0.16);
-        vec3 vox_cell_c = (floor((v_world_pos - raw_n * 0.015) * 8.0) + 0.5) * 0.125;
-        vec3 dv = vox_cell_c - c_world;
+        vec3 cell_idx = floor(v_tex_pos - raw_n * 0.25);
+        vec3 cell_center_rel = v_rel_pos + ((cell_idx + 0.5) - v_tex_pos) * v_voxel_m;
+        vec3 dv = cell_center_rel - scene.brush_sphere.xyz;
         if (dot(dv, dv) <= r * r) {
             vec3 fv_hl = fract(v_tex_pos);
             vec3 ed_hl = min(fv_hl, 1.0 - fv_hl);

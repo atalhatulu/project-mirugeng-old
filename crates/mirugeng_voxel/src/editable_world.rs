@@ -376,6 +376,7 @@ impl EditableMicroWorld {
         use std::collections::{HashSet, VecDeque};
 
         let mut wood_set: HashSet<(i32, i32, i32)> = HashSet::with_capacity(tree_voxels.len() / 3);
+        let mut min_vy = i32::MAX;
         let mut max_vy = i32::MIN;
         for &(vx, vy, vz) in tree_voxels {
             let (ckey, (lx, ly, lz)) = Self::voxel_to_chunk_local(vx, vy, vz);
@@ -385,6 +386,9 @@ impl EditableMicroWorld {
                 .map_or(material::AIR, |ch| ch.get(lx + 1, ly + 1, lz + 1));
             if matches!(m, material::WOOD | material::BIRCH_WOOD) {
                 wood_set.insert((vx, vy, vz));
+                if vy < min_vy {
+                    min_vy = vy;
+                }
                 if vy > max_vy {
                     max_vy = vy;
                 }
@@ -396,13 +400,18 @@ impl EditableMicroWorld {
         }
 
         let base_vy = (base_y_m / MICRO_VOXEL_M).floor() as i32;
-        let anchor_max_vy = base_vy + 3;
+        let hit_vy = (hit_y_m / MICRO_VOXEL_M).floor() as i32;
+        // Kütük çıpası: zemine en yakın gerçek odun tabanından (eğimli arazide base_vy + 2..8 olabilir)
+        // başla; böylece ağacın kesik altında kalan gerçek kütüğü ASLA silinmez, yerde kalır!
         let mut reached: HashSet<(i32, i32, i32)> = HashSet::with_capacity(wood_set.len());
         let mut queue: VecDeque<(i32, i32, i32)> = VecDeque::new();
-        for &coord in &wood_set {
-            if coord.1 <= anchor_max_vy {
-                reached.insert(coord);
-                queue.push_back(coord);
+        if min_vy <= base_vy + 8 {
+            let anchor_max_vy = (min_vy + 2).min(hit_vy.saturating_sub(1).max(min_vy));
+            for &coord in &wood_set {
+                if coord.1 <= anchor_max_vy {
+                    reached.insert(coord);
+                    queue.push_back(coord);
+                }
             }
         }
 

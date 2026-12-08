@@ -313,8 +313,8 @@ void main() {
         v_color = mix(lod_dbg, v_color, 0.16);
     }
     float tree_vox_m = (pc.cascade_pad.z == 2u) ? 0.35 : ((pc.cascade_pad.z >= 3u) ? 0.85 : 0.125);
-    v_local_vox = vec4(in_pos_wind.xyz / tree_vox_m, float(pc.cascade_pad.z));
-    v_local_norm = in_norm_ao.xyz;
+    v_local_vox = vec4(rot_p / tree_vox_m, float(pc.cascade_pad.z));
+    v_local_norm = rot_n;
     v_ao = is_billboard ? 0.88 : (is_firefly ? firefly_pulse : (is_creature ? 0.95 : in_norm_ao.w));
     v_translucency = is_placed_obj ? 0.0 : (is_billboard ? 0.25 : min(in_color_tint.a, 1.0));
     if (is_placed_obj) {

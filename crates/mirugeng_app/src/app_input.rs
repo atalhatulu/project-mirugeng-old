@@ -912,8 +912,10 @@ impl MirugengApp {
         let fwd_xz = glam::Vec2::new(fwd.x, fwd.z);
         let style = self.current_swing_style();
 
-        // 1. Öncelik: Canlılara yumruk / darbe (4.2 m menzil)
-        if let Some((c_idx, _, _)) = self.creatures.raycast_creature(eye, fwd, 4.2) {
+        const HARVEST_REACH_M: f32 = 2.0;
+
+        // 1. Öncelik: Canlılara yumruk / darbe (2.0 m menzil)
+        if let Some((c_idx, _, _)) = self.creatures.raycast_creature(eye, fwd, HARVEST_REACH_M) {
             self.effects.trigger_swing_styled(style);
             let dmg = if self
                 .inventory
@@ -944,8 +946,10 @@ impl MirugengApp {
             return;
         }
 
-        // 2. Öncelik: Yerdeki yatay ağaç gövdesini parçalama (5.5 m menzil)
-        if let Some((log_idx, _, hit_pos)) = self.trees.raycast_rolling_log(eye, fwd, 5.5) {
+        // 2. Öncelik: Yerdeki yatay ağaç gövdesini parçalama (2.0 m menzil)
+        if let Some((log_idx, _, hit_pos)) =
+            self.trees.raycast_rolling_log(eye, fwd, HARVEST_REACH_M)
+        {
             self.effects.trigger_swing_styled(style);
             let power = self
                 .inventory
@@ -981,8 +985,9 @@ impl MirugengApp {
             return;
         }
 
-        // 3. Öncelik: Yere devrilmiş ağacın dallarını ve yapraklarını kırpma (6.0 m menzil)
-        if let Some((ft_idx, _, hit_pos)) = self.trees.raycast_fallen_tree(eye, fwd, 6.0) {
+        // 3. Öncelik: Yere devrilmiş ağacın dallarını ve yapraklarını kırpma (2.0 m menzil)
+        if let Some((ft_idx, _, hit_pos)) = self.trees.raycast_fallen_tree(eye, fwd, HARVEST_REACH_M)
+        {
             self.effects.trigger_swing_styled(style);
             let power = self
                 .inventory
@@ -1025,11 +1030,11 @@ impl MirugengApp {
             return;
         }
 
-        // 4. Öncelik: Dikili ağaç gövdesine ilk vuruş -> gerçek 12.5 cm voksellere dönüştür + ilk yatay kesiği aç!
+        // 4. Öncelik: Dikili ağaç gövdesine ilk vuruş -> gerçek 12.5 cm voksellere dönüştür + ilk yatay kesiği aç! (2.0 m menzil)
         if let Some(hit) = crate::tree_harvest::raycast_tree_trunk(
             eye,
             fwd,
-            6.5,
+            HARVEST_REACH_M,
             self.cached_flora_anchor,
             &self.cached_base_flora,
             &self.trees.chopped,
@@ -1150,8 +1155,8 @@ impl MirugengApp {
         let (fwd, _, _) = self.player.basis();
         let style = self.current_swing_style();
         self.effects.trigger_swing_styled(style);
-        let mut t = 0.4f32;
-        while t < 6.5 {
+        let mut t = 0.25f32;
+        while t <= 2.0 {
             let p = eye + fwd.as_dvec3() * t as f64;
             if self.world.is_solid_at(p.as_vec3()) {
                 let drop_pos = p - fwd.as_dvec3() * 0.15 + glam::DVec3::new(0.0, 0.25, 0.0);
@@ -1476,8 +1481,10 @@ impl MirugengApp {
             }
         }
 
-        // 1. Canlılar (4.2 m)
-        if let Some((c_idx, _, _)) = self.creatures.raycast_creature(eye, fwd, 4.2) {
+        const HARVEST_REACH_M: f32 = 2.0;
+
+        // 1. Canlılar (2.0 m)
+        if let Some((c_idx, _, _)) = self.creatures.raycast_creature(eye, fwd, HARVEST_REACH_M) {
             if let Some(c) = self.creatures.creatures.get(c_idx) {
                 let r = match c.kind {
                     crate::creatures::CreatureKind::Butterfly => 0.45,
@@ -1504,8 +1511,8 @@ impl MirugengApp {
             }
         }
 
-        // 2. Yerdeki yatay ağaç gövdesi (5.5 m)
-        if let Some((log_idx, _, _)) = self.trees.raycast_rolling_log(eye, fwd, 5.5) {
+        // 2. Yerdeki yatay ağaç gövdesi (2.0 m)
+        if let Some((log_idx, _, _)) = self.trees.raycast_rolling_log(eye, fwd, HARVEST_REACH_M) {
             if let Some(log) = self.trees.rolling_logs.get(log_idx) {
                 let hx = (log.axis_dir.x.abs() * log.length * 0.55).max(0.55);
                 let hz = (log.axis_dir.y.abs() * log.length * 0.55).max(0.55);
@@ -1519,8 +1526,9 @@ impl MirugengApp {
             }
         }
 
-        // 3. Yerdeki devrik ağaç (dalları kırpılmamış, 6.0 m)
-        if let Some((ft_idx, _, hit_pos)) = self.trees.raycast_fallen_tree(eye, fwd, 6.0) {
+        // 3. Yerdeki devrik ağaç (dalları kırpılmamış, 2.0 m)
+        if let Some((ft_idx, _, hit_pos)) = self.trees.raycast_fallen_tree(eye, fwd, HARVEST_REACH_M)
+        {
             if let Some(ft) = self.trees.falling.get(ft_idx) {
                 return Some((
                     hit_pos,
@@ -1537,11 +1545,11 @@ impl MirugengApp {
             }
         }
 
-        // 4. Dikili ağaç gövdesi (6.5 m) — tam vurulacak noktada 3B voksel küre önizlemesi!
+        // 4. Dikili ağaç gövdesi (2.0 m) — tam vurulacak noktada %100 tam voksel-kutu önizlemesi!
         if let Some(hit) = crate::tree_harvest::raycast_tree_trunk(
             eye,
             fwd,
-            6.5,
+            HARVEST_REACH_M,
             self.cached_flora_anchor,
             &self.cached_base_flora,
             &self.trees.chopped,
@@ -1605,8 +1613,8 @@ impl MirugengApp {
         }
 
         // 7. Doğal arazi veya vokselleştirilmiş ağaç (6.5 m) — 3B voksel küre oyma önizlemesi!
-        let mut t = 0.4f32;
-        while t < 6.5 {
+        let mut t = 0.25f32;
+        while t <= 2.0 {
             let p = eye + fwd.as_dvec3() * t as f64;
             if self.world.is_solid_at(p.as_vec3()) {
                 let [vx, vy, vz] =

@@ -602,8 +602,8 @@ pub fn generate_flora_around(
                 }
                 let jx = (rand_u64(&mut h_rng) - 0.5) * 6.0;
                 let jz = (rand_u64(&mut h_rng) - 0.5) * 6.0;
-                let wx = (gx as f64 + 0.5) * tree_cell + jx as f64;
-                let wz = (gz as f64 + 0.5) * tree_cell + jz as f64;
+                let wx = (((gx as f64 + 0.5) * tree_cell + jx as f64) * 8.0).round() * 0.125;
+                let wz = (((gz as f64 + 0.5) * tree_cell + jz as f64) * 8.0).round() * 0.125;
                 let wx_f = wx as f32;
                 let wz_f = wz as f32;
 
@@ -682,12 +682,13 @@ pub fn generate_flora_around(
                     2usize
                 };
                 let sp = SPECIES_TREE_BASE + tree_kind_index(kind) * TREE_LOD_COUNT + lod_idx;
-                let yaw = rand_u64(&mut h_rng) * std::f32::consts::TAU;
-                let scale = 0.86 + rand_u64(&mut h_rng) * 0.34;
+                // 90° katları + 1.0 ölçek + 12.5 cm ızgara hizası: ilk vuruşta 0 şekil değişimi, %100 tam voksel kutuları!
+                let yaw = ((rand_u64(&mut h_rng) * 4.0) as u32 & 3) as f32 * std::f32::consts::FRAC_PI_2;
+                let scale = 1.0f32;
                 let tint_r = 0.90 + rand_u64(&mut h_rng) * 0.20;
                 let tint_g = 0.90 + rand_u64(&mut h_rng) * 0.20;
                 let tint_b = 0.90 + rand_u64(&mut h_rng) * 0.20;
-                let base_y = exact_voxel_top_12_5cm(surf_h) - 0.30;
+                let base_y = exact_voxel_top_12_5cm(surf_h) - 0.25;
 
                 lists[sp].push(FloraInstanceRaw {
                     pos_scale: [rx, base_y, rz, scale],
