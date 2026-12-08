@@ -36,6 +36,8 @@ layout(location = 3) out vec3 v_color;
 layout(location = 4) out float v_ao;
 layout(location = 5) out float v_translucency;
 layout(location = 6) out vec3 v_uv_kind;
+layout(location = 7) out vec4 v_local_vox;
+layout(location = 8) out vec3 v_local_norm;
 
 float hash_inst(uint id) {
     uint h = id * 747796405u + 2891336453u;
@@ -100,6 +102,8 @@ void main() {
         v_translucency = 0.0;
         bool is_emissive_vm = (in_color_tint.a > 2.5);
         v_uv_kind = vec3(0.5, 1.0, is_emissive_vm ? 5.0 : -6.0);
+        v_local_vox = vec4(0.0);
+        v_local_norm = vec3(0.0, 1.0, 0.0);
 
         gl_Position = scene.view_proj * vec4(rel_pos, 1.0);
         gl_Position.z *= 0.12;
@@ -303,11 +307,14 @@ void main() {
     }
     v_color = base_tint_rgb * mix(vec3(1.0), inst_hue, clamp(in_color_tint.a, 0.0, 1.0));
     if (is_atomic_tree && abs(scene.planet_seed_params.z - 1.0) < 0.25) {
-        // L (LOD Hata Ayıklama) modunda her ağaç bütün olarak tek LOD renginde görünür
-        vec3 lod_dbg = (pc.cascade_pad.z == 1u) ? vec3(0.15, 0.92, 0.35)
-            : ((pc.cascade_pad.z == 2u) ? vec3(0.12, 0.72, 0.96) : vec3(0.95, 0.82, 0.16));
-        v_color = mix(v_color, lod_dbg, 0.72);
+        // V (LOD Hata Ayıklama) modunda her ağaç kendi LOD renginde + voksel ızgarasıyla görünür
+        vec3 lod_dbg = (pc.cascade_pad.z == 1u) ? vec3(0.16, 0.90, 0.42)
+            : ((pc.cascade_pad.z == 2u) ? vec3(0.12, 0.86, 0.96) : vec3(0.98, 0.88, 0.16));
+        v_color = mix(lod_dbg, v_color, 0.16);
     }
+    float tree_vox_m = (pc.cascade_pad.z == 2u) ? 0.35 : ((pc.cascade_pad.z >= 3u) ? 0.85 : 0.125);
+    v_local_vox = vec4(in_pos_wind.xyz / tree_vox_m, float(pc.cascade_pad.z));
+    v_local_norm = in_norm_ao.xyz;
     v_ao = is_billboard ? 0.88 : (is_firefly ? firefly_pulse : (is_creature ? 0.95 : in_norm_ao.w));
     v_translucency = is_placed_obj ? 0.0 : (is_billboard ? 0.25 : min(in_color_tint.a, 1.0));
     if (is_placed_obj) {

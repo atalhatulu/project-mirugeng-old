@@ -1124,6 +1124,26 @@ void main() {
 
     vec3 col = mix(lit, fog_col, clamp(fog_t, 0.0, 1.0));
 
+    // Kırılacak gerçek arazi / ağaç voksellerinin yüzeyi üzerinde 12.5 cm voksel-kutu önizlemesi!
+    if (!is_water && scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 3.25) {
+        vec3 c_world = cam_pos + scene.brush_sphere.xyz;
+        float r = max(scene.point_light_meta.y, 0.16);
+        vec3 vox_cell_c = (floor((v_world_pos - raw_n * 0.015) * 8.0) + 0.5) * 0.125;
+        vec3 dv = vox_cell_c - c_world;
+        if (dot(dv, dv) <= r * r) {
+            vec3 fv_hl = fract(v_tex_pos);
+            vec3 ed_hl = min(fv_hl, 1.0 - fv_hl);
+            float min_e = (abs(raw_n.y) > 0.5)
+                ? min(ed_hl.x, ed_hl.z)
+                : ((abs(raw_n.x) > 0.5) ? min(ed_hl.y, ed_hl.z) : min(ed_hl.x, ed_hl.y));
+            float vox_wire = 1.0 - smoothstep(0.03, 0.12, min_e);
+            vec3 hl_fill = vec3(0.32, 0.88, 1.00);
+            vec3 hl_edge = vec3(1.15, 1.05, 0.72);
+            col = mix(col, hl_fill, 0.24);
+            col = mix(col, hl_edge, vox_wire * 0.85);
+        }
+    }
+
     // Doğrudan lineer HDR çıkışı (`post_process.frag` Bloom + Auto-Exposure + ACES + Gamma + FXAA uygular!)
     out_color = vec4(max(col, vec3(0.0)), out_alpha);
 }

@@ -349,6 +349,101 @@ impl EditableMicroWorld {
         }
     }
 
+    /// Vokselleştirilmiş bir ağacın (`tree_voxels`) tabandan fiziksel olarak kopup kopmadığını
+    /// 3B 26-komşulu BFS bağlantılılık testiyle kesin olarak belirler.
+    /// Yatay, eğik veya dip oyma dahil hiçbir kesikte havada ağaç kalmaz; komşu ağaçlar sonucu bozmaz.
+    /// Kopma varsa `(Some((kopma_y_m, kaldirilacak_vokseller)), 0)`, yoksa `(None, kalan_en_ince_kesit)` döner.
+    pub fn check_tree_severed(
+        &self,
+        tree_voxels: &[(i32, i32, i32)],
+        base_y_m: f32,
+        hit_y_m: f32,
+    ) -> (Option<(f32, Vec<(i32, i32, i32)>)>, usize) {
+        use std::collections::{HashSet, VecDeque};
+
+        let mut wood_set: HashSet<(i32, i32, i32)> = HashSet::with_capacity(tree_voxels.len() / 3);
+        let mut max_vy = i32::MIN;
+        for &(vx, vy, vz) in tree_voxels {
+            let (ckey, (lx, ly, lz)) = Self::voxel_to_chunk_local(vx, vy, vz);
+            let m = self
+                .chunks
+                .get(&ckey)
+                .map_or(material::AIR, |ch| ch.get(lx + 1, ly + 1, lz + 1));
+            if matches!(m, material::WOOD | material::BIRCH_WOOD) {
+                wood_set.insert((vx, vy, vz));
+                if vy > max_vy {
+                    max_vy = vy;
+                }
+            }
+        }
+
+        if wood_set.is_empty() {
+            return (Some((base_y_m, tree_voxels.to_vec())), 0);
+        }
+
+        let base_vy = (base_y_m / MICRO_VOXEL_M).floor() as i32;
+        let anchor_max_vy = base_vy + 3;
+        let mut reached: HashSet<(i32, i32, i32)> = HashSet::with_capacity(wood_set.len());
+        let mut queue: VecDeque<(i32, i32, i32)> = VecDeque::new();
+        for &coord in &wood_set {
+            if coord.1 <= anchor_max_vy {
+                reached.insert(coord);
+                queue.push_back(coord);
+            }
+        }
+
+        while let Some((x, y, z)) = queue.pop_front() {
+            for dz in -1..=1 {
+                for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        if dx == 0 && dy == 0 && dz == 0 {
+                            continue;
+                        }
+                        let nb = (x + dx, y + dy, z + dz);
+                        if wood_set.contains(&nb) && reached.insert(nb) {
+                            queue.push_back(nb);
+                        }
+                    }
+                }
+            }
+        }
+
+        let reached_max_vy = reached.iter().map(|&(_, y, _)| y).max().unwrap_or(base_vy);
+        let unreached_upper = wood_set
+            .iter()
+            .filter(|&&(x, y, z)| y >= base_vy + 4 && !reached.contains(&(x, y, z)))
+            .count();
+
+        let is_severed = reached.is_empty()
+            || (max_vy >= base_vy + 8 && reached_max_vy < max_vy - 4)
+            || unreached_upper >= 12;
+
+        if is_severed {
+            let cut_y_m = if reached.is_empty() {
+                base_y_m
+            } else {
+                (reached_max_vy as f32 + 1.0) * MICRO_VOXEL_M
+            };
+            // Tabanda bağlı kalan gerçek kütük (`reached`) korunur; havada kalan tüm gövde + yapraklar temizlenir!
+            let floating: Vec<(i32, i32, i32)> = tree_voxels
+                .iter()
+                .copied()
+                .filter(|c| !reached.contains(c))
+                .collect();
+            return (Some((cut_y_m, floating)), 0);
+        }
+
+        let hit_vy = (hit_y_m / MICRO_VOXEL_M).floor() as i32;
+        let mut best_slice = usize::MAX;
+        for vy in (hit_vy - 6)..=(hit_vy + 6) {
+            let cnt = wood_set.iter().filter(|&&(_, y, _)| y == vy).count();
+            if cnt < best_slice {
+                best_slice = cnt;
+            }
+        }
+        (None, if best_slice == usize::MAX { 0 } else { best_slice })
+    }
+
     /// Kesik noktası etrafındaki `±1.0 m` dikey bantta her yatay dilimi tek tek tarar.
     /// Herhangi bir yatay dilimde kalan odun voksel sayısı `0` ise ağaç fiziksel olarak kopmuştur!
     /// `(en_dusuk_odun_sayisi, kopma_yuksekligi_m)` döndürür.
@@ -787,6 +882,37 @@ mod tests {
         assert_eq!(after_wood, 0, "tam yatay kesik govdeyi koparmali");
         // Kalan ağaç voksellerini temizle
         let (cleared, _) = world.clear_voxels(&coords);
+        assert!(cleared > 100);
+    }
+
+    #[test]
+    fn test_check_tree_severed_detects_diagonal_and_horizontal_cuts() {
+        let mut world = EditableMicroWorld::new_from_chunks(42, HashMap::new());
+        let base = Vec3::new(4.0, 2.0, 4.0);
+        let (coords, _, _) = world.stamp_tree_voxels(base, 0.2, 1.0, 0, None);
+        assert!(coords.len() > 200);
+        // Kesik yokken ağaç bağlı olmalı
+        let (sev0, rem0) = world.check_tree_severed(&coords, base.y, base.y + 1.4);
+        assert!(sev0.is_none(), "kesilmemis agac kopuk sayilmamali");
+        assert!(rem0 > 0);
+        // Eğik yarık aç (farklı X noktalarında farklı Y yüksekliklerinde, tüm Z derinliği boyunca oy)
+        for step in -4..=4 {
+            let off_x = step as f32 * 0.18;
+            let off_y = 1.35 + step as f32 * 0.08;
+            for dz in [-0.36f32, 0.0, 0.36] {
+                let _ = world.carve_sphere(
+                    Vec3::new(base.x + off_x, base.y + off_y, base.z + dz),
+                    0.35,
+                    true,
+                );
+            }
+        }
+        let (sev1, rem1) = world.check_tree_severed(&coords, base.y, base.y + 1.35);
+        assert_eq!(rem1, 0, "egik kesik govdeyi tamamen koparmali");
+        let (cut_y, floating) = sev1.expect("BFS egik kesikte kopmayi kesin yakalamali");
+        assert!(cut_y >= base.y && cut_y < base.y + 3.0);
+        assert!(floating.len() > 100, "havadaki ust agac vokselleri listelenmeli");
+        let (cleared, _) = world.clear_voxels(&floating);
         assert!(cleared > 100);
     }
 

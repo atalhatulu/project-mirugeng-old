@@ -1048,13 +1048,12 @@ impl MirugengApp {
             self.upload_carved_chunks(&stamp_dirty);
             self.inventory.dirty_gpu = true;
 
-            let (rem_slice, sever_y) = self.world.find_severed_slice_y(
-                hit.base_pos.x as f32,
-                hit.base_pos.z as f32,
+            let (severed, rem_slice) = self.world.check_tree_severed(
+                &stamped,
+                hit.base_pos.y as f32,
                 tree_hit_pos.y as f32,
-                1.65 * hit.scale,
             );
-            if rem_slice == 0 {
+            if let Some((sever_y, floating)) = severed {
                 let tree = crate::tree_harvest::ActiveVoxelTree {
                     base_pos: hit.base_pos,
                     scale: hit.scale,
@@ -1063,7 +1062,7 @@ impl MirugengApp {
                     carved_wood: carved_voxels,
                     sever_threshold: 1,
                 };
-                self.topple_severed_voxel_tree(tree, sever_y, fwd_xz);
+                self.topple_severed_voxel_tree(tree, sever_y, &floating, fwd_xz);
             } else {
                 let _ = self.trees.register_voxel_tree(
                     hit.base_pos,
@@ -1082,15 +1081,16 @@ impl MirugengApp {
         }
     }
 
-    /// Yarığı tamamen açılıp kopan ağacın yalnızca kesik üstündeki voksellerini kaldırır (kütük/dip yerde kalır!)
+    /// Yarığı tamamen açılıp kopan ağacın yalnızca havada kalan voksellerini kaldırır (kütük/dip yerde kalır!)
     /// ve üst ağacı fiziksel olarak oyuncudan uzağa doğru devirir; yere çarpınca fiziksel kütük + çubuk düşer.
     fn topple_severed_voxel_tree(
         &mut self,
         tree: crate::tree_harvest::ActiveVoxelTree,
         cut_y: f32,
+        floating_voxels: &[(i32, i32, i32)],
         fall_dir_xz: glam::Vec2,
     ) {
-        let (_, clear_dirty) = self.world.clear_voxels_above(&tree.voxels, cut_y);
+        let (_, clear_dirty) = self.world.clear_voxels(floating_voxels);
         self.upload_carved_chunks(&clear_dirty);
         let pivot = glam::DVec3::new(tree.base_pos.x, cut_y as f64, tree.base_pos.z);
         self.trees.spawn_falling_tree(
@@ -1177,31 +1177,34 @@ impl MirugengApp {
                 };
                 if res.carved_voxels > 0 {
                     self.upload_carved_chunks(&res.dirty_chunks);
-                    if is_wood_hit {
-                        if let Some(t_idx) = self.trees.find_active_voxel_tree_near(p) {
-                            let (bx, bz, sc) = {
-                                let tr = &self.trees.active_voxel_trees[t_idx];
-                                (tr.base_pos.x as f32, tr.base_pos.z as f32, tr.scale)
-                            };
-                            let (rem, sever_y) = self.world.find_severed_slice_y(
-                                bx,
-                                bz,
+                    // Yakındaki vokselleştirilmiş ağacın bağlantısını HER oymada (odun veya dip zemin) 3B BFS ile kontrol et!
+                    if let Some(t_idx) = self.trees.find_active_voxel_tree_near(p) {
+                        let (severed, rem) = {
+                            let tr = &self.trees.active_voxel_trees[t_idx];
+                            self.world.check_tree_severed(
+                                &tr.voxels,
+                                tr.base_pos.y as f32,
                                 p.y as f32,
-                                1.65 * sc,
+                            )
+                        };
+                        if let Some((sever_y, floating)) = severed {
+                            let collapsed = self.trees.take_active_voxel_tree(t_idx);
+                            self.topple_severed_voxel_tree(
+                                collapsed,
+                                sever_y,
+                                &floating,
+                                glam::Vec2::new(fwd.x, fwd.z),
                             );
-                            if rem == 0 {
-                                let collapsed = self.trees.take_active_voxel_tree(t_idx);
-                                self.topple_severed_voxel_tree(
-                                    collapsed,
-                                    sever_y,
-                                    glam::Vec2::new(fwd.x, fwd.z),
-                                );
-                            } else {
-                                self.inventory
-                                    .set_toast(format!("YARIK ACILIYOR (KALAN: {})", rem));
-                                self.menu_dirty = true;
+                            if is_wood_hit {
+                                return;
                             }
+                        } else if is_wood_hit {
+                            self.inventory
+                                .set_toast(format!("YARIK ACILIYOR (KALAN: {})", rem));
+                            self.menu_dirty = true;
+                            return;
                         }
+                    } else if is_wood_hit {
                         return;
                     }
                     let (drop_item, drop_count, pri_rgb, sec_rgb) = match res.dominant_material {

@@ -7,6 +7,8 @@ layout(location = 3) in vec3 v_color;
 layout(location = 4) in float v_ao;
 layout(location = 5) in float v_translucency;
 layout(location = 6) in vec3 v_uv_kind;
+layout(location = 7) in vec4 v_local_vox;
+layout(location = 8) in vec3 v_local_norm;
 
 layout(std140, set = 0, binding = 0) uniform SceneUBO {
     mat4 view_proj;
@@ -127,6 +129,18 @@ float sample_csm_flora(vec3 rel_pos, vec3 normal, vec3 light_dir, float dist) {
 
 void main() {
     vec3 base_col = v_color;
+    bool is_atomic_tree_f = (v_uv_kind.z > 5.5 && v_uv_kind.z < 6.5);
+    if (is_atomic_tree_f && abs(scene.planet_seed_params.z - 1.0) < 0.25) {
+        // V (LOD Hata Ayıklama) modu: dokunulmamış ağaçlar da voxel_mesh.frag ile birebir aynı 12.5 cm voksel ızgarasını gösterir!
+        vec3 ln = normalize(v_local_norm);
+        vec3 dbg_cell = floor(v_local_vox.xyz - ln * 0.25);
+        float dbg_rnd = fract(sin(dot(dbg_cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 2.0 - 1.0;
+        vec3 frac_d = fract(v_local_vox.xyz);
+        vec3 ed = min(frac_d, 1.0 - frac_d);
+        float min_ed = (abs(ln.y) > 0.5) ? min(ed.x, ed.z) : ((abs(ln.x) > 0.5) ? min(ed.y, ed.z) : min(ed.x, ed.y));
+        float grid_line = mix(0.62, 1.0, smoothstep(0.0, 0.08, min_ed));
+        base_col = clamp(base_col * (0.92 + 0.16 * dbg_rnd) * grid_line, 0.0, 1.0);
+    }
     if (v_uv_kind.z >= 9.5) {
         // Uzak chunk ağaç billboard kartı (16×16 piksel-sanatı alpha-tested voksel silüet!)
         float u = (floor(v_uv_kind.x * 16.0) + 0.5) / 16.0;
@@ -368,6 +382,25 @@ void main() {
     vec3 scatter_col = is_day ? mix(vec3(1.04, 0.86, 0.58), vec3(1.08, 0.58, 0.26), sunset_t) : vec3(0.14, 0.22, 0.44);
     vec3 fog_col = mix(fog_base, scatter_col, sun_scatter * (is_day ? 0.44 : 0.16) * (1.0 - overcast * 0.78));
     vec3 col = mix(lit, fog_col, clamp(fog_f, 0.0, 0.90));
+
+    // Kırılacak gerçek ağaç voksellerinin yüzeyi üzerinde voksel-kutu önizlemesi (havada yüzen küre yok!)
+    if (is_atomic_tree_f && scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 3.25) {
+        vec3 c_world = scene.cam_pos_time.xyz + scene.brush_sphere.xyz;
+        float r = max(scene.point_light_meta.y, 0.16);
+        vec3 vox_cell_c = (floor((v_world_pos - n * 0.015) * 8.0) + 0.5) * 0.125;
+        vec3 dv = vox_cell_c - c_world;
+        if (dot(dv, dv) <= r * r) {
+            vec3 ln = normalize(v_local_norm);
+            vec3 fv = fract(v_local_vox.xyz);
+            vec3 ed = min(fv, 1.0 - fv);
+            float min_e = (abs(ln.y) > 0.5) ? min(ed.x, ed.z) : ((abs(ln.x) > 0.5) ? min(ed.y, ed.z) : min(ed.x, ed.y));
+            float vox_wire = 1.0 - smoothstep(0.03, 0.12, min_e);
+            vec3 hl_fill = vec3(0.32, 0.88, 1.00);
+            vec3 hl_edge = vec3(1.15, 1.05, 0.72);
+            col = mix(col, hl_fill, 0.24);
+            col = mix(col, hl_edge, vox_wire * 0.85);
+        }
+    }
 
     // Hedeflenen canlı / ağaç / kütük / cisim için YALNIZCA ince dış hat (nesnenin iç rengi hiç değişmez!)
     if (scene.brush_sphere.w > 3.5 && v_uv_kind.z > -5.5) {
