@@ -535,10 +535,10 @@ pub fn generate_flora_around(
                         pos_scale: [rx, ground_y, rz, scale],
                         rot_color: [yaw, tint[0], tint[1], tint[2]],
                     });
-                    // Yakın mesafede (< 36 m) gür, kümelenmiş ve çok boylu çayır örtüsü (2-3 ekstra tutam)
+                    // Yakın mesafede (< 20 m) gür çayır örtüsü (1-2 ekstra tutam -> 1080p 60 FPS dostu!)
                     let dist2_g = rx * rx + rz * rz;
-                    if dist2_g < 36.0 * 36.0 {
-                        let extra_tufts = if dist2_g < 22.0 * 22.0 { 3 } else { 2 };
+                    if dist2_g < 20.0 * 20.0 {
+                        let extra_tufts = if dist2_g < 12.0 * 12.0 { 2 } else { 1 };
                         for _ in 0..extra_tufts {
                             let ox = (rand_u64(&mut h_rng) - 0.5) * 1.45;
                             let oz = (rand_u64(&mut h_rng) - 0.5) * 1.45;
@@ -705,9 +705,9 @@ pub fn generate_flora_around(
                     }
                 };
 
-                let lod_idx = if dist2 < 38.0 * 38.0 {
+                let lod_idx = if dist2 < 24.0 * 24.0 {
                     0usize
-                } else if dist2 < 140.0 * 140.0 {
+                } else if dist2 < 115.0 * 115.0 {
                     1usize
                 } else {
                     2usize
