@@ -1354,6 +1354,69 @@ impl MirugengApp {
                             self.effects.spawn_drop(drop_item, 1, drop_pos);
                         }
                     }
+                    // Altındaki zemin oyulan çiçek, mantar, çimen ve çalılar havada kalmasın -> sökülüp eşya düşsün!
+                    let anchor = self.cached_flora_anchor;
+                    let ground_flora_species = [
+                        mirugeng_render::flora::SPECIES_GRASS,
+                        mirugeng_render::flora::SPECIES_FLOWER,
+                        mirugeng_render::flora::SPECIES_BUSH,
+                        mirugeng_render::flora::SPECIES_OAK,
+                        mirugeng_render::flora::SPECIES_TULIP_CLUSTER,
+                    ];
+                    let mut uprooted_any = false;
+                    let mut uprooted_drops: Vec<(ItemKind, glam::DVec3, [f32; 3])> = Vec::new();
+                    for sp in ground_flora_species {
+                        let list = &mut self.cached_base_flora[sp];
+                        let mut i = 0;
+                        while i < list.len() {
+                            let inst = list[i];
+                            let wx = anchor.x + inst.pos_scale[0] as f64;
+                            let wy = anchor.y + inst.pos_scale[1] as f64;
+                            let wz = anchor.z + inst.pos_scale[2] as f64;
+                            let dx = wx - p.x;
+                            let dz = wz - p.z;
+                            if dx * dx + dz * dz <= 0.95 * 0.95
+                                && (wy - p.y).abs() <= 1.25
+                                && !self.world.is_solid_at_f64(glam::DVec3::new(
+                                    wx,
+                                    wy - 0.08,
+                                    wz,
+                                ))
+                            {
+                                list.swap_remove(i);
+                                uprooted_any = true;
+                                if sp != mirugeng_render::flora::SPECIES_GRASS {
+                                    let drop_k = if sp == mirugeng_render::flora::SPECIES_BUSH
+                                        || sp == mirugeng_render::flora::SPECIES_OAK
+                                    {
+                                        ItemKind::Stick
+                                    } else {
+                                        ItemKind::GrassBlock
+                                    };
+                                    uprooted_drops.push((
+                                        drop_k,
+                                        glam::DVec3::new(wx, wy + 0.15, wz),
+                                        [
+                                            inst.rot_color[1].clamp(0.1, 1.0),
+                                            inst.rot_color[2].clamp(0.1, 1.0),
+                                            inst.rot_color[3].clamp(0.1, 1.0),
+                                        ],
+                                    ));
+                                }
+                            } else {
+                                i += 1;
+                            }
+                        }
+                    }
+                    if uprooted_any {
+                        self.inventory.dirty_gpu = true;
+                        for (dk, dpos, drgb) in uprooted_drops {
+                            self.effects.spawn_break_burst(dpos, drgb, 4);
+                            if self.inventory.survival_mode {
+                                self.effects.spawn_drop(dk, 1, dpos);
+                            }
+                        }
+                    }
                 } else if res.hit_hard_rock {
                     self.inventory.set_toast("TAS ICIN KAZMA GEREKLI!");
                 }

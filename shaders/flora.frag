@@ -383,7 +383,7 @@ void main() {
     vec3 fog_col = mix(fog_base, scatter_col, sun_scatter * (is_day ? 0.44 : 0.16) * (1.0 - overcast * 0.78));
     vec3 col = mix(lit, fog_col, clamp(fog_f, 0.0, 0.90));
 
-    // Kırılacak gerçek ağaç voksellerinin yüzeyi üzerinde %100 tam voksel-kutu önizlemesi (yarım kesik kutu SIFIR!)
+    // Kırılacak gerçek ağaç voksellerinin yüzeyi üzerinde İŞARET-İÇİ ŞEFFAF, yalnızca ince kenar çizgisi!
     if (is_atomic_tree_f && scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 3.25) {
         float r = max(scene.point_light_meta.y, 0.16);
         vec3 ln = normalize(v_local_norm);
@@ -394,11 +394,10 @@ void main() {
             vec3 fv = fract(v_local_vox.xyz);
             vec3 ed = min(fv, 1.0 - fv);
             float min_e = (abs(ln.y) > 0.5) ? min(ed.x, ed.z) : ((abs(ln.x) > 0.5) ? min(ed.y, ed.z) : min(ed.x, ed.y));
-            float vox_wire = 1.0 - smoothstep(0.03, 0.12, min_e);
-            vec3 hl_fill = vec3(0.32, 0.88, 1.00);
-            vec3 hl_edge = vec3(1.15, 1.05, 0.72);
-            col = mix(col, hl_fill, 0.24);
-            col = mix(col, hl_edge, vox_wire * 0.85);
+            float vox_wire = 1.0 - smoothstep(0.02, 0.075, min_e);
+            if (vox_wire > 0.01) {
+                col = mix(col, vec3(0.95, 0.97, 0.94), vox_wire * 0.72);
+            }
         }
     }
 

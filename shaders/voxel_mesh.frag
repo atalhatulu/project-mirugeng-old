@@ -1124,7 +1124,7 @@ void main() {
 
     vec3 col = mix(lit, fog_col, clamp(fog_t, 0.0, 1.0));
 
-    // Kırılacak gerçek arazi / ağaç voksellerinin yüzeyi üzerinde %100 tam 12.5 cm voksel-kutu önizlemesi!
+    // Kırılacak gerçek arazi / ağaç voksellerinin yüzeyi üzerinde İŞARET-İÇİ ŞEFFAF, yalnızca ince kenar çizgisi!
     if (!is_water && scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 3.25) {
         float r = max(scene.point_light_meta.y, 0.16);
         vec3 cell_idx = floor(v_tex_pos - raw_n * 0.25);
@@ -1136,11 +1136,10 @@ void main() {
             float min_e = (abs(raw_n.y) > 0.5)
                 ? min(ed_hl.x, ed_hl.z)
                 : ((abs(raw_n.x) > 0.5) ? min(ed_hl.y, ed_hl.z) : min(ed_hl.x, ed_hl.y));
-            float vox_wire = 1.0 - smoothstep(0.03, 0.12, min_e);
-            vec3 hl_fill = vec3(0.32, 0.88, 1.00);
-            vec3 hl_edge = vec3(1.15, 1.05, 0.72);
-            col = mix(col, hl_fill, 0.24);
-            col = mix(col, hl_edge, vox_wire * 0.85);
+            float vox_wire = 1.0 - smoothstep(0.02, 0.075, min_e);
+            if (vox_wire > 0.01) {
+                col = mix(col, vec3(0.95, 0.97, 0.94), vox_wire * 0.72);
+            }
         }
     }
 
