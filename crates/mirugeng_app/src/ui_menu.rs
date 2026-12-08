@@ -283,9 +283,10 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
         "FPS:{:.0} [KILIT:{}] ({:.1}MS) S:{}",
         h.fps, cap_str, h.frame_ms, h.seed
     );
+    let alt_msl = h.pos.y - mirugeng_voxel::LANDSCAPE_WATER_Y_M;
     let l1 = format!(
         "POS:{:+.0} {:+.0} {:+.0} {} {}",
-        h.pos.x, h.pos.y, h.pos.z, h.mode_label, lock_str
+        h.pos.x, alt_msl, h.pos.z, h.mode_label, lock_str
     );
     let vis_total = h.stream_vis_loaded + h.stream_vis_pending;
     let vis_pct = if vis_total == 0 {

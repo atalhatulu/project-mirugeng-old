@@ -77,9 +77,9 @@ float flora_caustic_voronoi(vec2 p, float t) {
 
 // voxel_mesh.frag & volumetric_clouds.frag ile %100 senkron bulut gölgesi
 float compute_cloud_shadow(vec3 world_pos, vec3 light_dir, float time) {
-    float height_fade = smoothstep(2600.0, 1750.0, world_pos.y);
+    float height_fade = smoothstep(850.0, 520.0, world_pos.y);
     if (height_fade <= 0.001) return 1.0;
-    float t_up = max(2100.0 - world_pos.y, 0.0) / max(light_dir.y, 0.14);
+    float t_up = max(600.0 - world_pos.y, 0.0) / max(light_dir.y, 0.14);
     vec2 hit_xz = world_pos.xz + light_dir.xz * t_up + vec2(time * 28.0, time * 13.0);
     vec2 w = vec2(
         noise2(hit_xz * 0.00068 + vec2(5.2, -3.7)) - 0.5,

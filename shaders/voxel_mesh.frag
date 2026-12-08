@@ -106,12 +106,12 @@ vec2 dual_voronoi_caustics(vec2 uv, float t) {
 
 // Devasa bulut katmanının arazi ve su yüzeyine düşürdüğü hareketli gölge (volumetric_clouds.frag 1450..3050 m, cov=0.62 ile %100 senkron!)
 float compute_cloud_shadow(vec3 world_pos, vec3 light_dir, float time) {
-    float height_fade = smoothstep(2600.0, 1750.0, world_pos.y);
+    float height_fade = smoothstep(850.0, 520.0, world_pos.y);
     if (height_fade <= 0.001) {
         return 1.0;
     }
-    // Bulut çekirdek yüksekliği (~2100 m) yönünde güneş ışını projeksiyonu (volumetric_clouds.frag ile %100 senkron!)
-    float t_up = max(2100.0 - world_pos.y, 0.0) / max(light_dir.y, 0.14);
+    // Bulut çekirdek yüksekliği (~600 m) yönünde güneş ışını projeksiyonu (volumetric_clouds.frag 460..760 m ile %100 senkron!)
+    float t_up = max(600.0 - world_pos.y, 0.0) / max(light_dir.y, 0.14);
     vec2 hit_xz = world_pos.xz + light_dir.xz * t_up + vec2(time * 28.0, time * 13.0);
     vec2 w = vec2(
         noise2(hit_xz * 0.00068 + vec2(5.2, -3.7)) - 0.5,
@@ -801,7 +801,7 @@ void main() {
 
             // Gökyüzündeki bulut katmanı (volumetric_clouds.frag) ile birebir hız/ölçek/kapalılıkta su yansıması
             if (refl_dir.y > 0.02) {
-                float t_rc = max(2100.0 - v_world_pos.y, 200.0) / max(refl_dir.y, 0.06);
+                float t_rc = max(600.0 - v_world_pos.y, 120.0) / max(refl_dir.y, 0.06);
                 vec2 r_xz = v_world_pos.xz + refl_dir.xz * t_rc + vec2(time * 28.0, time * 13.0);
                 vec2 rw = vec2(
                     noise2(r_xz * 0.00068 + vec2(5.2, -3.7)) - 0.5,

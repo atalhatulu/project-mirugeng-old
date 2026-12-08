@@ -438,7 +438,7 @@ impl VoxelMeshPipeline {
                     .max(self.last_weather_params[1] * 0.85)
                     .clamp(0.0, 1.0);
                 let cloud_push = MeshPushConstants {
-                    origin_scale: [cloud_mode as f32, 1450.0, 3050.0, 0.62 + overcast * 0.26],
+                    origin_scale: [cloud_mode as f32, 460.0, 760.0, 0.62 + overcast * 0.26],
                     cascade_pad: [0; 4],
                 };
                 ctx.device.cmd_push_constants(

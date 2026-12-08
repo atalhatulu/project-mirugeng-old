@@ -499,7 +499,7 @@ fn sample_unmodified_terrain_m(
         0.0
     };
 
-    // 2. Tektonik Çarpışma / Dalma-Batma Sıradağları (s.mountain_uplift > 0 -> 1.800..3.300 m keskin Alp zirveleri!)
+    // 2. Tektonik Çarpışma / Dalma-Batma Sıradağları (deniz üstü 0..360 m oynanabilir, tırmanılabilir Alp zirveleri!)
     let alpine_h = if s.mountain_uplift > 0.01 && land_mask > 0.001 {
         let mw_x = (shared_fbm2(px * 0.00022 + 1.1, pz * 0.00022 - 2.4, 2) - 0.5) * 1300.0;
         let mw_z = (shared_fbm2(px * 0.00022 - 3.7, pz * 0.00022 + 4.2, 2) - 0.5) * 1300.0;
@@ -514,22 +514,22 @@ fn sample_unmodified_terrain_m(
                 .clamp(0.0, 1.0);
         let spur = ((shared_soft_ridged2(px * 0.0020 - 1.9, pz * 0.0020 + 3.4, 3) - 0.25) / 0.52)
             .clamp(0.0, 1.0);
-        (massif.powf(1.2) * 1150.0 + ridge.powf(1.35) * 1550.0 + spur.powf(1.3) * 280.0)
+        (massif.powf(1.2) * 105.0 + ridge.powf(1.35) * 145.0 + spur.powf(1.3) * 32.0)
             * s.mountain_uplift
             * land_mask
     } else {
         0.0
     };
 
-    // 3. Tektonik Rift / Ayrılma Kanyonları (s.rift_canyon > 0 -> basamaklı Grand Canyon yarığı!)
+    // 3. Tektonik Rift / Ayrılma Kanyonları
     let canyon_h = if s.rift_canyon > 0.02 && land_mask > 0.001 {
         let cw2_x = (shared_fbm2(px * 0.00020 + 5.1, pz * 0.00020 - 3.3, 2) - 0.5) * 1100.0;
         let cw2_z = (shared_fbm2(px * 0.00020 - 7.4, pz * 0.00020 + 2.8, 2) - 0.5) * 1100.0;
         let pv_f = shared_fbm2((px + cw2_x) * 0.00022 + 3.1, (pz + cw2_z) * 0.00022 - 6.7, 3);
         let gorge_carve = (1.0 - ((pv_f - 0.50).abs() / 0.068).clamp(0.0, 1.0)).powf(1.4);
-        let raw_mesa = 230.0 * (1.0 - gorge_carve * 0.88);
-        let strata = (raw_mesa / 46.0).floor() * 46.0
-            + smoothstep_f32(0.18, 0.82, (raw_mesa / 46.0).fract()) * 46.0;
+        let raw_mesa = 95.0 * (1.0 - gorge_carve * 0.88);
+        let strata = (raw_mesa / 24.0).floor() * 24.0
+            + smoothstep_f32(0.18, 0.82, (raw_mesa / 24.0).fract()) * 24.0;
         (raw_mesa * 0.45 + strata * 0.55) * s.rift_canyon * land_mask
     } else {
         0.0
@@ -727,7 +727,7 @@ pub(crate) fn sample_landscape_full_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
         h += cfg.terrain_sea_offset_m();
     }
 
-    (h.clamp(4.0, 3450.0), river_factor, local_water_y)
+    (h.clamp(4.0, LANDSCAPE_WATER_Y_M + 360.0), river_factor, local_water_y)
 }
 
 #[inline]

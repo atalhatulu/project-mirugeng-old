@@ -169,7 +169,7 @@ float sample_cloud_shadow_at(vec3 pos, vec3 sun_dir, float time) {
     if (height_fade <= 0.001) {
         return 1.0;
     }
-    float t_up = max(2100.0 - pos.y, 0.0) / max(sun_dir.y, 0.14);
+    float t_up = max(600.0 - pos.y, 0.0) / max(sun_dir.y, 0.14);
     vec2 hit_xz = pos.xz + sun_dir.xz * t_up + vec2(time * 28.0, time * 13.0);
     float macro = cloud_macro_2d(hit_xz);
     float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
@@ -306,8 +306,8 @@ void main() {
     float transmittance = 1.0;
 
     float PLANET_R = max(scene.planet_seed_params.x, 1000.0);
-    const float MID_MIN_Y = 5200.0;
-    const float MID_MAX_Y = 6500.0;
+    const float MID_MIN_Y = 1350.0;
+    const float MID_MAX_Y = 1650.0;
     float cam_y = cam_pos.y;
     float b_c = (PLANET_R + cam_y) * rd.y;
 
