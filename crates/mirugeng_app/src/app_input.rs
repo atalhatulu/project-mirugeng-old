@@ -1028,12 +1028,6 @@ impl MirugengApp {
                 .species_idx
                 .saturating_sub(mirugeng_render::flora::SPECIES_TREE_BASE)
                 / mirugeng_render::flora::TREE_LOD_COUNT;
-            let (stamped, stamp_dirty) = self.world.stamp_tree_voxels(
-                hit.base_pos.as_vec3(),
-                hit.yaw,
-                hit.scale,
-                kind_idx,
-            );
             let bite_r = if self
                 .inventory
                 .active_item()
@@ -1043,12 +1037,15 @@ impl MirugengApp {
             } else {
                 0.22
             };
-            // Serbest el/balta oyuğu: nişan aldığın yerden küçük gerçek 12.5 cm voksel ısırığı (sahte parçacık spami yok!)
-            let carve_res = self
-                .world
-                .carve_sphere(tree_hit_pos.as_vec3(), bite_r, true);
+            // Ağacı bas + ilk ısırığı TEK geçişte oy ve chunk'ları yalnızca 1 kez GPU'ya yükle (sıfır kasma!)
+            let (stamped, carved_voxels, stamp_dirty) = self.world.stamp_tree_voxels(
+                hit.base_pos.as_vec3(),
+                hit.yaw,
+                hit.scale,
+                kind_idx,
+                Some((tree_hit_pos.as_vec3(), bite_r)),
+            );
             self.upload_carved_chunks(&stamp_dirty);
-            self.upload_carved_chunks(&carve_res.dirty_chunks);
             self.inventory.dirty_gpu = true;
 
             let (rem_slice, sever_y) = self.world.find_severed_slice_y(
@@ -1063,7 +1060,7 @@ impl MirugengApp {
                     scale: hit.scale,
                     species_idx: hit.species_idx,
                     voxels: stamped,
-                    carved_wood: carve_res.carved_voxels,
+                    carved_wood: carved_voxels,
                     sever_threshold: 1,
                 };
                 self.topple_severed_voxel_tree(tree, sever_y, fwd_xz);
@@ -1073,7 +1070,7 @@ impl MirugengApp {
                     hit.scale,
                     hit.species_idx,
                     stamped,
-                    carve_res.carved_voxels,
+                    carved_voxels,
                 );
                 self.inventory
                     .set_toast(format!("YARIK ACILIYOR (KALAN: {})", rem_slice));
