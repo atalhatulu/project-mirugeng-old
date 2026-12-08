@@ -6,6 +6,8 @@
 //! - Dalların ucunda yuvarlak/oval toplar yerine 3B gürültüyle kenarları oyulmuş,
 //!   dal yönüne uzanan anizotropik, basamaklı/köşeli yaprak rafları ve doğal gökyüzü boşlukları üretir.
 
+use std::sync::OnceLock;
+
 use glam::{Vec3, Vec3Swizzles};
 
 use crate::greedy_mesher::{PaddedChunk, PADDED_SIZE};
@@ -53,6 +55,110 @@ pub struct BakedTreeRange {
     pub index_offset: u32,
     pub index_count: u32,
     pub vertex_offset: i32,
+}
+
+/// Bir ağaç türünün LOD 0 (`12.5 cm`) pişirilmiş voksel ızgarası — GPU mesh ile %100 birebir aynı!
+/// İlk vuruşta `stamp_tree_voxels` bu önbellekten okuyarak sıfır şekil değişimiyle vokselleri dünyaya basar.
+pub struct CanonicalTreeVoxels {
+    pub r_cells: i32,
+    pub y_min_c: i32,
+    pub nx: usize,
+    pub ny: usize,
+    pub nz: usize,
+    pub grid: Vec<u8>,
+    pub solid: Vec<(i16, i16, i16, u8)>,
+}
+
+impl CanonicalTreeVoxels {
+    #[inline]
+    pub fn get(&self, gx: i32, gy: i32, gz: i32) -> u8 {
+        let ix = gx + self.r_cells;
+        let iy = gy - self.y_min_c;
+        let iz = gz + self.r_cells;
+        if ix < 0
+            || iy < 0
+            || iz < 0
+            || (ix as usize) >= self.nx
+            || (iy as usize) >= self.ny
+            || (iz as usize) >= self.nz
+        {
+            return material::AIR;
+        }
+        self.grid[ix as usize + (iy as usize * self.nz + iz as usize) * self.nx]
+    }
+}
+
+static CANONICAL_TREE_CACHE: [OnceLock<CanonicalTreeVoxels>; TREE_KIND_COUNT] = [
+    OnceLock::new(),
+    OnceLock::new(),
+    OnceLock::new(),
+    OnceLock::new(),
+    OnceLock::new(),
+    OnceLock::new(),
+    OnceLock::new(),
+];
+
+fn build_canonical_tree_voxels(ki: usize) -> CanonicalTreeVoxels {
+    let kind = ALL_TREE_KINDS[ki % TREE_KIND_COUNT];
+    let vox_m = TREE_LOD_VOXEL_M[0];
+    let canonical_seed = 0x5452_4545_0000_0001u64
+        .wrapping_add(((ki % TREE_KIND_COUNT) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let seed_hash = ((ki % TREE_KIND_COUNT) as i32 + 1).wrapping_mul(73);
+    let skel = build_tree_skeleton(kind, canonical_seed, vox_m);
+    let r_cells = (skel.max_radius / vox_m).ceil() as i32 + 1;
+    let y_min_c = (-0.5 / vox_m).floor() as i32;
+    let y_max_c = (skel.total_height / vox_m).ceil() as i32 + 1;
+    let nx = (r_cells * 2 + 1) as usize;
+    let ny = (y_max_c - y_min_c + 1) as usize;
+    let nz = nx;
+    let mut grid = vec![material::AIR; nx * ny * nz];
+    let mut solid = Vec::with_capacity(6144);
+    let strand_r = (vox_m * 0.78).max(0.14);
+    let strand_r2 = strand_r * strand_r;
+
+    for iz in 0..nz {
+        let gz = iz as i32 - r_cells;
+        let pz = (gz as f32 + 0.5) * vox_m;
+        for iy in 0..ny {
+            let gy = iy as i32 + y_min_c;
+            let py = (gy as f32 + 0.5) * vox_m;
+            for ix in 0..nx {
+                let gx = ix as i32 - r_cells;
+                let px = (gx as f32 + 0.5) * vox_m;
+                let mat = sample_tree_voxel(
+                    &skel,
+                    Vec3::new(px, py, pz),
+                    gx,
+                    gy,
+                    gz,
+                    vox_m,
+                    strand_r2,
+                    seed_hash,
+                    false,
+                );
+                if mat != material::AIR {
+                    grid[ix + (iy * nz + iz) * nx] = mat;
+                    solid.push((gx as i16, gy as i16, gz as i16, mat));
+                }
+            }
+        }
+    }
+
+    CanonicalTreeVoxels {
+        r_cells,
+        y_min_c,
+        nx,
+        ny,
+        nz,
+        grid,
+        solid,
+    }
+}
+
+/// İlgili ağaç türünün pişirilmiş LOD 0 (`12.5 cm`) voksel ızgarasını döndürür (önbellekli, < 0.01 ms).
+pub fn get_canonical_tree_voxels(kind_idx: usize) -> &'static CanonicalTreeVoxels {
+    let ki = kind_idx % TREE_KIND_COUNT;
+    CANONICAL_TREE_CACHE[ki].get_or_init(|| build_canonical_tree_voxels(ki))
 }
 
 pub struct BakedTreeAtlas {
@@ -834,6 +940,11 @@ pub fn bake_procedural_tree_lod_meshes() -> BakedTreeAtlas {
             let ny = (y_max_c - y_min_c + 1) as usize;
             let nz = nx;
             let mut grid = vec![material::AIR; nx * ny * nz];
+            let mut solid_lod0 = if li == 0 {
+                Vec::with_capacity(6144)
+            } else {
+                Vec::new()
+            };
             let strand_r = (vox_m * 0.78).max(0.14);
             let strand_r2 = strand_r * strand_r;
 
@@ -859,9 +970,23 @@ pub fn bake_procedural_tree_lod_meshes() -> BakedTreeAtlas {
                         );
                         if mat != material::AIR {
                             grid[ix + (iy * nz + iz) * nx] = mat;
+                            if li == 0 {
+                                solid_lod0.push((gx as i16, gy as i16, gz as i16, mat));
+                            }
                         }
                     }
                 }
+            }
+            if li == 0 {
+                let _ = CANONICAL_TREE_CACHE[ki].set(CanonicalTreeVoxels {
+                    r_cells,
+                    y_min_c,
+                    nx,
+                    ny,
+                    nz,
+                    grid: grid.clone(),
+                    solid: solid_lod0,
+                });
             }
 
             let base_v = vertices.len() as u32;

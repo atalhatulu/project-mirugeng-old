@@ -1051,13 +1051,13 @@ impl MirugengApp {
             } else {
                 0.22
             };
-            // Ağacı bas + ilk ısırığı TEK geçişte oy ve chunk'ları yalnızca 1 kez GPU'ya yükle (sıfır kasma!)
+            // Ağacı pişirilmiş kanonik voksel ızgarasından f64 hassasiyetle bas + ilk ısırığı TEK geçişte oy!
             let (stamped, carved_voxels, stamp_dirty) = self.world.stamp_tree_voxels(
-                hit.base_pos.as_vec3(),
+                hit.base_pos,
                 hit.yaw,
                 hit.scale,
                 kind_idx,
-                Some((tree_hit_pos.as_vec3(), bite_r)),
+                Some((tree_hit_pos, bite_r)),
             );
             self.upload_carved_chunks(&stamp_dirty);
             self.inventory.dirty_gpu = true;
@@ -1185,9 +1185,9 @@ impl MirugengApp {
                         0.22
                     };
                     // Nişan aldığın noktadan küçük, kontrollü voksel yarığı aç (sahte parçacık spami yok!)
-                    self.world.carve_sphere(p.as_vec3(), bite_r, true)
+                    self.world.carve_sphere_f64(p, bite_r, true)
                 } else {
-                    self.world.carve_sphere(p.as_vec3(), 0.55, can_mine_stone)
+                    self.world.carve_sphere_f64(p, 0.55, can_mine_stone)
                 };
                 if res.carved_voxels > 0 {
                     self.upload_carved_chunks(&res.dirty_chunks);
