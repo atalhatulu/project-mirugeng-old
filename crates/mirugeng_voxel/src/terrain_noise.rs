@@ -58,15 +58,22 @@ impl WorldGenConfig {
         }
     }
 
+    /// Seçili gezegen yarıçapı (metre): `2 km`, `8 km`, `32 km`, `128 km`, `1,737.4 km (Ay)`.
     #[inline]
-    pub const fn radius_m(self) -> Option<f32> {
+    pub const fn planet_radius_m(self) -> f32 {
         match self.size_idx {
-            0 => Some(1_000.0),  // 2 KM çap
-            1 => Some(4_000.0),  // 8 KM çap
-            2 => Some(16_000.0), // 32 KM çap
-            3 => Some(64_000.0), // 128 KM çap
-            _ => None,           // SINIRSIZ
+            0 => 2_000.0,     // R = 2 km (çevre ~12.6 km)
+            1 => 8_000.0,     // R = 8 km (çevre ~50 km)
+            2 => 32_000.0,    // R = 32 km (çevre ~201 km)
+            3 => 128_000.0,   // R = 128 km (çevre ~804 km)
+            _ => crate::planet_sim::PLANET_RADIUS_M, // R = 1,737.4 km (Ay)
         }
+    }
+
+    #[inline]
+    pub const fn planet_equator_z_m(self) -> f32 {
+        self.planet_radius_m()
+            * (crate::planet_sim::PLANET_EQUATOR_Z_M / crate::planet_sim::PLANET_RADIUS_M)
     }
 
     #[inline]
@@ -91,11 +98,11 @@ impl WorldGenConfig {
     #[inline]
     pub const fn size_label(self) -> &'static str {
         match self.size_idx {
-            0 => "2 KM (ADA)",
-            1 => "8 KM (BOLGE)",
-            2 => "32 KM (KITA)",
-            3 => "128 KM (DEV)",
-            _ => "SINIRSIZ",
+            0 => "R=2 KM (MINIK)",
+            1 => "R=8 KM (KUCUK)",
+            2 => "R=32 KM (ORTA)",
+            3 => "R=128 KM (BUYUK)",
+            _ => "R=1737 KM (AY)",
         }
     }
 
@@ -338,9 +345,10 @@ pub fn sample_planet_climate(wx: f32, wz: f32, h_m: f32, seed: u64) -> (f32, f32
         return (0.20, temp, 0.55, 0.20);
     }
     let s = sample_planet_atlas_fast(wx, wz, seed);
-    let raw_lat = ((crate::planet_sim::PLANET_EQUATOR_Z_M - wz)
-        / crate::planet_sim::PLANET_RADIUS_M)
-        .sin();
+    let cfg = active_world_gen_config();
+    let planet_r = cfg.planet_radius_m();
+    let eq_z = cfg.planet_equator_z_m();
+    let raw_lat = ((eq_z - wz) / planet_r).sin();
     let abs_lat = raw_lat.abs().clamp(0.0, 1.0);
     // Lokal zirve irtifa soğumasını atlas sıcaklığına ekle (2400 m yüksek zirvelerde kar!)
     let alt_above = (h_m - LANDSCAPE_WATER_Y_M).max(0.0);
@@ -717,14 +725,6 @@ pub(crate) fn sample_landscape_full_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
             h = LANDSCAPE_WATER_Y_M + (h - LANDSCAPE_WATER_Y_M) * m_scale;
         }
         h += cfg.terrain_sea_offset_m();
-        if let Some(rad_m) = cfg.radius_m() {
-            let dist = (wx * wx + wz * wz).sqrt();
-            if dist > rad_m * 0.78 {
-                let fall = smoothstep_f32(rad_m * 0.78, rad_m, dist);
-                h = h * (1.0 - fall) + 18.0 * fall;
-                local_water_y = LANDSCAPE_WATER_Y_M;
-            }
-        }
     }
 
     (h.clamp(4.0, 3450.0), river_factor, local_water_y)

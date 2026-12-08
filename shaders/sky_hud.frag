@@ -433,8 +433,10 @@ void main() {
             col += (stars + milky_way) * star_vis;
         }
 
-        // Küresel gezegen ufuk eğimi (2..8 km irtifada güneş/ayın yatay çizgide kesilmesini önler)
-        float hor_dip = -sqrt(2.0 * max(cam_y - 64.0, 0.0) / 1737400.0);
+        // Dinamik küresel gezegen ufuk eğimi (`planet_seed_params.x = R`, 2 km .. 1,737.4 km)
+        float PLANET_R = max(scene.planet_seed_params.x, 1000.0);
+        float EQUATOR_Z = scene.planet_seed_params.y;
+        float hor_dip = -sqrt(2.0 * max(cam_y - 64.0, 0.0) / PLANET_R);
 
         // Güneş diski + korona (lineer HDR: disk ~10.0 -> Bloom tetikler!)
         float sun_vis = max(smoothstep(-0.08, 0.04, sun_dir.y) * smoothstep(hor_dip - 0.02, hor_dip + 0.02, rd.y), space_t);
@@ -480,11 +482,10 @@ void main() {
             }
         }
 
-        // Ay boyutlu küre gezegen ufku & yörünge görünümü (R = 1,737.4 km, R=1 birimleştirilmiş + iptal-hatasız ışın-küre kesişimi!)
-        const float PLANET_R = 1737400.0;
-        const float INV_R = 1.0 / PLANET_R;
+        // Dinamik yarıçaplı küre gezegen ufku & yörünge görünümü (`PLANET_R = 2 km .. 1,737.4 km`)
+        float INV_R = 1.0 / PLANET_R;
         const float OCEAN_ALT = 64.0;
-        const float ATMO_ALT = 48000.0;
+        float ATMO_ALT = min(48000.0, PLANET_R * 0.14);
         float r_cam = 1.0 + cam_y * INV_R;
         float b_p = r_cam * rd.y;
         float c_atmo = ((cam_y - ATMO_ALT) * INV_R) * (2.0 + (cam_y + ATMO_ALT) * INV_R);
@@ -492,11 +493,13 @@ void main() {
         float c_surf = ((cam_y - OCEAN_ALT) * INV_R) * (2.0 + (cam_y + OCEAN_ALT) * INV_R);
         float disc_surf = b_p * b_p - c_surf;
 
-        if (cam_y > 450.0 && disc_atmo > 0.0) {
+        float orb_min_y = min(450.0, PLANET_R * 0.12);
+        float orb_full_y = min(4200.0, PLANET_R * 0.55);
+        if (cam_y > orb_min_y && disc_atmo > 0.0) {
             float t_a0_u = max(0.0, -b_p - sqrt(disc_atmo));
             float t_a1_u = -b_p + sqrt(disc_atmo);
             if (t_a1_u > 0.0) {
-                float orb_vis = smoothstep(450.0, 4200.0, cam_y);
+                float orb_vis = smoothstep(orb_min_y, orb_full_y, cam_y);
                 if (disc_surf > 0.0) {
                     float t_hit_u = -b_p - sqrt(disc_surf);
                     if (t_hit_u > 0.0) {
@@ -509,7 +512,7 @@ void main() {
                         float lit_p = smoothstep(-0.08, 0.22, ndotl_p);
 
                         float lon_c = scene.cam_pos_time.x * INV_R;
-                        float lat_c = asin(clamp(sin((680000.0 - scene.cam_pos_time.z) * INV_R), -0.9999, 0.9999));
+                        float lat_c = asin(clamp(sin((EQUATOR_Z - scene.cam_pos_time.z) * INV_R), -0.9999, 0.9999));
                         float c_lat = cos(lat_c);
                         float s_lat = sin(lat_c);
                         float c_lon = cos(lon_c);

@@ -305,7 +305,7 @@ void main() {
     vec3 accum_light = vec3(0.0);
     float transmittance = 1.0;
 
-    const float PLANET_R = 1737400.0;
+    float PLANET_R = max(scene.planet_seed_params.x, 1000.0);
     const float MID_MIN_Y = 5200.0;
     const float MID_MAX_Y = 6500.0;
     float cam_y = cam_pos.y;

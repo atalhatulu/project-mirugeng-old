@@ -1046,7 +1046,8 @@ void main() {
     if (scene.wind_params.w > 0.001) {
         sky_exact += vec3(0.55, 0.72, 1.0) * scene.wind_params.w * 0.75 * atmo_vis;
     }
-    float hor_dip_sky = -sqrt(2.0 * max(cam_pos.y - 64.0, 0.0) / 1737400.0);
+    float planet_r_sky = max(scene.planet_seed_params.x, 1000.0);
+    float hor_dip_sky = -sqrt(2.0 * max(cam_pos.y - 64.0, 0.0) / planet_r_sky);
     float sky_sun_vis = max(smoothstep(-0.08, 0.04, sun_dir.y) * smoothstep(hor_dip_sky - 0.02, hor_dip_sky + 0.02, rd_sky.y), space_t);
     if (sky_sun_vis > 0.001) {
         float halo_att = mix(1.0, 0.20, precip_overcast);

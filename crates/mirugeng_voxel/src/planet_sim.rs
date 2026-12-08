@@ -248,23 +248,31 @@ impl SimplexNoise3D {
     }
 }
 
-/// Dünya koordinatını `(wx, wz)` -> atlas UV `(u in [0..1), v in [0..1])` dönüştürür (`sky_hud.frag` ile %100 aynı!).
+/// Dünya koordinatını `(wx, wz)` -> aktif gezegen yarıçapına göre atlas UV `(u in [0..1), v in [0..1])` dönüştürür (`sky_hud.frag` ile %100 aynı!).
 /// `v = 0` = Kuzey Kutbu (`lat = +π/2`, `sy = +1`), `v = 0.5` = Ekvator (`lat = 0`), `v = 1` = Güney Kutbu (`lat = -π/2`, `sy = -1`).
 #[inline]
 pub fn world_xz_to_atlas_uv(wx: f32, wz: f32) -> (f32, f32) {
-    let u = (wx / (2.0 * PLANET_HALF_CIRC_M) + 0.5).rem_euclid(1.0);
-    let lat_sin = ((PLANET_EQUATOR_Z_M - wz) / PLANET_RADIUS_M).sin().clamp(-1.0, 1.0);
+    let cfg = crate::terrain_noise::active_world_gen_config();
+    let r = cfg.planet_radius_m();
+    let half_circ = std::f32::consts::PI * r;
+    let eq_z = cfg.planet_equator_z_m();
+    let u = (wx / (2.0 * half_circ) + 0.5).rem_euclid(1.0);
+    let lat_sin = ((eq_z - wz) / r).sin().clamp(-1.0, 1.0);
     let lat = lat_sin.asin();
     let v = (0.5 - lat / std::f32::consts::PI).clamp(0.0, 1.0);
     (u, v)
 }
 
-/// Atlas UV `(u in [0..1], v in [0..1])` koordinatını dünya `(wx, wz)` konumuna çevirir.
+/// Atlas UV `(u in [0..1], v in [0..1])` koordinatını aktif gezegen yarıçapına göre dünya `(wx, wz)` konumuna çevirir.
 #[inline]
 pub fn atlas_uv_to_world_xz(u: f32, v: f32) -> (f32, f32) {
-    let wx = (u.clamp(0.0, 1.0) - 0.5) * (2.0 * PLANET_HALF_CIRC_M);
+    let cfg = crate::terrain_noise::active_world_gen_config();
+    let r = cfg.planet_radius_m();
+    let half_circ = std::f32::consts::PI * r;
+    let eq_z = cfg.planet_equator_z_m();
+    let wx = (u.clamp(0.0, 1.0) - 0.5) * (2.0 * half_circ);
     let lat = (0.5 - v.clamp(0.0, 1.0)) * std::f32::consts::PI;
-    let wz = PLANET_EQUATOR_Z_M - lat * PLANET_RADIUS_M;
+    let wz = eq_z - lat * r;
     (wx, wz)
 }
 

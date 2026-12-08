@@ -241,7 +241,7 @@ impl MirugengApp {
         let show_hud = self.show_hud;
         let shadows_enabled = self.shadows_enabled;
         let cloud_mode = self.cloud_mode;
-        let (seed_ox, seed_oz) = seed_planet_offset(self.seed);
+        let (_seed_ox, _seed_oz) = seed_planet_offset(self.seed);
         let (brush_sphere, preview_he) = if let Some((center, he, mode_w, _, _)) = look_target {
             if self.inventory.drag_place_start.is_some() {
                 let s = self.inventory.build_scale().max(0.125);
@@ -388,8 +388,8 @@ impl MirugengApp {
                 1.0 / SHADOW_MAP_RES as f32,
             ],
             planet_seed_params: [
-                seed_ox,
-                seed_oz,
+                mirugeng_voxel::active_world_gen_config().planet_radius_m(),
+                mirugeng_voxel::active_world_gen_config().planet_equator_z_m(),
                 if self.view_mode > 0 {
                     10.0 + self.view_mode as f32
                 } else if self.random_face_colors {

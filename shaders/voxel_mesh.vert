@@ -123,9 +123,9 @@ void main() {
 
     v_rel_pos = rel_pos;
 
-    // Ay boyutlu küre gezegen eğriliği (R = 1,737.4 km) — Kamera-Merkezli (RTE) iptal-hatasız formül:
+    // Dinamik küre gezegen eğriliği (`planet_seed_params.x = R`, 2 km .. 1,737.4 km) — RTE iptal-hatasız formül:
     // rel_y * cos(theta) - 2*(R + cam_y)*sin^2(theta/2) -> yüzlerce km uzakta bile 0 kayan nokta titremesi!
-    const float PLANET_R = 1737400.0;
+    float PLANET_R = max(scene.planet_seed_params.x, 1000.0);
     vec2 rel_xz = rel_pos.xz;
     float d = length(rel_xz);
     vec3 curved_rel_pos = rel_pos;

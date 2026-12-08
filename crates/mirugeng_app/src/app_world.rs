@@ -69,16 +69,7 @@ impl MirugengApp {
 
     pub(crate) fn land_at_selected_spot(&mut self) {
         mirugeng_voxel::set_active_world_gen_config(self.new_world_cfg);
-        let (mut wx, mut wz) = self.landing_target_xz;
-        if let Some(rad_m) = self.new_world_cfg.radius_m() {
-            let max_r = rad_m * 0.55;
-            let d = (wx * wx + wz * wz).sqrt();
-            if d > max_r && d > 1.0 {
-                let s = max_r / d;
-                wx *= s;
-                wz *= s;
-            }
-        }
+        let (wx, wz) = self.landing_target_xz;
         let surf_y =
             sample_landscape_height_m(wx, wz, self.seed).max(LANDSCAPE_WATER_Y_M + 1.5);
         self.player.feet_pos = glam::DVec3::new(wx as f64, surf_y as f64 + 1.5, wz as f64);
