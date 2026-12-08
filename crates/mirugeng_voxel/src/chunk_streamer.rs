@@ -663,7 +663,11 @@ impl InfiniteChunkStreamer {
 
         let radii_cur = self.lod_radii;
         let surf_cy_lod0 = ((ground_y / (GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[0])).ceil() as i32) + 2;
-        let in_box = |key: ChunkKey, center: (i32, i32, i32), q_use: u8| -> bool {
+        let in_box = |col_bounds_map: &HashMap<(u8, i32, i32), (i32, i32)>,
+                      key: ChunkKey,
+                      center: (i32, i32, i32),
+                      q_use: u8|
+         -> bool {
             let (lod, cx, cy, cz) = key;
             let (ccx, ccy, ccz) = center;
             let r_use = if q_use == quality {
@@ -673,18 +677,23 @@ impl InfiniteChunkStreamer {
             };
             let (x_min, x_max) = lod_aligned_xz_range_r(lod as usize, ccx, r_use);
             let (z_min, z_max) = lod_aligned_xz_range_r(lod as usize, ccz, r_use);
+            if cx < x_min - 1 || cx > x_max + 1 || cz < z_min - 1 || cz > z_max + 1 {
+                return false;
+            }
+            // Dik dağ yamacı / derin vadi chunk'ları sütunun gerçek yüzey bandı (`col_bounds`) içindeyse
+            // oyuncu yüksekliğine bağlı `lod_cy_range` yüzünden erken boşaltılmaz!
+            if let Some(&(cmin, cmax)) = col_bounds_map.get(&(lod, cx, cz)) {
+                if cy >= cmin - 1 && cy <= cmax + 1 {
+                    return true;
+                }
+            }
             let (cy_min, mut cy_max) = lod_cy_range(lod as usize, ccy);
             if lod == 0 && (cx - ccx).abs() <= 2 && (cz - ccz).abs() <= 2 {
                 cy_max = cy_max.max(surf_cy_lod0);
             }
             let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod as usize];
             let min_cy = (MIN_WORLD_Y_M / span).floor() as i32;
-            cx >= x_min - 1
-                && cx <= x_max + 1
-                && cz >= z_min - 1
-                && cz <= z_max + 1
-                && cy >= (cy_min - 1).max(min_cy)
-                && cy <= cy_max + 1
+            cy >= (cy_min - 1).max(min_cy) && cy <= cy_max + 1
         };
 
         let player_underground = player_pos.y < ground_y - 2.5;
@@ -698,12 +707,12 @@ impl InfiniteChunkStreamer {
                         }
                     }
                 }
-                if in_box(key, centers[lod as usize], quality) {
+                if in_box(col_bounds_map, key, centers[lod as usize], quality) {
                     return true;
                 }
                 if lod < 3 {
                     if let Some(zc) = zoom_centers {
-                        return in_box(key, zc[lod as usize], quality.min(1));
+                        return in_box(col_bounds_map, key, zc[lod as usize], quality.min(1));
                     }
                 }
                 false
@@ -823,38 +832,42 @@ impl InfiniteChunkStreamer {
                                 };
 
                                 let vox_m = LOD_VOXEL_M[lod];
+                                let min_world_cy = (MIN_WORLD_Y_M / span).floor() as i32;
+                                let max_world_cy = (4096.0 / span).ceil() as i32;
                                 if lod == 0 {
+                                    // Dik dağ/vadi yüzeyleri oyuncu `cy_min..cy_max` penceresine sıkıştırılmaz;
+                                    // aksi halde üst LOD ebeveyni gizlenirken dağ yamacında gökyüzü deliği açılır!
                                     let top = (((col_max_h + 28.0) / span).floor() as i32)
-                                        .min(cy_max);
+                                        .clamp(min_world_cy, max_world_cy);
+                                    let surf_bot = (((col_min_h - 4.0) / span).floor() as i32)
+                                        .clamp(min_world_cy, top);
                                     let bot = if !player_underground {
-                                        (((col_min_h - 4.0) / span).floor() as i32)
-                                            .max(cy_min)
-                                            .min(top)
+                                        surf_bot
                                     } else {
-                                        cy_min
+                                        cy_min.min(surf_bot).clamp(min_world_cy, top)
                                     };
                                     (bot, top, col_min_h)
                                 } else if lod == 1 {
-                                    let top = (((col_max_h + 24.0) / span).floor() as i32)
-                                        .min(cy_max);
+                                    let top = (((col_max_h + 28.0) / span).floor() as i32)
+                                        .clamp(min_world_cy, max_world_cy);
+                                    let surf_bot = (((col_min_h - 12.0) / span).floor() as i32)
+                                        .clamp(min_world_cy, top);
                                     let bot = if !player_underground {
-                                        (((col_min_h - 8.0) / span).floor() as i32)
-                                            .max(cy_min)
-                                            .min(top)
+                                        surf_bot
                                     } else {
-                                        cy_min
+                                        cy_min.min(surf_bot).clamp(min_world_cy, top)
                                     };
                                     (bot, top, col_min_h)
                                 } else if lod <= 3 {
-                                    let top = (((col_max_h + 24.0) / span).floor() as i32)
-                                        .min(cy_max);
+                                    let top = (((col_max_h + 32.0) / span).floor() as i32)
+                                        .clamp(min_world_cy, max_world_cy);
+                                    let m = 24.0f32.max(vox_m * 4.0);
+                                    let surf_bot = (((col_min_h - m) / span).floor() as i32)
+                                        .clamp(min_world_cy, top);
                                     let bot = if !player_underground {
-                                        let m = 16.0f32.max(vox_m * 4.0);
-                                        (((col_min_h - m) / span).floor() as i32)
-                                            .max(cy_min)
-                                            .min(top)
+                                        surf_bot
                                     } else {
-                                        cy_min
+                                        cy_min.min(surf_bot).clamp(min_world_cy, top)
                                     };
                                     (bot, top, col_min_h)
                                 } else if lod <= 8 {
