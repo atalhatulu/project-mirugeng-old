@@ -319,24 +319,53 @@ pub fn generate_flora_around(
                     continue;
                 }
                 if biome == crate::biome_gen::BiomeId::Tundra || temp < 0.16 {
-                    // Tundra ve yüksek alpin liken/yosun öbekleri
-                    if prob < 0.18 && surf_h < 520.0 {
-                        let lv = 0.85 + rand_u64(&mut h_rng) * 0.25;
-                        lists[SPECIES_GRASS].push(FloraInstanceRaw {
-                            pos_scale: [rx, ground_y, rz, 0.55 + rand_u64(&mut h_rng) * 0.35],
-                            rot_color: [yaw, 0.46 * lv, 0.56 * lv, 0.44 * lv],
-                        });
+                    // Tundra ve yüksek alpin: buz-grisi liken/yosun + bordo alpin funda öbekleri
+                    if prob < 0.28 && surf_h < 520.0 {
+                        let lv = 0.85 + rand_u64(&mut h_rng) * 0.28;
+                        if rand_u64(&mut h_rng) < 0.28 {
+                            lists[SPECIES_BUSH].push(FloraInstanceRaw {
+                                pos_scale: [rx, ground_y, rz, 0.55 + rand_u64(&mut h_rng) * 0.42],
+                                rot_color: [yaw, 0.52 * lv, 0.36 * lv, 0.40 * lv], // Alpin bordo funda
+                            });
+                        } else {
+                            lists[SPECIES_GRASS].push(FloraInstanceRaw {
+                                pos_scale: [rx, ground_y, rz, 0.52 + rand_u64(&mut h_rng) * 0.38],
+                                rot_color: [yaw, 0.48 * lv, 0.58 * lv, 0.54 * lv],
+                            });
+                        }
                     }
                     continue;
                 }
-                if biome == crate::biome_gen::BiomeId::Desert || (moist < 0.28 && temp > 0.44) {
-                    // Çöl ve kurak step bodur çalısı
-                    if prob < 0.14 {
-                        let dv = 0.85 + rand_u64(&mut h_rng) * 0.26;
-                        lists[SPECIES_BUSH].push(FloraInstanceRaw {
-                            pos_scale: [rx, ground_y, rz, 0.65 + rand_u64(&mut h_rng) * 0.45],
-                            rot_color: [yaw, 0.62 * dv, 0.58 * dv, 0.34 * dv],
+                if biome == crate::biome_gen::BiomeId::Desert || (moist < 0.24 && temp > 0.52) {
+                    // Çöl: kuru çalı + kaktüs-yeşili sukulent/saz kümeleri + sıcak kumtaşı çakılları + su kenarı vaha!
+                    if surf_h < local_water_y + 3.2 && prob < 0.52 {
+                        let ov = 0.88 + rand_u64(&mut h_rng) * 0.24;
+                        lists[SPECIES_GRASS].push(FloraInstanceRaw {
+                            pos_scale: [rx, ground_y, rz, 0.80 + rand_u64(&mut h_rng) * 0.70],
+                            rot_color: [yaw, 0.42 * ov, 0.88 * ov, 0.36 * ov], // Vaha yeşili
                         });
+                    } else if prob < 0.24 {
+                        let dv = 0.84 + rand_u64(&mut h_rng) * 0.28;
+                        let r_d = rand_u64(&mut h_rng);
+                        if r_d < 0.34 {
+                            // Kaktüs-yeşili dik sukulent öbeği
+                            lists[SPECIES_OAK].push(FloraInstanceRaw {
+                                pos_scale: [rx, ground_y, rz, 0.72 + rand_u64(&mut h_rng) * 0.55],
+                                rot_color: [yaw, 0.26 * dv, 0.62 * dv, 0.26 * dv],
+                            });
+                        } else if r_d < 0.68 {
+                            // Kuru çöl çalısı
+                            lists[SPECIES_BUSH].push(FloraInstanceRaw {
+                                pos_scale: [rx, ground_y, rz, 0.60 + rand_u64(&mut h_rng) * 0.48],
+                                rot_color: [yaw, 0.68 * dv, 0.58 * dv, 0.32 * dv],
+                            });
+                        } else {
+                            // Altın kuru çöl otu
+                            lists[SPECIES_GRASS].push(FloraInstanceRaw {
+                                pos_scale: [rx, ground_y, rz, 0.58 + rand_u64(&mut h_rng) * 0.42],
+                                rot_color: [yaw, 1.18 * dv, 0.96 * dv, 0.52 * dv],
+                            });
+                        }
                     }
                     continue;
                 }
@@ -402,20 +431,26 @@ pub fn generate_flora_around(
                     }
                 }
 
-                // Eğrelti & Çalı öbekleri (`SPECIES_BUSH`): orman ve yağmur ormanı gölgeliklerinde kümelenir
+                // Eğrelti & Çalı öbekleri (`SPECIES_BUSH`): yağmur ormanı ve orman gölgeliklerinde gür alt bitki tabakası
                 let bush_chance = match biome {
-                    crate::biome_gen::BiomeId::Jungle => 0.19,
-                    crate::biome_gen::BiomeId::TemperateForest => 0.12,
-                    crate::biome_gen::BiomeId::Taiga => 0.09,
+                    crate::biome_gen::BiomeId::Jungle => 0.34,
+                    crate::biome_gen::BiomeId::TemperateForest => 0.14,
+                    crate::biome_gen::BiomeId::Taiga => 0.12,
+                    crate::biome_gen::BiomeId::Savanna => 0.08,
                     _ => 0.04,
                 };
-                if grove > 0.44 && roll < bush_chance {
+                if grove > 0.38 && roll < bush_chance {
                     let v = 0.85 + rand_u64(&mut h_rng) * 0.28;
-                    let scale = 0.78 + rand_u64(&mut h_rng) * 0.72;
-                    let f_tint = if biome == crate::biome_gen::BiomeId::Jungle {
-                        [0.72 * v, 1.12 * v, 0.76 * v]
+                    let scale = if biome == crate::biome_gen::BiomeId::Jungle {
+                        0.95 + rand_u64(&mut h_rng) * 0.90
                     } else {
-                        [0.90 * v, 1.06 * v, 0.84 * v]
+                        0.78 + rand_u64(&mut h_rng) * 0.72
+                    };
+                    let f_tint = match biome {
+                        crate::biome_gen::BiomeId::Jungle => [0.64 * v, 1.18 * v, 0.72 * v],
+                        crate::biome_gen::BiomeId::Savanna => [1.14 * v, 0.90 * v, 0.44 * v],
+                        crate::biome_gen::BiomeId::Taiga => [0.68 * v, 0.94 * v, 0.78 * v],
+                        _ => [0.90 * v, 1.06 * v, 0.84 * v],
                     };
                     lists[SPECIES_BUSH].push(FloraInstanceRaw {
                         pos_scale: [rx, ground_y, rz, scale],
@@ -485,16 +520,17 @@ pub fn generate_flora_around(
                     });
                 } else {
                     let v = 0.82 + rand_u64(&mut h_rng) * 0.36;
-                    let tint = if moist < 0.42 && temp > 0.46 {
-                        [1.26 * v, 1.04 * v, 0.62 * v]
-                    } else if temp < 0.30 {
-                        [0.78 * v, 0.90 * v, 0.70 * v]
-                    } else if temp > 0.62 && moist > 0.56 {
-                        [0.74 * v, 1.00 * v, 0.68 * v]
-                    } else {
-                        [0.92 * v, 0.98 * v, 0.72 * v]
+                    let tint = match biome {
+                        crate::biome_gen::BiomeId::Savanna => [1.34 * v, 1.04 * v, 0.48 * v],
+                        crate::biome_gen::BiomeId::Taiga => [0.74 * v, 0.92 * v, 0.72 * v],
+                        crate::biome_gen::BiomeId::Jungle => [0.66 * v, 1.08 * v, 0.64 * v],
+                        _ => [0.92 * v, 0.98 * v, 0.72 * v],
                     };
-                    let scale = 0.62 + rand_u64(&mut h_rng) * 0.88;
+                    let scale = if biome == crate::biome_gen::BiomeId::Savanna {
+                        0.85 + rand_u64(&mut h_rng) * 0.85
+                    } else {
+                        0.62 + rand_u64(&mut h_rng) * 0.88
+                    };
                     lists[SPECIES_GRASS].push(FloraInstanceRaw {
                         pos_scale: [rx, ground_y, rz, scale],
                         rot_color: [yaw, tint[0], tint[1], tint[2]],
@@ -629,12 +665,17 @@ pub fn generate_flora_around(
                 }
                 let (abs_lat, temp, moist, _) = sample_planet_climate(wx_f, wz_f, surf_h, seed);
                 let biome = classify_biome_dithered(abs_lat, temp, moist, wx_f, wz_f, seed);
-                if matches!(biome, BiomeId::Desert | BiomeId::Tundra) {
-                    continue;
-                }
-
                 let h_feat = rand_u64(&mut h_rng);
                 let kind = match biome {
+                    BiomeId::Desert => {
+                        // Çöl vaha cepleri: su kenarında tek tük akasya/vaha ağacı!
+                        if surf_h < local_water_y + 3.4 && h0 > 0.68 {
+                            ProcTreeKind::Acacia
+                        } else {
+                            continue;
+                        }
+                    }
+                    BiomeId::Tundra => continue,
                     BiomeId::TemperateForest => match pick_temperate_feature(h_feat) {
                         ForestFeature::Oak => ProcTreeKind::Oak,
                         ForestFeature::Birch => ProcTreeKind::Birch,
@@ -660,16 +701,6 @@ pub fn generate_flora_around(
                             ProcTreeKind::Birch
                         } else {
                             ProcTreeKind::Pine
-                        }
-                    }
-                    _ => {
-                        if h0 < 0.66 {
-                            continue;
-                        }
-                        if temp < 0.38 || surf_h > 420.0 || h_feat < 0.35 {
-                            ProcTreeKind::Pine
-                        } else {
-                            ProcTreeKind::Oak
                         }
                     }
                 };

@@ -439,8 +439,31 @@ void main() {
             wet_spec = wetness * 0.58;
         } else if (is_sand_mat) {
             float wetness = smoothstep(66.5, 64.1, v_world_pos.y);
+            // Rüzgarlı çöl kumulu dalgaları + 12.5 cm kum tanesi kırılımı (sıfır titreme!)
+            ivec3 local_vc = ivec3(floor(v_tex_pos - raw_n * 0.25));
+            ivec3 chunk_vc = ivec3(
+                int(v_chunk_hash & 0x3FFu),
+                int((v_chunk_hash >> 10u) & 0x3FFu),
+                int((v_chunk_hash >> 20u) & 0x3FFu)
+            );
+            float v_rnd = hash31(local_vc + chunk_vc * 37);
+            float ripple = sin(v_world_pos.x * 0.55 + v_world_pos.z * 0.35 + n_macro * 4.0) * 0.5 + 0.5;
+            tex_col *= (0.92 + 0.10 * ripple + (v_rnd - 0.5) * 0.09);
             tex_col *= mix(1.0, 0.68, wetness);
             wet_spec = wetness * 0.42;
+        } else if (is_snow_mat) {
+            ivec3 local_vc = ivec3(floor(v_tex_pos - raw_n * 0.25));
+            ivec3 chunk_vc = ivec3(
+                int(v_chunk_hash & 0x3FFu),
+                int((v_chunk_hash >> 10u) & 0x3FFu),
+                int((v_chunk_hash >> 20u) & 0x3FFu)
+            );
+            float v_rnd = hash31(local_vc + chunk_vc * 37);
+            tex_col = mix(tex_col * vec3(0.92, 0.96, 1.03), tex_col, 0.55 + 0.45 * v_rnd);
+            if (do_detail_noise) {
+                float glint = vnoise3(v_world_pos * 26.0 + view_dir * 2.0);
+                sparkle = max(sparkle, smoothstep(0.84, 0.96, glint) * detail_near * 0.65);
+            }
         } else if (is_ice_mat) {
             mat_spec = 0.38;
         } else if (is_grass_mat) {
