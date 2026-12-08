@@ -369,8 +369,7 @@ void main() {
     vec3 fog_col = mix(fog_base, scatter_col, sun_scatter * (is_day ? 0.44 : 0.16) * (1.0 - overcast * 0.78));
     vec3 col = mix(lit, fog_col, clamp(fog_f, 0.0, 0.90));
 
-    // Hedef türüne kilitli 3B silüet dış hattı: 4.0=Yalnızca Ağaç, 5.0=Yalnızca Canlı, 6.0=Yalnızca Cisim/Kütük/Eşya
-    // (Çevredeki çimenler v_uv_kind.z==1.0 olduğu için ASLA parlamaz!)
+    // Hedeflenen canlı / ağaç / kütük / cisim için YALNIZCA ince dış hat (nesnenin iç rengi hiç değişmez!)
     if (scene.brush_sphere.w > 3.5 && v_uv_kind.z > -5.5) {
         float bm = scene.brush_sphere.w;
         bool kind_ok = (bm < 4.5)
@@ -382,10 +381,15 @@ void main() {
             vec3 d_ent = abs(v_rel_pos - scene.brush_sphere.xyz);
             vec3 he_ent = max(scene.point_light_meta.yzw, vec3(0.18));
             if (d_ent.x <= he_ent.x && d_ent.y <= he_ent.y && d_ent.z <= he_ent.z) {
+                // Yalnızca gerçek 1-2 px silüet/kenar geçişleri (iç yüzeylerin rengi %100 korunur!)
                 float ndotv_hl = max(dot(n, -rd), 0.0);
-                float sil_rim = smoothstep(0.28, 0.76, pow(1.0 - ndotv_hl, 2.4));
-                vec3 hl_col = vec3(1.15, 1.04, 0.68);
-                col = mix(col, hl_col, clamp(sil_rim * 0.72 + 0.06, 0.0, 0.78));
+                float n_edge = smoothstep(0.18, 0.55, length(fwidth(n)));
+                float grazing_edge = smoothstep(0.84, 0.97, 1.0 - ndotv_hl);
+                float edge_line = max(n_edge * 0.85, grazing_edge * 0.70);
+                if (edge_line > 0.02) {
+                    vec3 hl_col = vec3(1.12, 1.04, 0.72);
+                    col = mix(col, hl_col, clamp(edge_line, 0.0, 0.88));
+                }
             }
         }
     }
