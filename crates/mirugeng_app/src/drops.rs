@@ -221,6 +221,8 @@ pub struct WorldEffects {
     /// Sağ tıkla Half-Life tarzı havada taşınan `WorldDrop` indeksi.
     pub grabbed_drop: Option<usize>,
     pub grab_dist: f32,
+    /// Çoklu vuruş kırılma ilerlemesi (`(hedef_hucre, yapilan_vurus)`).
+    pub break_target: Option<([i32; 3], u8)>,
     rng_state: u64,
 }
 
@@ -238,6 +240,7 @@ impl WorldEffects {
             viewmodel: ViewmodelState::new(),
             grabbed_drop: None,
             grab_dist: 2.25,
+            break_target: None,
             rng_state: 0x9E37_79B9_7F4A_7C15,
         }
     }
@@ -247,6 +250,23 @@ impl WorldEffects {
         self.particles.clear();
         self.viewmodel.clear();
         self.grabbed_drop = None;
+        self.break_target = None;
+    }
+
+    /// Çoklu vuruş kırılma sayacı: aynı bloğa/hücreye `hits_needed` kez vurulunca `true` döndürür.
+    pub fn record_break_hit(&mut self, key: [i32; 3], hits_needed: u8) -> (u8, bool) {
+        let needed = hits_needed.max(1);
+        let next = match self.break_target {
+            Some((prev_k, hits)) if prev_k == key => hits.saturating_add(1),
+            _ => 1,
+        };
+        if next >= needed {
+            self.break_target = None;
+            (needed, true)
+        } else {
+            self.break_target = Some((key, next));
+            (next, false)
+        }
     }
 
     pub fn is_holding_grab(&self) -> bool {
@@ -421,11 +441,11 @@ impl WorldEffects {
                 (rgb[1] * jitter).clamp(0.0, 1.0),
                 (rgb[2] * jitter).clamp(0.0, 1.0),
             ];
-            // İri voksel blok parçaları (~14..22 cm) + ince kıymıklar (~8..12 cm) karışımı
+            // İnce mikro-voksel kıymıkları (~3..6 cm) — kamerayı kapatan dev küpler yok!
             let scale = if i % 3 == 0 {
-                self.rand_range(1.05, 1.60)
+                self.rand_range(0.24, 0.38)
             } else {
-                self.rand_range(0.58, 0.98)
+                self.rand_range(0.14, 0.24)
             };
             let yaw = self.rand_range(0.0, 2.0 * PI);
             let tumble = self.rand_range(0.0, PI);

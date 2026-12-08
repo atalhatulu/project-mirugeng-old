@@ -1066,6 +1066,13 @@ impl MirugengApp {
             );
             self.upload_carved_chunks(&stamp_dirty);
             self.inventory.dirty_gpu = true;
+            let (bark_rgb, _) = crate::tree_harvest::tree_species_colors(hit.species_idx);
+            self.effects.spawn_layered_burst(
+                tree_hit_pos,
+                bark_rgb,
+                [0.74, 0.58, 0.36],
+                6,
+            );
 
             let (severed, rem_slice) = self.world.check_tree_severed(
                 &stamped,
@@ -1131,15 +1138,40 @@ impl MirugengApp {
             let obj = self.inventory.objects[idx];
             if obj.kind.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE {
                 self.inventory.drag_break_start = Some(obj.pos);
-            } else if let Some(removed) = self.inventory.remove(idx) {
-                let drop_pos = removed.pos
-                    + glam::DVec3::new(0.0, removed.half_extents().y as f64, 0.0);
+            } else {
                 let style = self.current_swing_style();
                 self.effects.trigger_swing_styled(style);
-                self.effects
-                    .spawn_break_burst(drop_pos, removed.kind.rgb(), 12);
-                if self.inventory.survival_mode {
-                    self.effects.spawn_drop(removed.kind, 1, drop_pos);
+                let hits_needed = if !self.inventory.survival_mode {
+                    1
+                } else if matches!(
+                    obj.kind,
+                    crate::inventory::ItemKind::StoneBlock
+                        | crate::inventory::ItemKind::BasaltBlock
+                        | crate::inventory::ItemKind::SandstoneBlock
+                ) {
+                    3
+                } else {
+                    2
+                };
+                let key = [
+                    (obj.pos.x * 2.0).round() as i32,
+                    (obj.pos.y * 2.0).round() as i32,
+                    (obj.pos.z * 2.0).round() as i32,
+                ];
+                let drop_pos = obj.pos + glam::DVec3::new(0.0, obj.half_extents().y as f64, 0.0);
+                let (done, broken) = self.effects.record_break_hit(key, hits_needed);
+                if broken {
+                    if let Some(removed) = self.inventory.remove(idx) {
+                        self.effects
+                            .spawn_break_burst(drop_pos, removed.kind.rgb(), 10);
+                        if self.inventory.survival_mode {
+                            self.effects.spawn_drop(removed.kind, 1, drop_pos);
+                        }
+                    }
+                } else {
+                    self.effects.spawn_break_burst(drop_pos, obj.kind.rgb(), 4);
+                    self.inventory
+                        .set_toast(format!("KIRILIYOR [{}/{}]", done, hits_needed));
                 }
                 self.menu_dirty = true;
             }
@@ -1179,6 +1211,45 @@ impl MirugengApp {
                         | material::BIRCH_LEAVES
                         | material::AUTUMN_LEAVES
                 );
+                let is_hard_rock_hit = matches!(
+                    hit_mat,
+                    material::STONE
+                        | material::MOSS_STONE
+                        | material::WET_GRAVEL
+                        | material::BASALT
+                        | material::VOLCANIC_SAND
+                        | material::CRYSTAL
+                );
+                // Kıramayacağımız sert taşa elle vurunca parça çıkmasın, yalnızca uyarı göster!
+                if is_hard_rock_hit && !can_mine_stone {
+                    self.inventory.set_toast("TAS ICIN KAZMA GEREKLI!");
+                    self.menu_dirty = true;
+                    return;
+                }
+                // Arazi blokları Hayatta Kalma modunda tek vuruşta kırılmasın (toprak 2, taş 3 vuruş!)
+                if !is_wood_hit && self.inventory.survival_mode {
+                    let hits_needed = if is_hard_rock_hit { 3 } else { 2 };
+                    let cell_key = [vx0.div_euclid(4), vy0.div_euclid(4), vz0.div_euclid(4)];
+                    let (done, broken) = self.effects.record_break_hit(cell_key, hits_needed);
+                    if !broken {
+                        let chip_rgb = match hit_mat {
+                            material::STONE | material::MOSS_STONE | material::WET_GRAVEL => {
+                                ItemKind::StoneBlock.rgb()
+                            }
+                            material::BASALT | material::VOLCANIC_SAND => {
+                                ItemKind::BasaltBlock.rgb()
+                            }
+                            material::SAND => ItemKind::SandstoneBlock.rgb(),
+                            material::SNOW => ItemKind::SnowBlock.rgb(),
+                            _ => ItemKind::GrassBlock.rgb(),
+                        };
+                        self.effects.spawn_break_burst(drop_pos, chip_rgb, 4);
+                        self.inventory
+                            .set_toast(format!("KIRILIYOR [{}/{}]", done, hits_needed));
+                        self.menu_dirty = true;
+                        return;
+                    }
+                }
                 let res = if is_wood_hit {
                     let bite_r = if self
                         .inventory
@@ -1189,13 +1260,25 @@ impl MirugengApp {
                     } else {
                         0.22
                     };
-                    // Nişan aldığın noktadan küçük, kontrollü voksel yarığı aç (sahte parçacık spami yok!)
                     self.world.carve_sphere_f64(p, bite_r, true)
                 } else {
                     self.world.carve_sphere_f64(p, 0.55, can_mine_stone)
                 };
                 if res.carved_voxels > 0 {
                     self.upload_carved_chunks(&res.dirty_chunks);
+                    if is_wood_hit {
+                        let bark_rgb = if hit_mat == material::BIRCH_WOOD {
+                            [0.82, 0.80, 0.76]
+                        } else {
+                            [0.42, 0.28, 0.16]
+                        };
+                        self.effects.spawn_layered_burst(
+                            drop_pos,
+                            bark_rgb,
+                            [0.74, 0.58, 0.36],
+                            6,
+                        );
+                    }
                     // Yakındaki vokselleştirilmiş ağacın bağlantısını HER oymada (odun veya dip zemin) 3B BFS ile kontrol et!
                     if let Some(t_idx) = self.trees.find_active_voxel_tree_near(p) {
                         let (severed, rem) = {
@@ -1272,12 +1355,6 @@ impl MirugengApp {
                         }
                     }
                 } else if res.hit_hard_rock {
-                    self.effects.spawn_layered_burst(
-                        drop_pos,
-                        ItemKind::StoneBlock.rgb(),
-                        [0.95, 0.85, 0.55],
-                        14,
-                    );
                     self.inventory.set_toast("TAS ICIN KAZMA GEREKLI!");
                 }
                 self.menu_dirty = true;
