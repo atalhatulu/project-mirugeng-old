@@ -40,9 +40,14 @@ pub enum ItemKind {
     RawMeat,
     CookedMeat,
     Workbench,
+    Furnace,
+    IronOre,
+    IronIngot,
+    IronAxe,
+    IronPickaxe,
 }
 
-pub const ALL_ITEMS: [ItemKind; 21] = [
+pub const ALL_ITEMS: [ItemKind; 26] = [
     ItemKind::WarmLightBlock,
     ItemKind::CoolLightBlock,
     ItemKind::EmeraldLightBlock,
@@ -64,6 +69,11 @@ pub const ALL_ITEMS: [ItemKind; 21] = [
     ItemKind::RawMeat,
     ItemKind::CookedMeat,
     ItemKind::Workbench,
+    ItemKind::Furnace,
+    ItemKind::IronOre,
+    ItemKind::IronIngot,
+    ItemKind::IronAxe,
+    ItemKind::IronPickaxe,
 ];
 
 impl ItemKind {
@@ -90,6 +100,11 @@ impl ItemKind {
             Self::RawMeat => 18,
             Self::CookedMeat => 19,
             Self::Workbench => 20,
+            Self::Furnace => 21,
+            Self::IronOre => 22,
+            Self::IronIngot => 23,
+            Self::IronAxe => 24,
+            Self::IronPickaxe => 25,
         }
     }
 
@@ -124,6 +139,11 @@ impl ItemKind {
             Self::RawMeat => "CIG ET",
             Self::CookedMeat => "PISMIS ET",
             Self::Workbench => "CALISMA MASASI",
+            Self::Furnace => "TAS FIRIN",
+            Self::IronOre => "DEMIR CEVHERI",
+            Self::IronIngot => "DEMIR KULCE",
+            Self::IronAxe => "DEMIR BALTA",
+            Self::IronPickaxe => "DEMIR KAZMA",
         }
     }
 
@@ -150,6 +170,11 @@ impl ItemKind {
             Self::RawMeat => "CIG ET",
             Self::CookedMeat => "P.ET",
             Self::Workbench => "MASA",
+            Self::Furnace => "FIRIN",
+            Self::IronOre => "D.CEV",
+            Self::IronIngot => "DEMIR",
+            Self::IronAxe => "D.BALTA",
+            Self::IronPickaxe => "D.KAZMA",
         }
     }
 
@@ -163,6 +188,10 @@ impl ItemKind {
                 | Self::StonePickaxe
                 | Self::RawMeat
                 | Self::CookedMeat
+                | Self::IronOre
+                | Self::IronIngot
+                | Self::IronAxe
+                | Self::IronPickaxe
         )
     }
 
@@ -179,12 +208,13 @@ impl ItemKind {
         match self {
             Self::WoodAxe => 2,
             Self::StoneAxe => 4,
+            Self::IronAxe => 6,
             _ => 1,
         }
     }
 
     pub const fn can_mine_stone(self) -> bool {
-        matches!(self, Self::WoodPickaxe | Self::StonePickaxe)
+        matches!(self, Self::WoodPickaxe | Self::StonePickaxe | Self::IronPickaxe)
     }
 
     pub const fn species_idx(self) -> usize {
@@ -220,6 +250,11 @@ impl ItemKind {
             Self::RawMeat => [0.86, 0.28, 0.26],
             Self::CookedMeat => [0.56, 0.28, 0.14],
             Self::Workbench => [0.62, 0.40, 0.20],
+            Self::Furnace => [0.38, 0.36, 0.35],
+            Self::IronOre => [0.52, 0.46, 0.44],
+            Self::IronIngot => [0.82, 0.85, 0.90],
+            Self::IronAxe => [0.82, 0.85, 0.90],
+            Self::IronPickaxe => [0.80, 0.84, 0.90],
         }
     }
 
@@ -239,6 +274,7 @@ impl ItemKind {
             Self::Torch => Some((15.0, [1.0, 0.64, 0.26], 3.8, 0.82, true)),
             Self::Lantern => Some((18.0, [1.0, 0.84, 0.52], 4.2, 0.36, false)),
             Self::Campfire => Some((20.0, [1.0, 0.48, 0.16], 4.6, 0.45, true)),
+            Self::Furnace => Some((14.0, [1.0, 0.44, 0.14], 3.2, 0.45, true)),
             _ => None,
         }
     }
@@ -335,7 +371,7 @@ pub struct CraftingRecipe {
     pub requires_workbench: bool,
 }
 
-pub const CRAFTING_RECIPES: [CraftingRecipe; 13] = [
+pub const CRAFTING_RECIPES: [CraftingRecipe; 16] = [
     CraftingRecipe {
         output: ItemKind::WoodBlock,
         output_qty: 4,
@@ -426,6 +462,27 @@ pub const CRAFTING_RECIPES: [CraftingRecipe; 13] = [
         inputs: &[(ItemKind::WoodBlock, 4)],
         summary: "4 AHSAP -> 1 MASA",
         requires_workbench: false,
+    },
+    CraftingRecipe {
+        output: ItemKind::Furnace,
+        output_qty: 1,
+        inputs: &[(ItemKind::StoneBlock, 6)],
+        summary: "6 TAS -> 1 FIRIN",
+        requires_workbench: true,
+    },
+    CraftingRecipe {
+        output: ItemKind::IronAxe,
+        output_qty: 1,
+        inputs: &[(ItemKind::IronIngot, 3), (ItemKind::Stick, 2)],
+        summary: "3 DEMIR + 2 CUBUK -> 1 D.BALTA",
+        requires_workbench: true,
+    },
+    CraftingRecipe {
+        output: ItemKind::IronPickaxe,
+        output_qty: 1,
+        inputs: &[(ItemKind::IronIngot, 3), (ItemKind::Stick, 2)],
+        summary: "3 DEMIR + 2 CUBUK -> 1 D.KAZMA",
+        requires_workbench: true,
     },
 ];
 
@@ -1944,6 +2001,103 @@ pub fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, item: Ite
                 _ => 0,
             },
         ),
+        ItemKind::Furnace => blit_sprite_14x14(
+            canvas,
+            x,
+            y,
+            [
+                "..............",
+                ".SSSSSSSSSSSS.",
+                ".SssssssssssS.",
+                ".SsSSSSSSSSsS.",
+                ".SsS..FF..SsS.",
+                ".SsS.FYYF.SsS.",
+                ".SsS.FFFF.SsS.",
+                ".SsSSSSSSSSsS.",
+                ".SssssssssssS.",
+                ".SsSSSSSSSSsS.",
+                ".SsSBBBBBBssS.",
+                ".SSSSSSSSSSSS.",
+                "..............",
+                "..............",
+            ],
+            |b| match b {
+                b'S' => HUD_ICON_STONE_DARK,
+                b's' => HUD_ICON_STONE,
+                b'F' => HUD_ICON_FLAME,
+                b'Y' => HUD_ICON_YELLOW,
+                b'B' => HUD_ICON_BASALT,
+                _ => 0,
+            },
+        ),
+        ItemKind::IronOre => blit_sprite_14x14(
+            canvas,
+            x,
+            y,
+            [
+                "..............",
+                "...SSSSSSSS...",
+                "..SSsIIssSSS..",
+                ".SSssIIsssSSS.",
+                ".SssssssIIssS.",
+                ".SsIIsssssssS.",
+                ".SsIIsssIIssS.",
+                ".SssssssIIssS.",
+                "..SSssssssSS..",
+                "...SSSSSSSS...",
+                "..............",
+                "..............",
+                "..............",
+                "..............",
+            ],
+            |b| match b {
+                b'S' => HUD_ICON_STONE_DARK,
+                b's' => HUD_ICON_STONE,
+                b'I' => HUD_ICON_SAND,
+                _ => 0,
+            },
+        ),
+        ItemKind::IronIngot => blit_sprite_14x14(
+            canvas,
+            x,
+            y,
+            [
+                "..............",
+                "..............",
+                "....WWWWWW....",
+                "...WSSSSSSW...",
+                "..WSSSSSSSSW..",
+                "..WSSWWWWSSW..",
+                "..WSSSSSSSSW..",
+                "..BSSSSSSSSB..",
+                "...BBBBBBBB...",
+                "..............",
+                "..............",
+                "..............",
+                "..............",
+                "..............",
+            ],
+            |b| match b {
+                b'W' => HUD_WHITE,
+                b'S' => HUD_ICON_STEEL,
+                b'B' => HUD_ICON_STONE_DARK,
+                _ => 0,
+            },
+        ),
+        ItemKind::IronAxe => blit_sprite_14x14(canvas, x, y, SPRITE_AXE, |b| match b {
+            b'H' => HUD_ICON_STEEL,
+            b'h' => HUD_WHITE,
+            b'W' => HUD_ICON_WOOD,
+            b'B' => HUD_ICON_BARK,
+            _ => 0,
+        }),
+        ItemKind::IronPickaxe => blit_sprite_14x14(canvas, x, y, SPRITE_PICKAXE, |b| match b {
+            b'H' => HUD_ICON_STEEL,
+            b'h' => HUD_WHITE,
+            b'W' => HUD_ICON_WOOD,
+            b'B' => HUD_ICON_BARK,
+            _ => 0,
+        }),
     }
 }
 
@@ -2757,7 +2911,7 @@ mod tests {
     #[test]
     fn test_combine_tray_progression_and_refund() {
         // 1. ItemKind indeksleri (0..17), yerleştirilebilirlik ve alet güçleri
-        assert_eq!(ALL_ITEMS.len(), 21);
+        assert_eq!(ALL_ITEMS.len(), 26);
         for (i, &item) in ALL_ITEMS.iter().enumerate() {
             assert_eq!(item.index(), i);
             assert_eq!(ItemKind::from_index(i), Some(item));

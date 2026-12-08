@@ -743,18 +743,56 @@ impl MirugengApp {
                                     return;
                                 }
                             }
-                            // 1b. Yere konmuş Çalışma Masası'na sağ tık -> Çalışma Masası üretim arayüzünü aç!
+                            // 1b. Yere konmuş Çalışma Masası veya Taş Fırın'a sağ tık etkileşimi!
                             if let Some((o_idx, _, _)) =
                                 self.inventory.raycast_objects(eye, fwd, 4.0)
                             {
-                                if self.inventory.objects[o_idx].kind
-                                    == crate::inventory::ItemKind::Workbench
-                                {
+                                let obj_kind = self.inventory.objects[o_idx].kind;
+                                if obj_kind == crate::inventory::ItemKind::Workbench {
                                     self.inventory.using_workbench = true;
                                     self.inventory.open = true;
                                     self.set_cursor_lock(false);
                                     self.inventory
                                         .set_toast("CALISMA MASASI ACIK (TUM TARIFLER)");
+                                    self.menu_dirty = true;
+                                    return;
+                                }
+                                if obj_kind == crate::inventory::ItemKind::Furnace {
+                                    let furn_pos = self.inventory.objects[o_idx].pos
+                                        + glam::DVec3::new(0.0, 0.75, 0.0);
+                                    if let Some(held) = self.inventory.active_item() {
+                                        let smelted = match held {
+                                            crate::inventory::ItemKind::IronOre => Some((
+                                                crate::inventory::ItemKind::IronIngot,
+                                                "ERITILDI: DEMIR KULCE!",
+                                            )),
+                                            crate::inventory::ItemKind::RawMeat => Some((
+                                                crate::inventory::ItemKind::CookedMeat,
+                                                "PISIRILDI: PISMIS ET!",
+                                            )),
+                                            _ => None,
+                                        };
+                                        if let Some((out_item, msg)) = smelted {
+                                            if self.inventory.consume_item(held, 1) {
+                                                self.effects.trigger_swing_styled(
+                                                    crate::drops::SwingStyle::PlaceBlock,
+                                                );
+                                                self.effects.spawn_layered_burst(
+                                                    furn_pos,
+                                                    [1.0, 0.52, 0.14],
+                                                    [1.0, 0.88, 0.34],
+                                                    8,
+                                                );
+                                                self.effects.spawn_drop(out_item, 1, furn_pos);
+                                                self.inventory.set_toast(msg);
+                                                self.menu_dirty = true;
+                                                return;
+                                            }
+                                        }
+                                    }
+                                    self.inventory.set_toast(
+                                        "FIRIN: DEMIR CEVHERI / CIG ET TUTUP SAG TIKLA!",
+                                    );
                                     self.menu_dirty = true;
                                     return;
                                 }
@@ -1320,9 +1358,15 @@ impl MirugengApp {
                     self.menu_dirty = true;
                     return;
                 }
-                // Arazi blokları Hayatta Kalma modunda tek vuruşta kırılmasın (toprak 2, taş 3 vuruş!)
+                // Arazi blokları Hayatta Kalma modunda tek vuruşta kırılmasın (toprak 2, taş 3, Demir Kazma ile taş 2!)
                 if !is_wood_hit && self.inventory.survival_mode {
-                    let hits_needed = if is_hard_rock_hit { 3 } else { 2 };
+                    let has_iron_pick = self.inventory.active_item()
+                        == Some(crate::inventory::ItemKind::IronPickaxe);
+                    let hits_needed = if is_hard_rock_hit {
+                        if has_iron_pick { 2 } else { 3 }
+                    } else {
+                        2
+                    };
                     let cell_key = [vx0.div_euclid(4), vy0.div_euclid(4), vz0.div_euclid(4)];
                     let (done, broken) = self.effects.record_break_hit(cell_key, hits_needed);
                     if !broken {
@@ -1446,6 +1490,17 @@ impl MirugengApp {
                     if self.inventory.survival_mode {
                         for _ in 0..drop_count {
                             self.effects.spawn_drop(drop_item, 1, drop_pos);
+                        }
+                        // Taş/Bazalt kazarken %25 olasılıkla bonus Demir Cevheri düşer!
+                        if is_hard_rock_hit {
+                            let ore_h = ((vx0 as u32).wrapping_mul(73856093)
+                                ^ (vy0 as u32).wrapping_mul(19349663)
+                                ^ (vz0 as u32).wrapping_mul(83492791))
+                                & 3;
+                            if ore_h == 0 {
+                                self.effects.spawn_drop(ItemKind::IronOre, 1, drop_pos);
+                                self.inventory.set_toast("+1 DEMIR CEVHERI BULDUN!");
+                            }
                         }
                     }
                     // Altındaki zemin oyulan çiçek, mantar, çimen ve çalılar havada kalmasın -> sökülüp eşya düşsün!
