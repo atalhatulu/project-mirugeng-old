@@ -6,7 +6,8 @@
 
 use glam::{DVec3, Vec3};
 use mirugeng_render::flora::{
-    FloraInstance, SPECIES_OBJ_CAMPFIRE, SPECIES_OBJ_CUBE, SPECIES_OBJ_LAMP, SPECIES_OBJ_TORCH,
+    FloraInstance, SPECIES_OBJ_CAMPFIRE, SPECIES_OBJ_CUBE, SPECIES_OBJ_FURNACE, SPECIES_OBJ_LAMP,
+    SPECIES_OBJ_TORCH, SPECIES_OBJ_WORKBENCH,
 };
 use mirugeng_render::hud::{HUD_BTN_HOVER, HUD_SHADOW};
 use mirugeng_render::{
@@ -222,6 +223,8 @@ impl ItemKind {
             Self::Torch => SPECIES_OBJ_TORCH,
             Self::Lantern => SPECIES_OBJ_LAMP,
             Self::Campfire => SPECIES_OBJ_CAMPFIRE,
+            Self::Workbench => SPECIES_OBJ_WORKBENCH,
+            Self::Furnace => SPECIES_OBJ_FURNACE,
             _ => SPECIES_OBJ_CUBE,
         }
     }

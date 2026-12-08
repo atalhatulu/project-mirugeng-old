@@ -20,7 +20,7 @@ pub const SPECIES_TREE_BASE: usize = 15;
 pub const TREE_LOD_COUNT: usize = crate::procedural_trees::TREE_LOD_COUNT;
 pub const SPECIES_OBJ_BASE: usize =
     SPECIES_TREE_BASE + crate::procedural_trees::TREE_ATLAS_SLOTS;
-pub const SPECIES_CREATURE_BASE: usize = SPECIES_OBJ_BASE + 4;
+pub const SPECIES_CREATURE_BASE: usize = SPECIES_OBJ_BASE + 6;
 pub const SPECIES_LILYPAD: usize = SPECIES_CREATURE_BASE + 5;
 pub const SPECIES_TULIP_CLUSTER: usize = SPECIES_CREATURE_BASE + 6;
 pub const SPECIES_VM_BASE: usize = SPECIES_CREATURE_BASE + 7;

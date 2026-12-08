@@ -13,8 +13,10 @@ pub const SPECIES_OBJ_CUBE: usize = SPECIES_OBJ_BASE;
 pub const SPECIES_OBJ_TORCH: usize = SPECIES_OBJ_BASE + 1;
 pub const SPECIES_OBJ_LAMP: usize = SPECIES_OBJ_BASE + 2;
 pub const SPECIES_OBJ_CAMPFIRE: usize = SPECIES_OBJ_BASE + 3;
-pub const OBJ_SPECIES_COUNT: usize = 4;
-pub const SPECIES_CREATURE_BASE: usize = SPECIES_OBJ_BASE + OBJ_SPECIES_COUNT; // 40
+pub const SPECIES_OBJ_WORKBENCH: usize = SPECIES_OBJ_BASE + 4;
+pub const SPECIES_OBJ_FURNACE: usize = SPECIES_OBJ_BASE + 5;
+pub const OBJ_SPECIES_COUNT: usize = 6;
+pub const SPECIES_CREATURE_BASE: usize = SPECIES_OBJ_BASE + OBJ_SPECIES_COUNT; // 42
 pub const SPECIES_BUTTERFLY: usize = SPECIES_CREATURE_BASE; // 40
 pub const SPECIES_RABBIT: usize = SPECIES_CREATURE_BASE + 1; // 41
 pub const SPECIES_FOX: usize = SPECIES_CREATURE_BASE + 2; // 42
@@ -600,6 +602,61 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.22, 0.22, 0.06, 0.28, 0.0, 0.0, 1.0, 1.0, [1.0, 0.62, 0.22], 3.0);
         add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.12, 0.12, 0.28, 0.50, 0.0, 0.0, 1.0, 1.0, [1.0, 0.86, 0.42], 3.0);
         finish_species(SPECIES_OBJ_CAMPFIRE, vs, is, &idxs);
+    }
+
+    // 40: TEK PARÇA 3B ÇALIŞMA MASASI (`SPECIES_OBJ_WORKBENCH`: 4 bacak, alt raf, ızgaralı tezgah + üstte çekiç/testere!)
+    {
+        let vs = verts.len();
+        let is = idxs.len();
+        let base_v = vs as u32;
+        let leg = [0.34, 0.21, 0.11];
+        let plank = [0.64, 0.44, 0.23];
+        let top_dark = [0.46, 0.29, 0.15];
+        let steel = [0.76, 0.80, 0.86];
+        // 4 sağlam köşe ayağı
+        for &(lx, lz) in &[(-0.38, -0.38), (0.38, -0.38), (-0.38, 0.38), (0.38, 0.38)] {
+            add_voxel_box(&mut verts, &mut idxs, base_v, lx, lz, 0.09, 0.09, 0.0, 0.78, 0.0, 0.0, 0.68, 0.90, leg, 0.0);
+        }
+        // Alt çapraz raf
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.40, 0.40, 0.20, 0.27, 0.0, 0.0, 0.72, 0.86, top_dark, 0.0);
+        // Kalın meşe tezgah tablası + yan çerçeve
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.50, 0.50, 0.78, 0.94, 0.0, 0.0, 0.82, 0.98, plank, 0.0);
+        // Üstte ızgara çizgileri (çalışma tezgahı deseni)
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.14, 0.0, 0.018, 0.44, 0.94, 0.955, 0.0, 0.0, 0.88, 0.95, top_dark, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.14, 0.0, 0.018, 0.44, 0.94, 0.955, 0.0, 0.0, 0.88, 0.95, top_dark, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.14, 0.44, 0.018, 0.94, 0.955, 0.0, 0.0, 0.88, 0.95, top_dark, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.14, 0.44, 0.018, 0.94, 0.955, 0.0, 0.0, 0.88, 0.95, top_dark, 0.0);
+        // Tezgah üstünde 3B çekiç (ahşap sap + çelik baş) ve küçük testere
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.24, 0.22, 0.14, 0.03, 0.94, 0.99, 0.0, 0.0, 0.90, 1.0, leg, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.11, 0.22, 0.045, 0.085, 0.94, 1.01, 0.0, 0.0, 0.92, 1.0, steel, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.24, -0.22, 0.15, 0.045, 0.94, 0.98, 0.0, 0.0, 0.92, 1.0, steel, 0.0);
+        finish_species(SPECIES_OBJ_WORKBENCH, vs, is, &idxs);
+    }
+
+    // 41: TEK PARÇA 3B TAŞ FIRIN (`SPECIES_OBJ_FURNACE`: taş duvarlar, ön ateş ağzı, kor/alev, baca!)
+    {
+        let vs = verts.len();
+        let is = idxs.len();
+        let base_v = vs as u32;
+        let stone_dark = [0.30, 0.31, 0.34];
+        let stone_mid = [0.46, 0.47, 0.50];
+        let stone_top = [0.38, 0.39, 0.42];
+        let soot = [0.10, 0.09, 0.10];
+        // Alt taş kaide
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.49, 0.49, 0.0, 0.16, 0.0, 0.0, 0.72, 0.88, stone_dark, 0.0);
+        // Arka duvar + sol/sağ yan duvarlar (ön +Z ateş ağzı açık kalır)
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.12, 0.48, 0.36, 0.16, 0.88, 0.0, 0.0, 0.78, 0.94, stone_mid, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, -0.35, 0.28, 0.13, 0.20, 0.16, 0.88, 0.0, 0.0, 0.76, 0.92, stone_mid, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.35, 0.28, 0.13, 0.20, 0.16, 0.88, 0.0, 0.0, 0.76, 0.92, stone_mid, 0.0);
+        // Ön kemer üstü + üst taş tabla + kısa baca
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.34, 0.24, 0.14, 0.54, 0.88, 0.0, 0.0, 0.78, 0.94, stone_dark, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.50, 0.50, 0.88, 0.98, 0.0, 0.0, 0.84, 0.98, stone_top, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, -0.16, 0.20, 0.20, 0.98, 1.16, 0.0, 0.0, 0.80, 0.95, stone_dark, 0.0);
+        // Ateş haznesi içi koyu is + HDR parlayan kor/alev çekirdeği!
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.26, 0.22, 0.04, 0.16, 0.54, 0.0, 0.0, 0.50, 0.65, soot, 0.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.34, 0.20, 0.10, 0.16, 0.32, 0.0, 0.0, 1.0, 1.0, [1.0, 0.48, 0.14], 3.0);
+        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.36, 0.12, 0.07, 0.32, 0.46, 0.0, 0.0, 1.0, 1.0, [1.0, 0.84, 0.34], 3.0);
+        finish_species(SPECIES_OBJ_FURNACE, vs, is, &idxs);
     }
 
     // 40: 3B MİKRO-VOKSEL KELEBEK (`SPECIES_BUTTERFLY`, norm_ao.w = -1.0 -> hızlı kanat çırpma)
