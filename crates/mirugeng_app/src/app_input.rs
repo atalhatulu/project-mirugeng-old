@@ -1051,7 +1051,7 @@ impl MirugengApp {
             self.upload_carved_chunks(&carve_res.dirty_chunks);
             self.inventory.dirty_gpu = true;
 
-            let rem_slice = self.world.count_wood_in_slice(
+            let (rem_slice, sever_y) = self.world.find_severed_slice_y(
                 hit.base_pos.x as f32,
                 hit.base_pos.z as f32,
                 tree_hit_pos.y as f32,
@@ -1066,7 +1066,7 @@ impl MirugengApp {
                     carved_wood: carve_res.carved_voxels,
                     sever_threshold: 1,
                 };
-                self.topple_severed_voxel_tree(tree, tree_hit_pos.y as f32, fwd_xz);
+                self.topple_severed_voxel_tree(tree, sever_y, fwd_xz);
             } else {
                 let _ = self.trees.register_voxel_tree(
                     hit.base_pos,
@@ -1186,12 +1186,17 @@ impl MirugengApp {
                                 let tr = &self.trees.active_voxel_trees[t_idx];
                                 (tr.base_pos.x as f32, tr.base_pos.z as f32, tr.scale)
                             };
-                            let rem = self.world.count_wood_in_slice(bx, bz, p.y as f32, 1.65 * sc);
+                            let (rem, sever_y) = self.world.find_severed_slice_y(
+                                bx,
+                                bz,
+                                p.y as f32,
+                                1.65 * sc,
+                            );
                             if rem == 0 {
                                 let collapsed = self.trees.take_active_voxel_tree(t_idx);
                                 self.topple_severed_voxel_tree(
                                     collapsed,
-                                    p.y as f32,
+                                    sever_y,
                                     glam::Vec2::new(fwd.x, fwd.z),
                                 );
                             } else {
@@ -1518,7 +1523,7 @@ impl MirugengApp {
             }
         }
 
-        // 4. Dikili ağaç gövdesi (6.5 m) — bütün ağacın silüeti parlasın!
+        // 4. Dikili ağaç gövdesi (6.5 m) — tam vurulacak noktada 3B voksel küre önizlemesi!
         if let Some(hit) = crate::tree_harvest::raycast_tree_trunk(
             eye,
             fwd,
@@ -1527,35 +1532,39 @@ impl MirugengApp {
             &self.cached_base_flora,
             &self.trees.chopped,
         ) {
-            let center = glam::DVec3::new(
-                hit.base_pos.x,
-                hit.base_pos.y + 4.5 * hit.scale as f64,
-                hit.base_pos.z,
-            );
-            let he = glam::Vec3::new(3.8 * hit.scale, 5.5 * hit.scale, 3.8 * hit.scale);
+            let hit_p = eye + fwd.as_dvec3() * hit.dist as f64;
+            let bite_r = if self
+                .inventory
+                .active_item()
+                .is_some_and(|k| k.tree_chop_power() >= 2)
+            {
+                0.30
+            } else {
+                0.22
+            };
             return Some((
-                center,
-                he,
-                4.0,
+                hit_p,
+                glam::Vec3::splat(bite_r),
+                3.0,
                 crate::tree_harvest::tree_species_label(hit.species_idx).to_string(),
                 HUD_GREEN,
             ));
         }
 
-        // 5. Yerdeki düşmüş 3B eşyalar (4.5 m)
+        // 5. Yerdeki düşmüş 3B eşyalar (4.5 m) — MC tarzı ince çerçeve!
         if let Some((d_idx, _, d_pos)) = self.effects.raycast_drop(eye, fwd, 4.5) {
             if let Some(drop) = self.effects.drops.get(d_idx) {
                 return Some((
                     d_pos,
-                    glam::Vec3::splat(0.45),
-                    6.0,
+                    glam::Vec3::splat(0.22),
+                    2.5,
                     format!("{} X{}", drop.kind.short_label(), drop.count),
                     HUD_GOLD,
                 ));
             }
         }
 
-        // 6. Oyuncunun yerleştirdiği blok / cisim (8.0 m)
+        // 6. Oyuncunun yerleştirdiği blok / cisim (8.0 m) — MC tarzı keskin blok dış hattı!
         if let Some((o_idx, _, _)) = self.inventory.raycast_objects(eye, fwd, 8.0) {
             if let Some(obj) = self.inventory.objects.get(o_idx) {
                 let lbl = obj.kind.short_label().to_string();
@@ -1573,24 +1582,31 @@ impl MirugengApp {
                 let ohe = obj.half_extents();
                 return Some((
                     glam::DVec3::new(obj.pos.x, obj.pos.y + ohe.y as f64, obj.pos.z),
-                    ohe + glam::Vec3::splat(0.08),
-                    6.0,
+                    ohe + glam::Vec3::splat(0.008),
+                    2.5,
                     lbl,
                     HUD_CYAN,
                 ));
             }
         }
 
-        // 7. Doğal arazi (6.5 m)
+        // 7. Doğal arazi veya vokselleştirilmiş ağaç (6.5 m) — 3B voksel küre oyma önizlemesi!
         let mut t = 0.4f32;
         while t < 6.5 {
             let p = eye + fwd.as_dvec3() * t as f64;
             if self.world.is_solid_at(p.as_vec3()) {
-                let vx = (p.x / 0.125).floor() as i32;
-                let vy = (p.y / 0.125).floor() as i32;
-                let vz = (p.z / 0.125).floor() as i32;
+                let [vx, vy, vz] =
+                    mirugeng_voxel::EditableMicroWorld::world_to_voxel(p.as_vec3());
                 let mat = self.world.get_voxel(vx, vy, vz);
                 use mirugeng_voxel::material;
+                let is_wood = matches!(
+                    mat,
+                    material::WOOD
+                        | material::BIRCH_WOOD
+                        | material::LEAVES
+                        | material::BIRCH_LEAVES
+                        | material::AUTUMN_LEAVES
+                );
                 let (lbl, accent) = match mat {
                     material::STONE | material::MOSS_STONE | material::WET_GRAVEL => {
                         ("TAS (KAZMA)", HUD_GOLD)
@@ -1599,15 +1615,15 @@ impl MirugengApp {
                     material::CRYSTAL => ("KRISTAL (KAZMA)", HUD_CYAN),
                     material::SAND => ("KUM", HUD_GOLD),
                     material::SNOW => ("KAR", HUD_CYAN),
-                    material::WOOD
-                    | material::BIRCH_WOOD
-                    | material::LEAVES
-                    | material::BIRCH_LEAVES
-                    | material::AUTUMN_LEAVES => ("ODUN", HUD_GREEN),
+                    material::BIRCH_WOOD => ("HUS GOVDESI", HUD_GREEN),
+                    material::WOOD => ("AGAC GOVDESI", HUD_GREEN),
+                    material::LEAVES | material::BIRCH_LEAVES | material::AUTUMN_LEAVES => {
+                        ("YAPRAK", HUD_GREEN)
+                    }
                     material::DIRT => ("TOPRAK", HUD_GREEN),
                     _ => ("CIMEN / TOPRAK", HUD_GREEN),
                 };
-                if holding_placeable {
+                if holding_placeable && !is_wood {
                     if let Some((pos, he)) = self.compute_place_target() {
                         return Some((
                             glam::DVec3::new(pos.x, pos.y + he.y as f64, pos.z),
@@ -1618,7 +1634,20 @@ impl MirugengApp {
                         ));
                     }
                 }
-                return Some((p, glam::Vec3::splat(0.55), 3.0, lbl.to_string(), accent));
+                let sphere_r = if is_wood {
+                    if self
+                        .inventory
+                        .active_item()
+                        .is_some_and(|k| k.tree_chop_power() >= 2)
+                    {
+                        0.30
+                    } else {
+                        0.22
+                    }
+                } else {
+                    0.55
+                };
+                return Some((p, glam::Vec3::splat(sphere_r), 3.0, lbl.to_string(), accent));
             }
             t += 0.08;
         }

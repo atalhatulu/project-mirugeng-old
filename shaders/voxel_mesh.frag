@@ -1123,16 +1123,6 @@ void main() {
     }
 
     vec3 col = mix(lit, fog_col, clamp(fog_t, 0.0, 1.0));
-    // Doğal arazi oyma hedefi (mode = 3.0): yalnızca ince yüzey kontur çizgisi (iç alan rengi hiç değişmez!)
-    if (scene.brush_sphere.w > 2.5 && scene.brush_sphere.w < 3.5 && !is_water) {
-        float r_carve = max(scene.point_light_meta.y, 0.25);
-        float d_surf = length(v_rel_pos - scene.brush_sphere.xyz);
-        float ring = 1.0 - smoothstep(0.010, 0.032, abs(d_surf - r_carve));
-        if (ring > 0.02) {
-            vec3 contour_col = vec3(1.08, 1.00, 0.72);
-            col = mix(col, contour_col, ring * 0.85);
-        }
-    }
 
     // Doğrudan lineer HDR çıkışı (`post_process.frag` Bloom + Auto-Exposure + ACES + Gamma + FXAA uygular!)
     out_color = vec4(max(col, vec3(0.0)), out_alpha);

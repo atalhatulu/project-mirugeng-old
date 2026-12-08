@@ -681,7 +681,7 @@ pub fn build_tree_skeleton(kind: ProcTreeKind, tree_seed: u64, voxel_m: f32) -> 
 
 #[inline]
 #[allow(clippy::too_many_arguments)]
-fn sample_tree_voxel(
+pub(crate) fn sample_tree_voxel(
     skel: &TreeSkeleton,
     p: Vec3,
     ix: i32,

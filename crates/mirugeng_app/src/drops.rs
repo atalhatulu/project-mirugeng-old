@@ -568,6 +568,41 @@ impl WorldEffects {
             d_idx += 1;
         }
 
+        // 3. Yerdeki yakın aynı tür düşen eşyaları Minecraft tarzı tek yığında birleştir (< 1.45 m)
+        let mut i = 0usize;
+        while i < self.drops.len() {
+            if self.grabbed_drop == Some(i) || self.drops[i].age < 0.35 {
+                i += 1;
+                continue;
+            }
+            let mut j = i + 1;
+            while j < self.drops.len() {
+                if self.grabbed_drop == Some(j)
+                    || self.drops[j].age < 0.35
+                    || self.drops[j].kind != self.drops[i].kind
+                {
+                    j += 1;
+                    continue;
+                }
+                let dist2 = (self.drops[i].pos - self.drops[j].pos).length_squared();
+                if dist2 <= 1.45 * 1.45 {
+                    let add_cnt = self.drops[j].count;
+                    let mid = (self.drops[i].pos + self.drops[j].pos) * 0.5;
+                    self.drops[i].count = self.drops[i].count.saturating_add(add_cnt);
+                    self.drops[i].pos = mid;
+                    self.drops[i].age = self.drops[i].age.min(self.drops[j].age);
+                    let last = self.drops.len() - 1;
+                    self.drops.swap_remove(j);
+                    if self.grabbed_drop == Some(last) {
+                        self.grabbed_drop = Some(j);
+                    }
+                    continue;
+                }
+                j += 1;
+            }
+            i += 1;
+        }
+
         collected_any
     }
 
@@ -911,6 +946,25 @@ mod tests {
         assert!(!fx.is_holding_grab());
         assert!(fx.drops[0].vel.z > 12.0);
         assert!(fx.drops[0].vel.y > 2.0);
+    }
+
+    #[test]
+    fn test_nearby_same_kind_drops_merge_into_stack() {
+        let mut fx = WorldEffects::new();
+        let mut inv = InventoryState::new();
+        let seed = DEFAULT_WORLD_SEED;
+        let far_player = DVec3::new(80.0, 90.0, 80.0);
+        fx.spawn_drop(ItemKind::Log, 1, DVec3::new(0.0, 80.0, 0.0));
+        fx.spawn_drop(ItemKind::Log, 2, DVec3::new(0.6, 80.0, 0.2));
+        fx.spawn_drop(ItemKind::Stick, 1, DVec3::new(0.3, 80.0, 0.0));
+        for _ in 0..25 {
+            fx.update(0.025, far_player, false, false, seed, &mut inv);
+        }
+        let log_drops: Vec<_> = fx.drops.iter().filter(|d| d.kind == ItemKind::Log).collect();
+        let stick_drops: Vec<_> = fx.drops.iter().filter(|d| d.kind == ItemKind::Stick).collect();
+        assert_eq!(log_drops.len(), 1, "yakin ayni tur esyalar birlesmeli");
+        assert_eq!(log_drops[0].count, 3);
+        assert_eq!(stick_drops.len(), 1, "farkli tur esya birlesmemeli");
     }
 
     #[test]

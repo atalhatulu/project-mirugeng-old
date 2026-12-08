@@ -1064,15 +1064,43 @@ void main() {
         }
     }
 
-    // 3B Blok / Sürükle-İnşa & Sürükle-Kır Hacim Önizleme Çerçevesi (yalnızca inşa/kırma modunda: w = 1.0 veya 2.0)
-    // Hedef inceleme modları (w >= 3.0) artık kutu çizmez; doğrudan yüzey/silüet dış hattı olarak çizilir!
-    if (scene.brush_sphere.w > 0.01 && scene.brush_sphere.w < 2.5) {
+    // 3B Kırılacak Alan Voksel Küre Önizlemesi (mode = 3.0: zemin ve ağaç üzerinde oyulacak gerçek küre!)
+    if (scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 3.25) {
+        vec2 ndc = v_uv * 2.0 - 1.0;
+        vec4 p_far = scene.inv_view_proj * vec4(ndc, 0.5, 1.0);
+        vec3 rd = normalize(p_far.xyz / p_far.w);
+        vec3 c = scene.brush_sphere.xyz;
+        float r = max(scene.point_light_meta.y, 0.16);
+        float b = dot(rd, c);
+        float c_term = dot(c, c) - r * r;
+        float disc = b * b - c_term;
+        if (disc > 0.0) {
+            float s = sqrt(disc);
+            float t_hit = b - s;
+            if (t_hit > 0.08) {
+                vec3 rel_p = rd * t_hit;
+                vec3 n_s = normalize(rel_p - c);
+                float rim = pow(1.0 - max(dot(n_s, -rd), 0.0), 2.2);
+                // 12.5 cm dünya voksel ızgarası izdüşümü -> gerçek 3B voksel küre görünümü!
+                vec3 wp = scene.cam_pos_time.xyz + rel_p;
+                vec3 gf = abs(fract(wp * 8.0 + 0.5) - 0.5);
+                float vox_grid = 1.0 - smoothstep(0.03, 0.09, min(min(gf.x, gf.y), gf.z));
+                float alpha = clamp(rim * 0.68 + vox_grid * 0.34 + 0.05, 0.0, 0.85);
+                vec3 col = mix(vec3(0.40, 0.88, 1.00), vec3(1.00, 0.96, 0.72), rim);
+                out_color = vec4(col, alpha);
+                return;
+            }
+        }
+    }
+
+    // 3B Blok / Sürükle-İnşa (1.0), Sürükle-Kır (2.0) & Minecraft Tarzı İnce Nesne/Blok Dış Hattı (2.5)
+    if (scene.brush_sphere.w > 0.01 && scene.brush_sphere.w < 2.75) {
         vec2 ndc = v_uv * 2.0 - 1.0;
         vec4 p_far = scene.inv_view_proj * vec4(ndc, 0.5, 1.0);
         vec3 rd = normalize(p_far.xyz / p_far.w);
         vec3 b_center = scene.brush_sphere.xyz;
-        bool is_inspect_box = (scene.brush_sphere.w > 2.5);
-        bool is_break_box = (!is_inspect_box && scene.brush_sphere.w > 1.5);
+        bool is_mc_outline = (scene.brush_sphere.w > 2.25);
+        bool is_break_box = (!is_mc_outline && scene.brush_sphere.w > 1.5);
         vec3 he = max(scene.point_light_meta.yzw, vec3(0.08));
         vec3 b_min = b_center - he;
         vec3 b_max = b_center + he;
@@ -1092,7 +1120,7 @@ void main() {
 
         if (t_exit > max(t_enter, 0.05)) {
             float min_he = min(he.x, min(he.y, he.z));
-            float edge_w = is_inspect_box ? clamp(min_he * 0.12, 0.012, 0.032) : 0.036;
+            float edge_w = is_mc_outline ? clamp(min_he * 0.07, 0.008, 0.018) : 0.036;
             vec3 p_front = abs(rd * max(t_enter, 0.0) - b_center);
             vec3 d_front = max(he - p_front, vec3(0.0));
             float f_e1 = min(max(d_front.x, d_front.y), min(max(d_front.y, d_front.z), max(d_front.x, d_front.z)));
@@ -1101,11 +1129,11 @@ void main() {
             vec3 p_back = abs(rd * t_exit - b_center);
             vec3 d_back = max(he - p_back, vec3(0.0));
             float b_e1 = min(max(d_back.x, d_back.y), min(max(d_back.y, d_back.z), max(d_back.x, d_back.z)));
-            float wire_back = (1.0 - smoothstep(edge_w * 0.45, edge_w, b_e1)) * (is_inspect_box ? 0.25 : 0.40);
+            float wire_back = (1.0 - smoothstep(edge_w * 0.45, edge_w, b_e1)) * (is_mc_outline ? 0.30 : 0.40);
 
-            // Çoklu blok sürüklerken yüzeyde 1 m alt-ızgara çizgileri göster (hedef çerçevesinde değil)
+            // Çoklu blok sürüklerken yüzeyde 1 m alt-ızgara çizgileri göster
             float grid_line = 0.0;
-            if (!is_inspect_box && (he.x > 0.6 || he.y > 0.6 || he.z > 0.6)) {
+            if (!is_mc_outline && (he.x > 0.6 || he.y > 0.6 || he.z > 0.6)) {
                 vec3 pf_loc = (rd * max(t_enter, 0.0) - b_min);
                 vec3 gf = abs(fract(pf_loc + 0.5) - 0.5);
                 float g2 = (d_front.x < 0.01) ? min(gf.y, gf.z) : ((d_front.y < 0.01) ? min(gf.x, gf.z) : min(gf.x, gf.y));
@@ -1113,16 +1141,16 @@ void main() {
             }
 
             float wire = max(max(wire_front, wire_back), grid_line);
-            if (wire > 0.02 || (!is_inspect_box && t_enter > 0.05)) {
-                vec3 fill_c = is_inspect_box
-                    ? vec3(0.95, 0.97, 1.0)
-                    : (is_break_box ? vec3(0.96, 0.24, 0.18) : vec3(0.18, 0.86, 1.0));
-                vec3 edge_c = is_inspect_box
-                    ? vec3(1.0, 0.96, 0.72)
-                    : (is_break_box ? vec3(1.0, 0.55, 0.38) : vec3(1.0, 0.95, 0.65));
+            if (wire > 0.04 || (!is_mc_outline && t_enter > 0.05)) {
+                if (is_mc_outline) {
+                    // Minecraft tarzı keskin koyu-siyah/beyaz dış kenar çizgisi (iç dolgu SIFIR!)
+                    out_color = vec4(vec3(0.06, 0.07, 0.09), clamp(wire * 0.85, 0.0, 0.85));
+                    return;
+                }
+                vec3 fill_c = is_break_box ? vec3(0.96, 0.24, 0.18) : vec3(0.18, 0.86, 1.0);
+                vec3 edge_c = is_break_box ? vec3(1.0, 0.55, 0.38) : vec3(1.0, 0.95, 0.65);
                 vec3 outline_col = mix(fill_c, edge_c, wire_front);
-                float base_fill = is_inspect_box ? 0.02 : 0.08;
-                float alpha = clamp(base_fill + wire * 0.88, 0.0, 0.95);
+                float alpha = clamp(0.08 + wire * 0.88, 0.0, 0.95);
                 out_color = vec4(outline_col, alpha);
                 return;
             }
