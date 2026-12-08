@@ -744,6 +744,62 @@ impl MirugengApp {
                                 }
                             }
                             if let Some(item) = self.inventory.active_item() {
+                                // 2. Kamp ateşinde Çiğ Et pişirme (sağ tıkla ateşe tut -> Pişmiş Et!)
+                                if item == crate::inventory::ItemKind::RawMeat {
+                                    if let Some((o_idx, _, _)) =
+                                        self.inventory.raycast_objects(eye, fwd, 4.0)
+                                    {
+                                        if self.inventory.objects[o_idx].kind
+                                            == crate::inventory::ItemKind::Campfire
+                                        {
+                                            let fire_pos = self.inventory.objects[o_idx].pos
+                                                + glam::DVec3::new(0.0, 0.55, 0.0);
+                                            if self.inventory.consume_item(item, 1) {
+                                                self.effects.trigger_swing_styled(
+                                                    crate::drops::SwingStyle::PlaceBlock,
+                                                );
+                                                self.effects.spawn_layered_burst(
+                                                    fire_pos,
+                                                    [1.0, 0.56, 0.16],
+                                                    [1.0, 0.90, 0.36],
+                                                    8,
+                                                );
+                                                self.effects.spawn_drop(
+                                                    crate::inventory::ItemKind::CookedMeat,
+                                                    1,
+                                                    fire_pos,
+                                                );
+                                                self.inventory
+                                                    .set_toast("PISIRILDI: PISMIS ET!");
+                                                self.menu_dirty = true;
+                                                return;
+                                            }
+                                        }
+                                    }
+                                }
+                                // 3. Yiyecek yeme (Çiğ Et / Pişmiş Et -> Açlık + Can yenile!)
+                                if let Some((h_gain, hp_gain)) = item.food_value() {
+                                    if self.inventory.vitals.hunger >= 99.5
+                                        && self.inventory.vitals.health >= 99.5
+                                    {
+                                        self.inventory.set_toast("KARNIN TOK!");
+                                        self.menu_dirty = true;
+                                        return;
+                                    }
+                                    if self.inventory.consume_item(item, 1) {
+                                        self.inventory.vitals.feed(h_gain, hp_gain);
+                                        self.effects.trigger_swing_styled(
+                                            crate::drops::SwingStyle::PlaceBlock,
+                                        );
+                                        self.inventory.set_toast(format!(
+                                            "YENDI: {} (+{} ACLIK)",
+                                            item.short_label(),
+                                            h_gain as i32
+                                        ));
+                                        self.menu_dirty = true;
+                                    }
+                                    return;
+                                }
                                 if !item.is_placeable() {
                                     return;
                                 }
@@ -932,8 +988,30 @@ impl MirugengApp {
                 if killed {
                     self.effects
                         .spawn_break_burst(hit_pos, [0.92, 0.24, 0.20], 16);
-                    self.inventory
-                        .set_toast(format!("{} AVLANDI!", kind.label_tr()));
+                    let meat_count = match kind {
+                        crate::creatures::CreatureKind::Deer => 2,
+                        crate::creatures::CreatureKind::Rabbit
+                        | crate::creatures::CreatureKind::Duck
+                        | crate::creatures::CreatureKind::Fox => 1,
+                        crate::creatures::CreatureKind::Butterfly => 0,
+                    };
+                    if meat_count > 0 && self.inventory.survival_mode {
+                        for _ in 0..meat_count {
+                            self.effects.spawn_drop(
+                                crate::inventory::ItemKind::RawMeat,
+                                1,
+                                hit_pos + glam::DVec3::new(0.0, 0.25, 0.0),
+                            );
+                        }
+                        self.inventory.set_toast(format!(
+                            "{} AVLANDI! (+{} CIG ET)",
+                            kind.label_tr(),
+                            meat_count
+                        ));
+                    } else {
+                        self.inventory
+                            .set_toast(format!("{} AVLANDI!", kind.label_tr()));
+                    }
                 } else {
                     self.effects
                         .spawn_break_burst(hit_pos, [0.95, 0.34, 0.26], 10);

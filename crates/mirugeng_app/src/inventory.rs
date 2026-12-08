@@ -37,9 +37,11 @@ pub enum ItemKind {
     WoodPickaxe,
     StoneAxe,
     StonePickaxe,
+    RawMeat,
+    CookedMeat,
 }
 
-pub const ALL_ITEMS: [ItemKind; 18] = [
+pub const ALL_ITEMS: [ItemKind; 20] = [
     ItemKind::WarmLightBlock,
     ItemKind::CoolLightBlock,
     ItemKind::EmeraldLightBlock,
@@ -58,6 +60,8 @@ pub const ALL_ITEMS: [ItemKind; 18] = [
     ItemKind::WoodPickaxe,
     ItemKind::StoneAxe,
     ItemKind::StonePickaxe,
+    ItemKind::RawMeat,
+    ItemKind::CookedMeat,
 ];
 
 impl ItemKind {
@@ -81,6 +85,8 @@ impl ItemKind {
             Self::WoodPickaxe => 15,
             Self::StoneAxe => 16,
             Self::StonePickaxe => 17,
+            Self::RawMeat => 18,
+            Self::CookedMeat => 19,
         }
     }
 
@@ -112,6 +118,8 @@ impl ItemKind {
             Self::WoodPickaxe => "TAHTA KAZMA",
             Self::StoneAxe => "TAS BALTA",
             Self::StonePickaxe => "TAS KAZMA",
+            Self::RawMeat => "CIG ET",
+            Self::CookedMeat => "PISMIS ET",
         }
     }
 
@@ -135,14 +143,31 @@ impl ItemKind {
             Self::WoodPickaxe => "T.KAZMA",
             Self::StoneAxe => "S.BALTA",
             Self::StonePickaxe => "S.KAZMA",
+            Self::RawMeat => "CIG ET",
+            Self::CookedMeat => "P.ET",
         }
     }
 
     pub const fn is_placeable(self) -> bool {
         !matches!(
             self,
-            Self::Stick | Self::WoodAxe | Self::WoodPickaxe | Self::StoneAxe | Self::StonePickaxe
+            Self::Stick
+                | Self::WoodAxe
+                | Self::WoodPickaxe
+                | Self::StoneAxe
+                | Self::StonePickaxe
+                | Self::RawMeat
+                | Self::CookedMeat
         )
+    }
+
+    /// Yiyecek değeri: `Some((aclik_kazanci, can_kazanci))`.
+    pub const fn food_value(self) -> Option<(f32, f32)> {
+        match self {
+            Self::RawMeat => Some((14.0, 2.0)),
+            Self::CookedMeat => Some((42.0, 18.0)),
+            _ => None,
+        }
     }
 
     pub const fn tree_chop_power(self) -> u8 {
@@ -187,6 +212,8 @@ impl ItemKind {
             Self::WoodPickaxe => [0.55, 0.36, 0.19],
             Self::StoneAxe => [0.64, 0.66, 0.68],
             Self::StonePickaxe => [0.60, 0.62, 0.66],
+            Self::RawMeat => [0.86, 0.28, 0.26],
+            Self::CookedMeat => [0.56, 0.28, 0.14],
         }
     }
 
@@ -1798,6 +1825,60 @@ pub fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, item: Ite
             b'B' => HUD_ICON_BARK,
             _ => 0,
         }),
+        ItemKind::RawMeat => blit_sprite_14x14(
+            canvas,
+            x,
+            y,
+            [
+                "..............",
+                ".....MMMM.....",
+                "...MMMMMMMM...",
+                "..MMMBBMMMMM..",
+                "..MMBWWBMMMM..",
+                "..MMMBBMMMMM..",
+                "..MMMMMMMMMM..",
+                "...MMMMMMMM...",
+                "....MMMMMM....",
+                ".....MMMM.....",
+                "......MM......",
+                "..............",
+                "..............",
+                "..............",
+            ],
+            |b| match b {
+                b'M' => HUD_RED,
+                b'B' => HUD_ICON_FLAME,
+                b'W' => HUD_WHITE,
+                _ => 0,
+            },
+        ),
+        ItemKind::CookedMeat => blit_sprite_14x14(
+            canvas,
+            x,
+            y,
+            [
+                "..............",
+                ".....MMMM.....",
+                "...MMMMMMMM...",
+                "..MMMBBMMMMM..",
+                "..MMBWWBMMMM..",
+                "..MMMBBMMMMM..",
+                "..MMMMMMMMMM..",
+                "...MMMMMMMM...",
+                "....MMMMMM....",
+                ".....MMMM.....",
+                "......MM......",
+                "..............",
+                "..............",
+                "..............",
+            ],
+            |b| match b {
+                b'M' => HUD_ICON_BARK,
+                b'B' => HUD_ICON_WOOD,
+                b'W' => HUD_ICON_SAND,
+                _ => 0,
+            },
+        ),
     }
 }
 
@@ -2611,7 +2692,7 @@ mod tests {
     #[test]
     fn test_combine_tray_progression_and_refund() {
         // 1. ItemKind indeksleri (0..17), yerleştirilebilirlik ve alet güçleri
-        assert_eq!(ALL_ITEMS.len(), 18);
+        assert_eq!(ALL_ITEMS.len(), 20);
         for (i, &item) in ALL_ITEMS.iter().enumerate() {
             assert_eq!(item.index(), i);
             assert_eq!(ItemKind::from_index(i), Some(item));
