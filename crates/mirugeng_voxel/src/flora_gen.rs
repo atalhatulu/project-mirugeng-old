@@ -637,15 +637,26 @@ pub fn generate_flora_around(
                 let gz = tcz0 + dz;
                 let mut h_rng = hash_cell(gx, gz, 0x7A3E_0001, seed);
                 let h0 = rand_u64(&mut h_rng);
-                if h0 < 0.52 {
-                    continue;
-                }
                 let jx = (rand_u64(&mut h_rng) - 0.5) * 6.0;
                 let jz = (rand_u64(&mut h_rng) - 0.5) * 6.0;
                 let wx = (((gx as f64 + 0.5) * tree_cell + jx as f64) * 8.0).round() * 0.125;
                 let wz = (((gz as f64 + 0.5) * tree_cell + jz as f64) * 8.0).round() * 0.125;
                 let wx_f = wx as f32;
                 let wz_f = wz as f32;
+
+                // Minecraft / Valheim tarzı makro ova–koru–orman maskesi:
+                // Açık ova (<0.40 -> %4 tek tük ağaç), koruluk (0.40..0.66 -> %18), sık orman (>0.66 -> %46)!
+                let forest_density = grove_noise(wx_f * 0.0085, wz_f * 0.0085, seed ^ 0xF0E5);
+                let min_h0 = if forest_density < 0.40 {
+                    0.96
+                } else if forest_density < 0.66 {
+                    0.82
+                } else {
+                    0.54
+                };
+                if h0 < min_h0 {
+                    continue;
+                }
 
                 // Doğuş noktasını açık bırak
                 if wx_f * wx_f + wz_f * wz_f < 49.0 {
