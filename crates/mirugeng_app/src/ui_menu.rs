@@ -461,49 +461,59 @@ pub fn draw_world_map_2d(
             let stress = atlas.fault_stress[idx];
             let pid = atlas.plate_id[idx];
 
-            // Biyom yüzdeleri her katmanda tutarlı hesaplanır
+            // Biyom yüzdeleri ve renkleri gerçek 3B dünya (`classify_biome`) ile %100 senkron!
             let biome_code = if h < LANDSCAPE_WATER_Y_M {
                 if abs_lat > 0.955 {
                     w_polar_snow += area_w;
                     MAP_SEA_ICE
                 } else {
                     w_water += area_w;
-                    if h > 44.0 && abs_lat < 0.34 {
+                    if h > 52.0 && temp > 0.66 {
                         MAP_TROPICAL_REEF
-                    } else if h > 40.0 {
+                    } else if h > 42.0 {
                         MAP_SHALLOW_OCEAN
                     } else {
                         MAP_DEEP_OCEAN
                     }
                 }
-            } else if temp < 0.13 {
-                w_polar_snow += area_w;
-                MAP_POLAR_SNOW
-            } else if h > 420.0 || up > 0.38 {
+            } else if h > 300.0 || up > 0.42 {
                 w_mountain += area_w;
-                if moist < 0.34 && temp > 0.42 {
+                if moist < 0.24 && temp > 0.56 {
                     MAP_RED_CANYON
                 } else {
                     MAP_MOUNTAIN
                 }
-            } else if moist < 0.34 && temp > 0.42 {
-                w_desert += area_w;
-                MAP_DESERT
-            } else if moist < 0.46 && temp > 0.44 {
-                w_desert += area_w;
-                MAP_SAVANNA
-            } else if temp < 0.22 {
-                w_desert += area_w;
-                MAP_TUNDRA
-            } else if temp < 0.36 {
-                w_forest += area_w;
-                MAP_TAIGA
-            } else if temp > 0.62 && moist > 0.54 {
-                w_forest += area_w;
-                MAP_RAINFOREST
             } else {
-                w_forest += area_w;
-                MAP_TEMPERATE
+                match mirugeng_voxel::biome_gen::classify_biome(abs_lat, temp, moist) {
+                    mirugeng_voxel::biome_gen::BiomeId::Tundra => {
+                        w_polar_snow += area_w;
+                        if temp < 0.12 {
+                            MAP_POLAR_SNOW
+                        } else {
+                            MAP_TUNDRA
+                        }
+                    }
+                    mirugeng_voxel::biome_gen::BiomeId::Desert => {
+                        w_desert += area_w;
+                        MAP_DESERT
+                    }
+                    mirugeng_voxel::biome_gen::BiomeId::Savanna => {
+                        w_desert += area_w;
+                        MAP_SAVANNA
+                    }
+                    mirugeng_voxel::biome_gen::BiomeId::Taiga => {
+                        w_forest += area_w;
+                        MAP_TAIGA
+                    }
+                    mirugeng_voxel::biome_gen::BiomeId::Jungle => {
+                        w_forest += area_w;
+                        MAP_RAINFOREST
+                    }
+                    mirugeng_voxel::biome_gen::BiomeId::TemperateForest => {
+                        w_forest += area_w;
+                        MAP_TEMPERATE
+                    }
+                }
             };
             w_total += area_w;
 

@@ -667,9 +667,9 @@ impl PlanetAtlas {
                         let u = (x as f32 + 0.5) / ATLAS_W as f32;
                         let (sx, sy, sz) = atlas_uv_to_sphere(u, v);
                         let turb = detail_noise.fbm(sx * 4.5 + 9.1, sy * 4.5, sz * 4.5 - 3.3, 2, 2.0, 0.5) * 0.14;
-                        let local_m = (air_moist + oro_rain + itcz_wet - subtrop_dry + turb).clamp(0.03, 1.0);
-                        // Kara ve dağ aşımı nemi dengeli tüketir -> aşırı çölleşmeyi önler
-                        air_moist = (air_moist - 0.0045 - oro_rain * 0.62 - ne * 0.025).clamp(0.14, 0.96);
+                        let local_m = (air_moist + oro_rain + itcz_wet - subtrop_dry + turb).clamp(0.05, 1.0);
+                        // Kara ve dağ aşımı nemi dengeli tüketir -> kıta içleri tamamen çölleşmez, gerçekçi subtropikal çöl cepleri oluşur
+                        air_moist = (air_moist - 0.0032 - oro_rain * 0.50 - ne * 0.016).clamp(0.26, 0.96);
                         if pass == 1 {
                             moisture[idx] = local_m;
                         }
