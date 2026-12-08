@@ -720,17 +720,48 @@ pub fn raycast_tree_trunk(
             let t_enter = tc_min.max(ty_min).max(0.0);
             let t_exit = tc_max.min(ty_max).min(max_d);
             if t_enter <= t_exit {
-                let dist = t_enter as f32;
-                if best.map_or(true, |b| dist < b.dist) {
-                    best = Some(TreeTrunkHit {
-                        key,
-                        dist,
-                        base_pos: DVec3::new(wx, wy, wz),
-                        yaw: inst.rot_color[0],
-                        scale,
-                        species_idx: sp,
-                        tint: [inst.rot_color[1], inst.rot_color[2], inst.rot_color[3]],
-                    });
+                // Geniş faz silindiri (0.65 m) geçildi: gerçek 12.5 cm kanonik ağaç voksel yüzeyine in!
+                // Böylece hem nişangah önizlemesi hem ilk darbe 40 cm havada değil, tam gövde yüzeyinde isabet eder.
+                let kind_idx = sp.saturating_sub(SPECIES_TREE_BASE) / TREE_LOD_COUNT;
+                let canon = mirugeng_voxel::procedural_trees::get_canonical_tree_voxels(kind_idx);
+                let yaw = inst.rot_color[0] as f64;
+                let cy = yaw.cos();
+                let sy = yaw.sin();
+                let inv_scale = 1.0 / (scale as f64).max(0.05);
+                let inv_vox = 8.0f64;
+
+                let mut exact_t: Option<f64> = None;
+                let mut t = t_enter;
+                while t <= t_exit {
+                    let p = origin + dir_norm * t;
+                    let dx = (p.x - wx) * inv_scale;
+                    let dy = (p.y - wy) * inv_scale;
+                    let dz = (p.z - wz) * inv_scale;
+                    let lx = dx * cy + dz * sy;
+                    let lz = -dx * sy + dz * cy;
+                    let igx = (lx * inv_vox).floor() as i32;
+                    let igy = (dy * inv_vox).floor() as i32;
+                    let igz = (lz * inv_vox).floor() as i32;
+                    if canon.get(igx, igy, igz) != mirugeng_voxel::material::AIR {
+                        exact_t = Some(t);
+                        break;
+                    }
+                    t += 0.04;
+                }
+
+                if let Some(hit_t) = exact_t {
+                    let dist = hit_t as f32;
+                    if best.map_or(true, |b| dist < b.dist) {
+                        best = Some(TreeTrunkHit {
+                            key,
+                            dist,
+                            base_pos: DVec3::new(wx, wy, wz),
+                            yaw: inst.rot_color[0],
+                            scale,
+                            species_idx: sp,
+                            tint: [inst.rot_color[1], inst.rot_color[2], inst.rot_color[3]],
+                        });
+                    }
                 }
             }
         }
@@ -767,7 +798,7 @@ mod tests {
             .expect("ilk agaca isabet etmeli");
         assert_eq!(hit.key, (104, 200));
         assert_eq!(hit.species_idx, SPECIES_TREE_BASE);
-        assert!(hit.dist > 3.2 && hit.dist < 3.5);
+        assert!(hit.dist > 3.4 && hit.dist < 3.85);
 
         assert_eq!(state.hit_tree(hit.key, 1), (1, false));
         assert_eq!(state.hit_tree(hit.key, 1), (2, false));
