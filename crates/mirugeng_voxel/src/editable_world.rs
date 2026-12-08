@@ -100,10 +100,29 @@ impl EditableMicroWorld {
         }
     }
 
+    /// Yüksek gezegen koordinatlarında (`X = ±2.5M m`) `f32` yuvarlama kaybı olmadan `12.5 cm` voksel koordinatı.
+    #[inline]
+    pub fn world_to_voxel_f64(pos: DVec3) -> [i32; 3] {
+        let inv = 1.0 / (MICRO_VOXEL_M as f64);
+        [
+            (pos.x * inv).floor() as i32,
+            (pos.y * inv).floor() as i32,
+            (pos.z * inv).floor() as i32,
+        ]
+    }
+
     /// Gerçek 3B katı çarpışma sorgusu (su, hava ve çimen/çiçek gibi geçilebilir bitkiler hariç).
     #[inline]
     pub fn is_solid_at(&self, pos: Vec3) -> bool {
         let [vx, vy, vz] = Self::world_to_voxel(pos);
+        let m = self.get_voxel(vx, vy, vz);
+        m != material::AIR && m != material::WATER && !(11..=15).contains(&m)
+    }
+
+    /// `f64` hassasiyetli 3B katı sorgu: büyük gezegen koordinatlarında tek voksellik gövde/direkleri asla atlamaz!
+    #[inline]
+    pub fn is_solid_at_f64(&self, pos: DVec3) -> bool {
+        let [vx, vy, vz] = Self::world_to_voxel_f64(pos);
         let m = self.get_voxel(vx, vy, vz);
         m != material::AIR && m != material::WATER && !(11..=15).contains(&m)
     }

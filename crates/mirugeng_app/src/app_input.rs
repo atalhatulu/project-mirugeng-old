@@ -912,9 +912,9 @@ impl MirugengApp {
         let fwd_xz = glam::Vec2::new(fwd.x, fwd.z);
         let style = self.current_swing_style();
 
-        const HARVEST_REACH_M: f32 = 2.0;
+        const HARVEST_REACH_M: f32 = 3.6;
 
-        // 1. Öncelik: Canlılara yumruk / darbe (2.0 m menzil)
+        // 1. Öncelik: Canlılara yumruk / darbe (3.6 m menzil)
         if let Some((c_idx, _, _)) = self.creatures.raycast_creature(eye, fwd, HARVEST_REACH_M) {
             self.effects.trigger_swing_styled(style);
             let dmg = if self
@@ -1155,10 +1155,10 @@ impl MirugengApp {
         let (fwd, _, _) = self.player.basis();
         let style = self.current_swing_style();
         self.effects.trigger_swing_styled(style);
-        let mut t = 0.25f32;
-        while t <= 2.0 {
+        let mut t = 0.15f32;
+        while t <= 3.6 {
             let p = eye + fwd.as_dvec3() * t as f64;
-            if self.world.is_solid_at(p.as_vec3()) {
+            if self.world.is_solid_at_f64(p) {
                 let drop_pos = p - fwd.as_dvec3() * 0.15 + glam::DVec3::new(0.0, 0.25, 0.0);
                 use crate::inventory::ItemKind;
                 use mirugeng_voxel::material;
@@ -1283,7 +1283,7 @@ impl MirugengApp {
                 self.menu_dirty = true;
                 return;
             }
-            t += 0.08;
+            t += 0.04;
         }
     }
 
@@ -1481,9 +1481,9 @@ impl MirugengApp {
             }
         }
 
-        const HARVEST_REACH_M: f32 = 2.0;
+        const HARVEST_REACH_M: f32 = 3.6;
 
-        // 1. Canlılar (2.0 m)
+        // 1. Canlılar (3.6 m)
         if let Some((c_idx, _, _)) = self.creatures.raycast_creature(eye, fwd, HARVEST_REACH_M) {
             if let Some(c) = self.creatures.creatures.get(c_idx) {
                 let r = match c.kind {
@@ -1612,13 +1612,12 @@ impl MirugengApp {
             }
         }
 
-        // 7. Doğal arazi veya vokselleştirilmiş ağaç (6.5 m) — 3B voksel küre oyma önizlemesi!
-        let mut t = 0.25f32;
-        while t <= 2.0 {
+        // 7. Doğal arazi veya vokselleştirilmiş ağaç (3.6 m) — %100 tam voksel-kutu önizlemesi!
+        let mut t = 0.15f32;
+        while t <= 3.6 {
             let p = eye + fwd.as_dvec3() * t as f64;
-            if self.world.is_solid_at(p.as_vec3()) {
-                let [vx, vy, vz] =
-                    mirugeng_voxel::EditableMicroWorld::world_to_voxel(p.as_vec3());
+            if self.world.is_solid_at_f64(p) {
+                let [vx, vy, vz] = mirugeng_voxel::EditableMicroWorld::world_to_voxel_f64(p);
                 let mat = self.world.get_voxel(vx, vy, vz);
                 use mirugeng_voxel::material;
                 let is_wood = matches!(
@@ -1671,7 +1670,7 @@ impl MirugengApp {
                 };
                 return Some((p, glam::Vec3::splat(sphere_r), 3.0, lbl.to_string(), accent));
             }
-            t += 0.08;
+            t += 0.04;
         }
 
         if holding_placeable {
@@ -1713,7 +1712,7 @@ impl MirugengApp {
         let mut prev_p = eye + fwd.as_dvec3() * 0.34;
         while t < max_t {
             let p = eye + fwd.as_dvec3() * t as f64;
-            if self.world.is_solid_at(p.as_vec3()) {
+            if self.world.is_solid_at_f64(p) {
                 let d = (prev_p - p).as_vec3();
                 let n = if d.y.abs() >= d.x.abs() && d.y.abs() >= d.z.abs() {
                     glam::Vec3::new(0.0, d.y.signum(), 0.0)
