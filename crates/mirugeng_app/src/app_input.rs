@@ -743,6 +743,22 @@ impl MirugengApp {
                                     return;
                                 }
                             }
+                            // 1b. Yere konmuş Çalışma Masası'na sağ tık -> Çalışma Masası üretim arayüzünü aç!
+                            if let Some((o_idx, _, _)) =
+                                self.inventory.raycast_objects(eye, fwd, 4.0)
+                            {
+                                if self.inventory.objects[o_idx].kind
+                                    == crate::inventory::ItemKind::Workbench
+                                {
+                                    self.inventory.using_workbench = true;
+                                    self.inventory.open = true;
+                                    self.set_cursor_lock(false);
+                                    self.inventory
+                                        .set_toast("CALISMA MASASI ACIK (TUM TARIFLER)");
+                                    self.menu_dirty = true;
+                                    return;
+                                }
+                            }
                             if let Some(item) = self.inventory.active_item() {
                                 // 2. Kamp ateşinde Çiğ Et pişirme (sağ tıkla ateşe tut -> Pişmiş Et!)
                                 if item == crate::inventory::ItemKind::RawMeat {

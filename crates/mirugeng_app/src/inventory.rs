@@ -39,9 +39,10 @@ pub enum ItemKind {
     StonePickaxe,
     RawMeat,
     CookedMeat,
+    Workbench,
 }
 
-pub const ALL_ITEMS: [ItemKind; 20] = [
+pub const ALL_ITEMS: [ItemKind; 21] = [
     ItemKind::WarmLightBlock,
     ItemKind::CoolLightBlock,
     ItemKind::EmeraldLightBlock,
@@ -62,6 +63,7 @@ pub const ALL_ITEMS: [ItemKind; 20] = [
     ItemKind::StonePickaxe,
     ItemKind::RawMeat,
     ItemKind::CookedMeat,
+    ItemKind::Workbench,
 ];
 
 impl ItemKind {
@@ -87,6 +89,7 @@ impl ItemKind {
             Self::StonePickaxe => 17,
             Self::RawMeat => 18,
             Self::CookedMeat => 19,
+            Self::Workbench => 20,
         }
     }
 
@@ -120,6 +123,7 @@ impl ItemKind {
             Self::StonePickaxe => "TAS KAZMA",
             Self::RawMeat => "CIG ET",
             Self::CookedMeat => "PISMIS ET",
+            Self::Workbench => "CALISMA MASASI",
         }
     }
 
@@ -145,6 +149,7 @@ impl ItemKind {
             Self::StonePickaxe => "S.KAZMA",
             Self::RawMeat => "CIG ET",
             Self::CookedMeat => "P.ET",
+            Self::Workbench => "MASA",
         }
     }
 
@@ -214,6 +219,7 @@ impl ItemKind {
             Self::StonePickaxe => [0.60, 0.62, 0.66],
             Self::RawMeat => [0.86, 0.28, 0.26],
             Self::CookedMeat => [0.56, 0.28, 0.14],
+            Self::Workbench => [0.62, 0.40, 0.20],
         }
     }
 
@@ -326,80 +332,100 @@ pub struct CraftingRecipe {
     pub output_qty: u32,
     pub inputs: &'static [(ItemKind, u32)],
     pub summary: &'static str,
+    pub requires_workbench: bool,
 }
 
-pub const CRAFTING_RECIPES: [CraftingRecipe; 12] = [
+pub const CRAFTING_RECIPES: [CraftingRecipe; 13] = [
     CraftingRecipe {
         output: ItemKind::WoodBlock,
         output_qty: 4,
         inputs: &[(ItemKind::Log, 1)],
         summary: "1 KUTUK -> 4 AHSAP",
+        requires_workbench: false,
     },
     CraftingRecipe {
         output: ItemKind::Stick,
         output_qty: 4,
         inputs: &[(ItemKind::WoodBlock, 2)],
         summary: "2 AHSAP -> 4 CUBUK",
+        requires_workbench: false,
     },
     CraftingRecipe {
         output: ItemKind::WoodAxe,
         output_qty: 1,
         inputs: &[(ItemKind::WoodBlock, 3), (ItemKind::Stick, 2)],
         summary: "3 AHSAP + 2 CUBUK -> 1 T.BALTA",
+        requires_workbench: true,
     },
     CraftingRecipe {
         output: ItemKind::WoodPickaxe,
         output_qty: 1,
         inputs: &[(ItemKind::WoodBlock, 3), (ItemKind::Stick, 2)],
         summary: "3 AHSAP + 2 CUBUK -> 1 T.KAZMA",
+        requires_workbench: true,
     },
     CraftingRecipe {
         output: ItemKind::StoneAxe,
         output_qty: 1,
         inputs: &[(ItemKind::StoneBlock, 3), (ItemKind::Stick, 2)],
         summary: "3 TAS + 2 CUBUK -> 1 S.BALTA",
+        requires_workbench: true,
     },
     CraftingRecipe {
         output: ItemKind::StonePickaxe,
         output_qty: 1,
         inputs: &[(ItemKind::StoneBlock, 3), (ItemKind::Stick, 2)],
         summary: "3 TAS + 2 CUBUK -> 1 S.KAZMA",
+        requires_workbench: true,
     },
     CraftingRecipe {
         output: ItemKind::Torch,
         output_qty: 2,
         inputs: &[(ItemKind::Stick, 1), (ItemKind::StoneBlock, 1)],
         summary: "1 CUBUK + 1 TAS -> 2 MESALE",
+        requires_workbench: false,
     },
     CraftingRecipe {
         output: ItemKind::Campfire,
         output_qty: 1,
         inputs: &[(ItemKind::Log, 3), (ItemKind::StoneBlock, 2)],
         summary: "3 KUTUK + 2 TAS -> 1 KAMP",
+        requires_workbench: false,
     },
     CraftingRecipe {
         output: ItemKind::Lantern,
         output_qty: 1,
         inputs: &[(ItemKind::StoneBlock, 2), (ItemKind::Torch, 1)],
         summary: "2 TAS + 1 MESALE -> 1 FENER",
+        requires_workbench: true,
     },
     CraftingRecipe {
         output: ItemKind::WarmLightBlock,
         output_qty: 2,
         inputs: &[(ItemKind::SandstoneBlock, 2), (ItemKind::Torch, 1)],
         summary: "2 KUM + 1 MESALE -> 2 S.ISIK",
+        requires_workbench: true,
     },
     CraftingRecipe {
         output: ItemKind::CoolLightBlock,
         output_qty: 2,
         inputs: &[(ItemKind::BasaltBlock, 2), (ItemKind::Lantern, 1)],
         summary: "2 BAZALT + 1 FENER -> 2 M.ISIK",
+        requires_workbench: true,
     },
     CraftingRecipe {
         output: ItemKind::EmeraldLightBlock,
         output_qty: 2,
         inputs: &[(ItemKind::GrassBlock, 2), (ItemKind::Lantern, 1)],
         summary: "2 CIMEN + 1 FENER -> 2 Z.ISIK",
+        requires_workbench: true,
+    },
+    CraftingRecipe {
+        output: ItemKind::Workbench,
+        output_qty: 1,
+        inputs: &[(ItemKind::WoodBlock, 4)],
+        summary: "4 AHSAP -> 1 MASA",
+        requires_workbench: false,
     },
 ];
 
@@ -515,6 +541,7 @@ pub struct InventoryState {
     pub hotbar: [Option<ItemKind>; 9],
     pub active_slot: usize,
     pub open: bool,
+    pub using_workbench: bool,
     pub hovered_item: Option<usize>,
     pub hovered_tray: Option<usize>,
     pub hovered_recipe: Option<usize>,
@@ -552,6 +579,7 @@ impl InventoryState {
             hotbar: [None; 9],
             active_slot: 0,
             open: false,
+            using_workbench: false,
             hovered_item: None,
             hovered_tray: None,
             hovered_recipe: None,
@@ -645,6 +673,10 @@ impl InventoryState {
         let Some(r) = CRAFTING_RECIPES.get(recipe_idx).copied() else {
             return false;
         };
+        if self.survival_mode && r.requires_workbench && !self.using_workbench {
+            self.set_toast("CALISMA MASASI GEREKLI!");
+            return false;
+        }
         if !self.can_craft(recipe_idx) {
             self.set_toast("YETERSIZ MALZEME");
             return false;
@@ -764,6 +796,9 @@ impl InventoryState {
             if recipe.inputs.is_empty() {
                 continue;
             }
+            if self.survival_mode && recipe.requires_workbench && !self.using_workbench {
+                continue;
+            }
             let uses_tray = recipe
                 .inputs
                 .iter()
@@ -787,6 +822,10 @@ impl InventoryState {
         let Some(r) = CRAFTING_RECIPES.get(recipe_idx).copied() else {
             return false;
         };
+        if self.survival_mode && r.requires_workbench && !self.using_workbench {
+            self.set_toast("CALISMA MASASI GEREKLI!");
+            return false;
+        }
         if r.inputs.is_empty()
             || !r
                 .inputs
@@ -1879,6 +1918,32 @@ pub fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, item: Ite
                 _ => 0,
             },
         ),
+        ItemKind::Workbench => blit_sprite_14x14(
+            canvas,
+            x,
+            y,
+            [
+                "..............",
+                ".BBBBBBBBBBBB.",
+                ".BWWBWWWWBWWB.",
+                ".BBBBBBBBBBBB.",
+                ".BWWBWWWWBWWB.",
+                ".BBBBBBBBBBBB.",
+                "..WW......WW..",
+                "..WW......WW..",
+                "..WW......WW..",
+                "..WW......WW..",
+                "..BB......BB..",
+                "..BB......BB..",
+                "..............",
+                "..............",
+            ],
+            |b| match b {
+                b'B' => HUD_ICON_BARK,
+                b'W' => HUD_ICON_WOOD,
+                _ => 0,
+            },
+        ),
     }
 }
 
@@ -2692,7 +2757,7 @@ mod tests {
     #[test]
     fn test_combine_tray_progression_and_refund() {
         // 1. ItemKind indeksleri (0..17), yerleştirilebilirlik ve alet güçleri
-        assert_eq!(ALL_ITEMS.len(), 20);
+        assert_eq!(ALL_ITEMS.len(), 21);
         for (i, &item) in ALL_ITEMS.iter().enumerate() {
             assert_eq!(item.index(), i);
             assert_eq!(ItemKind::from_index(i), Some(item));
@@ -2739,14 +2804,17 @@ mod tests {
         assert_eq!(inv.tray_count_of(ItemKind::Log), 0);
         assert_eq!(inv.count_of(ItemKind::Log), 1);
 
-        // 5. Ahşap -> Çubuk üret -> Ahşap + Çubuk tezgahta -> WoodAxe (2) ve WoodPickaxe (3) eşleşir!
+        // 5. Ahşap -> Çubuk (1) ve Çalışma Masası (12) el üretiminde eşleşir;
+        //    WoodAxe (2) ve WoodPickaxe (3) için Çalışma Masası (`using_workbench = true`) gerekir!
         assert!(inv.move_to_tray(ItemKind::WoodBlock));
-        assert_eq!(inv.matching_tray_recipes(), vec![1]);
+        assert_eq!(inv.matching_tray_recipes(), vec![1, 12]);
         assert!(inv.craft_from_tray(1));
         assert_eq!(inv.count_of(ItemKind::Stick), 4);
         assert_eq!(inv.tray_count_of(ItemKind::WoodBlock), 6);
 
         assert!(inv.move_to_tray(ItemKind::Stick));
+        assert!(!inv.matching_tray_recipes().contains(&2), "Masa acik degilken WoodAxe kilitli olmali");
+        inv.using_workbench = true;
         let matches = inv.matching_tray_recipes();
         assert!(matches.contains(&2), "WoodAxe tarifi eslesmeli: {matches:?}");
         assert!(matches.contains(&3), "WoodPickaxe tarifi eslesmeli: {matches:?}");
