@@ -205,9 +205,17 @@ impl EditableMicroWorld {
                         continue;
                     }
                     let (ckey, (lx, ly, lz)) = Self::voxel_to_chunk_local(vx, vy, vz);
-                    let Some(ch) = self.chunks.get_mut(&ckey) else {
-                        continue;
-                    };
+                    let seed = self.seed;
+                    let ch = self.chunks.entry(ckey).or_insert_with(|| {
+                        crate::greedy_mesher::generate_landscape_chunk(
+                            ckey.0,
+                            ckey.1,
+                            ckey.2,
+                            MICRO_VOXEL_M,
+                            seed,
+                            false,
+                        )
+                    });
                     let m = ch.get(lx + 1, ly + 1, lz + 1);
                     if m == material::AIR || m == material::WATER {
                         continue;
@@ -253,17 +261,25 @@ impl EditableMicroWorld {
                                     continue;
                                 }
                                 let nkey = (cx + ncx, cy + ncy, cz + ncz);
-                                if let Some(nch) = self.chunks.get_mut(&nkey) {
-                                    let nlx = (lx as i32 + 1 - ncx * cs) as usize;
-                                    let nly = (ly as i32 + 1 - ncy * cs) as usize;
-                                    let nlz = (lz as i32 + 1 - ncz * cs) as usize;
-                                    if nlx <= GREEDY_CHUNK_SIZE + 1
-                                        && nly <= GREEDY_CHUNK_SIZE + 1
-                                        && nlz <= GREEDY_CHUNK_SIZE + 1
-                                    {
-                                        nch.set(nlx, nly, nlz, material::AIR);
-                                        dirty_keys.insert(nkey);
-                                    }
+                                let nch = self.chunks.entry(nkey).or_insert_with(|| {
+                                    crate::greedy_mesher::generate_landscape_chunk(
+                                        nkey.0,
+                                        nkey.1,
+                                        nkey.2,
+                                        MICRO_VOXEL_M,
+                                        seed,
+                                        false,
+                                    )
+                                });
+                                let nlx = (lx as i32 + 1 - ncx * cs) as usize;
+                                let nly = (ly as i32 + 1 - ncy * cs) as usize;
+                                let nlz = (lz as i32 + 1 - ncz * cs) as usize;
+                                if nlx <= GREEDY_CHUNK_SIZE + 1
+                                    && nly <= GREEDY_CHUNK_SIZE + 1
+                                    && nlz <= GREEDY_CHUNK_SIZE + 1
+                                {
+                                    nch.set(nlx, nly, nlz, material::AIR);
+                                    dirty_keys.insert(nkey);
                                 }
                             }
                         }
