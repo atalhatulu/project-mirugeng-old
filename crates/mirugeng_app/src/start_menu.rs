@@ -65,7 +65,17 @@ pub fn start_menu_hit_test(
             None
         }
         StartScreen::NewWorld => {
-            let rects = [(94, 42), (166, 42), (226, 38), (292, 46), (354, 40)];
+            let rects = [
+                (68, 34),  // 0: Dünya adı
+                (122, 34), // 1: Seed
+                (162, 30), // 2: Rastgele seed
+                (200, 32), // 3: Boyut (km)
+                (238, 32), // 4: Deniz oranı
+                (276, 32), // 5: Biyom modu
+                (314, 32), // 6: Dağ şiddeti
+                (356, 42), // 7: Dünyayı oluştur
+                (406, 36), // 8: Geri
+            ];
             for (i, &(y0, h)) in rects.iter().enumerate() {
                 if ly >= y0 && ly < y0 + h {
                     return Some(i);
@@ -152,21 +162,22 @@ pub fn draw_new_world_menu(
     canvas: &mut DebugHudCanvas,
     name_buf: &str,
     seed_buf: &str,
+    cfg: mirugeng_voxel::WorldGenConfig,
     active_field: NewWorldField,
     hovered_idx: Option<usize>,
 ) {
-    canvas.draw_panel_frame("YENI DUNYA OLUSTUR", Some("GEZEGEN ADI VE TOHUM BELIRLE"));
+    canvas.draw_panel_frame("YENI DUNYA OLUSTUR", Some("BOYUT, DENIZ, BIYOM VE DAG AYARLARI"));
 
     // 0: Dünya Adı kutusu
-    canvas.draw_text_at(24, 76, "DUNYA ADI:", HUD_MUTED, 1);
+    canvas.draw_text_at(24, 54, "DUNYA ADI:", HUD_MUTED, 1);
     let name_focused = active_field == NewWorldField::Name;
     let name_bg = if hovered_idx == Some(0) { HUD_BTN_HOVER } else { HUD_INPUT_BG };
-    canvas.fill_rect(24, 94, 464, 42, name_bg);
+    canvas.fill_rect(24, 68, 464, 34, name_bg);
     canvas.draw_rect_border(
         24,
-        94,
+        68,
         464,
-        42,
+        34,
         2,
         if name_focused { HUD_CYAN } else { HUD_BORDER },
     );
@@ -175,18 +186,18 @@ pub fn draw_new_world_menu(
     } else {
         name_buf.to_string()
     };
-    canvas.draw_text_at(38, 107, &name_disp, HUD_WHITE, 2);
+    canvas.draw_text_at(36, 78, &name_disp, HUD_WHITE, 2);
 
     // 1: Seed kutusu
-    canvas.draw_text_at(24, 148, "SEED (BOS = RASTGELE):", HUD_MUTED, 1);
+    canvas.draw_text_at(24, 108, "SEED (BOS = RASTGELE):", HUD_MUTED, 1);
     let seed_focused = active_field == NewWorldField::Seed;
     let seed_bg = if hovered_idx == Some(1) { HUD_BTN_HOVER } else { HUD_INPUT_BG };
-    canvas.fill_rect(24, 166, 464, 42, seed_bg);
+    canvas.fill_rect(24, 122, 464, 34, seed_bg);
     canvas.draw_rect_border(
         24,
-        166,
+        122,
         464,
-        42,
+        34,
         2,
         if seed_focused { HUD_CYAN } else { HUD_BORDER },
     );
@@ -198,8 +209,8 @@ pub fn draw_new_world_menu(
         seed_buf.to_string()
     };
     canvas.draw_text_at(
-        38,
-        179,
+        36,
+        132,
         &seed_disp,
         if seed_buf.is_empty() && !seed_focused { HUD_GOLD } else { HUD_WHITE },
         2,
@@ -207,9 +218,9 @@ pub fn draw_new_world_menu(
 
     canvas.draw_button(
         24,
-        226,
+        162,
         464,
-        38,
+        30,
         "RASTGELE SEED URET",
         None,
         hovered_idx == Some(2),
@@ -217,22 +228,62 @@ pub fn draw_new_world_menu(
     );
     canvas.draw_button(
         24,
-        292,
+        200,
         464,
-        46,
+        32,
+        "DUNYA BOYUTU",
+        Some((cfg.size_label(), HUD_CYAN)),
+        hovered_idx == Some(3),
+        HUD_WHITE,
+    );
+    canvas.draw_button(
+        24,
+        238,
+        464,
+        32,
+        "DENIZ ORANI",
+        Some((cfg.sea_label(), HUD_CYAN)),
+        hovered_idx == Some(4),
+        HUD_WHITE,
+    );
+    canvas.draw_button(
+        24,
+        276,
+        464,
+        32,
+        "BIYOM MODU",
+        Some((cfg.biome_label(), HUD_GREEN)),
+        hovered_idx == Some(5),
+        HUD_WHITE,
+    );
+    canvas.draw_button(
+        24,
+        314,
+        464,
+        32,
+        "DAG SIDDETI",
+        Some((cfg.mountain_label(), HUD_GOLD)),
+        hovered_idx == Some(6),
+        HUD_WHITE,
+    );
+    canvas.draw_button(
+        24,
+        356,
+        464,
+        42,
         "DUNYAYI OLUSTUR ->",
         Some(("INIS SEC", HUD_CYAN)),
-        hovered_idx == Some(3),
+        hovered_idx == Some(7),
         HUD_GREEN,
     );
     canvas.draw_button(
         24,
-        354,
+        406,
         464,
-        40,
+        36,
         "<< GERI",
         None,
-        hovered_idx == Some(4),
+        hovered_idx == Some(8),
         HUD_MUTED,
     );
 

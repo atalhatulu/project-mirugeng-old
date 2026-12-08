@@ -31,6 +31,7 @@ pub struct SavedWorld {
     pub counts: Vec<u32>,
     pub objects: Vec<SavedObject>,
     pub chopped_trees: Vec<(i32, i32)>,
+    pub world_gen_cfg: mirugeng_voxel::WorldGenConfig,
 }
 
 impl SavedWorld {
@@ -55,6 +56,13 @@ impl SavedWorld {
             self.updated_epoch,
             if self.survival_mode { 1 } else { 0 },
         );
+        out.push_str(&format!(
+            "wgen={},{},{},{}\n",
+            self.world_gen_cfg.size_idx,
+            self.world_gen_cfg.sea_idx,
+            self.world_gen_cfg.biome_idx,
+            self.world_gen_cfg.mountain_idx
+        ));
         if !self.hotbar.is_empty() {
             let hb: Vec<String> = self.hotbar.iter().map(|v| v.to_string()).collect();
             out.push_str(&format!("hotbar={}\n", hb.join(",")));
@@ -90,6 +98,7 @@ impl SavedWorld {
         let mut counts = Vec::new();
         let mut objects = Vec::new();
         let mut chopped_trees = Vec::new();
+        let mut world_gen_cfg = mirugeng_voxel::WorldGenConfig::default();
 
         for line in raw.lines() {
             let Some((k, v)) = line.split_once('=') else {
@@ -148,6 +157,20 @@ impl SavedWorld {
                         }
                     }
                 }
+                "wgen" => {
+                    let p: Vec<u8> = v
+                        .split(',')
+                        .filter_map(|s| s.trim().parse::<u8>().ok())
+                        .collect();
+                    if p.len() >= 4 {
+                        world_gen_cfg = mirugeng_voxel::WorldGenConfig {
+                            size_idx: p[0] % mirugeng_voxel::WorldGenConfig::SIZE_COUNT,
+                            sea_idx: p[1] % mirugeng_voxel::WorldGenConfig::SEA_COUNT,
+                            biome_idx: p[2] % mirugeng_voxel::WorldGenConfig::BIOME_COUNT,
+                            mountain_idx: p[3] % mirugeng_voxel::WorldGenConfig::MOUNTAIN_COUNT,
+                        };
+                    }
+                }
                 _ => {}
             }
         }
@@ -168,6 +191,7 @@ impl SavedWorld {
             counts,
             objects,
             chopped_trees,
+            world_gen_cfg,
         })
     }
 }
@@ -262,6 +286,12 @@ mod tests {
                 scale: 0.5,
             }],
             chopped_trees: vec![(104, -40), (-12, 88)],
+            world_gen_cfg: mirugeng_voxel::WorldGenConfig {
+                size_idx: 1,
+                sea_idx: 2,
+                biome_idx: 1,
+                mountain_idx: 2,
+            },
         };
         let w2 = SavedWorld {
             slug: sanitize_slug("Ikinci Dunya"),
@@ -279,6 +309,7 @@ mod tests {
             counts: Vec::new(),
             objects: Vec::new(),
             chopped_trees: Vec::new(),
+            world_gen_cfg: mirugeng_voxel::WorldGenConfig::default(),
         };
         save_world_in(&dir, &w1).unwrap();
         save_world_in(&dir, &w2).unwrap();

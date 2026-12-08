@@ -31,6 +31,7 @@ impl MirugengApp {
                     &mut self.hud_canvas,
                     &self.new_name_buf,
                     &self.new_seed_buf,
+                    self.new_world_cfg,
                     self.active_field,
                     self.hovered_menu_idx,
                 );
@@ -130,8 +131,27 @@ impl MirugengApp {
                 2 => {
                     self.new_seed_buf = self.next_random_seed().to_string();
                 }
-                3 => self.begin_landing_selection(),
+                3 => {
+                    self.new_world_cfg.size_idx =
+                        (self.new_world_cfg.size_idx + 1) % mirugeng_voxel::WorldGenConfig::SIZE_COUNT;
+                }
                 4 => {
+                    self.new_world_cfg.sea_idx =
+                        (self.new_world_cfg.sea_idx + 1) % mirugeng_voxel::WorldGenConfig::SEA_COUNT;
+                }
+                5 => {
+                    self.new_world_cfg.biome_idx =
+                        (self.new_world_cfg.biome_idx + 1) % mirugeng_voxel::WorldGenConfig::BIOME_COUNT;
+                }
+                6 => {
+                    self.new_world_cfg.mountain_idx = (self.new_world_cfg.mountain_idx + 1)
+                        % mirugeng_voxel::WorldGenConfig::MOUNTAIN_COUNT;
+                }
+                7 => {
+                    mirugeng_voxel::set_active_world_gen_config(self.new_world_cfg);
+                    self.begin_landing_selection();
+                }
+                8 => {
                     self.start_screen = Some(StartScreen::Home);
                     self.hovered_menu_idx = None;
                 }

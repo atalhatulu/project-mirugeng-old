@@ -60,6 +60,7 @@ impl MirugengApp {
                 v.sort_unstable();
                 v
             },
+            world_gen_cfg: mirugeng_voxel::active_world_gen_config(),
         };
         if let Err(e) = save_world(&save) {
             eprintln!("[Mirugeng] Dunya kayit hatasi: {e}");
@@ -67,7 +68,17 @@ impl MirugengApp {
     }
 
     pub(crate) fn land_at_selected_spot(&mut self) {
-        let (wx, wz) = self.landing_target_xz;
+        mirugeng_voxel::set_active_world_gen_config(self.new_world_cfg);
+        let (mut wx, mut wz) = self.landing_target_xz;
+        if let Some(rad_m) = self.new_world_cfg.radius_m() {
+            let max_r = rad_m * 0.55;
+            let d = (wx * wx + wz * wz).sqrt();
+            if d > max_r && d > 1.0 {
+                let s = max_r / d;
+                wx *= s;
+                wz *= s;
+            }
+        }
         let surf_y =
             sample_landscape_height_m(wx, wz, self.seed).max(LANDSCAPE_WATER_Y_M + 1.5);
         self.player.feet_pos = glam::DVec3::new(wx as f64, surf_y as f64 + 1.5, wz as f64);
@@ -105,6 +116,8 @@ impl MirugengApp {
         let saved_counts = w.counts;
         let saved_objects = w.objects;
         let saved_trees = w.chopped_trees;
+        self.new_world_cfg = w.world_gen_cfg;
+        mirugeng_voxel::set_active_world_gen_config(w.world_gen_cfg);
         self.start_async_world_load(w.seed, true, false);
         self.trees.chopped.clear();
         for key in saved_trees {

@@ -1,6 +1,152 @@
 //! Prosedürel gürültü, gezegen iklimi, yükseklik haritası ve yeraltı mağara/kristal alanı.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use crate::greedy_mesher::LANDSCAPE_WATER_Y_M;
+
+/// Dünya oluşturma parametreleri (Boyut km, Deniz Oranı, Biyom Modu, Dağ Şiddeti).
+/// Tüm arka plan chunk işçileri ve shader-uyumlu yükseklik sorguları lock-free `AtomicU64` üzerinden okur.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorldGenConfig {
+    /// `0=2 KM`, `1=8 KM`, `2=32 KM`, `3=128 KM`, `4=SINIRSIZ`
+    pub size_idx: u8,
+    /// `0=AZ DENIZ`, `1=DENGELI`, `2=TAKIMADA`, `3=OKYANUS`
+    pub sea_idx: u8,
+    /// `0=TUM BIYOMLAR`, `1=ORMAN`, `2=TAYGA / KAR`, `3=COL / SAVAN`, `4=YAGMUR ORMANI`
+    pub biome_idx: u8,
+    /// `0=DUZ (0.55x)`, `1=NORMAL (1.0x)`, `2=DIK DAGLAR (1.45x)`
+    pub mountain_idx: u8,
+}
+
+impl Default for WorldGenConfig {
+    fn default() -> Self {
+        Self {
+            size_idx: 4,     // SINIRSIZ
+            sea_idx: 1,      // DENGELI
+            biome_idx: 0,    // TUM BIYOMLAR
+            mountain_idx: 1, // NORMAL
+        }
+    }
+}
+
+impl WorldGenConfig {
+    pub const SIZE_COUNT: u8 = 5;
+    pub const SEA_COUNT: u8 = 4;
+    pub const BIOME_COUNT: u8 = 5;
+    pub const MOUNTAIN_COUNT: u8 = 3;
+
+    #[inline]
+    pub const fn is_default(self) -> bool {
+        self.size_idx == 4 && self.sea_idx == 1 && self.biome_idx == 0 && self.mountain_idx == 1
+    }
+
+    #[inline]
+    pub const fn pack(self) -> u64 {
+        (self.size_idx as u64)
+            | ((self.sea_idx as u64) << 8)
+            | ((self.biome_idx as u64) << 16)
+            | ((self.mountain_idx as u64) << 24)
+    }
+
+    #[inline]
+    pub const fn unpack(bits: u64) -> Self {
+        Self {
+            size_idx: ((bits & 0xFF) as u8) % Self::SIZE_COUNT,
+            sea_idx: (((bits >> 8) & 0xFF) as u8) % Self::SEA_COUNT,
+            biome_idx: (((bits >> 16) & 0xFF) as u8) % Self::BIOME_COUNT,
+            mountain_idx: (((bits >> 24) & 0xFF) as u8) % Self::MOUNTAIN_COUNT,
+        }
+    }
+
+    #[inline]
+    pub const fn radius_m(self) -> Option<f32> {
+        match self.size_idx {
+            0 => Some(1_000.0),  // 2 KM çap
+            1 => Some(4_000.0),  // 8 KM çap
+            2 => Some(16_000.0), // 32 KM çap
+            3 => Some(64_000.0), // 128 KM çap
+            _ => None,           // SINIRSIZ
+        }
+    }
+
+    #[inline]
+    pub const fn terrain_sea_offset_m(self) -> f32 {
+        match self.sea_idx {
+            0 => 28.0,  // AZ DENIZ (arazi +28 m yukarı)
+            1 => 0.0,   // DENGELI
+            2 => -24.0, // TAKIMADA
+            _ => -46.0, // OKYANUS
+        }
+    }
+
+    #[inline]
+    pub const fn mountain_scale(self) -> f32 {
+        match self.mountain_idx {
+            0 => 0.55,
+            1 => 1.0,
+            _ => 1.45,
+        }
+    }
+
+    #[inline]
+    pub const fn size_label(self) -> &'static str {
+        match self.size_idx {
+            0 => "2 KM (ADA)",
+            1 => "8 KM (BOLGE)",
+            2 => "32 KM (KITA)",
+            3 => "128 KM (DEV)",
+            _ => "SINIRSIZ",
+        }
+    }
+
+    #[inline]
+    pub const fn sea_label(self) -> &'static str {
+        match self.sea_idx {
+            0 => "AZ DENIZ",
+            1 => "DENGELI",
+            2 => "TAKIMADA",
+            _ => "OKYANUS",
+        }
+    }
+
+    #[inline]
+    pub const fn biome_label(self) -> &'static str {
+        match self.biome_idx {
+            0 => "TUM BIYOMLAR",
+            1 => "ORMAN",
+            2 => "TAYGA / KAR",
+            3 => "COL / SAVAN",
+            _ => "YAGMUR ORMANI",
+        }
+    }
+
+    #[inline]
+    pub const fn mountain_label(self) -> &'static str {
+        match self.mountain_idx {
+            0 => "DUZ (0.55X)",
+            1 => "NORMAL (1.0X)",
+            _ => "DIK (1.45X)",
+        }
+    }
+}
+
+static ACTIVE_WORLD_GEN_CONFIG: AtomicU64 = AtomicU64::new(WorldGenConfig {
+    size_idx: 4,
+    sea_idx: 1,
+    biome_idx: 0,
+    mountain_idx: 1,
+}
+.pack());
+
+#[inline]
+pub fn set_active_world_gen_config(cfg: WorldGenConfig) {
+    ACTIVE_WORLD_GEN_CONFIG.store(cfg.pack(), Ordering::Relaxed);
+}
+
+#[inline]
+pub fn active_world_gen_config() -> WorldGenConfig {
+    WorldGenConfig::unpack(ACTIVE_WORLD_GEN_CONFIG.load(Ordering::Relaxed))
+}
 use crate::{hash3_f32, material};
 
 #[inline]
@@ -561,6 +707,23 @@ pub(crate) fn sample_landscape_full_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
             smoothstep_f32(0.95, 1.08, r_norm) * (1.0 - smoothstep_f32(1.18, 1.36, r_norm));
         if rim_guard > 0.001 {
             h = h.max(lake_y + 1.25 * rim_guard);
+        }
+    }
+
+    let cfg = active_world_gen_config();
+    if !cfg.is_default() {
+        let m_scale = cfg.mountain_scale();
+        if (m_scale - 1.0).abs() > 0.001 && h > LANDSCAPE_WATER_Y_M {
+            h = LANDSCAPE_WATER_Y_M + (h - LANDSCAPE_WATER_Y_M) * m_scale;
+        }
+        h += cfg.terrain_sea_offset_m();
+        if let Some(rad_m) = cfg.radius_m() {
+            let dist = (wx * wx + wz * wz).sqrt();
+            if dist > rad_m * 0.78 {
+                let fall = smoothstep_f32(rad_m * 0.78, rad_m, dist);
+                h = h * (1.0 - fall) + 18.0 * fall;
+                local_water_y = LANDSCAPE_WATER_Y_M;
+            }
         }
     }
 

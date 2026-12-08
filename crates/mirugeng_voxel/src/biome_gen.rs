@@ -19,6 +19,13 @@ pub enum BiomeId {
 /// İklim parametrelerinden (`abs_lat`, `temp`, `moisture`) tek merkezli biyom seçimi.
 #[inline]
 pub fn classify_biome(abs_lat: f32, temp: f32, moisture: f32) -> BiomeId {
+    match crate::terrain_noise::active_world_gen_config().biome_idx {
+        1 => return BiomeId::TemperateForest,
+        2 => return BiomeId::Taiga,
+        3 => return if moisture < 0.30 { BiomeId::Desert } else { BiomeId::Savanna },
+        4 => return BiomeId::Jungle,
+        _ => {}
+    }
     if abs_lat > 0.955 || temp < 0.16 {
         BiomeId::Tundra
     } else if moisture < 0.24 && temp > 0.56 {
