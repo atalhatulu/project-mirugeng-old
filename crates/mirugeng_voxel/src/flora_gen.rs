@@ -372,7 +372,11 @@ pub fn generate_flora_around(
 
                 let grove = grove_noise(wx_f, wz_f, seed);
                 let patch = grove_noise(wx_f * 3.1, wz_f * 3.1, seed ^ 0xF10E);
-                let density = (0.42 + moist * 0.42 + grove * 0.22).clamp(0.28, 0.92);
+                // Her yeri eşit çimenle kaplamak yerine doğal öbekler + açık çayır boşlukları bırak!
+                if patch < 0.44 && grove < 0.52 {
+                    continue;
+                }
+                let density = (0.22 + moist * 0.26 + grove * 0.16).clamp(0.16, 0.56);
                 if prob > density {
                     continue;
                 }
@@ -535,10 +539,10 @@ pub fn generate_flora_around(
                         pos_scale: [rx, ground_y, rz, scale],
                         rot_color: [yaw, tint[0], tint[1], tint[2]],
                     });
-                    // Yakın mesafede (< 20 m) gür çayır örtüsü (1-2 ekstra tutam -> 1080p 60 FPS dostu!)
+                    // Yalnızca yoğun çayır öbeklerinin merkezinde (< 14 m) tek ek tutam
                     let dist2_g = rx * rx + rz * rz;
-                    if dist2_g < 20.0 * 20.0 {
-                        let extra_tufts = if dist2_g < 12.0 * 12.0 { 2 } else { 1 };
+                    if patch > 0.68 && dist2_g < 14.0 * 14.0 {
+                        let extra_tufts = 1;
                         for _ in 0..extra_tufts {
                             let ox = (rand_u64(&mut h_rng) - 0.5) * 1.45;
                             let oz = (rand_u64(&mut h_rng) - 0.5) * 1.45;
