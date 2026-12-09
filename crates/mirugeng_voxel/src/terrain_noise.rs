@@ -471,6 +471,23 @@ pub fn sample_local_water_y_m(wx: f32, wz: f32, seed: u64) -> f32 {
 }
 
 #[inline]
+fn mc_spline(x: f32, knots: &[(f32, f32)]) -> f32 {
+    if x <= knots[0].0 {
+        return knots[0].1;
+    }
+    for w in knots.windows(2) {
+        let (x0, y0) = w[0];
+        let (x1, y1) = w[1];
+        if x <= x1 {
+            let t = ((x - x0) / (x1 - x0).max(1e-6)).clamp(0.0, 1.0);
+            let s = t * t * (3.0 - 2.0 * t);
+            return y0 + (y1 - y0) * s;
+        }
+    }
+    knots[knots.len() - 1].1
+}
+
+#[inline]
 fn sample_unmodified_terrain_m(
     wx: f32,
     wz: f32,
@@ -487,16 +504,58 @@ fn sample_unmodified_terrain_m(
 
     let land_mask = ((base_e - (LANDSCAPE_WATER_Y_M - 2.0)) / 18.0).clamp(0.0, 1.0);
 
-    // 1. Tektonik levha içi: sakin ovalar ve nazik tepeler (30..85 m)
+    // 1. Tektonik levha içi: sakin ovalar ve nazik tepeler
     let hills = if land_mask > 0.001 {
         let h_broad = ((shared_fbm2(px * 0.00045 + 6.4, pz * 0.00045 - 3.8, 3) - 0.28) / 0.46)
             .clamp(0.0, 1.0);
         let h_ridge = ((shared_soft_ridged2(px * 0.0012 - 2.2, pz * 0.0012 + 5.1, 3) - 0.28)
             / 0.50)
             .clamp(0.0, 1.0);
-        (h_broad * 52.0 + h_ridge.powf(1.4) * 32.0) * land_mask
+        (h_broad * 34.0 + h_ridge.powf(1.4) * 22.0) * land_mask
     } else {
         0.0
+    };
+
+    // 1b. MC 1.18+ tarzı yerel Erosion + Peaks & Valleys (PV) kırık spline rölyefi (150..350 m ölçekte vadiler, platolar, sivri sırtlar)
+    let (mc_relief, erosion) = if land_mask > 0.001 {
+        let inland = smoothstep_f32(0.10, 0.72, land_mask);
+        let erosion = shared_fbm2(px * 0.0019 + 13.7, pz * 0.0019 - 8.3, 3).clamp(0.0, 1.0);
+        let weird = shared_fbm2(px * 0.0035 + 9.3, pz * 0.0035 - 4.7, 3) * 2.0 - 1.0;
+        let pv = (1.0 - (3.0 * weird.abs() - 2.0).abs()).clamp(-1.0, 1.0);
+        const PLAINS_KNOTS: [(f32, f32); 5] = [
+            (-1.0, -5.0),
+            (-0.55, -2.0),
+            (0.0, 2.0),
+            (0.55, 8.0),
+            (1.0, 14.0),
+        ];
+        const HILLS_KNOTS: [(f32, f32); 6] = [
+            (-1.0, -10.0),
+            (-0.52, -3.0),
+            (0.12, 6.0),
+            (0.38, 40.0),
+            (0.72, 48.0),
+            (1.0, 62.0),
+        ];
+        const PEAKS_KNOTS: [(f32, f32); 6] = [
+            (-1.0, -12.0),
+            (-0.45, 2.0),
+            (0.05, 34.0),
+            (0.45, 78.0),
+            (0.78, 108.0),
+            (1.0, 132.0),
+        ];
+        let plains_w = smoothstep_f32(0.56, 0.72, erosion);
+        let peaks_w = 1.0 - smoothstep_f32(0.24, 0.42, erosion);
+        let hills_w = (1.0 - plains_w - peaks_w).max(0.0);
+        let crag = shared_soft_ridged2(px * 0.0072 - 5.4, pz * 0.0072 + 2.9, 2);
+        let h_plains = mc_spline(pv, &PLAINS_KNOTS);
+        let h_hills = mc_spline(pv, &HILLS_KNOTS) + crag * 6.0 * smoothstep_f32(0.20, 0.75, pv);
+        let h_peaks = mc_spline(pv, &PEAKS_KNOTS) + crag * 18.0 * smoothstep_f32(0.0, 0.85, pv);
+        let raw = (h_plains * plains_w + h_hills * hills_w + h_peaks * peaks_w) * inland;
+        (raw, erosion)
+    } else {
+        (0.0, 0.5)
     };
 
     // 2. Tektonik Çarpışma / Dalma-Batma Sıradağları (deniz üstü 0..360 m oynanabilir, tırmanılabilir Alp zirveleri!)
@@ -535,15 +594,21 @@ fn sample_unmodified_terrain_m(
         0.0
     };
 
-    let rolling = fbm2(wx * 0.0038, wz * 0.0038, seed ^ 0x2222, 3);
+    let rolling = fbm2(wx * 0.0052, wz * 0.0052, seed ^ 0x2222, 3);
+    let rolling_amp = 14.0 * (1.15 - erosion * 0.65);
     let micro = if with_micro {
         fbm2(wx * 0.036, wz * 0.036, seed ^ 0x3333, 2)
     } else {
         0.5
     };
-    let h_macro = base_e + hills + alpine_h + canyon_h;
+    let base_macro = base_e + hills + alpine_h + canyon_h;
+    let h_macro = if mc_relief < 0.0 && base_macro > LANDSCAPE_WATER_Y_M + 1.5 {
+        (base_macro + mc_relief).max(LANDSCAPE_WATER_Y_M + 1.5)
+    } else {
+        base_macro + mc_relief
+    };
     let h_unmod =
-        h_macro + (rolling - 0.5) * 18.0 * land_mask + (micro - 0.5) * 1.6 * land_mask;
+        h_macro + (rolling - 0.5) * rolling_amp * land_mask + (micro - 0.5) * 1.6 * land_mask;
     (h_unmod, h_macro, s, land_mask, rolling)
 }
 
