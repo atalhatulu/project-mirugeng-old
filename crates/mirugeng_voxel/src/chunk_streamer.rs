@@ -455,10 +455,12 @@ pub struct InfiniteChunkStreamer {
     last_centers: [(i32, i32, i32); LOD_COUNT],
     last_zoom_centers: Option<[(i32, i32, i32); 3]>,
     last_fwd_xz: Vec3,
+    smoothed_fwd_xz: Vec3,
     lod_quality: u8,
     lod_radii: [i32; LOD_COUNT],
     forward_shift_ratio: f32,
     last_effective_quality: u8,
+    last_min_lod: u8,
     quality_dirty: bool,
     initialized: bool,
     last_player_underground: bool,
@@ -555,10 +557,12 @@ impl InfiniteChunkStreamer {
             last_centers: [(i32::MAX, i32::MAX, i32::MAX); LOD_COUNT],
             last_zoom_centers: None,
             last_fwd_xz: Vec3::Z,
+            smoothed_fwd_xz: Vec3::Z,
             lod_quality: 1, // Varsayılan ORTA (~6.1 km ufuk)
             lod_radii: lod_preset_radii(1),
             forward_shift_ratio: 0.35,
             last_effective_quality: 1,
+            last_min_lod: 0,
             quality_dirty: false,
             initialized: false,
             last_player_underground: false,
@@ -622,24 +626,74 @@ impl InfiniteChunkStreamer {
             self.lod_quality
         };
         let fwd_xz = Vec3::new(cam_forward.x, 0.0, cam_forward.z).normalize_or_zero();
+        if fwd_xz.length_squared() > 0.01 {
+            if !self.initialized {
+                self.smoothed_fwd_xz = fwd_xz;
+            } else {
+                self.smoothed_fwd_xz = self.smoothed_fwd_xz.lerp(fwd_xz, 0.08).normalize_or_zero();
+            }
+        }
+        let shift_dir = if self.smoothed_fwd_xz.length_squared() > 0.01 {
+            self.smoothed_fwd_xz
+        } else {
+            fwd_xz
+        };
         // Yüksekte uçarken ince LOD'ların boş gökyüzünde kalmasını önle: zemin yüksekliğine çıpala!
         let ground_y =
             sample_landscape_height_m(player_pos.x, player_pos.z, self.seed).max(LANDSCAPE_WATER_Y_M);
+        let agl = (player_pos.y - ground_y).max(0.0);
+        let min_active_lod: u8 = match self.last_min_lod {
+            0 => {
+                if agl > 135.0 {
+                    2
+                } else if agl > 55.0 {
+                    1
+                } else {
+                    0
+                }
+            }
+            1 => {
+                if agl > 135.0 {
+                    2
+                } else if agl < 42.0 {
+                    0
+                } else {
+                    1
+                }
+            }
+            _ => {
+                if agl < 42.0 {
+                    0
+                } else if agl < 110.0 {
+                    1
+                } else {
+                    2
+                }
+            }
+        };
+        let min_lod_changed = min_active_lod != self.last_min_lod;
         let anchor_y = player_pos.y.min(ground_y + 18.0).max(MIN_WORLD_Y_M);
         let mut centers = [(0i32, 0i32, 0i32); LOD_COUNT];
         for lod in 0..LOD_COUNT {
             let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
             let min_cy = (MIN_WORLD_Y_M / span).floor() as i32;
             // Bakış yönüne hafif öne kaydırma (ayarlardan değiştirilebilir)
-            let forward_shift_m = if lod <= 6 {
-                let (rx0, rx1) = lod_aligned_xz_range_r(lod, 0, self.lod_radii[lod]);
-                let half_span_m = ((rx1 - rx0 + 1) as f32 * 0.5) * span;
-                half_span_m * self.forward_shift_ratio
+            let shift_ratio = if lod <= 1 {
+                self.forward_shift_ratio.min(0.20)
+            } else if lod <= 6 {
+                (self.forward_shift_ratio * 1.65).clamp(0.0, 0.65)
             } else {
                 0.0
             };
-            let cx_pos = player_pos.x + fwd_xz.x * forward_shift_m;
-            let cz_pos = player_pos.z + fwd_xz.z * forward_shift_m;
+            let forward_shift_m = if shift_ratio > 0.0 {
+                let (rx0, rx1) = lod_aligned_xz_range_r(lod, 0, self.lod_radii[lod]);
+                let half_span_m = ((rx1 - rx0 + 1) as f32 * 0.5) * span;
+                half_span_m * shift_ratio
+            } else {
+                0.0
+            };
+            let cx_pos = player_pos.x + shift_dir.x * forward_shift_m;
+            let cz_pos = player_pos.z + shift_dir.z * forward_shift_m;
             centers[lod] = (
                 (cx_pos / span).floor() as i32,
                 ((anchor_y / span).floor() as i32).max(min_cy),
@@ -707,7 +761,9 @@ impl InfiniteChunkStreamer {
                         }
                     }
                 }
-                if in_box(col_bounds_map, key, centers[lod as usize], quality) {
+                if lod >= min_active_lod
+                    && in_box(col_bounds_map, key, centers[lod as usize], quality)
+                {
                     return true;
                 }
                 if lod < 3 {
@@ -725,8 +781,11 @@ impl InfiniteChunkStreamer {
         let quality_changed =
             !self.initialized || self.quality_dirty || quality != self.last_effective_quality;
         let zoom_changed = zoom_centers != self.last_zoom_centers;
-        let centers_changed =
-            quality_changed || underground_changed || centers != self.last_centers || zoom_changed;
+        let centers_changed = quality_changed
+            || underground_changed
+            || min_lod_changed
+            || centers != self.last_centers
+            || zoom_changed;
         let turned = fwd_xz.dot(self.last_fwd_xz) < 0.90;
 
         // Merkez, LOD kalitesi, Z zoom odağı veya bakış yönü (~25°) değiştiyse arkada kalanları boşalt ve önündekileri kuyruğa al!
@@ -761,6 +820,9 @@ impl InfiniteChunkStreamer {
                 // Önce tüm sütun sınırları (col_bounds) doldurulur ki make_stream_job içinde all_lod0_children_loaded doğru çalışsın!
                 let seed = self.seed;
                 let col_bounds = &mut self.col_bounds;
+                if min_lod_changed {
+                    col_bounds.retain(|&(l, _, _), _| l >= min_active_lod);
+                }
                 let loaded = &self.loaded;
                 let pending = &mut self.pending;
                 let mut enqueue_box = |lod: usize, center: (i32, i32, i32), q_use: u8, clear_lod: bool| {
@@ -912,7 +974,14 @@ impl InfiniteChunkStreamer {
                 };
 
                 for lod in 0..LOD_COUNT {
-                    if quality_changed || underground_changed || centers[lod] != self.last_centers[lod] {
+                    if lod < min_active_lod as usize {
+                        continue;
+                    }
+                    if quality_changed
+                        || underground_changed
+                        || min_lod_changed
+                        || centers[lod] != self.last_centers[lod]
+                    {
                         enqueue_box(lod, centers[lod], quality, true);
                     }
                 }
@@ -961,6 +1030,7 @@ impl InfiniteChunkStreamer {
                 self.quality_dirty = false;
                 self.last_player_underground = player_underground;
                 self.last_effective_quality = quality;
+                self.last_min_lod = min_active_lod;
                 self.last_centers = centers;
                 self.last_zoom_centers = zoom_centers;
             }
@@ -1487,5 +1557,36 @@ mod tests {
             tick.visible_pending_count + tick.unseen_pending_count,
             tick.pending_count
         );
+    }
+
+    #[test]
+    fn test_high_altitude_skips_lod0_and_shifts_mid_lods_forward() {
+        let seed = 421337u64;
+        let wx = 0.0f32;
+        let wz = 0.0f32;
+        let ground_y = sample_landscape_height_m(wx, wz, seed).max(LANDSCAPE_WATER_Y_M);
+        let pos = Vec3::new(wx, ground_y + 175.0, wz);
+        let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
+        let _tick = streamer.update(pos, Vec3::Z, None, 0);
+
+        assert_eq!(streamer.last_min_lod, 2, "175 m AGL ucusunda LOD 0 ve LOD 1 atlanmali");
+        assert!(
+            streamer.pending.iter().all(|&(lod, _, _, _)| lod >= 2),
+            "Yuksek irtifada pending icinde lod < 2 olmamali"
+        );
+        assert!(
+            streamer.pending.iter().any(|&(lod, _, _, _)| lod == 2),
+            "LOD 2 chunk'lari yuklenmis/kuyrukta olmali"
+        );
+
+        for lod in 2..=6 {
+            let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
+            let base_cz = (wz / span).floor() as i32;
+            assert!(
+                streamer.last_centers[lod].2 > base_cz,
+                "LOD {lod} merkezi (+Z bakis yonune) ileri kaymis olmali: center_cz={}, base_cz={base_cz}",
+                streamer.last_centers[lod].2
+            );
+        }
     }
 }
