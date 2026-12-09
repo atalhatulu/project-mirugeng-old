@@ -617,7 +617,7 @@ impl VoxelMeshPipeline {
         );
 
         // 0.5 GPU Compute Frustum + Hi-Z Occlusion Culling (F7 dondurmada da donmuş cull_vp + Hi-Z ile çalışır!)
-        self.hiz_cull.dispatch_cull(
+        let (gpu_visible_draws, hiz_culled_draws) = self.hiz_cull.dispatch_cull(
             ctx,
             cmd,
             frame_slot,
@@ -628,6 +628,8 @@ impl VoxelMeshPipeline {
             indirect_buf,
             view_proj,
         );
+        stats.gpu_visible_draws = gpu_visible_draws;
+        stats.hiz_culled_draws = hiz_culled_draws;
 
         self.record_scene_pass(
             ctx,

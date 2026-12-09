@@ -38,10 +38,10 @@ pub const LOD_VOXEL_M: [f32; LOD_COUNT] = [
 #[inline]
 pub const fn lod_preset_radii(quality: u8) -> [i32; LOD_COUNT] {
     match quality {
-        0 => [2, 1, 1, 2, 2, 2, 2, 2, 2, 2],  // KISA (~4.1 km)
-        1 => [3, 2, 2, 2, 2, 2, 2, 3, 3, 3],  // ORTA (~6.1 km)
-        2 => [4, 3, 3, 3, 3, 3, 3, 3, 4, 6],  // YUKSEK (~12.3 km)
-        _ => [5, 3, 3, 3, 3, 3, 3, 4, 4, 12], // ULTRA (~24.6 km)
+        0 => [2, 1, 1, 2, 2, 2, 2, 2, 3, 3],  // KISA (~6.1 km)
+        1 => [3, 2, 2, 2, 2, 2, 3, 3, 4, 5],  // ORTA (~10.2 km)
+        2 => [4, 3, 3, 3, 3, 3, 3, 4, 5, 7],  // YUKSEK (~14.3 km)
+        _ => [5, 3, 3, 3, 3, 3, 4, 4, 5, 12], // ULTRA (~24.6 km)
     }
 }
 
@@ -267,6 +267,49 @@ fn all_lod0_children_loaded(
         }
     }
     true
+}
+
+#[inline]
+fn is_parent_covered(
+    loaded: &HashSet<ChunkKey>,
+    col_bounds: &HashMap<(u8, i32, i32), (i32, i32)>,
+    key: ChunkKey,
+) -> bool {
+    let (lod, cx, _cy, cz) = key;
+    if lod == 0 {
+        return false;
+    }
+    let child_lod = lod - 1;
+    let parent_smooth = use_smooth_for_lod(lod);
+    let child_smooth = use_smooth_for_lod(child_lod);
+    if parent_smooth && child_smooth {
+        for dz in 0..2 {
+            for dx in 0..2 {
+                if !loaded.contains(&(child_lod, cx * 2 + dx, 0, cz * 2 + dz)) {
+                    return false;
+                }
+            }
+        }
+        true
+    } else if parent_smooth && !child_smooth {
+        for dz in 0..2 {
+            let chz = cz * 2 + dz;
+            for dx in 0..2 {
+                let chx = cx * 2 + dx;
+                let Some(&(c_min, c_max)) = col_bounds.get(&(child_lod, chx, chz)) else {
+                    return false;
+                };
+                for ccy in c_min..=c_max {
+                    if !loaded.contains(&(child_lod, chx, ccy, chz)) {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    } else {
+        all_v2v_children_loaded(loaded, col_bounds, key)
+    }
 }
 
 #[inline]
@@ -1132,7 +1175,7 @@ impl InfiniteChunkStreamer {
                             self.hidden_dirty = true;
                             if !smooth_mode {
                                 let k = res.key;
-                                if k.0 >= 1 && all_v2v_children_loaded(&self.loaded, &self.col_bounds, k) {
+                                if k.0 >= 1 && is_parent_covered(&self.loaded, &self.col_bounds, k) {
                                     self.true_covered_parents.insert(k);
                                     if self.cached_hidden.insert(k) {
                                         cached_hidden_changed = true;
@@ -1140,7 +1183,7 @@ impl InfiniteChunkStreamer {
                                 } else {
                                     // Parent daha erken gelip hali hazırda görünür çocukları/torunları varsa anında yeniden hesapla
                                     if k.0 >= 1 {
-                                        if self.loaded.len() < 3000 {
+                                        if self.loaded.len() < 3000 || use_smooth_for_lod(k.0) {
                                             force_hidden_recompute = true;
                                         } else {
                                             let child_lod = k.0 - 1;
@@ -1169,10 +1212,10 @@ impl InfiniteChunkStreamer {
                                 }
                                 if let Some(p) = parent_key(k) {
                                     if self.loaded.contains(&p)
-                                        && all_v2v_children_loaded(&self.loaded, &self.col_bounds, p)
+                                        && is_parent_covered(&self.loaded, &self.col_bounds, p)
                                     {
                                         self.true_covered_parents.insert(p);
-                                        if self.loaded.len() < 3000 {
+                                        if self.loaded.len() < 3000 || use_smooth_for_lod(p.0) {
                                             force_hidden_recompute = true;
                                         }
                                     }
@@ -1200,56 +1243,13 @@ impl InfiniteChunkStreamer {
                 || (self.update_tick & 3) == 0);
 
         let out_covered_parents = if need_full_recompute {
-            if smooth_mode {
-                let mut covered_parents = HashSet::new();
-                for &(lod, cx, cy, cz) in &self.loaded {
-                    if lod >= 1 {
-                        let child_lod = lod - 1;
-                        let parent_smooth = use_smooth_for_lod(lod);
-                        let child_smooth = use_smooth_for_lod(child_lod);
-                        let mut all_ready = true;
-                        if parent_smooth && child_smooth {
-                            's2s: for dz in 0..2 {
-                                for dx in 0..2 {
-                                    if !self.loaded.contains(&(
-                                        child_lod,
-                                        cx * 2 + dx,
-                                        0,
-                                        cz * 2 + dz,
-                                    )) {
-                                        all_ready = false;
-                                        break 's2s;
-                                    }
-                                }
-                            }
-                        } else if parent_smooth && !child_smooth {
-                            let (cy_min, cy_max) =
-                                lod_cy_range(child_lod as usize, centers[child_lod as usize].1);
-                            's2v: for dz in 0..2 {
-                                for dx in 0..2 {
-                                    for ccy in cy_min..=cy_max {
-                                        if !self.loaded.contains(&(
-                                            child_lod,
-                                            cx * 2 + dx,
-                                            ccy,
-                                            cz * 2 + dz,
-                                        )) {
-                                            all_ready = false;
-                                            break 's2v;
-                                        }
-                                    }
-                                }
-                            }
-                        } else if !all_v2v_children_loaded(&self.loaded, &self.col_bounds, (lod, cx, cy, cz)) {
-                            all_ready = false;
-                        }
-                        if all_ready {
-                            covered_parents.insert((lod, cx, cy, cz));
-                        }
-                    }
+            let mut covered_parents = HashSet::new();
+            for &key in &self.loaded {
+                if key.0 >= 1 && is_parent_covered(&self.loaded, &self.col_bounds, key) {
+                    covered_parents.insert(key);
                 }
-                self.true_covered_parents = covered_parents;
             }
+            self.true_covered_parents = covered_parents;
 
             // Eksik kalan yarım çocuk gruplarını herhangi bir atası (LOD+1..9) hâlâ görünürken gizle (0 Z-fighting!)
             let mut hidden_chunks = self.true_covered_parents.clone();
@@ -1451,6 +1451,13 @@ mod tests {
         for lod in 4..LOD_COUNT {
             let vox_m = LOD_VOXEL_M[lod];
             let span = GREEDY_CHUNK_SIZE as f32 * vox_m;
+            if use_smooth_for_lod(lod as u8) {
+                for &(_, _cx, cy, _cz) in streamer.pending.iter().filter(|k| k.0 as usize == lod) {
+                    assert_eq!(cy, 0, "Smooth ufuk LOD {lod} yalnizca tek katman cy=0 uretmeli");
+                    checked_cols += 1;
+                }
+                continue;
+            }
             for &(_, cx, cy, cz) in streamer.pending.iter().filter(|k| k.0 as usize == lod) {
                 let wx0 = cx as f32 * span;
                 let wz0 = cz as f32 * span;

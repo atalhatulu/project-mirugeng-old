@@ -39,6 +39,13 @@ layout(std430, set = 0, binding = 2) buffer IndirectBuf {
 
 layout(set = 0, binding = 3) uniform sampler2D hiz_tex;
 
+layout(std430, set = 0, binding = 4) buffer CullStatsBuf {
+    uint visible_draws;
+    uint hiz_culled_draws;
+    uint frustum_culled_draws;
+    uint pad;
+} stats;
+
 layout(push_constant) uniform CullPush {
     uvec4 cmd_params; // x: solid_offset, y: solid_count, z: water_offset, w: water_count
     vec4 hiz_params;  // x: hiz_w, y: hiz_h, z: max_mip, w: use_hiz (1.0 / 0.0)
@@ -96,17 +103,18 @@ void main() {
     // 1. GPU Frustum Culling
     if (out_left == 8u || out_right == 8u || out_bot == 8u || out_top == 8u || out_near == 8u || out_far == 8u) {
         cmds[cmd_idx].instanceCount = 0u;
+        atomicAdd(stats.frustum_culled_draws, 1u);
         return;
     }
 
-    // 2. GPU Hi-Z Occlusion Culling (önceki karenin derinlik piramidine göre muhafazakâr test + küçük dönüş payı)
+    // 2. GPU Hi-Z Occlusion Culling (önceki karenin derinlik piramidine göre sıkı muhafazakâr test)
     if (pc.hiz_params.w > 0.5 && !crosses_near) {
-        uv_min = clamp(uv_min - vec2(0.005), vec2(0.0), vec2(1.0));
-        uv_max = clamp(uv_max + vec2(0.005), vec2(0.0), vec2(1.0));
+        uv_min = clamp(uv_min - vec2(0.0018), vec2(0.0), vec2(1.0));
+        uv_max = clamp(uv_max + vec2(0.0018), vec2(0.0), vec2(1.0));
 
         float px_w = (uv_max.x - uv_min.x) * pc.hiz_params.x;
         float px_h = (uv_max.y - uv_min.y) * pc.hiz_params.y;
-        float mip = clamp(ceil(log2(max(max(px_w, px_h) * 0.25, 1.0))), 0.0, pc.hiz_params.z);
+        float mip = clamp(floor(log2(max(max(px_w, px_h) * 0.5, 1.0))), 0.0, pc.hiz_params.z);
 
         vec2 uv_mid = 0.5 * (uv_min + uv_max);
         float u_coords[3] = float[3](uv_min.x, uv_mid.x, uv_max.x);
@@ -118,12 +126,14 @@ void main() {
             }
         }
 
-        float tol = max((1.0 - hiz_max) * 0.015, 1e-6);
+        float tol = max((1.0 - hiz_max) * 0.004, 2e-6);
         if (min_z > hiz_max + tol) {
             cmds[cmd_idx].instanceCount = 0u;
+            atomicAdd(stats.hiz_culled_draws, 1u);
             return;
         }
     }
 
     cmds[cmd_idx].instanceCount = 1u;
+    atomicAdd(stats.visible_draws, 1u);
 }

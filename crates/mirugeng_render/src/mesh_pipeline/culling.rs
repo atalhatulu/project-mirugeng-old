@@ -48,6 +48,8 @@ pub struct MeshFrameStats {
     pub total_chunks: u32,
     pub rendered_chunks: u32,
     pub culled_chunks: u32,
+    pub gpu_visible_draws: u32,
+    pub hiz_culled_draws: u32,
     pub rendered_triangles: u64,
     pub rendered_voxels: u64,
     pub lod_voxels: [u64; 10],

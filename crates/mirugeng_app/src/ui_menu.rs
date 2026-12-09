@@ -302,9 +302,10 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     };
     let _ = (h.stream_loaded, h.stream_pending);
     let l2 = format!(
-        "CHK:{} REN:{} Q:{} (GOR:{}% DIS:{}%) {}X{}{}",
+        "CHK:{} REN:{} HIZ:-{} Q:{} (GOR:{}% DIS:{}%) {}X{}{}",
         h.stats.total_chunks,
         h.stats.rendered_chunks,
+        h.stats.hiz_culled_draws,
         h.stream_pending,
         vis_pct,
         unseen_pct,

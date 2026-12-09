@@ -74,6 +74,7 @@ pub(super) struct HizCullResources {
     cull_pipeline: vk::Pipeline,
     cull_pool: vk::DescriptorPool,
     cull_sets: [vk::DescriptorSet; FRAMES_IN_FLIGHT],
+    stats_bufs: [GpuBuf; FRAMES_IN_FLIGHT],
 }
 
 fn calc_mip_levels(w: u32, h: u32) -> u32 {
@@ -326,6 +327,11 @@ impl HizCullResources {
                 .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                 .descriptor_count(1)
                 .stage_flags(vk::ShaderStageFlags::COMPUTE),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(4)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::COMPUTE),
         ];
         let cull_dsl = unsafe {
             ctx.device
@@ -376,7 +382,7 @@ impl HizCullResources {
                 .descriptor_count(FRAMES_IN_FLIGHT as u32),
             vk::DescriptorPoolSize::default()
                 .ty(vk::DescriptorType::STORAGE_BUFFER)
-                .descriptor_count(2 * FRAMES_IN_FLIGHT as u32),
+                .descriptor_count(3 * FRAMES_IN_FLIGHT as u32),
             vk::DescriptorPoolSize::default()
                 .ty(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                 .descriptor_count(FRAMES_IN_FLIGHT as u32),
@@ -402,6 +408,29 @@ impl HizCullResources {
                 .map_err(|e| format!("Cull set hatasi: {e}"))?
         };
         let cull_sets = [cull_alloc[0], cull_alloc[1]];
+        let mut stats_bufs = [
+            GpuBuf::create(
+                ctx,
+                16,
+                vk::BufferUsageFlags::STORAGE_BUFFER,
+                MemoryLocation::GpuToCpu,
+                "hiz_cull_stats_0",
+            )?,
+            GpuBuf::create(
+                ctx,
+                16,
+                vk::BufferUsageFlags::STORAGE_BUFFER,
+                MemoryLocation::GpuToCpu,
+                "hiz_cull_stats_1",
+            )?,
+        ];
+        for buf in &mut stats_bufs {
+            if let Some(alloc) = buf.allocation.as_mut() {
+                if let Some(mapped) = alloc.mapped_slice_mut() {
+                    mapped[..16].fill(0);
+                }
+            }
+        }
 
         for fi in 0..FRAMES_IN_FLIGHT {
             let prev_slot = (fi + FRAMES_IN_FLIGHT - 1) % FRAMES_IN_FLIGHT;
@@ -421,6 +450,10 @@ impl HizCullResources {
                 .sampler(hiz_sampler)
                 .image_view(pyramids[prev_slot].full_view)
                 .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+            let stats_info = vk::DescriptorBufferInfo::default()
+                .buffer(stats_bufs[fi].buffer)
+                .offset(0)
+                .range(stats_bufs[fi].size);
             let writes = [
                 vk::WriteDescriptorSet::default()
                     .dst_set(cull_sets[fi])
@@ -442,6 +475,11 @@ impl HizCullResources {
                     .dst_binding(3)
                     .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                     .image_info(std::slice::from_ref(&hiz_info)),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(cull_sets[fi])
+                    .dst_binding(4)
+                    .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                    .buffer_info(std::slice::from_ref(&stats_info)),
             ];
             unsafe {
                 ctx.device.update_descriptor_sets(&writes, &[]);
@@ -463,6 +501,7 @@ impl HizCullResources {
             cull_pipeline,
             cull_pool,
             cull_sets,
+            stats_bufs,
         };
         this.rebuild_hiz_sets(ctx, depth_view)?;
         Ok(this)
@@ -578,10 +617,19 @@ impl HizCullResources {
         water_count: u32,
         indirect_buf: vk::Buffer,
         cull_vp: glam::Mat4,
-    ) {
+    ) -> (u32, u32) {
+        let mut last_counts = [0u32; 4];
+        if let Some(alloc) = self.stats_bufs[frame_slot].allocation.as_mut() {
+            if let Some(mapped) = alloc.mapped_slice_mut() {
+                if mapped.len() >= 16 {
+                    last_counts = *bytemuck::from_bytes::<[u32; 4]>(&mapped[..16]);
+                    mapped[..16].fill(0);
+                }
+            }
+        }
         let total = solid_count + water_count;
         if total == 0 {
-            return;
+            return (0, 0);
         }
         let prev_slot = (frame_slot + FRAMES_IN_FLIGHT - 1) % FRAMES_IN_FLIGHT;
         let pyr = &mut self.pyramids[prev_slot];
@@ -652,6 +700,7 @@ impl HizCullResources {
                 &vk::DependencyInfo::default().buffer_memory_barriers(std::slice::from_ref(&bar)),
             );
         }
+        (last_counts[0], last_counts[1])
     }
 
     pub(super) fn dispatch_build_hiz(
@@ -747,6 +796,9 @@ impl HizCullResources {
     pub(super) fn destroy(&mut self, ctx: &VulkanContext) {
         for pyr in &mut self.pyramids {
             pyr.destroy_images(ctx);
+        }
+        for buf in &mut self.stats_bufs {
+            buf.destroy(ctx);
         }
         unsafe {
             ctx.device.destroy_sampler(self.hiz_sampler, None);

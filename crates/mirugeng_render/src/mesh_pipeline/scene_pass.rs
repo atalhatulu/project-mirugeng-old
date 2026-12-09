@@ -399,8 +399,8 @@ impl VoxelMeshPipeline {
                 &vk::DependencyInfo::default().image_memory_barriers(&post_barriers),
             );
 
-            // 1.6 Sonraki kare için Hi-Z Max-Depth Mip Piramidi üret (F7 dondurmada mevcut Hi-Z korunur)
-            if !frustum_frozen {
+            // 1.6 Sonraki kare için Hi-Z Max-Depth Mip Piramidi üret (F7 dondurmada ve wireframe modunda mevcut Hi-Z korunur)
+            if !frustum_frozen && !wireframe {
                 self.hiz_cull.dispatch_build_hiz(ctx, cmd, frame_slot);
             }
 
