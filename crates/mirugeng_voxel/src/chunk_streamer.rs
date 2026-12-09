@@ -505,6 +505,7 @@ pub struct InfiniteChunkStreamer {
     last_effective_quality: u8,
     last_min_lod: u8,
     max_active_lod: u8,
+    last_ridge_pos: Vec3,
     quality_dirty: bool,
     initialized: bool,
     last_player_underground: bool,
@@ -608,6 +609,7 @@ impl InfiniteChunkStreamer {
             last_effective_quality: 1,
             last_min_lod: 0,
             max_active_lod: 9,
+            last_ridge_pos: Vec3::splat(f32::MAX),
             quality_dirty: false,
             initialized: false,
             last_player_underground: false,
@@ -854,9 +856,13 @@ impl InfiniteChunkStreamer {
         let quality_changed =
             !self.initialized || self.quality_dirty || quality != self.last_effective_quality;
         let zoom_changed = zoom_centers != self.last_zoom_centers;
+        let ridge_moved = self.initialized
+            && ((player_pos - self.last_ridge_pos).length_squared() > 16.0 * 16.0
+                || (player_pos.y - self.last_ridge_pos.y).abs() > 4.0);
         let centers_changed = quality_changed
             || underground_changed
             || min_lod_changed
+            || ridge_moved
             || centers != self.last_centers
             || zoom_changed;
         let turned = fwd_xz.dot(self.last_fwd_xz) < 0.90;
@@ -1026,6 +1032,28 @@ impl InfiniteChunkStreamer {
                                     (bot, top, col_min_h)
                                 }
                             };
+                            if clear_lod && !player_underground && (1..=4).contains(&lod) {
+                                let p_span = span * 2.0;
+                                let px0 = cx.div_euclid(2) as f32 * p_span;
+                                let pz0 = cz.div_euclid(2) as f32 * p_span;
+                                let pdx = (px0 - player_pos.x)
+                                    .max(0.0)
+                                    .max(player_pos.x - (px0 + p_span));
+                                let pdz = (pz0 - player_pos.z)
+                                    .max(0.0)
+                                    .max(player_pos.z - (pz0 + p_span));
+                                if pdx * pdx + pdz * pdz > 128.0 * 128.0
+                                    && is_ridge_occluded(
+                                        player_pos,
+                                        wx0 + 0.5 * span,
+                                        (col_cy_max + 1) as f32 * span,
+                                        wz0 + 0.5 * span,
+                                        seed,
+                                    )
+                                {
+                                    continue;
+                                }
+                            }
                             col_bounds.insert((lod as u8, cx, cz), (col_cy_min, col_cy_max));
 
                             for cy in col_cy_min..=col_cy_max {
@@ -1054,6 +1082,7 @@ impl InfiniteChunkStreamer {
                     if quality_changed
                         || underground_changed
                         || min_lod_changed
+                        || (ridge_moved && (1..=4).contains(&lod))
                         || centers[lod] != self.last_centers[lod]
                     {
                         enqueue_box(lod, centers[lod], quality, true);
@@ -1106,6 +1135,7 @@ impl InfiniteChunkStreamer {
                 self.last_effective_quality = quality;
                 self.last_min_lod = min_active_lod;
                 self.last_centers = centers;
+                self.last_ridge_pos = player_pos;
                 self.last_zoom_centers = zoom_centers;
             }
 
@@ -1692,6 +1722,62 @@ mod tests {
         assert!(
             streamer.pending.iter().any(|&(lod, _, _, _)| lod == 3),
             "LOD 3 yuklenmis olmali"
+        );
+    }
+
+    #[test]
+    fn test_ridge_occluded_mid_lods_are_skipped_from_enqueue() {
+        let seed = 421337u64;
+        let lod = 3usize;
+        let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod]; // 32 m
+        let p_span = span * 2.0; // 64 m
+        let mut found = None;
+        'outer: for pz_i in (-2000..=2000).step_by(500) {
+            for px_i in (-4000..=4000).step_by(250) {
+                let px = px_i as f32;
+                let pz = pz_i as f32;
+                let ground_p = sample_landscape_height_m(px, pz, seed).max(LANDSCAPE_WATER_Y_M);
+                let player_pos = Vec3::new(px, ground_p + 2.0, pz);
+                let cx = (px / span).floor() as i32;
+                let cz = ((pz + 180.0) / span).floor() as i32;
+                let px0 = cx.div_euclid(2) as f32 * p_span;
+                let pz0 = cz.div_euclid(2) as f32 * p_span;
+                let pdx = (px0 - px).max(0.0).max(px - (px0 + p_span));
+                let pdz = (pz0 - pz).max(0.0).max(pz - (pz0 + p_span));
+                if pdx * pdx + pdz * pdz <= 128.0 * 128.0 {
+                    continue;
+                }
+                let wx = (cx as f32 + 0.5) * span;
+                let wz = (cz as f32 + 0.5) * span;
+                let wy = sample_landscape_height_m(wx, wz, seed).max(LANDSCAPE_WATER_Y_M);
+                let top_y = (((wy + 32.0) / span).floor() + 1.0) * span;
+                if is_ridge_occluded(player_pos, wx, top_y, wz, seed) {
+                    found = Some((player_pos, cx, cz, top_y));
+                    break 'outer;
+                }
+            }
+        }
+        let (valley_pos, cx, cz, top_y) =
+            found.expect("En az bir 128m disinda sirt-gizli LOD 3 sutunu bulunmali");
+
+        let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
+        let _ = streamer.update(valley_pos, Vec3::Z, None, 0);
+        assert!(
+            !streamer
+                .pending
+                .iter()
+                .any(|&(l, x, _, z)| l == lod as u8 && x == cx && z == cz),
+            "Vadi arkasindaki sirt-gizli LOD 3 ({cx}, {cz}) kuyruga alinmamali"
+        );
+
+        let high_pos = Vec3::new(valley_pos.x, top_y + 220.0, valley_pos.z);
+        let _ = streamer.update(high_pos, Vec3::Z, None, 0);
+        assert!(
+            streamer
+                .pending
+                .iter()
+                .any(|&(l, x, _, z)| l == lod as u8 && x == cx && z == cz),
+            "Tepeye cikildiginda ayni LOD 3 ({cx}, {cz}) kuyruga alinmali"
         );
     }
 }
