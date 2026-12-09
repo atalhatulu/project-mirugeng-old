@@ -249,18 +249,18 @@ pub(crate) fn material_color_rgba(mat: u8, world_y_m: f32, normal_id: u32) -> [u
         }
         material::DIRT => [92, 72, 52, 0], // sıcak nemli toprak/turba
         material::STONE => {
-            // Doğal koyu bazalt-granit & kahve-gri kıyı uçurumu tonları (color_key ile %100 senkron 6 bant)
+            // Doğal orta-açık kireçtaşı / arduvaz / granit katmanları (color_key ile %100 senkron 6 bant)
             let band = ((world_y_m * 0.09).floor() as i32).rem_euclid(6);
             match band {
-                0 => [78, 74, 70, 0], // koyu volkanik bazalt-kahve
-                1 => [66, 64, 62, 0], // kömür bazalt
-                2 => [94, 86, 78, 0], // sıcak eskitilmiş uçurum kayası
-                3 => [58, 58, 60, 0], // ıslak koyu arduvaz
-                4 => [86, 78, 70, 0], // sıcak granit
-                _ => [72, 70, 68, 0], // orta koyu granit
+                0 => [142, 138, 132, 0], // orta sıcak granit-kireçtaşı
+                1 => [126, 128, 132, 0], // serin arduvaz grisi
+                2 => [158, 148, 134, 0], // açık sıcak eskitilmiş kireçtaşı
+                3 => [118, 122, 128, 0], // orta koyu arduvaz
+                4 => [150, 140, 128, 0], // sıcak kumtaşı-granit katmanı
+                _ => [134, 134, 136, 0], // nötr orta kaya
             }
         }
-        material::BASALT => [46, 48, 52, 0],    // koyu İzlanda bazaltı
+        material::BASALT => [88, 92, 98, 0],    // okunabilir koyu volkanik arduvaz/bazalt
         material::SAND => [196, 174, 128, 0],   // sıcak altın kıyı/çöl kumu
         material::WOOD => [94, 62, 38, 0],
         material::LEAVES => [46, 108, 48, 4],   // bit2 = foliage
@@ -281,11 +281,11 @@ pub(crate) fn material_color_rgba(mat: u8, world_y_m: f32, normal_id: u32) -> [u
             }
         }
         material::VOLCANIC_SAND => [34, 38, 44, 0], // siyah volkanik kum
-        material::WET_GRAVEL => [62, 66, 70, 0],    // ıslak kıyı/nehir çakılı
+        material::WET_GRAVEL => [86, 90, 94, 0],    // ıslak kıyı/nehir çakılı
         material::BIRCH_WOOD => [216, 212, 202, 0],   // beyaz huş gövdesi
         material::BIRCH_LEAVES => [76, 146, 52, 4],   // taze bahar yeşili huş yaprağı
         material::AUTUMN_LEAVES => [186, 108, 34, 4], // sıcak sonbahar kehribar yaprağı
-        material::MOSS_STONE => [68, 96, 44, 0],      // yosunlu orman taşı/kütüğü
+        material::MOSS_STONE => [88, 118, 62, 0],      // yosunlu orman taşı/kütüğü
         material::MUSHROOM_CAP => [182, 56, 48, 0],   // doğal kırmızı orman mantarı şapkası
         material::CAMPFIRE_EMBER => [255, 118, 28, 2], // parlayan kamp ateşi koru (emissive)
         material::SAVANNA_GRASS => {
@@ -399,7 +399,7 @@ pub fn greedy_mesh_chunk(
     let mut mask = [0u32; GREEDY_CHUNK_SIZE * GREEDY_CHUNK_SIZE];
     let mut strata_colors = [[0u8; 4]; GREEDY_CHUNK_SIZE * GREEDY_CHUNK_SIZE];
 
-    let allow_skirts = voxel_m > 0.15 && voxel_m <= 16.0;
+    let allow_skirts = voxel_m <= 32.0;
     let skirt_depth: usize = if voxel_m >= 4.0 { 1 } else { 2 };
 
     // 6 yön: 0:+X, 1:-X, 2:+Y, 3:-Y, 4:+Z, 5:-Z
@@ -460,8 +460,9 @@ pub fn greedy_mesh_chunk(
                     let pu = u + 1;
                     let is_visible = (vis_cols[u + v * GREEDY_CHUNK_SIZE] & slice_bit) != 0;
 
-                    // LOD sınır dikişi eteği (skirt): yalnızca ara kademe (0.15 < voxel_m <= 16.0) dış ±X / ±Z
-                    // kenarlarında yüzeye açık voksellerin en fazla 1-2 voksel altında etek üret.
+                    // LOD sınır dikişi eteği (skirt): LOD 0..8 dış ±X / ±Z kenarlarında yüzeye açık voksellerin
+                    // altında (ve komşu sütun daha alçaksa dik düşüş boyunca) etek üret.
+                    let n_slice = if is_pos { p_slice + 1 } else { p_slice - 1 };
                     let is_lod_skirt = !is_visible
                         && is_skirt_slice
                         && {
@@ -472,21 +473,29 @@ pub fn greedy_mesh_chunk(
                             (col & slice_bit) != 0
                         }
                         && {
-                            let (bx, by, bz) = if axis == 0 {
-                                (p_slice, pu, pv)
+                            let (bx, by, bz, nx, nz) = if axis == 0 {
+                                (p_slice, pu, pv, n_slice, pv)
                             } else {
-                                (pu, pv, p_slice)
+                                (pu, pv, p_slice, pu, n_slice)
                             };
                             // Bitmask yalnızca geçerli 0..=33 (`PADDED_SIZE - 1`) bitleri içinde kontrol edilir;
                             // by == 31 / 32 iken bit 34+ her zaman 0 olduğundan sahte tavan duvarları üretilmez.
                             let max_above = (PADDED_SIZE - 1).saturating_sub(by);
                             let check_bits = max_above.min(skirt_depth);
-                            if check_bits == 0 {
-                                false
-                            } else {
+                            let self_near_top = check_bits > 0 && {
                                 let above_mask = ((1u64 << check_bits) - 1) << (by + 1);
                                 (cols_y[bx][bz] & above_mask) != above_mask
-                            }
+                            };
+                            let nbr_steep_near_top = if cols_y[bx][bz] != cols_y[nx][nz] {
+                                let cliff_bits = max_above.min(6);
+                                cliff_bits > 0 && {
+                                    let above_mask = ((1u64 << cliff_bits) - 1) << (by + 1);
+                                    (cols_y[nx][nz] & above_mask) != above_mask
+                                }
+                            } else {
+                                false
+                            };
+                            self_near_top || nbr_steep_near_top
                         };
 
                     if !is_visible && !is_lod_skirt {
@@ -501,7 +510,6 @@ pub fn greedy_mesh_chunk(
                     let mat = chunk.get(px, py, pz);
 
                     // Komşu düzlemde (n_slice) 8 komşudan 4 köşe AO hesapla
-                    let n_slice = if is_pos { p_slice + 1 } else { p_slice - 1 };
                     let occ = |du: isize, dv: isize| -> bool {
                         let nu = (pu as isize + du) as usize;
                         let nv = (pv as isize + dv) as usize;
@@ -668,7 +676,7 @@ pub fn greedy_mesh_chunk(
     // İç su-su ve su-opak yüzleri elenir; yalnızca `WATER` -> `AIR` sınırlarında 2B greedy birleştirilmiş yüz üretilir.
     if has_water {
         let mut wvis_cols = [0u64; GREEDY_CHUNK_SIZE * GREEDY_CHUNK_SIZE];
-        let mut wmask = [false; GREEDY_CHUNK_SIZE * GREEDY_CHUNK_SIZE];
+        let mut wmask = [0u32; GREEDY_CHUNK_SIZE * GREEDY_CHUNK_SIZE];
 
         for &face_dir in &[2u32, 0, 1, 4, 5] {
             let axis = (face_dir / 2) as usize; // 0=X, 1=Y, 2=Z
@@ -716,12 +724,37 @@ pub fn greedy_mesh_chunk(
                     continue;
                 }
                 let mut any_w = false;
-                wmask.fill(false);
+                wmask.fill(0);
 
+                let n_slice = if is_pos { p_slice + 1 } else { p_slice - 1 };
                 for v in 0..GREEDY_CHUNK_SIZE {
+                    let pv = v + 1;
                     for u in 0..GREEDY_CHUNK_SIZE {
+                        let pu = u + 1;
                         if (wvis_cols[u + v * GREEDY_CHUNK_SIZE] & slice_bit) != 0 {
-                            wmask[u + v * GREEDY_CHUNK_SIZE] = true;
+                            let ao_pack = if face_dir == 2 {
+                                // +Y su yüzeyinde üst komşu düzlemden kıyı/duvar AO hesapla (shore_damp + kıyı köpüğü için!)
+                                let occ = |du: isize, dv: isize| -> bool {
+                                    let nu = (pu as isize + du) as usize;
+                                    let nv = (pv as isize + dv) as usize;
+                                    is_opaque(chunk.get(nu, n_slice, nv))
+                                };
+                                let s_um = occ(-1, 0);
+                                let s_up = occ(1, 0);
+                                let s_vm = occ(0, -1);
+                                let s_vp = occ(0, 1);
+                                let ao00 = corner_ao(s_um, s_vm, occ(-1, -1));
+                                let ao10 = corner_ao(s_up, s_vm, occ(1, -1));
+                                let ao11 = corner_ao(s_up, s_vp, occ(1, 1));
+                                let ao01 = corner_ao(s_um, s_vp, occ(-1, 1));
+                                (ao00 as u32)
+                                    | ((ao10 as u32) << 2)
+                                    | ((ao11 as u32) << 4)
+                                    | ((ao01 as u32) << 6)
+                            } else {
+                                0xFF
+                            };
+                            wmask[u + v * GREEDY_CHUNK_SIZE] = 1 | (ao_pack << 1);
                             any_w = true;
                             out.culled_quad_count += 1;
                         }
@@ -743,18 +776,21 @@ pub fn greedy_mesh_chunk(
                 for v in 0..GREEDY_CHUNK_SIZE {
                     let mut u = 0;
                     while u < GREEDY_CHUNK_SIZE {
-                        if !wmask[u + v * GREEDY_CHUNK_SIZE] {
+                        let key = wmask[u + v * GREEDY_CHUNK_SIZE];
+                        if key == 0 {
                             u += 1;
                             continue;
                         }
                         let mut w = 1;
-                        while u + w < GREEDY_CHUNK_SIZE && wmask[(u + w) + v * GREEDY_CHUNK_SIZE] {
+                        while u + w < GREEDY_CHUNK_SIZE
+                            && wmask[(u + w) + v * GREEDY_CHUNK_SIZE] == key
+                        {
                             w += 1;
                         }
                         let mut h = 1;
                         'grow_wh: while v + h < GREEDY_CHUNK_SIZE {
                             for k in 0..w {
-                                if !wmask[(u + k) + (v + h) * GREEDY_CHUNK_SIZE] {
+                                if wmask[(u + k) + (v + h) * GREEDY_CHUNK_SIZE] != key {
                                     break 'grow_wh;
                                 }
                             }
@@ -762,9 +798,15 @@ pub fn greedy_mesh_chunk(
                         }
                         for dv in 0..h {
                             for du in 0..w {
-                                wmask[(u + du) + (v + dv) * GREEDY_CHUNK_SIZE] = false;
+                                wmask[(u + du) + (v + dv) * GREEDY_CHUNK_SIZE] = 0;
                             }
                         }
+
+                        let ao_pack = key >> 1;
+                        let ao00 = ao_pack & 3;
+                        let ao10 = (ao_pack >> 2) & 3;
+                        let ao11 = (ao_pack >> 4) & 3;
+                        let ao01 = (ao_pack >> 6) & 3;
 
                         let u0 = u as u32;
                         let u1 = (u + w) as u32;
@@ -781,7 +823,7 @@ pub fn greedy_mesh_chunk(
                             p00.1,
                             p00.2,
                             face_dir,
-                            3,
+                            ao00,
                             material::WATER as u32,
                             rgba,
                         ));
@@ -790,7 +832,7 @@ pub fn greedy_mesh_chunk(
                             p10.1,
                             p10.2,
                             face_dir,
-                            3,
+                            ao10,
                             material::WATER as u32,
                             rgba,
                         ));
@@ -799,7 +841,7 @@ pub fn greedy_mesh_chunk(
                             p11.1,
                             p11.2,
                             face_dir,
-                            3,
+                            ao11,
                             material::WATER as u32,
                             rgba,
                         ));
@@ -808,27 +850,48 @@ pub fn greedy_mesh_chunk(
                             p01.1,
                             p01.2,
                             face_dir,
-                            3,
+                            ao01,
                             material::WATER as u32,
                             rgba,
                         ));
+                        let flip_ao = (ao00 + ao11) < (ao10 + ao01);
                         if !flip_winding {
+                            if !flip_ao {
+                                out.water_indices.extend_from_slice(&[
+                                    base,
+                                    base + 1,
+                                    base + 2,
+                                    base,
+                                    base + 2,
+                                    base + 3,
+                                ]);
+                            } else {
+                                out.water_indices.extend_from_slice(&[
+                                    base + 1,
+                                    base + 2,
+                                    base + 3,
+                                    base + 1,
+                                    base + 3,
+                                    base,
+                                ]);
+                            }
+                        } else if !flip_ao {
                             out.water_indices.extend_from_slice(&[
                                 base,
+                                base + 2,
                                 base + 1,
-                                base + 2,
                                 base,
-                                base + 2,
                                 base + 3,
+                                base + 2,
                             ]);
                         } else {
                             out.water_indices.extend_from_slice(&[
-                                base,
+                                base + 1,
+                                base + 3,
                                 base + 2,
                                 base + 1,
                                 base,
                                 base + 3,
-                                base + 2,
                             ]);
                         }
                         out.greedy_quad_count += 1;
@@ -1097,5 +1160,98 @@ mod tests {
             6,
             "Tas duvarla cevrili su havuzunda opak duvara bakan su yan yuzleri elenmeli"
         );
+    }
+
+    #[test]
+    fn test_steep_cliff_lod_skirt_seals_drop_and_stone_colors_are_readable() {
+        // Dik uçurum sınırı: x=32 yüksekliği y=26, komşu padding x=33 yüksekliği y=21.
+        // Coarser LOD komşusu daha da alçak olabileceğinden x=33'ün üst katmanları altında etek üretilmeli!
+        let mut cliff = PaddedChunk::new_empty();
+        for z in 0..PADDED_SIZE {
+            for x in 0..PADDED_SIZE {
+                let top_y = if x <= 32 { 26 } else { 21 };
+                for y in 0..=top_y {
+                    cliff.set(x, y, z, material::STONE);
+                }
+            }
+        }
+        for &vox_m in &[0.125f32, 0.5, 4.0] {
+            let mesh = greedy_mesh_chunk(&cliff, 0.0, vox_m);
+            // +X yönünde (face_dir=0) sadece 22..26 değil, 21 altı etek yüzleri de üretilmiş olmalı
+            assert!(
+                mesh.dir_index_counts[0] > 0,
+                "vox_m={vox_m} dik ucurum +X yuzleri uretilmeli"
+            );
+            // En düşük +X yüzü y <= 20*vox_m seviyesine kadar inmiş olmalı (skirt y=21 altına uzanır)
+            let mut min_px_y = f32::MAX;
+            for i in &mesh.indices[..mesh.dir_index_counts[0] as usize] {
+                let v = mesh.vertices[*i as usize];
+                let ly = ((v.packed0 >> 6) & 0x3F) as f32 * vox_m;
+                min_px_y = min_px_y.min(ly);
+            }
+            assert!(
+                min_px_y <= 20.0 * vox_m + 1e-4,
+                "vox_m={vox_m} dik ucurum etegi komsu y=21 altini da ortmeli: min_px_y={min_px_y}, limit={}",
+                20.0 * vox_m
+            );
+        }
+
+        // Kaya renklerinin kömür-siyah olmadığını ve 6 strata bandında okunabilir orta-açık tonlar verdiğini doğrula
+        let mut lumas = Vec::new();
+        for band in 0..6 {
+            let y_m = band as f32 / 0.09 + 1.0;
+            let [r, g, b, _] = material_color_rgba(material::STONE, y_m, 0);
+            let avg = (r as u32 + g as u32 + b as u32) / 3;
+            assert!(
+                avg >= 115 && avg <= 165,
+                "STONE band {band} orta-acik okunabilir tonda olmali: [{r}, {g}, {b}]"
+            );
+            lumas.push(avg);
+        }
+        let min_l = *lumas.iter().min().unwrap();
+        let max_l = *lumas.iter().max().unwrap();
+        assert!(max_l - min_l >= 16, "STONE strata bantlari belirgin varyasyona sahip olmali");
+
+        let [br, bg, bb, _] = material_color_rgba(material::BASALT, 80.0, 0);
+        assert!(
+            (br as u32 + bg as u32 + bb as u32) / 3 >= 80,
+            "BASALT zifiri siyah olmamali: [{br}, {bg}, {bb}]"
+        );
+    }
+
+    #[test]
+    fn test_water_shoreline_computes_low_ao_against_rising_bank() {
+        // y=4 seviyesinde su, x=10'da y=5..7 yükselen taş kıyı duvarı: su kenarı köşesi AO < 3 olmalı
+        let mut shore = PaddedChunk::new_empty();
+        for z in 4..=12 {
+            for x in 4..=12 {
+                if x >= 10 {
+                    for y in 1..=7 {
+                        shore.set(x, y, z, material::STONE);
+                    }
+                } else {
+                    for y in 1..=3 {
+                        shore.set(x, y, z, material::STONE);
+                    }
+                    shore.set(x, 4, z, material::WATER);
+                }
+            }
+        }
+        let mesh = greedy_mesh_chunk(&shore, 0.0, MICRO_VOXEL_M);
+        let mut has_low_ao = false;
+        let mut has_full_ao = false;
+        for v in &mesh.water_vertices {
+            let nid = (v.packed0 >> 18) & 0x7;
+            if nid == 2 {
+                let ao = (v.packed0 >> 21) & 0x3;
+                if ao < 3 {
+                    has_low_ao = true;
+                } else {
+                    has_full_ao = true;
+                }
+            }
+        }
+        assert!(has_low_ao, "Yukselen kiyiya degen su kosesi ao < 3 almali");
+        assert!(has_full_ao, "Acik su kosesi ao == 3 almali");
     }
 }

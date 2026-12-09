@@ -425,10 +425,14 @@ void main() {
     bool is_black_sand = (mat_id == 17u || mat_id == 18u);
     bool is_wood_mat = (mat_id == 6u || mat_id == 19u);
     bool is_leaf_mat = is_foliage || (mat_id == 7u || mat_id == 12u || mat_id == 13u || mat_id == 14u || mat_id == 20u || mat_id == 21u || mat_id == 23u || mat_id == 30u);
+    bool is_rock_mat = (mat_id == 3u || mat_id == 4u || mat_id == 22u || mat_id == 29u);
+    float steep_cliff = 1.0 - smoothstep(0.18, 0.55, abs(n.y));
 
     vec3 tex_col = v_color;
     float bump_x = 0.0;
     float bump_z = 0.0;
+    float rock_bump_y = 0.0;
+    float rock_bump_h = 0.0;
     float sparkle = 0.0;
     float wet_spec = 0.0;
     float mat_spec = 0.0;
@@ -495,6 +499,40 @@ void main() {
             tex_col = mix(tex_col, forest_soil, dirt_mask * 0.86);
             // Her 12.5 cm vokselde hafif doku/parlaklık kırılımı
             tex_col *= (0.89 + 0.22 * v_rnd);
+        } else if (is_rock_mat) {
+            // Dik kayalıklarda jeolojik tabakalanma (strata) + dünya-kilitli mineral/tane kontrastı ve hafif kabartma
+            float strata_warp = (n_macro - 0.5) * 1.9 + sin(v_world_pos.x * 0.042 + v_world_pos.z * 0.036) * 1.3;
+            float strata_coord = v_world_pos.y * 0.44 + strata_warp;
+            float strata_band = sin(strata_coord * 1.9) * 0.62 + sin(strata_coord * 4.7 + 1.3) * 0.38;
+            vec2 cliff_uv = vec2(v_world_pos.x + v_world_pos.z * 0.82, v_world_pos.y);
+            float grain_med = noise2(cliff_uv * 1.65 + vec2(3.7, -5.1)) - 0.5;
+            float grain_fine = (noise2(cliff_uv * 5.8 + vec2(-11.3, 7.9)) - 0.5) * detail_near;
+            ivec3 local_vc = ivec3(floor(v_tex_pos - raw_n * 0.25));
+            ivec3 chunk_vc = ivec3(
+                int(v_chunk_hash & 0x3FFu),
+                int((v_chunk_hash >> 10u) & 0x3FFu),
+                int((v_chunk_hash >> 20u) & 0x3FFu)
+            );
+            float v_rnd = hash31(local_vc + chunk_vc * 37);
+            float vox_w = is_smooth ? 0.0 : (1.0 - smoothstep(0.4, 1.5, v_voxel_m));
+
+            // Aşırı koyu bazalt/kaya tonunun dik yüzeylerde kömür siyaha ezilmesini yumuşakça önle (parlak taşlara dokunma)
+            float rock_luma = dot(tex_col, vec3(0.299, 0.587, 0.114));
+            float dark_rock_lift = (1.0 - smoothstep(0.16, 0.34, rock_luma)) * steep_cliff;
+            tex_col = mix(tex_col, max(tex_col, vec3(0.24, 0.25, 0.27)), dark_rock_lift * 0.70);
+
+            vec3 warm_mineral = tex_col * vec3(1.06, 1.01, 0.94);
+            vec3 cool_mineral = tex_col * vec3(0.93, 0.97, 1.05);
+            tex_col = mix(cool_mineral, warm_mineral, clamp(0.5 + strata_band * 0.48, 0.0, 1.0));
+            float rock_var = steep_cliff * (strata_band * 0.11 + grain_med * 0.13 + grain_fine * 0.09 + (v_rnd - 0.5) * 0.13 * vox_w)
+                           + (1.0 - steep_cliff) * (grain_med * 0.07 + (v_rnd - 0.5) * 0.08 * vox_w);
+            tex_col *= (1.0 + rock_var);
+
+            float strata_deriv = cos(strata_coord * 1.9) * 0.62 + cos(strata_coord * 4.7 + 1.3) * 0.38;
+            float cliff_relief = steep_cliff * (0.35 + 0.65 * detail_near);
+            rock_bump_y = (strata_deriv * 0.14 + grain_fine * 0.12) * cliff_relief;
+            rock_bump_h = (grain_med * 0.14 + grain_fine * 0.16) * cliff_relief;
+            mat_spec = 0.06 * detail_near;
         } else if (!is_dirt_mat && !is_wood_mat && !is_leaf_mat) {
             mat_spec = 0.06 * detail_near;
         }
@@ -524,7 +562,9 @@ void main() {
         if (dyn_wet > 0.01) {
             float puddle = smoothstep(0.45, 0.82, n.y) * smoothstep(0.42, 0.72, n_macro);
             float wet_mat_scale = (is_grass_mat || is_leaf_mat) ? 0.12 : ((is_dirt_mat || is_wood_mat) ? 0.25 : 0.72);
-            tex_col *= mix(1.0, 0.84, dyn_wet * (0.45 + 0.35 * puddle));
+            float wet_luma = dot(tex_col, vec3(0.299, 0.587, 0.114));
+            float wet_dark_guard = mix(0.28, 1.0, smoothstep(0.18, 0.44, wet_luma)) * mix(0.24, 1.0, smoothstep(0.15, 0.55, abs(n.y)));
+            tex_col *= mix(1.0, 0.84, dyn_wet * (0.45 + 0.35 * puddle) * wet_dark_guard);
             wet_spec = max(wet_spec, dyn_wet * wet_mat_scale * (0.30 + 0.45 * puddle));
             bump_x = mix(bump_x, 0.0, puddle * dyn_wet * 0.65);
             bump_z = mix(bump_z, 0.0, puddle * dyn_wet * 0.65);
@@ -552,6 +592,12 @@ void main() {
     vec3 bump_vec = abs(n_base.y) > 0.5
         ? vec3(bump_x, 0.0, bump_z)
         : (abs(n_base.x) > 0.5 ? vec3(0.0, bump_x, bump_z) : vec3(bump_x, bump_z, 0.0));
+    bump_vec.y += rock_bump_y;
+    if (abs(n_base.x) > 0.5) {
+        bump_vec.z += rock_bump_h;
+    } else if (abs(n_base.z) > 0.5) {
+        bump_vec.x += rock_bump_h;
+    }
     vec3 n_lit = normalize(n_base + bump_vec);
 
     vec3 albedo_srgb = clamp(tex_col, 0.0, 1.0);
@@ -630,7 +676,10 @@ void main() {
         : 0.135 * smoothstep(0.0, 0.18, -sun_dir.y);
 
     // Per-vertex Voxel AO temas gölgeleri + yakın mesafe 12.5 cm mikro-voksel kenar pahı
-    float ao_lin = pow(clamp(v_ao, 0.34, 1.0), 1.38);
+    float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
+    float ao_floor = mix(0.34, mix(0.44, 0.56, overcast), steep_cliff);
+    float ao_pow = mix(1.38, mix(1.14, 0.96, overcast), steep_cliff);
+    float ao_lin = pow(clamp(v_ao, ao_floor, 1.0), ao_pow);
     float bevel_fade = (1.0 - smoothstep(10.0, 26.0, dist)) * (1.0 - smoothstep(0.18, 0.40, v_voxel_m));
     float bevel_edge = 0.0;
     if (bevel_fade > 0.01 && !is_water && !is_emissive) {
@@ -645,9 +694,24 @@ void main() {
     float hemi = n_lit.y * 0.5 + 0.5;
     vec3 sky_amb = mix(vec3(0.012, 0.022, 0.052), vec3(0.22, 0.37, 0.64) * 1.18, day_t);
     vec3 ground_amb = mix(vec3(0.005, 0.007, 0.014), vec3(0.16, 0.13, 0.09) * 1.25, day_t);
-    vec3 ambient = mix(ground_amb, sky_amb, hemi) * mix(0.42, 0.66, day_t);
+    vec3 overcast_sky_amb = mix(vec3(0.018, 0.024, 0.042), vec3(0.32, 0.36, 0.42), day_t);
+    vec3 overcast_ground_amb = mix(vec3(0.008, 0.010, 0.018), vec3(0.20, 0.21, 0.22), day_t);
+    sky_amb = mix(sky_amb, overcast_sky_amb, overcast * 0.68);
+    ground_amb = mix(ground_amb, overcast_ground_amb, overcast * 0.68);
+    vec3 ambient = mix(ground_amb, sky_amb, hemi) * mix(0.42, mix(0.66, 0.94, overcast), day_t);
     float bounce = max(dot(n_lit, normalize(vec3(-light_dir.x, 0.32, -light_dir.z))), 0.0);
-    ambient += light_col * bounce * (is_day ? 0.12 : 0.022);
+    ambient += light_col * bounce * (is_day ? mix(0.12, 0.05, overcast) : 0.022);
+    if (!is_underside) {
+        float sky_vis_amb = smoothstep(0.25, 0.72, v_ao);
+        vec3 vert_sky_col = mix(
+            vec3(0.010, 0.016, 0.032),
+            mix(vec3(0.22, 0.28, 0.38), vec3(0.31, 0.35, 0.40), overcast),
+            day_t
+        );
+        float rock_boost = is_rock_mat ? 1.15 : 1.0;
+        float vert_bounce_str = mix(0.22, 0.64, overcast) * mix(0.45, 1.0, sky_vis_amb) * rock_boost;
+        ambient += vert_sky_col * steep_cliff * vert_bounce_str;
+    }
     // Yeraltında (mağara/tünel içi) gökyüzü ortam ışığını ve aşırı parlamayı karart
     float cave_dark = smoothstep(2.0, 22.0, scene.planet_seed_params.w);
     ambient *= mix(1.0, mix(0.06, 0.35, shadow), cave_dark);
@@ -683,7 +747,7 @@ void main() {
         float wet_overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
         vec3 half_w = normalize(light_dir + view_dir);
         float w_sp = pow(max(dot(n_lit, half_w), 0.0), 56.0) * wet_spec * active_int * shadow;
-        float w_fr = pow(1.0 - max(dot(n_lit, view_dir), 0.0), 4.0) * wet_spec * 0.11 * (1.0 - wet_overcast * 0.55);
+        float w_fr = pow(1.0 - max(dot(n_lit, view_dir), 0.0), 4.0) * wet_spec * 0.11 * (1.0 - wet_overcast * 0.35);
         lit += light_col * w_sp * 0.55 + sky_gradient(reflect(-view_dir, n_lit), light_dir) * w_fr * mix(0.12, 0.72, day_t);
     }
 

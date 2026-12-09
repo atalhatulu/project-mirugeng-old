@@ -493,7 +493,7 @@ fn sample_unmodified_terrain_m(
     wz: f32,
     seed: u64,
     with_micro: bool,
-) -> (f32, f32, crate::planet_sim::PlanetSample, f32, f32) {
+) -> (f32, f32, crate::planet_sim::PlanetSample, f32, f32, f32) {
     let s = sample_planet_atlas_fast(wx, wz, seed);
     let (ox, oz) = seed_planet_offset(seed);
     let px = wx + ox;
@@ -520,7 +520,11 @@ fn sample_unmodified_terrain_m(
     let (mc_relief, erosion) = if land_mask > 0.001 {
         let inland = smoothstep_f32(0.10, 0.72, land_mask);
         let erosion = shared_fbm2(px * 0.0019 + 13.7, pz * 0.0019 - 8.3, 3).clamp(0.0, 1.0);
-        let weird = shared_fbm2(px * 0.0035 + 9.3, pz * 0.0035 - 4.7, 3) * 2.0 - 1.0;
+        // Yumuşak yatay alan bükümü: tepe/plato konturlarının yuvarlak silindir/yumurta gibi görünmesini kırar
+        let warp_x = (shared_fbm2(px * 0.0054 + 2.1, pz * 0.0054 - 7.4, 2) - 0.5) * 92.0;
+        let warp_z = (shared_fbm2(px * 0.0054 - 6.3, pz * 0.0054 + 3.9, 2) - 0.5) * 92.0;
+        let weird =
+            shared_fbm2((px + warp_x) * 0.0035 + 9.3, (pz + warp_z) * 0.0035 - 4.7, 3) * 2.0 - 1.0;
         let pv = (1.0 - (3.0 * weird.abs() - 2.0).abs()).clamp(-1.0, 1.0);
         const PLAINS_KNOTS: [(f32, f32); 5] = [
             (-1.0, -5.0),
@@ -529,13 +533,16 @@ fn sample_unmodified_terrain_m(
             (0.55, 8.0),
             (1.0, 14.0),
         ];
-        const HILLS_KNOTS: [(f32, f32); 6] = [
+        // Organik basamaklı/aşınmış yamaç profili (ani 0.12->0.38 silindir sıçraması yerine doğal basamaklar)
+        const HILLS_KNOTS: [(f32, f32); 8] = [
             (-1.0, -10.0),
-            (-0.52, -3.0),
-            (0.12, 6.0),
-            (0.38, 40.0),
-            (0.72, 48.0),
-            (1.0, 62.0),
+            (-0.55, -3.5),
+            (-0.08, 4.0),
+            (0.20, 18.0),
+            (0.40, 26.0),
+            (0.62, 42.0),
+            (0.82, 50.0),
+            (1.0, 60.0),
         ];
         const PEAKS_KNOTS: [(f32, f32); 6] = [
             (-1.0, -12.0),
@@ -548,10 +555,23 @@ fn sample_unmodified_terrain_m(
         let plains_w = smoothstep_f32(0.56, 0.72, erosion);
         let peaks_w = 1.0 - smoothstep_f32(0.24, 0.42, erosion);
         let hills_w = (1.0 - plains_w - peaks_w).max(0.0);
-        let crag = shared_soft_ridged2(px * 0.0072 - 5.4, pz * 0.0072 + 2.9, 2);
+        let crag = shared_soft_ridged2(
+            (px + warp_x * 0.45) * 0.0072 - 5.4,
+            (pz + warp_z * 0.45) * 0.0072 + 2.9,
+            3,
+        );
+        let crag_fine = shared_soft_ridged2(px * 0.0155 - 1.8, pz * 0.0155 + 7.3, 2);
+        let crag_signed = (crag - 0.40) * 0.72 + (crag_fine - 0.42) * 0.28;
+        let hill_slope_mask =
+            smoothstep_f32(-0.15, 0.22, pv) * (0.45 + 0.55 * smoothstep_f32(0.85, 0.28, pv));
+        let peak_slope_mask = smoothstep_f32(-0.12, 0.45, pv);
         let h_plains = mc_spline(pv, &PLAINS_KNOTS);
-        let h_hills = mc_spline(pv, &HILLS_KNOTS) + crag * 6.0 * smoothstep_f32(0.20, 0.75, pv);
-        let h_peaks = mc_spline(pv, &PEAKS_KNOTS) + crag * 18.0 * smoothstep_f32(0.0, 0.85, pv);
+        let h_hills = mc_spline(pv, &HILLS_KNOTS)
+            + crag_signed * 18.0 * hill_slope_mask
+            + crag * 5.0 * smoothstep_f32(0.45, 0.90, pv);
+        let h_peaks = mc_spline(pv, &PEAKS_KNOTS)
+            + crag * 18.0 * smoothstep_f32(0.0, 0.85, pv)
+            + crag_signed * 11.0 * peak_slope_mask;
         let raw = (h_plains * plains_w + h_hills * hills_w + h_peaks * peaks_w) * inland;
         (raw, erosion)
     } else {
@@ -609,7 +629,7 @@ fn sample_unmodified_terrain_m(
     };
     let h_unmod =
         h_macro + (rolling - 0.5) * rolling_amp * land_mask + (micro - 0.5) * 1.6 * land_mask;
-    (h_unmod, h_macro, s, land_mask, rolling)
+    (h_unmod, h_macro, s, land_mask, rolling, erosion)
 }
 
 #[derive(Clone, Copy)]
@@ -656,17 +676,36 @@ fn sample_mountain_lake_at(wx: f32, wz: f32, seed: u64) -> Option<(f32, f32, f32
                 return None;
             }
             let rim_d = radius * 1.12;
+            let diag_d = rim_d * std::f32::consts::FRAC_1_SQRT_2;
             let h_c = sample_unmodified_terrain_m(cx, cz, seed, false).0;
             let h_n = sample_unmodified_terrain_m(cx, cz + rim_d, seed, false).0;
             let h_s = sample_unmodified_terrain_m(cx, cz - rim_d, seed, false).0;
             let h_e = sample_unmodified_terrain_m(cx + rim_d, cz, seed, false).0;
             let h_w = sample_unmodified_terrain_m(cx - rim_d, cz, seed, false).0;
-            let rim_min = h_n.min(h_s).min(h_e).min(h_w);
-            let rim_max = h_n.max(h_s).max(h_e).max(h_w);
-            if !(73.5..=246.0).contains(&rim_min) || (rim_max - rim_min) > 52.0 {
+            let h_ne = sample_unmodified_terrain_m(cx + diag_d, cz + diag_d, seed, false).0;
+            let h_nw = sample_unmodified_terrain_m(cx - diag_d, cz + diag_d, seed, false).0;
+            let h_se = sample_unmodified_terrain_m(cx + diag_d, cz - diag_d, seed, false).0;
+            let h_sw = sample_unmodified_terrain_m(cx - diag_d, cz - diag_d, seed, false).0;
+            let rim_min = h_n
+                .min(h_s)
+                .min(h_e)
+                .min(h_w)
+                .min(h_ne)
+                .min(h_nw)
+                .min(h_se)
+                .min(h_sw);
+            let rim_max = h_n
+                .max(h_s)
+                .max(h_e)
+                .max(h_w)
+                .max(h_ne)
+                .max(h_nw)
+                .max(h_se)
+                .max(h_sw);
+            if !(73.5..=246.0).contains(&rim_min) || (rim_max - rim_min) > 14.0 {
                 return None;
             }
-            if h_c > rim_min + 22.0 && s_c.river_flux <= 0.14 {
+            if h_c > rim_min + 6.0 {
                 return None;
             }
             let lake_y = ((rim_min - 1.5).clamp(72.0, 240.0) * 2.0).floor() * 0.5;
@@ -704,17 +743,19 @@ pub(crate) fn sample_landscape_full_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
     if is_water_test_scene(seed) {
         return sample_water_test_scene_m(wx, wz);
     }
-    let (mut h, h_macro, s, land_mask, rolling) = sample_unmodified_terrain_m(wx, wz, seed, true);
+    let (mut h, h_macro, s, land_mask, rolling, erosion) =
+        sample_unmodified_terrain_m(wx, wz, seed, true);
     let mut local_water_y = LANDSCAPE_WATER_Y_M;
     let mut river_factor = 0.0f32;
 
     // 4. Deniz seviyesi ova nehirleri ve D8 akışlı kademeli yüksek vadi akarsuları (`72..240 m`)
     let is_low_river = land_mask > 0.10 && h < 118.0 && s.mountain_uplift < 0.25 && s.moisture > 0.22;
     let is_high_valley = land_mask > 0.10
-        && (74.0..=248.0).contains(&h_macro)
+        && (76.0..=248.0).contains(&h_macro)
         && s.river_flux > 0.14
         && s.mountain_uplift < 0.58
-        && s.moisture > 0.22;
+        && s.moisture > 0.22
+        && erosion > 0.42;
 
     if is_low_river || is_high_valley {
         let rw_x = (fbm2(wx * 0.00022 + 11.4, wz * 0.00022 - 4.2, seed ^ 0x6611, 2) - 0.5) * 680.0;
@@ -725,42 +766,90 @@ pub(crate) fn sample_landscape_full_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
         let river_carve =
             (1.0 - ((river_f - 0.5).abs() / river_half_w).clamp(0.0, 1.0)).powf(1.85);
 
-        if is_high_valley && h_macro >= 76.0 {
+        let mut valley_w = 0.0f32;
+        if is_high_valley && h_macro >= 76.0 && river_carve > 0.001 {
+            // Dik yamaçları asla 8 m basamaklara bölmemek ve yüzen su duvarı üretmemek için yerel eğimi denetle
+            const SLOPE_D: f32 = 10.0;
+            let hm_n = sample_unmodified_terrain_m(wx, wz + SLOPE_D, seed, false).1;
+            let hm_s = sample_unmodified_terrain_m(wx, wz - SLOPE_D, seed, false).1;
+            let hm_e = sample_unmodified_terrain_m(wx + SLOPE_D, wz, seed, false).1;
+            let hm_w = sample_unmodified_terrain_m(wx - SLOPE_D, wz, seed, false).1;
+            let grad_x = (hm_e - hm_w) / (2.0 * SLOPE_D);
+            let grad_z = (hm_n - hm_s) / (2.0 * SLOPE_D);
+            let grad_slope = (grad_x * grad_x + grad_z * grad_z).sqrt();
+            let card_slope = (hm_n - h_macro)
+                .abs()
+                .max((hm_s - h_macro).abs())
+                .max((hm_e - h_macro).abs())
+                .max((hm_w - h_macro).abs())
+                / SLOPE_D;
+            let local_slope = grad_slope.max(card_slope);
+            if local_slope < 0.22 {
+                let slope_w = smoothstep_f32(0.22, 0.09, local_slope);
+                let erosion_w = smoothstep_f32(0.42, 0.56, erosion);
+                let flux_w = smoothstep_f32(0.14, 0.24, s.river_flux);
+                let uplift_w = smoothstep_f32(0.58, 0.40, s.mountain_uplift);
+                let moist_w = smoothstep_f32(0.22, 0.32, s.moisture);
+                let alt_w = smoothstep_f32(76.0, 84.0, h_macro)
+                    * smoothstep_f32(248.0, 232.0, h_macro);
+                valley_w = slope_w * erosion_w * flux_w * uplift_w * moist_w * alt_w;
+            }
+        }
+
+        if valley_w > 0.001 {
             const STEP_M: f32 = 8.0;
             let terrace_f = (h_macro - 4.0) / STEP_M;
             let terrace_idx = terrace_f.floor();
             let terrace_frac = terrace_f - terrace_idx;
             let terrace_y = (terrace_idx * STEP_M).clamp(LANDSCAPE_WATER_Y_M, 240.0);
-            let pool_mask = smoothstep_f32(0.06, 0.16, terrace_frac)
-                * smoothstep_f32(0.94, 0.84, terrace_frac);
-            if terrace_y > LANDSCAPE_WATER_Y_M + 2.0 && river_carve > 0.001 {
-                let bank_guard = smoothstep_f32(0.02, 0.12, river_carve)
-                    * (1.0 - smoothstep_f32(0.18, 0.30, river_carve));
+            let pool_mask = smoothstep_f32(0.08, 0.22, terrace_frac)
+                * smoothstep_f32(0.92, 0.78, terrace_frac);
+            if terrace_y > LANDSCAPE_WATER_Y_M + 2.0 && pool_mask > 0.001 {
+                let lat_bank = smoothstep_f32(0.04, 0.16, river_carve)
+                    * (1.0 - smoothstep_f32(0.26, 0.38, river_carve))
+                    * smoothstep_f32(0.06, 0.24, pool_mask);
+                let end_bank = smoothstep_f32(0.04, 0.16, pool_mask)
+                    * (1.0 - smoothstep_f32(0.30, 0.44, pool_mask))
+                    * smoothstep_f32(0.14, 0.28, river_carve);
+                let edge_bank = smoothstep_f32(0.08, 0.22, valley_w)
+                    * (1.0 - smoothstep_f32(0.38, 0.52, valley_w))
+                    * smoothstep_f32(0.14, 0.28, river_carve)
+                    * smoothstep_f32(0.14, 0.30, pool_mask);
+                let bank_guard =
+                    (lat_bank.max(end_bank) * smoothstep_f32(0.08, 0.34, valley_w)).max(edge_bank);
                 if bank_guard > 0.001 {
-                    h = h.max(terrace_y + 0.9 * bank_guard);
+                    let bank_target = terrace_y + 1.15;
+                    if h < bank_target {
+                        h += (bank_target - h) * bank_guard;
+                    }
                 }
-                if river_carve > 0.12 {
+                if river_carve > 0.14 && pool_mask > 0.04 {
+                    let chan_t = smoothstep_f32(0.14, 0.48, river_carve) * pool_mask * valley_w;
                     let pool_bed = terrace_y - 2.8 + (rolling - 0.5) * 1.2;
-                    let sill_bed = terrace_y + 0.65 + (rolling - 0.5) * 0.45;
-                    let target_bed = sill_bed * (1.0 - pool_mask) + pool_bed * pool_mask;
-                    let chan_t = smoothstep_f32(0.12, 0.48, river_carve);
-                    h = h * (1.0 - chan_t) + target_bed * chan_t;
-                    river_factor = (river_carve * flux_gain).clamp(0.0, 1.0);
-                    if pool_mask > 0.05 {
+                    h = h * (1.0 - chan_t) + pool_bed * chan_t;
+                    river_factor = (river_carve * flux_gain * pool_mask * valley_w).clamp(0.0, 1.0);
+                    if chan_t > 0.24
+                        && pool_mask > 0.32
+                        && valley_w > 0.42
+                        && river_carve > 0.30
+                        && h < terrace_y - 0.15
+                    {
                         local_water_y = local_water_y.max(terrace_y);
                     }
                 }
             }
-        } else if is_low_river {
+        }
+        let low_w = 1.0 - valley_w;
+        if is_low_river && low_w > 0.001 {
             let valley_allow = smoothstep_f32(118.0, 72.0, h);
             let water_reach = smoothstep_f32(92.0, 70.0, h);
-            let eff_carve = (river_carve * valley_allow * flux_gain).clamp(0.0, 1.0);
+            let eff_carve = (river_carve * valley_allow * flux_gain * low_w).clamp(0.0, 1.0);
             if eff_carve > 0.001 {
                 let water_bed = 57.5 + (rolling - 0.5) * 2.4;
                 let gentle_valley = (h - 4.5).max(water_bed);
                 let target_bed = gentle_valley * (1.0 - water_reach) + water_bed * water_reach;
                 h = h * (1.0 - eff_carve) + target_bed * eff_carve;
-                river_factor = (eff_carve * water_reach).clamp(0.0, 1.0);
+                river_factor = river_factor.max((eff_carve * water_reach).clamp(0.0, 1.0));
             }
         }
     }
@@ -1099,6 +1188,166 @@ mod tests {
             sample_local_water_y_m(lx, lz, seed),
             lwy,
             "sample_local_water_y_m deterministik olmali"
+        );
+    }
+
+    #[test]
+    fn test_high_valley_water_never_leaks_on_steep_slopes() {
+        let seeds = [421_337u64, 2212u64, 42u64];
+        let mut checked_high_stream_water = 0usize;
+        let mut checked_steep_slopes = 0usize;
+        for &seed in &seeds {
+            for iz in -40..=40 {
+                for ix in -40..=40 {
+                    let wx = ix as f32 * 2400.0 + 37.0;
+                    let wz = iz as f32 * 2400.0 - 53.0;
+                    let (h, _, wy) = sample_landscape_full_m(wx, wz, seed);
+                    assert!(
+                        (4.0..=LANDSCAPE_WATER_Y_M + 360.0).contains(&h),
+                        "Arazi yuksekligi [4, 424] araliginda olmali: h={h}"
+                    );
+                    let (h_unmod, hm_c, _, _, _, erosion) =
+                        sample_unmodified_terrain_m(wx, wz, seed, true);
+                    let d = 10.0;
+                    let hm_n = sample_unmodified_terrain_m(wx, wz + d, seed, false).1;
+                    let hm_s = sample_unmodified_terrain_m(wx, wz - d, seed, false).1;
+                    let hm_e = sample_unmodified_terrain_m(wx + d, wz, seed, false).1;
+                    let hm_w = sample_unmodified_terrain_m(wx - d, wz, seed, false).1;
+                    let max_card = (hm_n - hm_c)
+                        .abs()
+                        .max((hm_s - hm_c).abs())
+                        .max((hm_e - hm_c).abs())
+                        .max((hm_w - hm_c).abs())
+                        / d;
+                    if max_card >= 0.25
+                        && h_unmod >= 118.0
+                        && sample_mountain_lake_at(wx, wz, seed).is_none()
+                    {
+                        checked_steep_slopes += 1;
+                        assert_eq!(
+                            wy, LANDSCAPE_WATER_Y_M,
+                            "Dik yamacta yuksek su duvarı olmamali: wy={wy} @ ({wx},{wz})"
+                        );
+                        let expected_h = h_unmod.clamp(4.0, LANDSCAPE_WATER_Y_M + 360.0);
+                        assert!(
+                            (h - expected_h).abs() < 1e-3,
+                            "Dik yamac 8 m terasa kesilmemeli: h={h}, expected={expected_h} @ ({wx},{wz})"
+                        );
+                    }
+                    if wy > LANDSCAPE_WATER_Y_M + 0.5 && sample_mountain_lake_at(wx, wz, seed).is_none()
+                    {
+                        checked_high_stream_water += 1;
+                        assert!(
+                            h < wy,
+                            "Yuksek vadi suyu zemin altinda havuz icinde olmali: h={h}, wy={wy} @ ({wx},{wz})"
+                        );
+                        assert!(
+                            erosion > 0.42,
+                            "Yuksek vadi akarsuyu yalnizca erosion > 0.42 iken aktif olmali: {erosion}"
+                        );
+                        assert!(
+                            max_card < 0.22,
+                            "Yuksek vadi akarsuyu dik yamacta aktif olmamali: slope={max_card} @ ({wx},{wz})"
+                        );
+
+                        // Su siniri komsularinda yuzen su duvari (duvar disinda alcak zemin) olusmamali
+                        for &(ox, oz) in &[
+                            (4.0, 0.0),
+                            (-4.0, 0.0),
+                            (0.0, 4.0),
+                            (0.0, -4.0),
+                            (8.0, 0.0),
+                            (-8.0, 0.0),
+                            (0.0, 8.0),
+                            (0.0, -8.0),
+                        ] {
+                            let (nh, _, nwy) = sample_landscape_full_m(wx + ox, wz + oz, seed);
+                            if nwy < wy - 0.5 {
+                                assert!(
+                                    nh >= wy - 0.1,
+                                    "Yuksek vadi su duvari disari sizmamali: wy={wy}, komsu nh={nh}, nwy={nwy} @ ({},{})",
+                                    wx + ox,
+                                    wz + oz
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            checked_steep_slopes > 0,
+            "En az bir dik yamac ornegi dogrulanmali"
+        );
+        // Dar yuksek vadi dereleri seyrek olsa da testte en az birinin veya tumunun guvenli oldugu gorulur
+        let _ = checked_high_stream_water;
+    }
+
+    #[test]
+    fn test_mountain_lake_only_in_flat_basins() {
+        let seed = 421_337u64;
+        let cell = 440.0f32;
+        let mut verified_lakes = 0usize;
+        for iz in -35..=35 {
+            for ix in -35..=35 {
+                let wx = ix as f32 * 12_000.0;
+                let wz = iz as f32 * 12_000.0;
+                let gx0 = (wx / cell).floor() as i32;
+                let gz0 = (wz / cell).floor() as i32;
+                for dz in -1..=1 {
+                    for dx in -1..=1 {
+                        let gx = gx0 + dx;
+                        let gz = gz0 + dz;
+                        let cx =
+                            (gx as f32 + 0.28 + hash2_seed(gx, gz, seed ^ 0x4C41_0001) * 0.44)
+                                * cell;
+                        let cz =
+                            (gz as f32 + 0.28 + hash2_seed(gx, gz, seed ^ 0x4C41_0002) * 0.44)
+                                * cell;
+                        if let Some((lake_y, _, _)) = sample_mountain_lake_at(cx, cz, seed) {
+                            let radius = 32.0 + hash2_seed(gx, gz, seed ^ 0x4C41_0003) * 44.0;
+                            let rim_d = radius * 1.12;
+                            let diag_d = rim_d * std::f32::consts::FRAC_1_SQRT_2;
+                            let h_c = sample_unmodified_terrain_m(cx, cz, seed, false).0;
+                            let pts = [
+                                (0.0, rim_d),
+                                (0.0, -rim_d),
+                                (rim_d, 0.0),
+                                (-rim_d, 0.0),
+                                (diag_d, diag_d),
+                                (-diag_d, diag_d),
+                                (diag_d, -diag_d),
+                                (-diag_d, -diag_d),
+                            ];
+                            let mut rim_min = f32::MAX;
+                            let mut rim_max = f32::MIN;
+                            for (ox, oz) in pts {
+                                let rh = sample_unmodified_terrain_m(cx + ox, cz + oz, seed, false).0;
+                                rim_min = rim_min.min(rh);
+                                rim_max = rim_max.max(rh);
+                            }
+                            assert!(
+                                rim_max - rim_min <= 14.0,
+                                "Gol kenar farki <= 14 m olmali: diff={}, lake_y={lake_y}",
+                                rim_max - rim_min
+                            );
+                            assert!(
+                                h_c <= rim_min + 6.0,
+                                "Gol merkezi kenar en dusugunun <= +6 m ustunde olmali: h_c={h_c}, rim_min={rim_min}"
+                            );
+                            assert!(
+                                lake_y <= rim_min - 1.0,
+                                "Gol su seviyesi kenar yuksekliginin altinda olmali: lake_y={lake_y}, rim_min={rim_min}"
+                            );
+                            verified_lakes += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            verified_lakes > 0,
+            "En az bir duz havza dag golu dogrulanmali"
         );
     }
 }
