@@ -901,10 +901,17 @@ pub(crate) fn sample_landscape_full_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
     let cfg = active_world_gen_config();
     if !cfg.is_default() {
         let m_scale = cfg.mountain_scale();
-        if (m_scale - 1.0).abs() > 0.001 && h > LANDSCAPE_WATER_Y_M {
-            h = LANDSCAPE_WATER_Y_M + (h - LANDSCAPE_WATER_Y_M) * m_scale;
+        let sea_off = cfg.terrain_sea_offset_m();
+        if (m_scale - 1.0).abs() > 0.001 {
+            if h > LANDSCAPE_WATER_Y_M {
+                h = LANDSCAPE_WATER_Y_M + (h - LANDSCAPE_WATER_Y_M) * m_scale;
+            }
+            if local_water_y > LANDSCAPE_WATER_Y_M {
+                local_water_y = LANDSCAPE_WATER_Y_M + (local_water_y - LANDSCAPE_WATER_Y_M) * m_scale;
+            }
         }
-        h += cfg.terrain_sea_offset_m();
+        h += sea_off;
+        local_water_y = (local_water_y + sea_off).max(LANDSCAPE_WATER_Y_M);
     }
 
     (h.clamp(4.0, LANDSCAPE_WATER_Y_M + 360.0), river_factor, local_water_y)

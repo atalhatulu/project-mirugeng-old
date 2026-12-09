@@ -296,9 +296,34 @@ void main() {
     vec3 rel_pos = base_rel + rot_p;
     vec3 world_pos = scene.cam_pos_time.xyz + rel_pos;
 
+    float PLANET_R = max(scene.planet_seed_params.x, 1000.0);
+    vec2 rel_xz = rel_pos.xz;
+    float d_planet = length(rel_xz);
+    vec3 curved_rel_pos = rel_pos;
+    vec3 curved_rot_n = rot_n;
+    if (d_planet > 0.001) {
+        float theta = d_planet / PLANET_R;
+        float sin_t = sin(theta);
+        float cos_t = cos(theta);
+        float sin_half = sin(0.5 * theta);
+        float h_scale = ((PLANET_R + world_pos.y) * sin_t) / d_planet;
+        float curved_rel_y = rel_pos.y * cos_t - 2.0 * (PLANET_R + scene.cam_pos_time.y) * sin_half * sin_half;
+        curved_rel_pos = vec3(
+            rel_xz.x * h_scale,
+            curved_rel_y,
+            rel_xz.y * h_scale
+        );
+        vec2 dir_xz = rel_xz / d_planet;
+        float n_rad = dot(curved_rot_n.xz, dir_xz);
+        vec3 n_tan = vec3(curved_rot_n.x - dir_xz.x * n_rad, 0.0, curved_rot_n.z - dir_xz.y * n_rad);
+        float new_n_rad = n_rad * cos_t + curved_rot_n.y * sin_t;
+        float new_n_y = curved_rot_n.y * cos_t - n_rad * sin_t;
+        curved_rot_n = normalize(n_tan + vec3(dir_xz.x * new_n_rad, new_n_y, dir_xz.y * new_n_rad));
+    }
+
     v_rel_pos = rel_pos;
     v_world_pos = world_pos;
-    v_normal = rot_n;
+    v_normal = curved_rot_n;
     vec3 inst_hue = is_placed_obj ? inst_rot_color.yzw : (inst_rot_color.yzw * (0.90 + 0.20 * inst_rnd));
     vec3 base_tint_rgb = in_color_tint.rgb;
     if (!is_placed_obj && in_color_tint.a > 2.5 && inst_rot_color.w < 0.75) {
@@ -331,5 +356,5 @@ void main() {
         v_uv_kind = vec3(clamp((in_pos_wind.x + 0.25) * 2.0, 0.0, 0.999), clamp(in_pos_wind.y * 2.0, 0.0, 0.999), kind);
     }
 
-    gl_Position = scene.view_proj * vec4(rel_pos, 1.0);
+    gl_Position = scene.view_proj * vec4(curved_rel_pos, 1.0);
 }

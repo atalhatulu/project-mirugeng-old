@@ -56,10 +56,28 @@ void main() {
     float cy = cos(yaw);
     float sy = sin(yaw);
     float inst_rnd = hash_inst(uint(gl_InstanceIndex) ^ 0x9E37u);
-    float eff_scale = inst_pos_scale.w;
+    float eff_scale = abs(inst_pos_scale.w);
 
     vec3 local = in_pos_wind.xyz * eff_scale;
-    vec3 rot_p = vec3(local.x * cy - local.z * sy, local.y, local.x * sy + local.z * cy);
+    vec3 rot_p;
+    uint rpack = floatBitsToUint(inst_rot_color.x);
+    if ((rpack & 0xF0000000u) == 0x50000000u) {
+        const float PI_VAL = 3.14159265;
+        float t_yaw  = (float(rpack & 1023u) / 1023.0 * 2.0 - 1.0) * PI_VAL;
+        float t_tilt = (float((rpack >> 10u) & 1023u) / 1023.0) * PI_VAL;
+        float t_roll = (float((rpack >> 20u) & 255u) / 255.0 * 2.0 - 1.0) * PI_VAL;
+        float cr = cos(t_roll);
+        float sr = sin(t_roll);
+        vec3 p1 = vec3(local.x * cr - local.z * sr, local.y, local.x * sr + local.z * cr);
+        float ct = cos(t_tilt);
+        float st = sin(t_tilt);
+        vec3 p2 = vec3(p1.x, p1.y * ct - p1.z * st, p1.y * st + p1.z * ct);
+        float tyc = cos(t_yaw);
+        float tys = sin(t_yaw);
+        rot_p = vec3(p2.x * tyc + p2.z * tys, p2.y, -p2.x * tys + p2.z * tyc);
+    } else {
+        rot_p = vec3(local.x * cy - local.z * sy, local.y, local.x * sy + local.z * cy);
+    }
 
     if (in_norm_ao.w < 0.0) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);

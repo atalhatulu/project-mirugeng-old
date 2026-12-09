@@ -33,7 +33,11 @@ impl VoxelMeshPipeline {
         // 0. 2-Kademeli Donanımsal Gölge Haritası Geçişi (Depth-Only, 2048x2048 x 2 — TEK MDI çağrısı!)
         unsafe {
             let shadow_to_att = vk::ImageMemoryBarrier2::default()
-                .src_stage_mask(vk::PipelineStageFlags2::TOP_OF_PIPE)
+                .src_stage_mask(
+                    vk::PipelineStageFlags2::FRAGMENT_SHADER
+                        | vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS
+                        | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS,
+                )
                 .src_access_mask(vk::AccessFlags2::empty())
                 .dst_stage_mask(
                     vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS

@@ -139,17 +139,18 @@ void main() {
     v_uv = q * 0.5 + 0.5;
 
     // Kamera-göreli billboard eksenleri
-    vec3 view_dir = normalize(rel_pos);
-    vec3 right_axis = normalize(cross(vec3(0.0, 1.0, 0.0), view_dir));
-    if (length(right_axis) < 0.001) {
-        right_axis = vec3(1.0, 0.0, 0.0);
-    }
+    float rel_len = length(rel_pos);
+    vec3 view_dir = (rel_len > 0.0001) ? (rel_pos / rel_len) : vec3(0.0, 0.0, 1.0);
+    vec3 raw_right = cross(vec3(0.0, 1.0, 0.0), view_dir);
+    float raw_right_len = length(raw_right);
+    vec3 right_axis = (raw_right_len > 0.001) ? (raw_right / raw_right_len) : vec3(1.0, 0.0, 0.0);
 
     vec3 up_axis;
     float half_w;
     float half_h;
     if (kind == 0u) {
-        up_axis = normalize(-vel);
+        float vel_len = length(vel);
+        up_axis = (vel_len > 0.0001) ? (-vel / vel_len) : vec3(0.0, 1.0, 0.0);
         half_w = 0.011;
         half_h = 0.28 + r3 * 0.16;
     } else if (kind == 1u) {

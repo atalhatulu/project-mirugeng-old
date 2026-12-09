@@ -75,6 +75,8 @@ pub(super) struct HizCullResources {
     cull_pool: vk::DescriptorPool,
     cull_sets: [vk::DescriptorSet; FRAMES_IN_FLIGHT],
     stats_bufs: [GpuBuf; FRAMES_IN_FLIGHT],
+    last_built_slot: usize,
+    bound_hiz_slot: [usize; FRAMES_IN_FLIGHT],
 }
 
 fn calc_mip_levels(w: u32, h: u32) -> u32 {
@@ -220,7 +222,7 @@ impl HizCullResources {
                         .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE)
                         .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE)
                         .min_lod(0.0)
-                        .max_lod(mip_levels as f32),
+                        .max_lod(vk::LOD_CLAMP_NONE),
                     None,
                 )
                 .map_err(|e| format!("Hi-Z sampler hatasi: {e}"))?
@@ -502,6 +504,8 @@ impl HizCullResources {
             cull_pool,
             cull_sets,
             stats_bufs,
+            last_built_slot: 0,
+            bound_hiz_slot: std::array::from_fn(|fi| (fi + FRAMES_IN_FLIGHT - 1) % FRAMES_IN_FLIGHT),
         };
         this.rebuild_hiz_sets(ctx, depth_view)?;
         Ok(this)
@@ -586,6 +590,9 @@ impl HizCullResources {
         self.mip_levels = mip_levels;
         self.width = w;
         self.height = h;
+        self.last_built_slot = 0;
+        self.bound_hiz_slot =
+            std::array::from_fn(|fi| (fi + FRAMES_IN_FLIGHT - 1) % FRAMES_IN_FLIGHT);
 
         self.rebuild_hiz_sets(ctx, depth_view)?;
         for fi in 0..FRAMES_IN_FLIGHT {
@@ -606,6 +613,12 @@ impl HizCullResources {
         Ok(())
     }
 
+    pub(super) fn invalidate(&mut self) {
+        for pyr in &mut self.pyramids {
+            pyr.hiz_valid = false;
+        }
+    }
+
     pub(super) fn dispatch_cull(
         &mut self,
         ctx: &VulkanContext,
@@ -617,6 +630,8 @@ impl HizCullResources {
         water_count: u32,
         indirect_buf: vk::Buffer,
         cull_vp: glam::Mat4,
+        wireframe: bool,
+        frustum_frozen: bool,
     ) -> (u32, u32) {
         let mut last_counts = [0u32; 4];
         if let Some(alloc) = self.stats_bufs[frame_slot].allocation.as_mut() {
@@ -631,8 +646,28 @@ impl HizCullResources {
         if total == 0 {
             return (0, 0);
         }
-        let prev_slot = (frame_slot + FRAMES_IN_FLIGHT - 1) % FRAMES_IN_FLIGHT;
-        let pyr = &mut self.pyramids[prev_slot];
+        let src_slot = if frustum_frozen {
+            self.last_built_slot
+        } else {
+            (frame_slot + FRAMES_IN_FLIGHT - 1) % FRAMES_IN_FLIGHT
+        };
+        if self.bound_hiz_slot[frame_slot] != src_slot {
+            let hiz_info = vk::DescriptorImageInfo::default()
+                .sampler(self.hiz_sampler)
+                .image_view(self.pyramids[src_slot].full_view)
+                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+            let wset = vk::WriteDescriptorSet::default()
+                .dst_set(self.cull_sets[frame_slot])
+                .dst_binding(3)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(std::slice::from_ref(&hiz_info));
+            unsafe {
+                ctx.device
+                    .update_descriptor_sets(std::slice::from_ref(&wset), &[]);
+            }
+            self.bound_hiz_slot[frame_slot] = src_slot;
+        }
+        let pyr = &mut self.pyramids[src_slot];
         if !pyr.layout_initialized {
             let sub = vk::ImageSubresourceRange::default()
                 .aspect_mask(vk::ImageAspectFlags::COLOR)
@@ -657,13 +692,18 @@ impl HizCullResources {
             }
             pyr.layout_initialized = true;
         }
+        let use_hiz = if !pyr.hiz_valid || (wireframe && !frustum_frozen) {
+            0.0
+        } else {
+            1.0
+        };
         let push = ChunkCullPush {
             cmd_params: [solid_offset_cmds, solid_count, water_offset_cmds, water_count],
             hiz_params: [
                 self.width as f32,
                 self.height as f32,
                 self.mip_levels.saturating_sub(1) as f32,
-                if pyr.hiz_valid { 1.0 } else { 0.0 },
+                use_hiz,
             ],
             cull_vp: cull_vp.to_cols_array_2d(),
         };
@@ -791,6 +831,7 @@ impl HizCullResources {
         }
         pyr.hiz_valid = true;
         pyr.layout_initialized = true;
+        self.last_built_slot = frame_slot;
     }
 
     pub(super) fn destroy(&mut self, ctx: &VulkanContext) {

@@ -398,7 +398,11 @@ impl PostProcessResources {
                     .image(hdr_image)
                     .subresource_range(color_sub),
                 vk::ImageMemoryBarrier2::default()
-                    .src_stage_mask(vk::PipelineStageFlags2::TOP_OF_PIPE)
+                    .src_stage_mask(
+                        vk::PipelineStageFlags2::FRAGMENT_SHADER
+                            | vk::PipelineStageFlags2::TRANSFER
+                            | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                    )
                     .src_access_mask(vk::AccessFlags2::empty())
                     .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
                     .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
@@ -442,7 +446,11 @@ impl PostProcessResources {
                     .image(self.bloom_a.image)
                     .subresource_range(color_sub),
                 vk::ImageMemoryBarrier2::default()
-                    .src_stage_mask(vk::PipelineStageFlags2::TOP_OF_PIPE)
+                    .src_stage_mask(
+                        vk::PipelineStageFlags2::FRAGMENT_SHADER
+                            | vk::PipelineStageFlags2::TRANSFER
+                            | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                    )
                     .src_access_mask(vk::AccessFlags2::empty())
                     .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
                     .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
@@ -530,7 +538,11 @@ impl PostProcessResources {
                     .image(self.bloom_a.image)
                     .subresource_range(color_sub),
                 vk::ImageMemoryBarrier2::default()
-                    .src_stage_mask(vk::PipelineStageFlags2::TOP_OF_PIPE)
+                    .src_stage_mask(
+                        vk::PipelineStageFlags2::FRAGMENT_SHADER
+                            | vk::PipelineStageFlags2::TRANSFER
+                            | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                    )
                     .src_access_mask(vk::AccessFlags2::empty())
                     .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
                     .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)

@@ -40,7 +40,10 @@ impl VoxelMeshPipeline {
         // 1. Color & Depth -> ATTACHMENT_OPTIMAL
         let init_barriers = [
             vk::ImageMemoryBarrier2::default()
-                .src_stage_mask(vk::PipelineStageFlags2::TOP_OF_PIPE)
+                .src_stage_mask(
+                    vk::PipelineStageFlags2::FRAGMENT_SHADER
+                        | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                )
                 .src_access_mask(vk::AccessFlags2::empty())
                 .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
                 .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
@@ -49,7 +52,11 @@ impl VoxelMeshPipeline {
                 .image(self.color_target.image)
                 .subresource_range(color_sub),
             vk::ImageMemoryBarrier2::default()
-                .src_stage_mask(vk::PipelineStageFlags2::TOP_OF_PIPE)
+                .src_stage_mask(
+                    vk::PipelineStageFlags2::COMPUTE_SHADER
+                        | vk::PipelineStageFlags2::FRAGMENT_SHADER
+                        | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS,
+                )
                 .src_access_mask(vk::AccessFlags2::empty())
                 .dst_stage_mask(vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS)
                 .dst_access_mask(vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE)
@@ -557,7 +564,10 @@ impl VoxelMeshPipeline {
                     .image(self.post_process.post_target.image)
                     .subresource_range(color_sub),
                 vk::ImageMemoryBarrier2::default()
-                    .src_stage_mask(vk::PipelineStageFlags2::TOP_OF_PIPE)
+                    .src_stage_mask(
+                        vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT
+                            | vk::PipelineStageFlags2::TRANSFER,
+                    )
                     .src_access_mask(vk::AccessFlags2::empty())
                     .dst_stage_mask(vk::PipelineStageFlags2::TRANSFER)
                     .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)

@@ -173,7 +173,7 @@ impl EditableMicroWorld {
         let chunk_m = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
 
         let mut dirty_keys: HashSet<(i32, i32, i32)> = HashSet::new();
-        let mut mat_counts = [0usize; 32];
+        let mut mat_counts = [0usize; 64];
         let mut carved_voxels = 0usize;
         let mut hit_hard_rock = false;
 

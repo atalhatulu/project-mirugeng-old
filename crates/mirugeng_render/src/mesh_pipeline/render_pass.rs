@@ -627,6 +627,8 @@ impl VoxelMeshPipeline {
             water_cmds.len() as u32,
             indirect_buf,
             view_proj,
+            wireframe,
+            frustum_frozen,
         );
         stats.gpu_visible_draws = gpu_visible_draws;
         stats.hiz_culled_draws = hiz_culled_draws;

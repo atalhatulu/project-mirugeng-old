@@ -205,6 +205,7 @@ impl VoxelMeshPipeline {
                     }
                 }
             }
+            self.pending_dma.retain(|b| b.key != up.key);
             if let Some(old) = self.dynamic_chunks.remove(&up.key) {
                 retire_chunk(
                     old,
@@ -379,6 +380,7 @@ impl VoxelMeshPipeline {
                     }
                 }
             }
+            self.pending_dma.retain(|b| b.key != *key);
             if let Some(old) = self.dynamic_chunks.remove(key) {
                 if let Some(s) = old.solid_vb {
                     self.retired_vb_slices[slot].push(s);
@@ -422,6 +424,7 @@ impl VoxelMeshPipeline {
         self.ib_arena.reset();
         self.dynamic_chunks.clear();
         self.pending_dma.clear();
+        self.hiz_cull.invalidate();
         for fi in 0..FRAMES_IN_FLIGHT {
             self.retired_vb_slices[fi].clear();
             self.retired_ib_slices[fi].clear();

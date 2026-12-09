@@ -114,7 +114,7 @@ void main() {
 
         float px_w = (uv_max.x - uv_min.x) * pc.hiz_params.x;
         float px_h = (uv_max.y - uv_min.y) * pc.hiz_params.y;
-        float mip = clamp(floor(log2(max(max(px_w, px_h) * 0.5, 1.0))), 0.0, pc.hiz_params.z);
+        float mip = clamp(ceil(log2(max(max(px_w, px_h) * 0.5, 1.0))), 0.0, pc.hiz_params.z);
 
         vec2 uv_mid = 0.5 * (uv_min + uv_max);
         float u_coords[3] = float[3](uv_min.x, uv_mid.x, uv_max.x);
