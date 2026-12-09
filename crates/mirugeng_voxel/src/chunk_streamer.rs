@@ -354,28 +354,6 @@ fn is_chunk_in_visible_cone(key: ChunkKey, player_pos: Vec3, fwd_xz: Vec3) -> bo
 }
 
 #[inline]
-fn is_chunk_in_stream_cone(key: ChunkKey, player_pos: Vec3, fwd_xz: Vec3) -> bool {
-    let (lod, cx, _, cz) = key;
-    if lod >= 7 || fwd_xz.length_squared() < 0.25 {
-        return true;
-    }
-    let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod as usize];
-    let dx = (cx as f32 + 0.5) * span - player_pos.x;
-    let dz = (cz as f32 + 0.5) * span - player_pos.z;
-    let dist2 = dx * dx + dz * dz;
-    let safety_r = if lod == 0 {
-        16.0
-    } else {
-        (span * 1.25).max(20.0)
-    };
-    if dist2 <= safety_r * safety_r {
-        return true;
-    }
-    let dot_f = (dx * fwd_xz.x + dz * fwd_xz.z) / dist2.sqrt();
-    dot_f > -0.15
-}
-
-#[inline]
 fn is_ridge_occluded(
     player_pos: Vec3,
     wx: f32,
@@ -521,7 +499,6 @@ pub struct InfiniteChunkStreamer {
     last_zoom_centers: Option<[(i32, i32, i32); 3]>,
     last_fwd_xz: Vec3,
     smoothed_fwd_xz: Vec3,
-    last_stream_cone_fwd: Vec3,
     lod_quality: u8,
     lod_radii: [i32; LOD_COUNT],
     forward_shift_ratio: f32,
@@ -624,7 +601,6 @@ impl InfiniteChunkStreamer {
             last_zoom_centers: None,
             last_fwd_xz: Vec3::Z,
             smoothed_fwd_xz: Vec3::Z,
-            last_stream_cone_fwd: Vec3::Z,
             lod_quality: 1, // Varsayılan ORTA (~6.1 km ufuk)
             lod_radii: lod_preset_radii(1),
             forward_shift_ratio: 0.35,
@@ -745,17 +721,10 @@ impl InfiniteChunkStreamer {
             let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
             let min_cy = (MIN_WORLD_Y_M / span).floor() as i32;
             // Bakış yönüne hafif öne kaydırma (ayarlardan değiştirilebilir)
-            let shift_ratio = if lod <= 1 {
-                self.forward_shift_ratio.min(0.20)
-            } else if lod <= 6 {
-                (self.forward_shift_ratio * 1.65).clamp(0.0, 0.65)
-            } else {
-                0.0
-            };
-            let forward_shift_m = if shift_ratio > 0.0 {
+            let forward_shift_m = if lod <= 6 {
                 let (rx0, rx1) = lod_aligned_xz_range_r(lod, 0, self.lod_radii[lod]);
                 let half_span_m = ((rx1 - rx0 + 1) as f32 * 0.5) * span;
-                half_span_m * shift_ratio
+                half_span_m * self.forward_shift_ratio
             } else {
                 0.0
             };
@@ -829,7 +798,6 @@ impl InfiniteChunkStreamer {
                     }
                 }
                 if lod >= min_active_lod
-                    && is_chunk_in_stream_cone(key, player_pos, shift_dir)
                     && in_box(col_bounds_map, key, centers[lod as usize], quality)
                 {
                     return true;
@@ -849,13 +817,9 @@ impl InfiniteChunkStreamer {
         let quality_changed =
             !self.initialized || self.quality_dirty || quality != self.last_effective_quality;
         let zoom_changed = zoom_centers != self.last_zoom_centers;
-        let cone_turned = self.initialized
-            && shift_dir.length_squared() > 0.01
-            && shift_dir.dot(self.last_stream_cone_fwd) < 0.94;
         let centers_changed = quality_changed
             || underground_changed
             || min_lod_changed
-            || cone_turned
             || centers != self.last_centers
             || zoom_changed;
         let turned = fwd_xz.dot(self.last_fwd_xz) < 0.90;
@@ -916,11 +880,6 @@ impl InfiniteChunkStreamer {
                     for cz in z_min..=z_max {
                         let wz0 = cz as f32 * span;
                         for cx in x_min..=x_max {
-                            if clear_lod
-                                && !is_chunk_in_stream_cone((lod as u8, cx, 0, cz), player_pos, shift_dir)
-                            {
-                                continue;
-                            }
                             let wx0 = cx as f32 * span;
                             let (col_cy_min, col_cy_max, col_surf_min_h) = if smooth {
                                 (cy_min, cy_max, 0.0f32)
@@ -1057,7 +1016,6 @@ impl InfiniteChunkStreamer {
                     if quality_changed
                         || underground_changed
                         || min_lod_changed
-                        || cone_turned
                         || centers[lod] != self.last_centers[lod]
                     {
                         enqueue_box(lod, centers[lod], quality, true);
@@ -1110,7 +1068,6 @@ impl InfiniteChunkStreamer {
                 self.last_effective_quality = quality;
                 self.last_min_lod = min_active_lod;
                 self.last_centers = centers;
-                self.last_stream_cone_fwd = shift_dir;
                 self.last_zoom_centers = zoom_centers;
             }
 
@@ -1634,33 +1591,49 @@ mod tests {
     }
 
     #[test]
-    fn test_behind_camera_mid_lods_are_not_enqueued_while_horizon_shell_stays_360() {
+    fn test_near_lod0_is_not_hidden_by_smooth_horizon_parent() {
         let seed = 421337u64;
         let ground_y = sample_landscape_height_m(0.0, 0.0, seed).max(LANDSCAPE_WATER_Y_M);
         let pos = Vec3::new(0.0, ground_y + 2.0, 0.0);
         let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
-        let _tick = streamer.update(pos, Vec3::Z, None, 0);
+        let _ = streamer.update(pos, Vec3::Z, None, 0);
 
-        for &(lod, cx, _cy, cz) in &streamer.pending {
-            if (1..=6).contains(&lod) {
-                let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod as usize];
-                let center_x = (cx as f32 + 0.5) * span;
-                let center_z = (cz as f32 + 0.5) * span;
-                if center_z < -span * 2.0 && center_x.abs() < span {
-                    panic!(
-                        "Arka konideki agir LOD {lod} chunk ({cx}, {cz}) kuyruga alinmamali!"
-                    );
-                }
+        let to_load: Vec<ChunkKey> = streamer
+            .pending
+            .iter()
+            .copied()
+            .filter(|k| k.0 <= 5)
+            .collect();
+        assert!(!to_load.is_empty(), "LOD 0..5 chunk'lari kuyruga alinmis olmali");
+        for k in to_load {
+            streamer.pending.remove(&k);
+            streamer.loaded.insert(k);
+        }
+        streamer.hidden_dirty = true;
+        let mut hidden = streamer.cached_hidden.clone();
+        for _ in 0..4 {
+            let tick = streamer.update(pos, Vec3::Z, None, 0);
+            if let Some(h) = tick.covered_parents {
+                hidden = h;
+                break;
             }
         }
 
-        let has_back_horizon = streamer
-            .pending
-            .iter()
-            .any(|&(lod, _cx, _cy, cz)| lod >= 7 && cz < -1);
         assert!(
-            has_back_horizon,
-            "Arka ufuk kabugu (LOD 7..9) 360 derece yuklenmeye devam etmeli"
+            streamer
+                .loaded
+                .iter()
+                .filter(|k| k.0 == 5)
+                .any(|k| hidden.contains(k)),
+            "2x2 LOD 4 cocugu yuklu olan LOD 5 pürüzsüz ufuk chunk'i gizlenmeli"
+        );
+        assert!(
+            streamer
+                .loaded
+                .iter()
+                .filter(|k| k.0 == 0)
+                .all(|k| !hidden.contains(k)),
+            "Yakin LOD 0 chunk'lari ust smooth ufuk parent tarafindan gizlenmemeli"
         );
     }
 }
