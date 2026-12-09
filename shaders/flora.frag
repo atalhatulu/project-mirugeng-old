@@ -359,16 +359,16 @@ void main() {
     // Adaptif orman & vadi sisi + Rayleigh/Mie güneş in-scattering (voxel_mesh.frag ile %100 uyumlu!)
     float time = scene.cam_pos_time.w;
     float twilight_mist = smoothstep(-0.14, 0.06, sun_dir.y) * (1.0 - smoothstep(0.16, 0.48, sun_dir.y));
-    float mist_boost = 1.0 + twilight_mist * 1.55 + scene.weather_params.x * 0.85;
+    float mist_boost = 1.0 + twilight_mist * 0.45 + scene.weather_params.x * 0.35;
     vec2 mist_drift = vec2(time * 0.022, -time * 0.014);
     float mist_wisp = 0.72
         + 0.34 * noise2(v_world_pos.xz * 0.0085 + mist_drift)
         + 0.22 * noise2(v_world_pos.xz * 0.024 - mist_drift * 1.6);
     float h_falloff = exp(-max(v_world_pos.y - 64.0, 0.0) * 0.0095);
     float cam_h_thin = exp(-max(scene.cam_pos_time.y - 64.0, 0.0) * 0.008);
-    float user_fog_scale = clamp(scene.fog_color_density.w / 0.00050, 0.0, 3.0);
-    float near_haze = max(dist - 22.0, 0.0) * 0.00185 * user_fog_scale * h_falloff * cam_h_thin * mist_boost * mist_wisp;
-    float far_haze = max(dist - 32.0, 0.0) * scene.fog_color_density.w * (0.85 + 0.55 * h_falloff * mist_boost);
+    float user_fog_scale = clamp(scene.fog_color_density.w / 0.00050, 0.0, 1.35);
+    float near_haze = max(dist - 65.0, 0.0) * 0.00042 * user_fog_scale * h_falloff * cam_h_thin * mist_boost * mist_wisp;
+    float far_haze = max(dist - 55.0, 0.0) * scene.fog_color_density.w * (0.65 + 0.30 * h_falloff * mist_boost);
     float fog_f = 1.0 - exp(-(near_haze + far_haze));
 
     float sdot_raw = dot(rd, sun_dir);
@@ -381,7 +381,7 @@ void main() {
     vec3 fog_base = mix(scene.fog_color_density.xyz, valley_mist_col, h_falloff * (0.42 + 0.28 * twilight_mist));
     vec3 scatter_col = is_day ? mix(vec3(1.04, 0.86, 0.58), vec3(1.08, 0.58, 0.26), sunset_t) : vec3(0.14, 0.22, 0.44);
     vec3 fog_col = mix(fog_base, scatter_col, sun_scatter * (is_day ? 0.44 : 0.16) * (1.0 - overcast * 0.78));
-    vec3 col = mix(lit, fog_col, clamp(fog_f, 0.0, 0.90));
+    vec3 col = mix(lit, fog_col, clamp(fog_f, 0.0, 0.85));
 
     // Kırılacak gerçek ağaç voksellerinin yüzeyi üzerinde İŞARET-İÇİ ŞEFFAF, yalnızca ince kenar çizgisi!
     if (is_atomic_tree_f && scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 3.25) {

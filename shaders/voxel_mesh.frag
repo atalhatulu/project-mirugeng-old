@@ -329,17 +329,19 @@ void main() {
 
     vec3 cam_pos = scene.cam_pos_time.xyz;
     vec3 v_world_pos = v_rel_pos + cam_pos;
-    // Yüksek yörüngede (> 140 km) yerel 75 km gezegen LOD'ları küresel yörünge görünümüne devredilir
-    if (cam_pos.y > 140000.0) {
+    // Yüksek yörüngede yerel gezegen LOD'ları küresel yörünge görünümüne devredilir
+    float planet_r_orb = max(scene.planet_seed_params.x, 1000.0);
+    float orb_fade_start = min(5500.0, planet_r_orb * 0.08);
+    float orb_fade_end = min(13500.0, planet_r_orb * 0.16);
+    if (cam_pos.y > orb_fade_end + 500.0) {
         discard;
     }
-    // Kare chunk sınırı yerine pürüzsüz dairesel gezegen ufku eritmesi (LOD 9 yarıçapı 36.8 km'nin kesinlikle içinde!)
+    // Kare chunk sınırı yerine pürüzsüz dairesel gezegen ufku eritmesi
     float horiz_d = length(v_rel_pos.xz);
-    float high_alt_t = smoothstep(4000.0, 22000.0, cam_pos.y);
+    float high_alt_t = smoothstep(orb_fade_start * 0.65, orb_fade_end, cam_pos.y);
     if (high_alt_t > 0.001) {
-        // 19..33 km dairesel Bayer eritmesi (36.8 km kare kenarı asla görünmez!)
-        float r_fade = 1.0 - smoothstep(19000.0, 33000.0, horiz_d);
-        float alt_fade = 1.0 - smoothstep(48000.0, 115000.0, cam_pos.y);
+        float r_fade = 1.0 - smoothstep(3600.0, 5800.0, horiz_d);
+        float alt_fade = 1.0 - smoothstep(orb_fade_start, orb_fade_end, cam_pos.y);
         float keep_prob = mix(1.0, r_fade * alt_fade, high_alt_t);
         if (keep_prob < 0.999) {
             float b_orb = bayer4x4_lod(ivec2(gl_FragCoord.xy));
@@ -986,7 +988,7 @@ void main() {
     // 1. Genel yükseklik sisi + sabah/akşam alçak vadilere (64..260 m) çöken nemli vadi sisi katmanı
     // 2. Gökyüzü (`sky_hud.frag`) ile %100 uyumlu Rayleigh + Mie saçılımı & sıcak güneş in-scattering
     // 3. Gölge-duyarlı güneş saçılımı + HDR lineer çıkış (ACES/Gamma/Bloom `post_process.frag`'de!)
-    float fog_dist = max(dist - 32.0, 0.0);
+    float fog_dist = max(dist - 55.0, 0.0);
     float base_sigma = scene.fog_color_density.w;
 
     const float H_FALLOFF = 0.0018;
@@ -998,9 +1000,9 @@ void main() {
         : 1.0 - 0.5 * b_dy;
     float valley_optical = fog_dist * (base_sigma * 0.42) * exp(-H_FALLOFF * cam_h) * clamp(height_integral, 0.0, 2.4);
 
-    // Sabah / akşam + yakın-orta orman zeminine süzülen canlı adaptif pus katmanı (22..220 m derinlik ayrımı!)
+    // Sabah / akşam + yakın-orta orman zeminine süzülen canlı adaptif pus katmanı
     float twilight_mist = smoothstep(-0.14, 0.06, sun_dir.y) * (1.0 - smoothstep(0.16, 0.48, sun_dir.y));
-    float mist_boost = 1.0 + twilight_mist * 1.55 + scene.weather_params.x * 0.85;
+    float mist_boost = 1.0 + twilight_mist * 0.45 + scene.weather_params.x * 0.35;
     const float MIST_H_FALLOFF = 0.0095;
     float mist_b_dy = MIST_H_FALLOFF * dy;
     float mist_integral = (abs(mist_b_dy) > 0.001)
@@ -1010,11 +1012,11 @@ void main() {
     float mist_wisp = 0.72
         + 0.34 * noise2(v_world_pos.xz * 0.0085 + mist_drift)
         + 0.22 * noise2(v_world_pos.xz * 0.024 - mist_drift * 1.6);
-    float user_fog_scale = clamp(base_sigma / 0.00050, 0.0, 3.0);
-    float ground_haze_sigma = 0.00185 * user_fog_scale * mist_boost * mist_wisp * exp(-max(cam_pos.y - 64.0, 0.0) * 0.008);
-    float valley_mist_opt = max(dist - 22.0, 0.0)
+    float user_fog_scale = clamp(base_sigma / 0.00050, 0.0, 1.35);
+    float ground_haze_sigma = 0.00042 * user_fog_scale * mist_boost * mist_wisp * exp(-max(cam_pos.y - 64.0, 0.0) * 0.008);
+    float valley_mist_opt = max(dist - 65.0, 0.0)
         * ground_haze_sigma
-        * exp(-MIST_H_FALLOFF * cam_h) * clamp(mist_integral, 0.0, 2.2);
+        * exp(-MIST_H_FALLOFF * cam_h) * clamp(mist_integral, 0.0, 1.35);
 
     float strato_thin = exp(-max(cam_pos.y - 1400.0, 0.0) / 7500.0);
     float aerial_optical = max(dist - 150.0, 0.0) * (base_sigma * 0.44) * strato_thin;
@@ -1022,7 +1024,8 @@ void main() {
     float base_hor_end = 2.25 / max(base_sigma, 0.00010);
     float high_alt_hor = smoothstep(900.0, 2600.0, cam_pos.y);
     float hor_end = mix(base_hor_end, max(base_hor_end, 24000.0), high_alt_hor);
-    float hor_fade = smoothstep(hor_end * 0.68, hor_end * 0.95, dist);
+    float low_alt_hor_mask = 1.0 - smoothstep(3000.0, 9000.0, cam_pos.y);
+    float hor_fade = smoothstep(hor_end * 0.68, hor_end * 0.95, horiz_d) * low_alt_hor_mask;
     float fog_t = max(1.0 - exp(-total_optical), hor_fade);
 
     // sky_hud.frag ile uyumlu Rayleigh + Mie atmosfer gökyüzü ve güneş in-scattering
@@ -1103,7 +1106,7 @@ void main() {
         scatter_col,
         sun_scatter * (is_day ? 0.34 : 0.14) * (1.0 - precip_overcast * 0.80)
     );
-    float far_sky_blend = smoothstep(hor_end * 0.38, hor_end * 0.90, dist);
+    float far_sky_blend = smoothstep(hor_end * 0.38, hor_end * 0.90, horiz_d) * low_alt_hor_mask;
     fog_col = mix(fog_col, sky_exact, max(hor_fade, far_sky_blend));
 
     // Dinamik nokta ışıklar (yerleştirilen ışık blokları, meşaleler, fenerler, kamp ateşleri)

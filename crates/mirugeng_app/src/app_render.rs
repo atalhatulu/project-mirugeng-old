@@ -306,14 +306,14 @@ impl MirugengApp {
             * (1.0 - ((sun_dir.y - 0.14) / 0.32).clamp(0.0, 1.0));
         // Biyom-duyarlı adaptif sis rengi ve yoğunluk çarpanı (orman/vadi daha puslu, çöl sıcak tozlu, tundra serin)
         let (biome_fog_tint, biome_fog_mult) = match self.weather.active_biome {
-            mirugeng_voxel::biome_gen::BiomeId::Jungle => (Vec3::new(0.88, 1.02, 0.94), 1.48f32),
+            mirugeng_voxel::biome_gen::BiomeId::Jungle => (Vec3::new(0.88, 1.02, 0.94), 1.18f32),
             mirugeng_voxel::biome_gen::BiomeId::TemperateForest => {
-                (Vec3::new(0.98, 1.00, 0.96), 1.32f32)
+                (Vec3::new(0.98, 1.00, 0.96), 1.08f32)
             }
-            mirugeng_voxel::biome_gen::BiomeId::Taiga => (Vec3::new(0.90, 0.96, 1.05), 1.28f32),
-            mirugeng_voxel::biome_gen::BiomeId::Desert => (Vec3::new(1.12, 0.98, 0.80), 1.10f32),
-            mirugeng_voxel::biome_gen::BiomeId::Savanna => (Vec3::new(1.08, 0.98, 0.84), 1.16f32),
-            mirugeng_voxel::biome_gen::BiomeId::Tundra => (Vec3::new(0.92, 0.98, 1.08), 1.22f32),
+            mirugeng_voxel::biome_gen::BiomeId::Taiga => (Vec3::new(0.90, 0.96, 1.05), 1.06f32),
+            mirugeng_voxel::biome_gen::BiomeId::Desert => (Vec3::new(1.12, 0.98, 0.80), 0.96f32),
+            mirugeng_voxel::biome_gen::BiomeId::Savanna => (Vec3::new(1.08, 0.98, 0.84), 0.98f32),
+            mirugeng_voxel::biome_gen::BiomeId::Tundra => (Vec3::new(0.92, 0.98, 1.08), 1.02f32),
         };
         let fog_day = Vec3::new(0.60, 0.72, 0.88) * biome_fog_tint;
         let fog_sunset = Vec3::new(0.94, 0.56, 0.32);
@@ -332,15 +332,15 @@ impl MirugengApp {
             1.0
         };
         let adaptive_fog_density = match self.lod_quality {
-            0 => 0.00095, // KISA
-            1 => 0.00064, // ORTA
-            2 => 0.00042, // YUKSEK
-            _ => 0.00030, // ULTRA
+            0 => 0.00072, // KISA
+            1 => 0.00046, // ORTA
+            2 => 0.00032, // YUKSEK
+            _ => 0.00022, // ULTRA
         } * biome_fog_mult
             * alt_factor
             * low_alt_mist
             * self.fog_density_mult
-            * (1.0 + sunset_t * 0.45 + overcast * 1.85);
+            * (1.0 + sunset_t * 0.25 + overcast * 0.85);
 
         let cam_surf_y = sample_landscape_height_m(eye.x, eye.z, self.seed);
         let in_or_near_water = self.world.is_water_at(eye)
