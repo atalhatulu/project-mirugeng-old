@@ -297,7 +297,7 @@ impl VoxelMeshPipeline {
         let mut water_cmds: Vec<vk::DrawIndexedIndirectCommand> = Vec::with_capacity(512);
 
         let max_metas = MAX_MDI_DRAWS * 2;
-        if self.last_cam_y <= 140_500.0 {
+        if self.last_cam_y <= 14_500.0 {
             if shadows_enabled && !wireframe {
                 for (ci, &lvp) in light_vps.iter().enumerate() {
                     let sh_planes = extract_frustum_planes(lvp);

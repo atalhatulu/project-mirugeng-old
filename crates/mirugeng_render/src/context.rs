@@ -62,10 +62,13 @@ impl VulkanContext {
                 .enumerate_instance_layer_properties()
                 .unwrap_or_default()
         };
-        let has_validation = available_layers.iter().any(|l| {
-            let name = unsafe { std::ffi::CStr::from_ptr(l.layer_name.as_ptr()) };
-            name.to_bytes() == b"VK_LAYER_KHRONOS_validation"
-        });
+        let want_validation =
+            cfg!(debug_assertions) || std::env::var("MIRUGENG_VK_VALIDATION").is_ok();
+        let has_validation = want_validation
+            && available_layers.iter().any(|l| {
+                let name = unsafe { std::ffi::CStr::from_ptr(l.layer_name.as_ptr()) };
+                name.to_bytes() == b"VK_LAYER_KHRONOS_validation"
+            });
 
         let mut layer_names = Vec::new();
         if has_validation {

@@ -635,19 +635,37 @@ fn sample_unmodified_terrain_m(
 #[derive(Clone, Copy)]
 struct CachedLakeCell {
     seed: u64,
+    wgen_pack: u64,
     gx: i32,
     gz: i32,
     info: Option<(f32, f32, f32, f32, f32)>, // (cx, cz, radius, lake_y, lake_depth)
 }
 
-std::thread_local! {
-    static TL_LAKE_CELL: std::cell::Cell<CachedLakeCell> = const {
-        std::cell::Cell::new(CachedLakeCell {
+#[derive(Clone, Copy)]
+struct LakeCacheRing {
+    slots: [CachedLakeCell; 4],
+    next_evict: usize,
+}
+
+impl LakeCacheRing {
+    const fn empty() -> Self {
+        const EMPTY_SLOT: CachedLakeCell = CachedLakeCell {
             seed: u64::MAX,
+            wgen_pack: u64::MAX,
             gx: i32::MAX,
             gz: i32::MAX,
             info: None,
-        })
+        };
+        Self {
+            slots: [EMPTY_SLOT; 4],
+            next_evict: 0,
+        }
+    }
+}
+
+std::thread_local! {
+    static TL_LAKE_CELL: std::cell::RefCell<LakeCacheRing> = const {
+        std::cell::RefCell::new(LakeCacheRing::empty())
     };
 }
 
@@ -656,11 +674,16 @@ fn sample_mountain_lake_at(wx: f32, wz: f32, seed: u64) -> Option<(f32, f32, f32
     const LAKE_CELL_M: f32 = 440.0;
     let gx = (wx / LAKE_CELL_M).floor() as i32;
     let gz = (wz / LAKE_CELL_M).floor() as i32;
+    let wgen_pack = active_world_gen_config().pack();
 
     let cell_info = TL_LAKE_CELL.with(|cell| {
-        let cached = cell.get();
-        if cached.seed == seed && cached.gx == gx && cached.gz == gz {
-            return cached.info;
+        let mut ring = cell.borrow_mut();
+        if let Some(slot) = ring
+            .slots
+            .iter()
+            .find(|c| c.seed == seed && c.wgen_pack == wgen_pack && c.gx == gx && c.gz == gz)
+        {
+            return slot.info;
         }
         let computed = (|| {
             if hash2_seed(gx, gz, seed ^ 0x4C41_4B45) < 0.58 {
@@ -712,12 +735,15 @@ fn sample_mountain_lake_at(wx: f32, wz: f32, seed: u64) -> Option<(f32, f32, f32
             let lake_depth = 4.5 + hash2_seed(gx, gz, seed ^ 0x4C41_0005) * 6.5;
             Some((cx, cz, radius, lake_y, lake_depth))
         })();
-        cell.set(CachedLakeCell {
+        let idx = ring.next_evict;
+        ring.next_evict = (idx + 1) % ring.slots.len();
+        ring.slots[idx] = CachedLakeCell {
             seed,
+            wgen_pack,
             gx,
             gz,
             info: computed,
-        });
+        };
         computed
     });
 

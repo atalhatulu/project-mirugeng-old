@@ -75,8 +75,8 @@ vec3 above_water_god_rays(vec2 uv) {
     return (shafts * (0.095 * radial) + warm_sun * halo) * pc.sun_screen.z * pc.sun_screen.w;
 }
 
-vec3 sample_ldr(vec2 uv, vec3 bloom_val, float exposure) {
-    vec3 hdr = max(texture(src_tex, uv).rgb, vec3(0.0)) * exposure + bloom_val + above_water_god_rays(uv);
+vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
+    vec3 hdr = max(texture(src_tex, uv).rgb, vec3(0.0)) * exposure + bloom_and_rays;
     vec3 tm = aces_tonemap(hdr);
     vec3 graded = apply_stylized_grade(tm);
     return pow(graded, vec3(1.0 / 2.2));
@@ -237,6 +237,8 @@ void main() {
 
     vec2 base_uv = (uw_sub > 0.001) ? uw_refract_uv(v_uv, uw_depth, uw_time, uw_sub) : v_uv;
     vec3 bloom_val = max(texture(aux_tex, base_uv).rgb, vec3(0.0)) * bloom_str;
+    vec3 god_rays = (uw_sub > 0.001) ? vec3(0.0) : above_water_god_rays(base_uv);
+    vec3 bloom_and_rays = bloom_val + god_rays;
 
     vec3 uw_tint = vec3(1.0);
     vec3 uw_add = vec3(0.0);
@@ -265,7 +267,7 @@ void main() {
 
     vec3 rgbM = (uw_sub > 0.001)
         ? sample_ldr_uw(base_uv, bloom_val, exposure, uw_tint, uw_add, uw_sub)
-        : sample_ldr(base_uv, bloom_val, exposure);
+        : sample_ldr(base_uv, bloom_and_rays, exposure);
 
     vec2 dv = v_uv - vec2(0.5);
     float vig = 1.0 - dot(dv, dv) * pc.texel_fxaa.w;
@@ -279,16 +281,16 @@ void main() {
 
     vec3 rgbN = (uw_sub > 0.001)
         ? sample_ldr_uw(base_uv + vec2(0.0, -ts.y), bloom_val, exposure, uw_tint, uw_add, 0.0)
-        : sample_ldr(base_uv + vec2(0.0, -ts.y), bloom_val, exposure);
+        : sample_ldr(base_uv + vec2(0.0, -ts.y), bloom_and_rays, exposure);
     vec3 rgbS = (uw_sub > 0.001)
         ? sample_ldr_uw(base_uv + vec2(0.0,  ts.y), bloom_val, exposure, uw_tint, uw_add, 0.0)
-        : sample_ldr(base_uv + vec2(0.0,  ts.y), bloom_val, exposure);
+        : sample_ldr(base_uv + vec2(0.0,  ts.y), bloom_and_rays, exposure);
     vec3 rgbW = (uw_sub > 0.001)
         ? sample_ldr_uw(base_uv + vec2(-ts.x, 0.0), bloom_val, exposure, uw_tint, uw_add, 0.0)
-        : sample_ldr(base_uv + vec2(-ts.x, 0.0), bloom_val, exposure);
+        : sample_ldr(base_uv + vec2(-ts.x, 0.0), bloom_and_rays, exposure);
     vec3 rgbE = (uw_sub > 0.001)
         ? sample_ldr_uw(base_uv + vec2( ts.x, 0.0), bloom_val, exposure, uw_tint, uw_add, 0.0)
-        : sample_ldr(base_uv + vec2( ts.x, 0.0), bloom_val, exposure);
+        : sample_ldr(base_uv + vec2( ts.x, 0.0), bloom_and_rays, exposure);
 
     float lumaM = luma_srgb(rgbM);
     float lumaN = luma_srgb(rgbN);
@@ -310,16 +312,16 @@ void main() {
 
     float lumaNW = luma_srgb((uw_sub > 0.001)
         ? sample_ldr_uw(base_uv + vec2(-ts.x, -ts.y), bloom_val, exposure, uw_tint, uw_add, 0.0)
-        : sample_ldr(base_uv + vec2(-ts.x, -ts.y), bloom_val, exposure));
+        : sample_ldr(base_uv + vec2(-ts.x, -ts.y), bloom_and_rays, exposure));
     float lumaNE = luma_srgb((uw_sub > 0.001)
         ? sample_ldr_uw(base_uv + vec2( ts.x, -ts.y), bloom_val, exposure, uw_tint, uw_add, 0.0)
-        : sample_ldr(base_uv + vec2( ts.x, -ts.y), bloom_val, exposure));
+        : sample_ldr(base_uv + vec2( ts.x, -ts.y), bloom_and_rays, exposure));
     float lumaSW = luma_srgb((uw_sub > 0.001)
         ? sample_ldr_uw(base_uv + vec2(-ts.x,  ts.y), bloom_val, exposure, uw_tint, uw_add, 0.0)
-        : sample_ldr(base_uv + vec2(-ts.x,  ts.y), bloom_val, exposure));
+        : sample_ldr(base_uv + vec2(-ts.x,  ts.y), bloom_and_rays, exposure));
     float lumaSE = luma_srgb((uw_sub > 0.001)
         ? sample_ldr_uw(base_uv + vec2( ts.x,  ts.y), bloom_val, exposure, uw_tint, uw_add, 0.0)
-        : sample_ldr(base_uv + vec2( ts.x,  ts.y), bloom_val, exposure));
+        : sample_ldr(base_uv + vec2( ts.x,  ts.y), bloom_and_rays, exposure));
 
     float lumaNS = lumaN + lumaS;
     float lumaWE = lumaW + lumaE;
@@ -371,10 +373,10 @@ void main() {
     vec2 posP = posB + offNP;
     float lumaEndN = luma_srgb((uw_sub > 0.001)
         ? sample_ldr_uw(posN, bloom_val, exposure, uw_tint, uw_add, 0.0)
-        : sample_ldr(posN, bloom_val, exposure)) - lumaLocalAvg;
+        : sample_ldr(posN, bloom_and_rays, exposure)) - lumaLocalAvg;
     float lumaEndP = luma_srgb((uw_sub > 0.001)
         ? sample_ldr_uw(posP, bloom_val, exposure, uw_tint, uw_add, 0.0)
-        : sample_ldr(posP, bloom_val, exposure)) - lumaLocalAvg;
+        : sample_ldr(posP, bloom_and_rays, exposure)) - lumaLocalAvg;
     bool doneN = abs(lumaEndN) >= gradientScaled;
     bool doneP = abs(lumaEndP) >= gradientScaled;
 
@@ -385,14 +387,14 @@ void main() {
             posN -= offNP * STEPS[i];
             lumaEndN = luma_srgb((uw_sub > 0.001)
                 ? sample_ldr_uw(posN, bloom_val, exposure, uw_tint, uw_add, 0.0)
-                : sample_ldr(posN, bloom_val, exposure)) - lumaLocalAvg;
+                : sample_ldr(posN, bloom_and_rays, exposure)) - lumaLocalAvg;
             doneN = abs(lumaEndN) >= gradientScaled;
         }
         if (!doneP) {
             posP += offNP * STEPS[i];
             lumaEndP = luma_srgb((uw_sub > 0.001)
                 ? sample_ldr_uw(posP, bloom_val, exposure, uw_tint, uw_add, 0.0)
-                : sample_ldr(posP, bloom_val, exposure)) - lumaLocalAvg;
+                : sample_ldr(posP, bloom_and_rays, exposure)) - lumaLocalAvg;
             doneP = abs(lumaEndP) >= gradientScaled;
         }
     }
@@ -414,7 +416,7 @@ void main() {
 
     vec3 aa_col = (uw_sub > 0.001)
         ? sample_ldr_uw(finalUv, bloom_val, exposure, uw_tint, uw_add, uw_sub)
-        : sample_ldr(finalUv, bloom_val, exposure);
+        : sample_ldr(finalUv, bloom_and_rays, exposure);
     vec3 c_final = aa_col * vig;
     if (uw_vig_mix > 0.001) c_final = mix(c_final, uw_vig_col, uw_vig_mix);
     out_color = vec4(c_final, 1.0);

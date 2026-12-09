@@ -238,7 +238,7 @@ fn emit_tree(
 
 /// `PaddedChunk` 2B sütun yükseklik, nehir ve su haritası (dikey `cy` chunk'ları arasında paylaşılır).
 struct CachedColumnMap {
-    key: (u64, i32, i32, u32),
+    key: (u64, u64, i32, i32, u32),
     heights: [f32; PADDED_SIZE * PADDED_SIZE],
     slopes: [f32; PADDED_SIZE * PADDED_SIZE],
     river_factors: [f32; PADDED_SIZE * PADDED_SIZE],
@@ -252,7 +252,7 @@ struct CachedColumnMap {
 impl CachedColumnMap {
     fn empty() -> Self {
         Self {
-            key: (0, i32::MIN, i32::MIN, 0),
+            key: (0, 0, i32::MIN, i32::MIN, 0),
             heights: [0.0; PADDED_SIZE * PADDED_SIZE],
             slopes: [0.0; PADDED_SIZE * PADDED_SIZE],
             river_factors: [0.0; PADDED_SIZE * PADDED_SIZE],
@@ -300,7 +300,8 @@ fn compute_column_map(
     let chunk_m = GREEDY_CHUNK_SIZE as f32 * voxel_m;
     let base_x = cx as f32 * chunk_m;
     let base_z = cz as f32 * chunk_m;
-    dst.key = (seed, cx, cz, voxel_m.to_bits());
+    let wgen_pack = crate::terrain_noise::active_world_gen_config().pack();
+    dst.key = (seed, wgen_pack, cx, cz, voxel_m.to_bits());
     let mut max_h = LANDSCAPE_WATER_Y_M;
     let mut max_water_y = LANDSCAPE_WATER_Y_M;
     let mut min_water_y = f32::MAX;
@@ -554,7 +555,8 @@ pub fn generate_landscape_chunk_ex(
 
     // 1. Önce 34x34 yükseklik, nehir ve yerel su haritasını önbellekten al (veya kaba ızgaradan yukarı-örnekle);
     // tamamen hava veya yeraltı chunk'larını erken atla!
-    let col_key = (seed, cx, cz, voxel_m.to_bits());
+    let wgen_pack = crate::terrain_noise::active_world_gen_config().pack();
+    let col_key = (seed, wgen_pack, cx, cz, voxel_m.to_bits());
     let mut heights = [0.0f32; PADDED_SIZE * PADDED_SIZE];
     let mut slopes = [0.0f32; PADDED_SIZE * PADDED_SIZE];
     let mut river_factors = [0.0f32; PADDED_SIZE * PADDED_SIZE];
@@ -829,8 +831,8 @@ pub fn generate_landscape_chunk_ex(
         }
     }
 
-    // 3. VoxelPrefab Ağaçlar & Kaya Kütleleri: LOD 0..6 (<= 8.0 m) boyunca gerçek 3B voksel ağaç silüetleri!
-    if ENABLE_FLORA_AND_TREES && voxel_m <= 8.5 {
+    // 3. VoxelPrefab Dekorasyon & Kaya Kütleleri: ağaçlar devre dışıysa kaba LOD'larda gereksiz taramayı atla!
+    if ENABLE_FLORA_AND_TREES && (flora_on || ENABLE_TERRAIN_TREES || voxel_m <= 1.5) && voxel_m <= 8.5 {
         #[derive(Clone, Copy)]
         enum VoxelPrefab {
             Pine,

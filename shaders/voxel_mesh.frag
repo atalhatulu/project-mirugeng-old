@@ -313,20 +313,6 @@ void main() {
         return;
     }
 
-    // Geçici LOD geçişi: çıkan (fade_out) chunk ASLA şeffaf delik açmaz (aksi halde alttan gökyüzü şeridi görünür!).
-    // Yalnızca yeni gelen (fade_in) chunk, altındaki eski chunk tam opak kalırken üzerine yumuşakça yerleşir!
-    uint fade_raw = v_fade_raw;
-    if (fade_raw != 0u) {
-        bool fade_out = (fade_raw & 0x10000u) != 0u;
-        if (!fade_out) {
-            float lod_fade = float(fade_raw & 0xFFFFu) / 65535.0;
-            float bayer = bayer4x4_lod(ivec2(gl_FragCoord.xy));
-            if (bayer >= lod_fade) {
-                discard;
-            }
-        }
-    }
-
     vec3 cam_pos = scene.cam_pos_time.xyz;
     vec3 v_world_pos = v_rel_pos + cam_pos;
     // Yüksek yörüngede yerel gezegen LOD'ları küresel yörünge görünümüne devredilir

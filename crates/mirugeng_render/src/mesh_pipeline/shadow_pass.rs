@@ -50,7 +50,7 @@ impl VoxelMeshPipeline {
                     .image_memory_barriers(std::slice::from_ref(&shadow_to_att)),
             );
 
-            if shadows_enabled && !wireframe && self.last_cam_y <= 140_500.0 {
+            if shadows_enabled && !wireframe && self.last_cam_y <= 14_500.0 {
                 let sh_vp = vk::Viewport {
                     x: 0.0,
                     y: 0.0,
