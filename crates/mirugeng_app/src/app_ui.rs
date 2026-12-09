@@ -191,6 +191,7 @@ impl MirugengApp {
         let view = MenuViewState {
             tab: self.menu_tab,
             lod_quality: self.lod_quality,
+            render_chunks: self.render_chunks,
             lod_radii: self.streamer.lod_radii(),
             fog_density_mult: self.fog_density_mult,
             forest_mist_mult: self.forest_mist_mult,
@@ -241,8 +242,9 @@ impl MirugengApp {
                 let cur = self.streamer.lod_radii()[idx];
                 self.streamer.set_lod_radius(idx, cur + delta);
             } else if idx == 10 {
+                self.render_chunks = 512;
                 self.lod_quality = 1;
-                self.streamer.set_lod_quality(1);
+                self.streamer.set_render_chunks(512);
             }
             self.menu_dirty = true;
             return;
@@ -288,8 +290,9 @@ impl MirugengApp {
                 }
                 6 => self.wireframe = !self.wireframe,
                 7 => {
+                    self.render_chunks = 512;
                     self.lod_quality = 1;
-                    self.streamer.set_lod_quality(1);
+                    self.streamer.set_render_chunks(512);
                     self.fog_density_mult = 1.0;
                     self.forest_mist_mult = 1.0;
                     self.chunk_drain_per_frame = 16;
@@ -317,9 +320,21 @@ impl MirugengApp {
                 self.set_cursor_lock(true);
             }
             1 => {
-                let next = (self.lod_quality as i32 + delta).rem_euclid(4) as u8;
-                self.lod_quality = next;
-                self.streamer.set_lod_quality(self.lod_quality);
+                const CHUNK_STEPS: [u16; 12] =
+                    [2, 4, 8, 12, 16, 32, 64, 128, 256, 512, 768, 1536];
+                let pos = CHUNK_STEPS
+                    .iter()
+                    .position(|&c| c == self.render_chunks)
+                    .unwrap_or(9) as i32;
+                let next = (pos + delta).rem_euclid(CHUNK_STEPS.len() as i32) as usize;
+                self.render_chunks = CHUNK_STEPS[next];
+                self.streamer.set_render_chunks(self.render_chunks);
+                self.lod_quality = match self.render_chunks {
+                    0..=256 => 0,
+                    257..=512 => 1,
+                    513..=768 => 2,
+                    _ => 3,
+                };
             }
             2 => {
                 self.fog_density_mult =

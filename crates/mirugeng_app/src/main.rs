@@ -106,6 +106,7 @@ pub(crate) struct MirugengApp {
     pub(crate) shadows_enabled: bool,
     pub(crate) cloud_mode: u32,
     pub(crate) lod_quality: u8,
+    pub(crate) render_chunks: u16,
     pub(crate) menu_tab: u8,
     pub(crate) fog_density_mult: f32,
     pub(crate) forest_mist_mult: f32,
@@ -332,7 +333,8 @@ impl MirugengApp {
             view_mode: 0,
             shadows_enabled: true,
             cloud_mode: 1,  // Varsayilan ORTA (ESC menusunden ULTRA acilabilir)
-            lod_quality: 1, // Varsayilan ORTA (6.1 km sis ufku)
+            lod_quality: 1, // Varsayilan ORTA (8.2 km sis ufku)
+            render_chunks: 512,
             menu_tab: 0,
             fog_density_mult: 1.0,
             forest_mist_mult: 1.0,

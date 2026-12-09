@@ -1234,21 +1234,21 @@ void main() {
         }
     }
 
-    // Minecraft F3+G tarzı Ana Chunk (16 m × 16 m = 128 mikro-voksel, sarı) ve Alt-Chunk (4 m × 4 m, camgöbeği) sınır ızgarası (F10)
+    // Minecraft F3+G tarzı Ana Chunk (16 m × 16 m = 256 m², sarı) ve Alt-Chunk (4 m × 4 m, camgöbeği) sınır ızgarası (F10)
     if (!is_water && dbg_view == 3) {
         vec3 p4 = fract(v_world_pos * 0.25) * 4.0;
         vec3 e4 = min(p4, 4.0 - p4);
         vec3 p16 = fract(v_world_pos * 0.0625) * 16.0;
         vec3 e16 = min(p16, 16.0 - p16);
-        float w4 = clamp(0.035 + dist * 0.0012, 0.035, 0.14);
-        float w16 = clamp(0.065 + dist * 0.0018, 0.065, 0.35);
+        float w4 = clamp(0.032 + dist * 0.0011, 0.032, 0.12);
+        float w16 = clamp(0.060 + dist * 0.0016, 0.060, 0.30);
 
-        float d4 = (abs(raw_n.y) > 0.5)
-            ? min(e4.x, e4.z)
-            : ((abs(raw_n.x) > 0.5) ? min(e4.y, e4.z) : min(e4.x, e4.y));
-        float d16 = (abs(raw_n.y) > 0.5)
-            ? min(e16.x, e16.z)
-            : ((abs(raw_n.x) > 0.5) ? min(e16.y, e16.z) : min(e16.x, e16.y));
+        float dx4 = (abs(raw_n.x) < 0.5) ? e4.x : 999.0;
+        float dz4 = (abs(raw_n.z) < 0.5) ? e4.z : 999.0;
+        float dx16 = (abs(raw_n.x) < 0.5) ? e16.x : 999.0;
+        float dz16 = (abs(raw_n.z) < 0.5) ? e16.z : 999.0;
+        float d4 = min(dx4, dz4);
+        float d16 = min(dx16, dz16);
 
         float sub_line = (1.0 - smoothstep(w4 * 0.5, w4, d4)) * (1.0 - smoothstep(42.0, 110.0, dist));
         float main_line = (1.0 - smoothstep(w16 * 0.5, w16, d16)) * (1.0 - smoothstep(180.0, 520.0, dist));

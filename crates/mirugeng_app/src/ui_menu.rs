@@ -17,6 +17,7 @@ pub const MENU_TAB_SIS_CHUNK: usize = 102;
 pub struct MenuViewState<'a> {
     pub tab: u8,
     pub lod_quality: u8,
+    pub render_chunks: u16,
     pub lod_radii: [i32; 10],
     pub fog_density_mult: f32,
     pub forest_mist_mult: f32,
@@ -220,19 +221,33 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
         let fps_val = (fps_str, if st.fps_cap == 60 { HUD_GREEN } else { HUD_GOLD });
         let auto_val = on_off(st.auto_sun, HUD_GREEN, HUD_WHITE);
         let sun_val = (st.sun_phase, HUD_GOLD);
-        let lod_val = match st.lod_quality {
-            0 => ("KISA (4.1KM)", HUD_WHITE),
-            1 => ("ORTA (6.1KM)", HUD_GOLD),
-            2 => ("YUKSEK (12.3KM)", HUD_GREEN),
-            _ => ("ULTRA (24.6KM)", HUD_GREEN),
+        let _ = st.lod_quality;
+        let render_dist_str = if st.render_chunks >= 64 {
+            format!(
+                "{} CHUNK ({:.1}KM)",
+                st.render_chunks,
+                (st.render_chunks as f32 * 16.0) / 1000.0
+            )
+        } else {
+            format!("{} CHUNK ({}M)", st.render_chunks, st.render_chunks as u32 * 16)
         };
+        let lod_val = (
+            render_dist_str.as_str(),
+            if st.render_chunks <= 64 {
+                HUD_CYAN
+            } else if st.render_chunks <= 512 {
+                HUD_GOLD
+            } else {
+                HUD_GREEN
+            },
+        );
         let fog_pct = format!("{}%", (st.fog_density_mult * 100.0).round() as i32);
         let hud_val = on_off(st.show_hud, HUD_GREEN, HUD_RED);
         let fly_val = on_off(st.fly_mode, HUD_GREEN, HUD_WHITE);
 
         let items: [(&str, Option<(&str, u8)>, u8); 11] = [
             ("DEVAM ET (ESC)", None, HUD_GREEN),
-            ("LOD PROFILI", Some(lod_val), HUD_WHITE),
+            ("GORUS MESAFESI", Some(lod_val), HUD_WHITE),
             (
                 "SIS YOGUNLUGU",
                 Some((&fog_pct, if st.fog_density_mult > 0.01 { HUD_CYAN } else { HUD_RED })),

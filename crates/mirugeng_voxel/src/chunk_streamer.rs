@@ -504,6 +504,7 @@ pub struct InfiniteChunkStreamer {
     forward_shift_ratio: f32,
     last_effective_quality: u8,
     last_min_lod: u8,
+    max_active_lod: u8,
     quality_dirty: bool,
     initialized: bool,
     last_player_underground: bool,
@@ -606,6 +607,7 @@ impl InfiniteChunkStreamer {
             forward_shift_ratio: 0.35,
             last_effective_quality: 1,
             last_min_lod: 0,
+            max_active_lod: 9,
             quality_dirty: false,
             initialized: false,
             last_player_underground: false,
@@ -623,9 +625,42 @@ impl InfiniteChunkStreamer {
     pub fn set_lod_quality(&mut self, quality: u8) {
         let q = quality.min(3);
         let preset = lod_preset_radii(q);
-        if self.lod_quality != q || self.lod_radii != preset {
+        if self.lod_quality != q || self.lod_radii != preset || self.max_active_lod != 9 {
             self.lod_quality = q;
             self.lod_radii = preset;
+            self.max_active_lod = 9;
+            self.quality_dirty = true;
+        }
+    }
+
+    pub fn set_max_active_lod(&mut self, max_lod: u8) {
+        let m = max_lod.min((LOD_COUNT - 1) as u8);
+        if self.max_active_lod != m {
+            self.max_active_lod = m;
+            self.quality_dirty = true;
+        }
+    }
+
+    /// Minecraft tarzı `16 m` ana chunk cinsinden görüş mesafesini ayarlar (`2..=1536` chunk).
+    pub fn set_render_chunks(&mut self, chunks_16m: u16) {
+        let (q, max_lod, preset): (u8, u8, [i32; LOD_COUNT]) = match chunks_16m {
+            0..=2 => (0, 2, [2, 1, 1, 1, 1, 1, 1, 1, 1, 1]),
+            3..=4 => (0, 2, [2, 2, 2, 1, 1, 1, 1, 1, 1, 1]),
+            5..=8 => (0, 3, [3, 2, 2, 2, 1, 1, 1, 1, 1, 1]),
+            9..=12 => (0, 4, [3, 2, 2, 2, 1, 1, 1, 1, 1, 1]),
+            13..=16 => (0, 4, [3, 2, 2, 2, 2, 1, 1, 1, 1, 1]),
+            17..=32 => (0, 5, [3, 2, 2, 2, 2, 2, 1, 1, 1, 1]),
+            33..=64 => (0, 6, [3, 2, 2, 2, 2, 2, 2, 1, 1, 1]),
+            65..=128 => (0, 7, [3, 2, 2, 2, 2, 2, 2, 2, 1, 1]),
+            129..=256 => (0, 8, [3, 2, 2, 2, 2, 2, 2, 3, 2, 1]),
+            257..=512 => (1, 9, lod_preset_radii(1)),
+            513..=768 => (2, 9, lod_preset_radii(2)),
+            _ => (3, 9, lod_preset_radii(3)),
+        };
+        if self.lod_quality != q || self.lod_radii != preset || self.max_active_lod != max_lod {
+            self.lod_quality = q;
+            self.lod_radii = preset;
+            self.max_active_lod = max_lod;
             self.quality_dirty = true;
         }
     }
@@ -714,6 +749,7 @@ impl InfiniteChunkStreamer {
                 }
             }
         };
+        let min_active_lod = min_active_lod.min(self.max_active_lod);
         let min_lod_changed = min_active_lod != self.last_min_lod;
         let anchor_y = player_pos.y.min(ground_y + 18.0).max(MIN_WORLD_Y_M);
         let mut centers = [(0i32, 0i32, 0i32); LOD_COUNT];
@@ -798,6 +834,7 @@ impl InfiniteChunkStreamer {
                     }
                 }
                 if lod >= min_active_lod
+                    && lod <= self.max_active_lod
                     && in_box(col_bounds_map, key, centers[lod as usize], quality)
                 {
                     return true;
@@ -856,8 +893,9 @@ impl InfiniteChunkStreamer {
                 // Önce tüm sütun sınırları (col_bounds) doldurulur ki make_stream_job içinde all_lod0_children_loaded doğru çalışsın!
                 let seed = self.seed;
                 let col_bounds = &mut self.col_bounds;
-                if min_lod_changed {
-                    col_bounds.retain(|&(l, _, _), _| l >= min_active_lod);
+                if min_lod_changed || quality_changed {
+                    let max_lod = self.max_active_lod;
+                    col_bounds.retain(|&(l, _, _), _| l >= min_active_lod && l <= max_lod);
                 }
                 let loaded = &self.loaded;
                 let pending = &mut self.pending;
@@ -1010,7 +1048,7 @@ impl InfiniteChunkStreamer {
                 };
 
                 for lod in 0..LOD_COUNT {
-                    if lod < min_active_lod as usize {
+                    if lod < min_active_lod as usize || lod > self.max_active_lod as usize {
                         continue;
                     }
                     if quality_changed
@@ -1634,6 +1672,26 @@ mod tests {
                 .filter(|k| k.0 == 0)
                 .all(|k| !hidden.contains(k)),
             "Yakin LOD 0 chunk'lari ust smooth ufuk parent tarafindan gizlenmemeli"
+        );
+    }
+
+    #[test]
+    fn test_set_render_chunks_caps_max_active_lod() {
+        let seed = 421337u64;
+        let ground_y = sample_landscape_height_m(0.0, 0.0, seed).max(LANDSCAPE_WATER_Y_M);
+        let pos = Vec3::new(0.0, ground_y + 2.0, 0.0);
+        let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
+        streamer.set_render_chunks(8);
+        let _ = streamer.update(pos, Vec3::Z, None, 0);
+
+        assert_eq!(streamer.max_active_lod, 3, "8 chunk (128m) ayarinda tavan LOD 3 olmali");
+        assert!(
+            streamer.pending.iter().all(|&(lod, _, _, _)| lod <= 3),
+            "8 chunk ayarinda LOD >= 4 kuyruga alinmamali"
+        );
+        assert!(
+            streamer.pending.iter().any(|&(lod, _, _, _)| lod == 3),
+            "LOD 3 yuklenmis olmali"
         );
     }
 }

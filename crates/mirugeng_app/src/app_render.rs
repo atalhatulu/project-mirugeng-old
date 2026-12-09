@@ -331,12 +331,20 @@ impl MirugengApp {
         } else {
             1.0
         };
-        let adaptive_fog_density = match self.lod_quality {
+        let base_lod_fog = match self.lod_quality {
             0 => 0.00072, // KISA
             1 => 0.00046, // ORTA
             2 => 0.00032, // YUKSEK
             _ => 0.00022, // ULTRA
-        } * biome_fog_mult
+        };
+        let chunk_fog = if self.render_chunks < 256 {
+            let view_m = (self.render_chunks as f32 * 16.0).max(32.0);
+            (2.1 / view_m).clamp(0.00072, 0.045)
+        } else {
+            base_lod_fog
+        };
+        let adaptive_fog_density = chunk_fog
+            * biome_fog_mult
             * alt_factor
             * low_alt_mist
             * self.fog_density_mult
