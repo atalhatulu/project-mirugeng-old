@@ -172,6 +172,12 @@ impl MirugengApp {
                 self.map_open = false;
                 self.map_layer = 3;
                 self.menu_dirty = true;
+                if self.pending_world_rebuild {
+                    let s = self.seed;
+                    self.rebuild_world_for_seed(s);
+                } else {
+                    self.set_cursor_lock(true);
+                }
             } else if stage != self.map_layer {
                 self.map_layer = stage;
                 self.map_dirty = true;

@@ -22,6 +22,8 @@ impl MirugengApp {
     ) {
         match event {
             WindowEvent::CloseRequested => {
+                self.inventory.return_all_tray_items();
+                self.inventory.using_workbench = false;
                 self.save_current_world();
                 event_loop.exit();
             }
@@ -171,7 +173,7 @@ impl MirugengApp {
                                     }
                                     StartScreen::NewWorld => {
                                         if code == KeyCode::Escape {
-                                            self.activate_start_menu(4, event_loop);
+                                            self.activate_start_menu(8, event_loop);
                                         } else if code == KeyCode::Tab && !event.repeat {
                                             self.active_field = match self.active_field {
                                                 NewWorldField::Name => NewWorldField::Seed,
@@ -179,6 +181,9 @@ impl MirugengApp {
                                             };
                                             self.menu_dirty = true;
                                         } else if code == KeyCode::Enter && !event.repeat {
+                                            mirugeng_voxel::set_active_world_gen_config(
+                                                self.new_world_cfg,
+                                            );
                                             self.begin_landing_selection();
                                         } else if code == KeyCode::Backspace {
                                             match self.active_field {
@@ -329,6 +334,7 @@ impl MirugengApp {
                                         self.inventory.dragging = None;
                                         self.inventory.drag_cursor_hud = None;
                                         self.inventory.return_all_tray_items();
+                                        self.inventory.using_workbench = false;
                                         self.inventory.open = false;
                                         self.menu_dirty = true;
                                         self.set_cursor_lock(true);
@@ -356,9 +362,9 @@ impl MirugengApp {
                                 return;
                             }
                             if !event.repeat {
-                                match code {
-                                    KeyCode::KeyM => {
-                                        if self.map_open {
+                                if self.map_open {
+                                    match code {
+                                        KeyCode::KeyM => {
                                             self.map_open = false;
                                             self.genesis_active = false;
                                             self.menu_dirty = true;
@@ -367,18 +373,9 @@ impl MirugengApp {
                                                 self.rebuild_world_for_seed(s);
                                             }
                                             self.set_cursor_lock(true);
-                                        } else {
-                                            self.menu_open = false;
-                                            self.map_open = true;
-                                            self.map_dirty = true;
-                                            self.pressed_keys.clear();
-                                            self.set_cursor_lock(false);
                                         }
-                                        return;
-                                    }
-                                    KeyCode::KeyR => {
-                                        let new_seed = self.next_random_seed();
-                                        if self.map_open {
+                                        KeyCode::KeyR => {
+                                            let new_seed = self.next_random_seed();
                                             // Harita açıkken R -> yeni tektonik gezegeni 1/4 aşamasından başlatıp göster!
                                             self.seed = new_seed;
                                             let atlas = get_or_build_atlas(new_seed);
@@ -390,9 +387,95 @@ impl MirugengApp {
                                             self.genesis_timer = Instant::now();
                                             self.map_layer = 0;
                                             self.map_dirty = true;
-                                        } else if !self.menu_open {
-                                            self.rebuild_world_for_seed(new_seed);
                                         }
+                                        KeyCode::Space if self.genesis_active => {
+                                            self.genesis_active = false;
+                                            self.map_open = false;
+                                            self.map_layer = 3;
+                                            self.menu_dirty = true;
+                                            if self.pending_world_rebuild {
+                                                let s = self.seed;
+                                                self.rebuild_world_for_seed(s);
+                                            }
+                                        }
+                                        KeyCode::Digit1 => {
+                                            self.genesis_active = false;
+                                            self.map_layer = 0;
+                                            self.map_dirty = true;
+                                        }
+                                        KeyCode::Digit2 => {
+                                            self.genesis_active = false;
+                                            self.map_layer = 1;
+                                            self.map_dirty = true;
+                                        }
+                                        KeyCode::Digit3 => {
+                                            self.genesis_active = false;
+                                            self.map_layer = 2;
+                                            self.map_dirty = true;
+                                        }
+                                        KeyCode::Digit4 => {
+                                            self.genesis_active = false;
+                                            self.map_layer = 3;
+                                            self.map_dirty = true;
+                                        }
+                                        KeyCode::F11 => {
+                                            if let Some(st) = self.render.as_ref() {
+                                                if st.window.fullscreen().is_some() {
+                                                    st.window.set_fullscreen(None);
+                                                    let _ = st.window.request_inner_size(
+                                                        winit::dpi::LogicalSize::new(1920, 1080),
+                                                    );
+                                                } else {
+                                                    st.window.set_fullscreen(Some(
+                                                        winit::window::Fullscreen::Borderless(None),
+                                                    ));
+                                                }
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                    return;
+                                }
+                                if self.menu_open || self.inventory.open {
+                                    match code {
+                                        KeyCode::KeyE if self.inventory.open => {
+                                            self.inventory.open = false;
+                                            self.inventory.dragging = None;
+                                            self.inventory.drag_cursor_hud = None;
+                                            self.inventory.return_all_tray_items();
+                                            self.inventory.using_workbench = false;
+                                            self.set_cursor_lock(true);
+                                            self.menu_dirty = true;
+                                        }
+                                        KeyCode::KeyH if self.inventory.open => {
+                                            self.inventory.toggle_survival_mode();
+                                            self.menu_dirty = true;
+                                        }
+                                        KeyCode::F11 => {
+                                            if let Some(st) = self.render.as_ref() {
+                                                if st.window.fullscreen().is_some() {
+                                                    st.window.set_fullscreen(None);
+                                                    let _ = st.window.request_inner_size(
+                                                        winit::dpi::LogicalSize::new(1920, 1080),
+                                                    );
+                                                } else {
+                                                    st.window.set_fullscreen(Some(
+                                                        winit::window::Fullscreen::Borderless(None),
+                                                    ));
+                                                }
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                    return;
+                                }
+                                match code {
+                                    KeyCode::KeyM => {
+                                        self.menu_open = false;
+                                        self.map_open = true;
+                                        self.map_dirty = true;
+                                        self.pressed_keys.clear();
+                                        self.set_cursor_lock(false);
                                         return;
                                     }
                                     KeyCode::Space => {
@@ -496,7 +579,7 @@ impl MirugengApp {
                                                 self.player.grounded = false;
                                                 self.player.glide_mode = false;
                                                 self.last_flora_key = None;
-                                                self.rebuild_world_for_seed(self.seed);
+                                                self.reload_world_at_player();
                                                 self.discovery_notice =
                                                     Some((label.to_string(), Instant::now()));
                                                 self.menu_dirty = true;
@@ -523,6 +606,7 @@ impl MirugengApp {
                                             self.inventory.dragging = None;
                                             self.inventory.drag_cursor_hud = None;
                                             self.inventory.return_all_tray_items();
+                                            self.inventory.using_workbench = false;
                                             self.set_cursor_lock(true);
                                         }
                                         self.menu_dirty = true;
@@ -1011,11 +1095,28 @@ impl MirugengApp {
             Some(
                 crate::inventory::ItemKind::WoodAxe
                 | crate::inventory::ItemKind::StoneAxe
+                | crate::inventory::ItemKind::IronAxe
                 | crate::inventory::ItemKind::WoodPickaxe
                 | crate::inventory::ItemKind::StonePickaxe
+                | crate::inventory::ItemKind::IronPickaxe
                 | crate::inventory::ItemKind::Stick,
             ) => crate::drops::SwingStyle::ToolChop,
             Some(_) | None => crate::drops::SwingStyle::BarePunch,
+        }
+    }
+
+    #[inline]
+    fn tree_bite_radius(&self) -> f32 {
+        match self
+            .inventory
+            .active_item()
+            .map(|k| k.tree_chop_power())
+            .unwrap_or(0)
+        {
+            6.. => 0.42,
+            4..=5 => 0.34,
+            2..=3 => 0.26,
+            _ => 0.20,
         }
     }
 
@@ -1182,15 +1283,7 @@ impl MirugengApp {
                 .species_idx
                 .saturating_sub(mirugeng_render::flora::SPECIES_TREE_BASE)
                 / mirugeng_render::flora::TREE_LOD_COUNT;
-            let bite_r = if self
-                .inventory
-                .active_item()
-                .is_some_and(|k| k.tree_chop_power() >= 2)
-            {
-                0.30
-            } else {
-                0.22
-            };
+            let bite_r = self.tree_bite_radius();
             // Ağacı pişirilmiş kanonik voksel ızgarasından f64 hassasiyetle bas + ilk ısırığı TEK geçişte oy!
             let (stamped, carved_voxels, stamp_dirty) = self.world.stamp_tree_voxels(
                 hit.base_pos,
@@ -1271,7 +1364,9 @@ impl MirugengApp {
         let (fwd, _, _) = self.player.basis();
         if let Some((idx, _, _)) = self.inventory.raycast_objects(eye, fwd, 24.0) {
             let obj = self.inventory.objects[idx];
-            if obj.kind.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE {
+            if obj.kind.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE
+                && !self.inventory.survival_mode
+            {
                 self.inventory.drag_break_start = Some(obj.pos);
             } else {
                 let style = self.current_swing_style();
@@ -1284,7 +1379,11 @@ impl MirugengApp {
                         | crate::inventory::ItemKind::BasaltBlock
                         | crate::inventory::ItemKind::SandstoneBlock
                 ) {
-                    3
+                    match self.inventory.active_item() {
+                        Some(crate::inventory::ItemKind::IronPickaxe) => 1,
+                        Some(crate::inventory::ItemKind::StonePickaxe) => 2,
+                        _ => 3,
+                    }
                 } else {
                     2
                 };
@@ -1361,12 +1460,14 @@ impl MirugengApp {
                     self.menu_dirty = true;
                     return;
                 }
-                // Arazi blokları Hayatta Kalma modunda tek vuruşta kırılmasın (toprak 2, taş 3, Demir Kazma ile taş 2!)
+                // Arazi blokları Hayatta Kalma modunda tek vuruşta kırılmasın (toprak 2; taş Wood=3, Stone=2, Iron=1!)
                 if !is_wood_hit && self.inventory.survival_mode {
-                    let has_iron_pick = self.inventory.active_item()
-                        == Some(crate::inventory::ItemKind::IronPickaxe);
                     let hits_needed = if is_hard_rock_hit {
-                        if has_iron_pick { 2 } else { 3 }
+                        match self.inventory.active_item() {
+                            Some(crate::inventory::ItemKind::IronPickaxe) => 1,
+                            Some(crate::inventory::ItemKind::StonePickaxe) => 2,
+                            _ => 3,
+                        }
                     } else {
                         2
                     };
@@ -1392,18 +1493,14 @@ impl MirugengApp {
                     }
                 }
                 let res = if is_wood_hit {
-                    let bite_r = if self
-                        .inventory
-                        .active_item()
-                        .is_some_and(|k| k.tree_chop_power() >= 2)
-                    {
-                        0.30
-                    } else {
-                        0.22
-                    };
+                    let bite_r = self.tree_bite_radius();
                     self.world.carve_sphere_f64(p, bite_r, true)
                 } else {
-                    self.world.carve_sphere_f64(p, 0.55, can_mine_stone)
+                    let dig_r = match self.inventory.active_item() {
+                        Some(crate::inventory::ItemKind::IronPickaxe) => 0.65,
+                        _ => 0.55,
+                    };
+                    self.world.carve_sphere_f64(p, dig_r, can_mine_stone)
                 };
                 if res.carved_voxels > 0 {
                     self.upload_carved_chunks(&res.dirty_chunks);
@@ -1704,7 +1801,7 @@ impl MirugengApp {
             );
             if pf.x + pr > bmin.x
                 && pf.x - pr < bmax.x
-                && pf.y + 1.75 > bmin.y
+                && pf.y + 1.95 > bmin.y
                 && pf.y < bmax.y
                 && pf.z + pr > bmin.z
                 && pf.z - pr < bmax.z
@@ -1847,15 +1944,7 @@ impl MirugengApp {
             &self.trees.chopped,
         ) {
             let hit_p = eye + fwd.as_dvec3() * hit.dist as f64;
-            let bite_r = if self
-                .inventory
-                .active_item()
-                .is_some_and(|k| k.tree_chop_power() >= 2)
-            {
-                0.30
-            } else {
-                0.22
-            };
+            let bite_r = self.tree_bite_radius();
             return Some((
                 hit_p,
                 glam::Vec3::splat(bite_r),
@@ -2035,7 +2124,12 @@ impl MirugengApp {
             };
 
             let bottom_y = if norm.y < -0.5 {
-                if is_cube {
+                if matches!(
+            item.species_idx(),
+            mirugeng_render::flora::SPECIES_OBJ_CUBE
+                | mirugeng_render::flora::SPECIES_OBJ_WORKBENCH
+                | mirugeng_render::flora::SPECIES_OBJ_FURNACE
+        ) {
                     (raw.y / step_d).floor() * step_d - step_d
                 } else {
                     (raw.y / 0.125).floor() * 0.125 - (he.y * 2.0) as f64
@@ -2079,7 +2173,12 @@ impl MirugengApp {
             } else {
                 target.pos.y
             };
-            if is_cube {
+            if matches!(
+            item.species_idx(),
+            mirugeng_render::flora::SPECIES_OBJ_CUBE
+                | mirugeng_render::flora::SPECIES_OBJ_WORKBENCH
+                | mirugeng_render::flora::SPECIES_OBJ_FURNACE
+        ) {
                 glam::DVec3::new(
                     ((nx - half_d) / step_d).round() * step_d + half_d,
                     (ny / step_d).round() * step_d,
@@ -2096,7 +2195,12 @@ impl MirugengApp {
         if self.inventory.overlaps_any(place_pos, he) {
             return None;
         }
-        if is_cube {
+        if matches!(
+            item.species_idx(),
+            mirugeng_render::flora::SPECIES_OBJ_CUBE
+                | mirugeng_render::flora::SPECIES_OBJ_WORKBENCH
+                | mirugeng_render::flora::SPECIES_OBJ_FURNACE
+        ) {
             let pf = self.player.feet_pos;
             let pr = 0.30f64;
             let bmin = glam::DVec3::new(place_pos.x - he.x as f64, place_pos.y, place_pos.z - he.z as f64);
@@ -2107,7 +2211,7 @@ impl MirugengApp {
             );
             if pf.x + pr > bmin.x
                 && pf.x - pr < bmax.x
-                && pf.y + 1.75 > bmin.y
+                && pf.y + 1.95 > bmin.y
                 && pf.y < bmax.y
                 && pf.z + pr > bmin.z
                 && pf.z - pr < bmax.z

@@ -144,6 +144,21 @@ impl MirugengApp {
         keep_player: bool,
         save_after_load: bool,
     ) {
+        self.trees.clear();
+        self.inventory.reset_for_new_world();
+        self.begin_async_chunk_load(new_seed, keep_player, save_after_load);
+    }
+
+    pub(crate) fn reload_world_at_player(&mut self) {
+        self.begin_async_chunk_load(self.seed, true, false);
+    }
+
+    fn begin_async_chunk_load(
+        &mut self,
+        new_seed: u64,
+        keep_player: bool,
+        save_after_load: bool,
+    ) {
         self.seed = new_seed;
         self.pending_world_rebuild = false;
         self.menu_open = false;
@@ -155,10 +170,8 @@ impl MirugengApp {
         self.cached_flora_anchor = glam::DVec3::ZERO;
         self.cached_base_flora = std::array::from_fn(|_| Vec::new());
         self.creatures.clear(new_seed);
-        self.trees.clear();
         self.effects.clear();
         self.last_vm_state = (None, false);
-        self.inventory.reset_for_new_world();
         self.set_cursor_lock(false);
 
         let cur_pos = self.player.feet_position_f32();
@@ -263,7 +276,9 @@ impl MirugengApp {
             self.player.feet_pos = safe.as_dvec3();
         }
         self.streamer = InfiniteChunkStreamer::new(res.seed, built.initial_keys);
-        self.streamer.set_lod_quality(self.lod_quality);
+        self.streamer.set_render_chunks(self.render_chunks);
+        self.streamer
+            .set_forward_shift_ratio(self.forward_shift_ratio);
         self.covered_parents.clear();
         self.stream_loaded = init_len;
         self.stream_pending = 0;

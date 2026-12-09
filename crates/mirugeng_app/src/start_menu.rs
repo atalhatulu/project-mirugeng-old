@@ -287,10 +287,10 @@ pub fn draw_new_world_menu(
         HUD_MUTED,
     );
 
-    canvas.fill_rect(24, 428, 464, 1, HUD_BORDER);
+    canvas.fill_rect(24, 446, 464, 1, HUD_BORDER);
     canvas.draw_text_at(
         48,
-        444,
+        454,
         "YAZMAK ICIN KUTUYA TIKLA | TAB: ALAN DEGISTIR | ENTER: OLUSTUR",
         HUD_MUTED,
         1,

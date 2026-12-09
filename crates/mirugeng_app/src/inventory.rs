@@ -956,6 +956,7 @@ impl InventoryState {
         self.survival_mode = true;
         self.vitals = SurvivalVitals::full();
         self.open = false;
+        self.using_workbench = false;
         self.drag_place_start = None;
         self.drag_break_start = None;
         self.drag_extra_y = 0;
@@ -1262,7 +1263,12 @@ impl InventoryState {
     fn is_solid_blocker_excluding(&self, p: Vec3, exclude_idx: usize) -> bool {
         let pd = p.as_dvec3();
         for (idx, obj) in self.objects.iter().enumerate() {
-            if idx == exclude_idx || obj.kind.species_idx() != SPECIES_OBJ_CUBE {
+            if idx == exclude_idx
+                || !matches!(
+                    obj.kind.species_idx(),
+                    SPECIES_OBJ_CUBE | SPECIES_OBJ_WORKBENCH | SPECIES_OBJ_FURNACE
+                )
+            {
                 continue;
             }
             if obj.kind.is_emissive_cube() {
@@ -1290,7 +1296,10 @@ impl InventoryState {
         }
         let pd = p.as_dvec3();
         for obj in &self.objects {
-            if obj.kind.species_idx() != SPECIES_OBJ_CUBE {
+            if !matches!(
+                obj.kind.species_idx(),
+                SPECIES_OBJ_CUBE | SPECIES_OBJ_WORKBENCH | SPECIES_OBJ_FURNACE
+            ) {
                 continue;
             }
             let (bmin, bmax) = obj.aabb();
@@ -2271,30 +2280,30 @@ pub fn draw_hotbar_strip(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
 
 const CREATIVE_COLS: usize = 6;
 const CREATIVE_CARD_W: usize = 75;
-const CREATIVE_CARD_H: usize = 44;
+const CREATIVE_CARD_H: usize = 38;
 const CREATIVE_GAP_X: usize = 5;
-const CREATIVE_GAP_Y: usize = 6;
+const CREATIVE_GAP_Y: usize = 3;
 const CREATIVE_START_X: usize = 18;
-const CREATIVE_START_Y: usize = 74;
+const CREATIVE_START_Y: usize = 78;
 
 const BAG_BOX_X: usize = 12;
 const BAG_BOX_Y: usize = 60;
 const BAG_BOX_W: usize = 488;
-const BAG_BOX_H: usize = 144;
+const BAG_BOX_H: usize = 150;
 
 const BAG_COLS: usize = 6;
-const BAG_SLOTS: usize = 18;
+const BAG_SLOTS: usize = 30;
 const BAG_CARD_W: usize = 75;
-const BAG_CARD_H: usize = 38;
+const BAG_CARD_H: usize = 23;
 const BAG_GAP_X: usize = 5;
-const BAG_GAP_Y: usize = 4;
+const BAG_GAP_Y: usize = 3;
 const BAG_START_X: usize = 18;
 const BAG_START_Y: usize = 78;
 
 const TRAY_BOX_X: usize = 12;
-const TRAY_BOX_Y: usize = 208;
+const TRAY_BOX_Y: usize = 212;
 const TRAY_BOX_W: usize = 214;
-const TRAY_BOX_H: usize = 166;
+const TRAY_BOX_H: usize = 182;
 
 const TRAY_COLS: usize = 2;
 const TRAY_CARD_W: usize = 98;
@@ -2302,19 +2311,19 @@ const TRAY_CARD_H: usize = 54;
 const TRAY_GAP_X: usize = 6;
 const TRAY_GAP_Y: usize = 8;
 const TRAY_START_X: usize = 18;
-const TRAY_START_Y: usize = 228;
+const TRAY_START_Y: usize = 232;
 
 const RECIPE_BOX_X: usize = 230;
-const RECIPE_BOX_Y: usize = 208;
+const RECIPE_BOX_Y: usize = 212;
 const RECIPE_BOX_W: usize = 270;
-const RECIPE_BOX_H: usize = 166;
+const RECIPE_BOX_H: usize = 182;
 
 const TRAY_RECIPE_X: usize = 236;
-const TRAY_RECIPE_Y: usize = 228;
+const TRAY_RECIPE_Y: usize = 232;
 const TRAY_RECIPE_W: usize = 258;
-const TRAY_RECIPE_H: usize = 26;
+const TRAY_RECIPE_H: usize = 24;
 const TRAY_RECIPE_GAP_Y: usize = 2;
-pub const MAX_TRAY_RECIPE_ROWS: usize = 5;
+pub const MAX_TRAY_RECIPE_ROWS: usize = 6;
 
 fn draw_section_box(
     canvas: &mut DebugHudCanvas,
@@ -2389,12 +2398,12 @@ pub fn draw_inventory_overlay(canvas: &mut DebugHudCanvas, inv: &InventoryState)
             12,
             60,
             488,
-            170,
+            228,
             "YARATICI KATALOG (SURUKLE -> HOTBAR)",
             HUD_GOLD,
             HUD_BORDER,
         );
-        // Yaratıcı Mod: Tüm 18 eşya 6x3 ızgarada (SINIRSIZ)
+        // Yaratıcı Mod: Tüm 26 eşya 6x5 ızgarada (SINIRSIZ)
         for (idx, &item) in ALL_ITEMS.iter().enumerate() {
             let col = idx % CREATIVE_COLS;
             let row = idx / CREATIVE_COLS;
@@ -2419,23 +2428,23 @@ pub fn draw_inventory_overlay(canvas: &mut DebugHudCanvas, inv: &InventoryState)
                 if selected || hovered { 2 } else { 1 },
                 border,
             );
-            draw_item_icon(canvas, x + 3, y + 5, item);
-            canvas.draw_text_at(x + 20, y + 7, item.short_label(), HUD_WHITE, 1);
-            canvas.draw_text_at(x + 5, y + 29, "SINIRSIZ", HUD_GOLD, 1);
+            draw_item_icon(canvas, x + 3, y + 4, item);
+            canvas.draw_text_at(x + 20, y + 6, item.short_label(), HUD_WHITE, 1);
+            canvas.draw_text_at(x + 5, y + 25, "SINIRSIZ", HUD_GOLD, 1);
         }
 
-        canvas.fill_rect(12, 240, 488, 42, HUD_BG);
-        canvas.draw_rect_border(12, 240, 488, 42, 1, HUD_BORDER);
+        canvas.fill_rect(12, 296, 488, 42, HUD_BG);
+        canvas.draw_rect_border(12, 296, 488, 42, 1, HUD_BORDER);
         canvas.draw_text_at(
             22,
-            249,
+            305,
             "YARATICI MOD: ESYAYI HOTBAR SLOTUNA SURUKLE VEYA TIKLA",
             HUD_CYAN,
             1,
         );
         canvas.draw_text_at(
             22,
-            265,
+            321,
             "HAYATTA KALMA VE BIRLESTIRME TEZGAHI ICIN 'H' TUSUNA BAS",
             HUD_MUTED,
             1,
@@ -2494,9 +2503,9 @@ pub fn draw_inventory_overlay(canvas: &mut DebugHudCanvas, inv: &InventoryState)
                 border,
             );
             draw_item_icon(canvas, x + 3, y + 4, item);
-            canvas.draw_text_at(x + 20, y + 6, item.short_label(), HUD_WHITE, 1);
+            canvas.draw_text_at(x + 20, y + 3, item.short_label(), HUD_WHITE, 1);
             let qty = format!("X{}", count);
-            canvas.draw_text_at(x + 20, y + 23, &qty, HUD_CYAN, 1);
+            canvas.draw_text_at(x + 20, y + 13, &qty, HUD_CYAN, 1);
         } else {
             canvas.fill_rect(x, y, BAG_CARD_W, BAG_CARD_H, HUD_BG);
             canvas.draw_rect_border(x, y, BAG_CARD_W, BAG_CARD_H, 1, HUD_BORDER);
@@ -2554,7 +2563,7 @@ pub fn draw_inventory_overlay(canvas: &mut DebugHudCanvas, inv: &InventoryState)
             canvas.draw_text_at(x + 26, y + 23, &slot_lbl, HUD_MUTED, 1);
         }
     }
-    canvas.draw_text_at(18, 356, "SURUKLE/TIKLA: CANTAYA IADE", HUD_MUTED, 1);
+    canvas.draw_text_at(18, 376, "SURUKLE/TIKLA: CANTAYA IADE", HUD_MUTED, 1);
 
     // 3. Orta Bölüm Sağ: URETILEBILENLER
     draw_section_box(

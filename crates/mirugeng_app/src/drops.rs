@@ -407,6 +407,10 @@ impl WorldEffects {
         }
         if self.drops.len() >= MAX_DROPS {
             self.drops.remove(0);
+            self.grabbed_drop = match self.grabbed_drop {
+                Some(0) | None => None,
+                Some(i) => Some(i - 1),
+            };
         }
         let vx = self.rand_range(-1.35, 1.35);
         let vy = self.rand_range(2.6, 3.6);
@@ -631,8 +635,10 @@ impl WorldEffects {
         match kind {
             ItemKind::Log => SPECIES_VM_LOG,
             ItemKind::Stick => SPECIES_VM_STICK,
-            ItemKind::WoodAxe | ItemKind::StoneAxe => SPECIES_VM_AXE,
-            ItemKind::WoodPickaxe | ItemKind::StonePickaxe => SPECIES_VM_PICKAXE,
+            ItemKind::WoodAxe | ItemKind::StoneAxe | ItemKind::IronAxe => SPECIES_VM_AXE,
+            ItemKind::WoodPickaxe | ItemKind::StonePickaxe | ItemKind::IronPickaxe => {
+                SPECIES_VM_PICKAXE
+            }
             _ => kind.species_idx(),
         }
     }
@@ -681,8 +687,10 @@ impl WorldEffects {
             let drop_scale = match d.kind {
                 ItemKind::WoodAxe
                 | ItemKind::StoneAxe
+                | ItemKind::IronAxe
                 | ItemKind::WoodPickaxe
                 | ItemKind::StonePickaxe
+                | ItemKind::IronPickaxe
                 | ItemKind::Stick => 0.36,
                 ItemKind::Log => 0.32,
                 _ => 0.28,
@@ -724,8 +732,10 @@ impl WorldEffects {
                 Some(
                     ItemKind::WoodAxe
                         | ItemKind::StoneAxe
+                        | ItemKind::IronAxe
                         | ItemKind::WoodPickaxe
                         | ItemKind::StonePickaxe
+                        | ItemKind::IronPickaxe
                         | ItemKind::Stick
                 )
             );

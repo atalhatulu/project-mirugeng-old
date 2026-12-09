@@ -243,7 +243,9 @@ pub fn list_saved_worlds_in(dir: &Path) -> Vec<SavedWorld> {
 pub fn save_world_in(dir: &Path, world: &SavedWorld) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
     let path = dir.join(format!("{}.miru", world.slug));
-    fs::write(path, world.serialize())
+    let tmp_path = dir.join(format!("{}.miru.tmp", world.slug));
+    fs::write(&tmp_path, world.serialize())?;
+    fs::rename(&tmp_path, &path)
 }
 
 pub fn list_saved_worlds() -> Vec<SavedWorld> {
