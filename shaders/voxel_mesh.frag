@@ -1234,6 +1234,32 @@ void main() {
         }
     }
 
+    // Minecraft F3+G tarzı Ana Chunk (16 m × 16 m = 128 mikro-voksel, sarı) ve Alt-Chunk (4 m × 4 m, camgöbeği) sınır ızgarası (F10)
+    if (!is_water && dbg_view == 3) {
+        vec3 p4 = fract(v_world_pos * 0.25) * 4.0;
+        vec3 e4 = min(p4, 4.0 - p4);
+        vec3 p16 = fract(v_world_pos * 0.0625) * 16.0;
+        vec3 e16 = min(p16, 16.0 - p16);
+        float w4 = clamp(0.035 + dist * 0.0012, 0.035, 0.14);
+        float w16 = clamp(0.065 + dist * 0.0018, 0.065, 0.35);
+
+        float d4 = (abs(raw_n.y) > 0.5)
+            ? min(e4.x, e4.z)
+            : ((abs(raw_n.x) > 0.5) ? min(e4.y, e4.z) : min(e4.x, e4.y));
+        float d16 = (abs(raw_n.y) > 0.5)
+            ? min(e16.x, e16.z)
+            : ((abs(raw_n.x) > 0.5) ? min(e16.y, e16.z) : min(e16.x, e16.y));
+
+        float sub_line = (1.0 - smoothstep(w4 * 0.5, w4, d4)) * (1.0 - smoothstep(42.0, 110.0, dist));
+        float main_line = (1.0 - smoothstep(w16 * 0.5, w16, d16)) * (1.0 - smoothstep(180.0, 520.0, dist));
+        if (sub_line > 0.01) {
+            col = mix(col, vec3(0.18, 0.85, 1.05), sub_line * 0.65);
+        }
+        if (main_line > 0.01) {
+            col = mix(col, vec3(1.15, 0.96, 0.16), main_line * 0.92);
+        }
+    }
+
     // Doğrudan lineer HDR çıkışı (`post_process.frag` Bloom + Auto-Exposure + ACES + Gamma + FXAA uygular!)
     out_color = vec4(max(col, vec3(0.0)), out_alpha);
 }

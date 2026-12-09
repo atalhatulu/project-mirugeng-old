@@ -595,6 +595,9 @@ impl MirugengApp {
                                             ));
                                         }
                                     }
+                                    KeyCode::F10 => {
+                                        self.show_chunk_borders = !self.show_chunk_borders;
+                                    }
                                     KeyCode::F11 => {
                                         if let Some(st) = self.render.as_ref() {
                                             if st.window.fullscreen().is_some() {

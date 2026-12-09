@@ -12,8 +12,8 @@ use crate::terrain_noise::{biome_surface_rgba, sample_landscape_height_m};
 static SMOOTH_ENABLED: OnceLock<bool> = OnceLock::new();
 
 #[inline]
-pub fn use_smooth_for_lod(lod: u8) -> bool {
-    lod >= 5 || smooth_terrain_enabled()
+pub fn use_smooth_for_lod(_lod: u8) -> bool {
+    smooth_terrain_enabled()
 }
 
 /// Geriye dönük uyumluluk yardımcısı (`MIRUGENG_SMOOTH=1`).

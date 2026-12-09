@@ -101,6 +101,7 @@ pub(crate) struct MirugengApp {
     pub(crate) wireframe: bool,
     pub(crate) debug_lod_colors: bool,
     pub(crate) random_face_colors: bool,
+    pub(crate) show_chunk_borders: bool,
     pub(crate) view_mode: u8,
     pub(crate) shadows_enabled: bool,
     pub(crate) cloud_mode: u32,
@@ -327,6 +328,7 @@ impl MirugengApp {
             wireframe,
             debug_lod_colors: false,
             random_face_colors,
+            show_chunk_borders: false,
             view_mode: 0,
             shadows_enabled: true,
             cloud_mode: 1,  // Varsayilan ORTA (ESC menusunden ULTRA acilabilir)

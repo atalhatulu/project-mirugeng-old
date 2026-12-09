@@ -392,6 +392,8 @@ impl MirugengApp {
                 mirugeng_voxel::active_world_gen_config().planet_equator_z_m(),
                 if self.view_mode > 0 {
                     10.0 + self.view_mode as f32
+                } else if self.show_chunk_borders {
+                    3.0
                 } else if self.random_face_colors {
                     2.0
                 } else if self.debug_lod_colors {
