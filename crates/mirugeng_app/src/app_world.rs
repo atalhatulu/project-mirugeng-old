@@ -390,8 +390,6 @@ impl MirugengApp {
         }
         let (forward, _, _) = self.player.basis();
         let feet_p = self.player.feet_position_f32();
-        let surf_here =
-            sample_landscape_height_m(feet_p.x, feet_p.z, self.seed).max(LANDSCAPE_WATER_Y_M);
         let zoom_focus = if self.player.zoom_factor() > 1.6 {
             let eye_f = self.player.eye_position_f64().as_vec3();
             let mut hit_p = None;
@@ -414,8 +412,6 @@ impl MirugengApp {
                 }
             }
             Some(hit_p.unwrap_or_else(|| eye_f + forward * 320.0))
-        } else if feet_p.y < surf_here - 10.0 {
-            Some(Vec3::new(feet_p.x, surf_here, feet_p.z))
         } else {
             None
         };

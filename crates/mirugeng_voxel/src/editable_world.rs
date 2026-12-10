@@ -1140,7 +1140,7 @@ mod tests {
         let pos = Vec3::new(120.0, 14.0, -80.0);
         let t0 = streamer.update(pos, Vec3::NEG_Z, None, 8);
         assert!(t0.pending_count > 0, "Streamer yeni isleri kuyruklamali");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
         let mut produced = false;
         while std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(25));

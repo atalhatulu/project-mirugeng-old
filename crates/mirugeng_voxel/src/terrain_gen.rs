@@ -642,7 +642,7 @@ pub fn generate_landscape_chunk_ex(
         return chunk;
     }
     let caves_enabled = if caves_allowed {
-        voxel_m <= 0.55
+        voxel_m <= 1.05
     } else {
         // Yüzey modunda LOD 1+ mağaralar kapalı; LOD 0'da yalnızca yüzey yakını eğimli girişler
         voxel_m <= 0.15

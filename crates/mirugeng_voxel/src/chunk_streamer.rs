@@ -451,7 +451,21 @@ fn make_stream_job(
             is_ridge_occluded(player_pos, wx, chunk_top_y, wz, seed)
         };
 
-    let tier = if underground != 0 && !is_shield {
+    let tier = if caves_allowed {
+        if lod == 0 && d2 < 24.0 * 24.0 {
+            0
+        } else if cone == 0 && lod <= 3 {
+            1 + lod
+        } else if is_shield {
+            5 + lod
+        } else if cone == 1 && lod <= 3 {
+            14 + lod
+        } else if lod <= 3 {
+            22 + lod
+        } else {
+            35 + cone * 5 + lod
+        }
+    } else if underground != 0 && !is_shield {
         50 + cone * 10 + lod
     } else if lod == 0 && d2 < 24.0 * 24.0 {
         0
@@ -509,6 +523,7 @@ pub struct InfiniteChunkStreamer {
     quality_dirty: bool,
     initialized: bool,
     last_player_underground: bool,
+    last_deep_enclosed: bool,
     true_covered_parents: HashSet<ChunkKey>,
     cached_hidden: HashSet<ChunkKey>,
     col_bounds: HashMap<(u8, i32, i32), (i32, i32)>,
@@ -613,6 +628,7 @@ impl InfiniteChunkStreamer {
             quality_dirty: false,
             initialized: false,
             last_player_underground: false,
+            last_deep_enclosed: false,
             true_covered_parents,
             cached_hidden: HashSet::new(),
             col_bounds: HashMap::with_capacity(2048),
@@ -848,6 +864,13 @@ impl InfiniteChunkStreamer {
             )
             .is_some();
         let player_underground = overhead_cover || in_proc_cave || player_pos.y < ground_y - 3.0;
+        let deep_enclosed_cave =
+            player_underground && (overhead_cover || in_proc_cave) && player_pos.y < ground_y - 16.0;
+        let eff_max_active_lod = if deep_enclosed_cave {
+            self.max_active_lod.min(3)
+        } else {
+            self.max_active_lod
+        };
         let in_keep_range =
             |col_bounds_map: &HashMap<(u8, i32, i32), (i32, i32)>, key: ChunkKey| -> bool {
                 let (lod, cx, cy, cz) = key;
@@ -859,7 +882,7 @@ impl InfiniteChunkStreamer {
                     }
                 }
                 if lod >= min_active_lod
-                    && lod <= self.max_active_lod
+                    && lod <= eff_max_active_lod
                     && in_box(col_bounds_map, key, centers[lod as usize], quality)
                 {
                     return true;
@@ -876,6 +899,7 @@ impl InfiniteChunkStreamer {
         let mut force_hidden_recompute = false;
         let mut cached_hidden_changed = false;
         let underground_changed = player_underground != self.last_player_underground;
+        let deep_changed = deep_enclosed_cave != self.last_deep_enclosed;
         let quality_changed =
             !self.initialized || self.quality_dirty || quality != self.last_effective_quality;
         let zoom_changed = zoom_centers != self.last_zoom_centers;
@@ -884,6 +908,7 @@ impl InfiniteChunkStreamer {
                 || (player_pos.y - self.last_ridge_pos.y).abs() > 4.0);
         let centers_changed = quality_changed
             || underground_changed
+            || deep_changed
             || min_lod_changed
             || ridge_moved
             || centers != self.last_centers
@@ -927,9 +952,8 @@ impl InfiniteChunkStreamer {
                 // Önce tüm sütun sınırları (col_bounds) doldurulur ki make_stream_job içinde all_lod0_children_loaded doğru çalışsın!
                 let seed = self.seed;
                 let col_bounds = &mut self.col_bounds;
-                if min_lod_changed || quality_changed {
-                    let max_lod = self.max_active_lod;
-                    col_bounds.retain(|&(l, _, _), _| l >= min_active_lod && l <= max_lod);
+                if min_lod_changed || quality_changed || deep_changed {
+                    col_bounds.retain(|&(l, _, _), _| l >= min_active_lod && l <= eff_max_active_lod);
                 }
                 let loaded = &self.loaded;
                 let pending = &mut self.pending;
@@ -1084,7 +1108,7 @@ impl InfiniteChunkStreamer {
                             }
                             col_bounds.insert((lod as u8, cx, cz), (col_cy_min, col_cy_max));
 
-                            let force_cave_refresh = requeue_caves && lod <= 2;
+                            let force_cave_refresh = requeue_caves && lod <= 3;
                             for cy in col_cy_min..=col_cy_max {
                                 let key = (lod as u8, cx, cy, cz);
                                 if (force_cave_refresh || !loaded.contains(&key))
@@ -1107,11 +1131,12 @@ impl InfiniteChunkStreamer {
                 };
 
                 for lod in 0..LOD_COUNT {
-                    if lod < min_active_lod as usize || lod > self.max_active_lod as usize {
+                    if lod < min_active_lod as usize || lod > eff_max_active_lod as usize {
                         continue;
                     }
                     if quality_changed
                         || underground_changed
+                        || deep_changed
                         || min_lod_changed
                         || (ridge_moved && (1..=4).contains(&lod))
                         || centers[lod] != self.last_centers[lod]
@@ -1163,6 +1188,7 @@ impl InfiniteChunkStreamer {
                 self.initialized = true;
                 self.quality_dirty = false;
                 self.last_player_underground = player_underground;
+                self.last_deep_enclosed = deep_enclosed_cave;
                 self.last_effective_quality = quality;
                 self.last_min_lod = min_active_lod;
                 self.last_centers = centers;
@@ -1809,6 +1835,75 @@ mod tests {
                 .iter()
                 .any(|&(l, x, _, z)| l == lod as u8 && x == cx && z == cz),
             "Tepeye cikildiginda ayni LOD 3 ({cx}, {cz}) kuyruga alinmali"
+        );
+    }
+
+    #[test]
+    fn test_deep_enclosed_cave_skips_outside_horizon_and_prioritizes_forward_caves() {
+        let seed = 421337u64;
+        let wx = 0.0f32;
+        let wz = 0.0f32;
+        let ground_y = sample_landscape_height_m(wx, wz, seed).max(LANDSCAPE_WATER_Y_M);
+        let deep_pos = Vec3::new(wx, ground_y - 26.0, wz);
+
+        let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
+        // Yüzeydeyken LOD 4..9 ufuk katmanları yüklenir; derin kapalı mağaraya inince dış ufuk temizlenir
+        let _ = streamer.update_with_cover(Vec3::new(wx, ground_y + 2.0, wz), Vec3::NEG_Z, None, 0, false);
+        assert!(
+            streamer.pending.iter().any(|&(lod, _, _, _)| lod >= 4),
+            "Yuzeyde LOD 4..9 ufuk chunklari kuyrukta olmali"
+        );
+
+        let _ = streamer.update_with_cover(deep_pos, Vec3::NEG_Z, None, 0, true);
+        assert!(
+            streamer.pending.iter().all(|&(lod, _, _, _)| lod <= 3),
+            "Derin kapali magarada dis yuzey LOD 4..9 kuyruga alinmamali"
+        );
+
+        // Bakış yönündeki yeraltı LOD 2/3 mağara chunk'ı arka/yüzey chunk'larından ÖNCE yüklenmeli
+        let fwd_cave = make_stream_job(
+            seed,
+            (2, 0, 1, -2),
+            1,
+            true,
+            deep_pos,
+            Vec3::NEG_Z,
+            None,
+            [-4.0, 4.0, -4.0, 4.0, 0.0, 8.0],
+            &streamer.loaded,
+            &streamer.col_bounds,
+        );
+        let behind_cave = make_stream_job(
+            seed,
+            (2, 0, 1, 2),
+            1,
+            true,
+            deep_pos,
+            Vec3::NEG_Z,
+            None,
+            [-4.0, 4.0, -4.0, 4.0, 0.0, 8.0],
+            &streamer.loaded,
+            &streamer.col_bounds,
+        );
+        let far_surface = make_stream_job(
+            seed,
+            (5, 0, 1, -2),
+            0,
+            true,
+            deep_pos,
+            Vec3::NEG_Z,
+            None,
+            [-4.0, 4.0, -4.0, 4.0, 0.0, 8.0],
+            &streamer.loaded,
+            &streamer.col_bounds,
+        );
+        assert!(
+            fwd_cave > behind_cave,
+            "Magarada bakis konisindeki chunk arkadakinden once gelmeli: fwd={fwd_cave:?}, behind={behind_cave:?}"
+        );
+        assert!(
+            fwd_cave > far_surface,
+            "Magarada bakis konisindeki magara chunk'i dis yuzey LOD 5'ten once gelmeli"
         );
     }
 }

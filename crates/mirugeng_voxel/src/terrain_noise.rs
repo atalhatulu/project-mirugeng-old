@@ -1141,11 +1141,14 @@ pub(crate) fn chunk_has_potential_cave(
     if max_cx * max_cx + max_cz * max_cz < 24.0 * 24.0 && base_y > max_h - 14.0 {
         return false;
     }
-    let thresh = if chunk_m >= 16.0 { -0.18 } else { -0.14 };
-    for iz in 0..3 {
-        let wz = base_z + (iz as f32 * 0.5) * chunk_m;
-        for iy in 0..3 {
-            let wy = base_y + (iy as f32 * 0.5) * chunk_m;
+    let thresh = if chunk_m >= 16.0 { -0.26 } else { -0.18 };
+    let pad_m = (chunk_m * 0.08).clamp(0.5, 4.0);
+    for iz in 0..4 {
+        let fz = iz as f32 / 3.0;
+        let wz = (base_z - pad_m) + fz * (chunk_m + pad_m * 2.0);
+        for iy in 0..4 {
+            let fy = iy as f32 / 3.0;
+            let wy = (base_y - pad_m) + fy * (chunk_m + pad_m * 2.0);
             let wy_hi = wy + chunk_m * 0.25;
             if wy_hi < 10.0 || wy - chunk_m * 0.25 >= max_h {
                 continue;
@@ -1162,8 +1165,9 @@ pub(crate) fn chunk_has_potential_cave(
             if floor_fade <= 0.001 || depth_fade <= 0.001 {
                 continue;
             }
-            for ix in 0..3 {
-                let wx = base_x + (ix as f32 * 0.5) * chunk_m;
+            for ix in 0..4 {
+                let fx = ix as f32 / 3.0;
+                let wx = (base_x - pad_m) + fx * (chunk_m + pad_m * 2.0);
                 if raw_cave_field(wx, wy, wz, seed) > thresh {
                     return true;
                 }
