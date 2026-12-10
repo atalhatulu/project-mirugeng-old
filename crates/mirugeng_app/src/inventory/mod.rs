@@ -15,7 +15,5 @@ mod vitals;
 mod tests;
 
 pub use hud::{draw_hotbar_strip, draw_inventory_overlay, inventory_hit_test, InventoryHit};
-pub use icons::draw_item_icon;
 pub use items::{BuildAxisMode, ItemKind, ALL_ITEMS};
-pub use state::{DragSource, InventoryState};
-pub use vitals::SurvivalVitals;
+pub use state::InventoryState;

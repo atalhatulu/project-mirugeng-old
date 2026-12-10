@@ -3,6 +3,9 @@
 use glam::{DVec3, Vec3};
 use mirugeng_render::{DebugHudCanvas, HUD_HEIGHT, HUD_ICON_WOOD, HUD_WIDTH};
 
+use super::icons::draw_item_icon;
+use super::state::DragSource;
+use super::vitals::SurvivalVitals;
 use super::*;
 
 #[test]
