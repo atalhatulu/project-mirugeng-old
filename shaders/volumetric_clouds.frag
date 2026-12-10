@@ -141,8 +141,8 @@ float sample_cloud_density(vec3 pos, float min_y, float max_y, float time, float
         + (b0 - 0.48) * 0.26
         + (b1 - 0.16)
         + (b2 - 0.06);
-    // Keskin ama dilimlenmeyen kenar: gaz/sis halesi olmadan temiz pamuklu siluet
-    return smoothstep(0.30, 0.46, shape);
+    // Temiz, tok ama dilimlenmeyen pamuklu siluet
+    return smoothstep(0.26, 0.48, shape);
 }
 
 // Orta İrtifa 3B Altokümülüs / Örs Katmanı (5,200..6,500 m — zamanla evrilen jet-stream üst tabakası)
@@ -432,8 +432,8 @@ void main() {
             }
         } else {
             if (!hit_lo) continue;
-            float march_len = min(t1_lo - t0_lo, 3200.0);
-            int steps = (mode >= 2) ? 44 : 32;
+            float march_len = min(t1_lo - t0_lo, 2600.0);
+            int steps = (mode >= 2) ? 64 : 44;
             float base_dt = march_len / float(steps);
             for (int i = 0; i < steps; ++i) {
                 if (transmittance < 0.02) break;
@@ -474,7 +474,7 @@ void main() {
 
                     float near_fade = smoothstep(3.0, 16.0, t);
                     float far_fade = (1.0 - smoothstep(13500.0, 22500.0, t)) * smoothstep(0.0, 0.035, max(rd.y, 0.0) + 0.014);
-                    float step_ext = dens * near_fade * far_fade * dt * 0.034;
+                    float step_ext = min(dens * near_fade * far_fade * dt * 0.022, 1.15);
                     float step_trans = exp(-step_ext);
                     accum_light += transmittance * scatter * (1.0 - step_trans);
                     transmittance *= step_trans;

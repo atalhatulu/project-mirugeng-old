@@ -207,12 +207,12 @@ vec3 sky_gradient(vec3 rd, vec3 light_dir) {
 float sample_cascade_pcf(int ci, vec3 world_pos, vec3 normal, vec3 light_dir, float ndotl, bool fast_water) {
     float sun_slope = clamp(1.0 - max(dot(normal, light_dir), 0.0), 0.0, 1.0);
     float texel_world = (ci == 0) ? (104.0 / 2048.0) : (800.0 / 2048.0);
-    float n_bias = max(texel_world * 1.15, v_voxel_m * 0.34) * (0.65 + 1.15 * sun_slope);
-    vec3 p_bias = world_pos + normal * n_bias + light_dir * (n_bias * 0.30);
+    float n_bias = max(texel_world * 1.45, v_voxel_m * 0.48) * (0.75 + 1.25 * sun_slope);
+    vec3 p_bias = world_pos + normal * n_bias + light_dir * (n_bias * 0.35);
     vec4 ls = scene.light_vp[ci] * vec4(p_bias, 1.0);
     vec3 proj = ls.xyz / ls.w;
     vec2 uv = proj.xy * 0.5 + 0.5;
-    float d_bias = ((ci == 0) ? 0.00024 : 0.00052) * (1.0 + 1.6 * sun_slope);
+    float d_bias = ((ci == 0) ? 0.00038 : 0.00095) * (1.0 + 2.0 * sun_slope) + v_voxel_m * 0.00045;
     float depth = proj.z - d_bias;
     if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998 || depth <= 0.0 || depth >= 1.0) {
         return 1.0;
@@ -651,9 +651,11 @@ void main() {
     float sunset_t = smoothstep(-0.14, 0.08, sun_dir.y) * (1.0 - smoothstep(0.14, 0.42, sun_dir.y));
 
     float ndotl = max(dot(n_lit, light_dir), 0.0);
-    // Gercek 2-kademeli donanim golge haritasi (5-tap/1-tap) + hareketli bulut golgesi (ndotl<=0.001 & !water iken atlanir)
-    float csm_shadow = (ndotl > 0.001 || is_water)
+    float geom_ndotl = dot(n, light_dir);
+    // Gercek 2-kademeli donanim golge haritasi (geometrik normal arkaya donukken grazing shadow-acne olusmaz!)
+    float csm_shadow = (is_water || geom_ndotl > 0.001)
         ? compute_csm_shadow(v_rel_pos, n, light_dir, ndotl, dist, is_water)
+            * (is_water ? 1.0 : smoothstep(0.0, 0.07, geom_ndotl))
         : 0.0;
     float cloud_shadow = (scene.shadow_params.z > 0.5 && (ndotl > 0.001 || is_water))
         ? compute_cloud_shadow(v_world_pos, light_dir, time)
