@@ -10,39 +10,39 @@ use crate::sprite_extrude::{
 use crate::vox_loader::{load_vox_file, mesh_vox_to_flora, VoxMeshConfig, VoxModel};
 
 pub const SPECIES_TREE_BASE: usize = 15;
-pub const TREE_KIND_COUNT: usize = 7;
+pub const TREE_KIND_COUNT: usize = 10;
 pub const TREE_LOD_COUNT: usize = 3;
-pub const TREE_ATLAS_SLOTS: usize = TREE_KIND_COUNT * TREE_LOD_COUNT;
-pub const SPECIES_OBJ_BASE: usize = SPECIES_TREE_BASE + TREE_ATLAS_SLOTS; // 36
-pub const SPECIES_OBJ_CUBE: usize = SPECIES_OBJ_BASE;
-pub const SPECIES_OBJ_TORCH: usize = SPECIES_OBJ_BASE + 1;
-pub const SPECIES_OBJ_LAMP: usize = SPECIES_OBJ_BASE + 2;
-pub const SPECIES_OBJ_CAMPFIRE: usize = SPECIES_OBJ_BASE + 3;
-pub const SPECIES_OBJ_WORKBENCH: usize = SPECIES_OBJ_BASE + 4;
-pub const SPECIES_OBJ_FURNACE: usize = SPECIES_OBJ_BASE + 5;
+pub const TREE_ATLAS_SLOTS: usize = TREE_KIND_COUNT * TREE_LOD_COUNT; // 30
+pub const SPECIES_OBJ_BASE: usize = SPECIES_TREE_BASE + TREE_ATLAS_SLOTS; // 45
+pub const SPECIES_OBJ_CUBE: usize = SPECIES_OBJ_BASE; // 45
+pub const SPECIES_OBJ_TORCH: usize = SPECIES_OBJ_BASE + 1; // 46
+pub const SPECIES_OBJ_LAMP: usize = SPECIES_OBJ_BASE + 2; // 47
+pub const SPECIES_OBJ_CAMPFIRE: usize = SPECIES_OBJ_BASE + 3; // 48
+pub const SPECIES_OBJ_WORKBENCH: usize = SPECIES_OBJ_BASE + 4; // 49
+pub const SPECIES_OBJ_FURNACE: usize = SPECIES_OBJ_BASE + 5; // 50
 pub const OBJ_SPECIES_COUNT: usize = 6;
-pub const SPECIES_CREATURE_BASE: usize = SPECIES_OBJ_BASE + OBJ_SPECIES_COUNT; // 42
-pub const SPECIES_BUTTERFLY: usize = SPECIES_CREATURE_BASE; // 40
-pub const SPECIES_RABBIT: usize = SPECIES_CREATURE_BASE + 1; // 41
-pub const SPECIES_FOX: usize = SPECIES_CREATURE_BASE + 2; // 42
-pub const SPECIES_DUCK: usize = SPECIES_CREATURE_BASE + 3; // 43
-pub const SPECIES_DEER: usize = SPECIES_CREATURE_BASE + 4; // 44
-pub const SPECIES_LILYPAD: usize = SPECIES_CREATURE_BASE + 5; // 45
-pub const SPECIES_TULIP_CLUSTER: usize = SPECIES_CREATURE_BASE + 6; // 46
+pub const SPECIES_CREATURE_BASE: usize = SPECIES_OBJ_BASE + OBJ_SPECIES_COUNT; // 51
+pub const SPECIES_BUTTERFLY: usize = SPECIES_CREATURE_BASE; // 51
+pub const SPECIES_RABBIT: usize = SPECIES_CREATURE_BASE + 1; // 52
+pub const SPECIES_FOX: usize = SPECIES_CREATURE_BASE + 2; // 53
+pub const SPECIES_DUCK: usize = SPECIES_CREATURE_BASE + 3; // 54
+pub const SPECIES_DEER: usize = SPECIES_CREATURE_BASE + 4; // 55
+pub const SPECIES_LILYPAD: usize = SPECIES_CREATURE_BASE + 5; // 56
+pub const SPECIES_TULIP_CLUSTER: usize = SPECIES_CREATURE_BASE + 6; // 57
 pub const CREATURE_SPECIES_COUNT: usize = 7;
-pub const SPECIES_VM_BASE: usize = SPECIES_CREATURE_BASE + CREATURE_SPECIES_COUNT; // 47
-pub const SPECIES_VM_HAND: usize = SPECIES_VM_BASE; // 47
-pub const SPECIES_VM_AXE: usize = SPECIES_VM_BASE + 1; // 48
-pub const SPECIES_VM_PICKAXE: usize = SPECIES_VM_BASE + 2; // 49
-pub const SPECIES_VM_STICK: usize = SPECIES_VM_BASE + 3; // 50
-pub const SPECIES_VM_LOG: usize = SPECIES_VM_BASE + 4; // 51
-pub const SPECIES_PARTICLE_CUBE: usize = SPECIES_VM_BASE + 5; // 52
-pub const SPECIES_VM_RAW_MEAT: usize = SPECIES_VM_BASE + 6; // 53
-pub const SPECIES_VM_COOKED_MEAT: usize = SPECIES_VM_BASE + 7; // 54
-pub const SPECIES_VM_IRON_ORE: usize = SPECIES_VM_BASE + 8; // 55
-pub const SPECIES_VM_IRON_INGOT: usize = SPECIES_VM_BASE + 9; // 56
+pub const SPECIES_VM_BASE: usize = SPECIES_CREATURE_BASE + CREATURE_SPECIES_COUNT; // 58
+pub const SPECIES_VM_HAND: usize = SPECIES_VM_BASE; // 58
+pub const SPECIES_VM_AXE: usize = SPECIES_VM_BASE + 1; // 59
+pub const SPECIES_VM_PICKAXE: usize = SPECIES_VM_BASE + 2; // 60
+pub const SPECIES_VM_STICK: usize = SPECIES_VM_BASE + 3; // 61
+pub const SPECIES_VM_LOG: usize = SPECIES_VM_BASE + 4; // 62
+pub const SPECIES_PARTICLE_CUBE: usize = SPECIES_VM_BASE + 5; // 63
+pub const SPECIES_VM_RAW_MEAT: usize = SPECIES_VM_BASE + 6; // 64
+pub const SPECIES_VM_COOKED_MEAT: usize = SPECIES_VM_BASE + 7; // 65
+pub const SPECIES_VM_IRON_ORE: usize = SPECIES_VM_BASE + 8; // 66
+pub const SPECIES_VM_IRON_INGOT: usize = SPECIES_VM_BASE + 9; // 67
 pub const VM_SPECIES_COUNT: usize = 10;
-pub const FLORA_SPECIES_COUNT: usize = SPECIES_VM_BASE + VM_SPECIES_COUNT; // 57
+pub const FLORA_SPECIES_COUNT: usize = SPECIES_VM_BASE + VM_SPECIES_COUNT; // 68
 pub const SPECIES_TOOL_BASE: usize = SPECIES_VM_BASE;
 pub const SPECIES_VM_ARM: usize = SPECIES_VM_HAND;
 
@@ -540,7 +540,7 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
     add_crossed_billboard(SPECIES_DISTANT_TREE, 10.0, 0.45, 1.0);
     add_crossed_billboard(SPECIES_DISTANT_PINE, 12.0, 0.42, 1.0);
 
-    // 36: TEK PARÇA 1 m × 1 m × 1 m ATOMİK BLOK / IŞIK BLOĞU (`SPECIES_OBJ_CUBE`)
+    // 45: TEK PARÇA 1 m × 1 m × 1 m ATOMİK BLOK / IŞIK BLOĞU (`SPECIES_OBJ_CUBE`)
     {
         let vs = verts.len();
         let is = idxs.len();
@@ -565,7 +565,7 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_OBJ_CUBE, vs, is, &idxs);
     }
 
-    // 37: TEK PARÇA 3B VOKSEL MEŞALE (`SPECIES_OBJ_TORCH`: ahşap sap + HDR parlayan alev ucu)
+    // 46: TEK PARÇA 3B VOKSEL MEŞALE (`SPECIES_OBJ_TORCH`: ahşap sap + HDR parlayan alev ucu)
     {
         let vs = verts.len();
         let is = idxs.len();
@@ -595,7 +595,7 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_OBJ_TORCH, vs, is, &idxs);
     }
 
-    // 38: TEK PARÇA 3B FENER / KRİSTAL LAMBA (`SPECIES_OBJ_LAMP`)
+    // 47: TEK PARÇA 3B FENER / KRİSTAL LAMBA (`SPECIES_OBJ_LAMP`)
     {
         let vs = verts.len();
         let is = idxs.len();
@@ -623,7 +623,7 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_OBJ_LAMP, vs, is, &idxs);
     }
 
-    // 39: TEK PARÇA 3B KAMP ATEŞİ (`SPECIES_OBJ_CAMPFIRE`)
+    // 48: TEK PARÇA 3B KAMP ATEŞİ (`SPECIES_OBJ_CAMPFIRE`)
     {
         let vs = verts.len();
         let is = idxs.len();
@@ -642,7 +642,7 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_OBJ_CAMPFIRE, vs, is, &idxs);
     }
 
-    // 40: TEK PARÇA 3B ÇALIŞMA MASASI (`SPECIES_OBJ_WORKBENCH`: 4 bacak, alt raf, ızgaralı tezgah + üstte çekiç/testere!)
+    // 49: TEK PARÇA 3B ÇALIŞMA MASASI (`SPECIES_OBJ_WORKBENCH`: 4 bacak, alt raf, ızgaralı tezgah + üstte çekiç/testere!)
     {
         let vs = verts.len();
         let is = idxs.len();
@@ -671,7 +671,7 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_OBJ_WORKBENCH, vs, is, &idxs);
     }
 
-    // 41: TEK PARÇA 3B TAŞ FIRIN (`SPECIES_OBJ_FURNACE`: taş duvarlar, ön ateş ağzı, kor/alev, baca!)
+    // 50: TEK PARÇA 3B TAŞ FIRIN (`SPECIES_OBJ_FURNACE`: taş duvarlar, ön ateş ağzı, kor/alev, baca!)
     {
         let vs = verts.len();
         let is = idxs.len();
@@ -697,7 +697,7 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_OBJ_FURNACE, vs, is, &idxs);
     }
 
-    // 40: 3B MİKRO-VOKSEL KELEBEK (`SPECIES_BUTTERFLY`, norm_ao.w = -1.0 -> hızlı kanat çırpma)
+    // 51: 3B MİKRO-VOKSEL KELEBEK (`SPECIES_BUTTERFLY`, norm_ao.w = -1.0 -> hızlı kanat çırpma)
     {
         let vs = verts.len();
         let is = idxs.len();
@@ -717,7 +717,7 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_BUTTERFLY, vs, is, &idxs);
     }
 
-    // 41: 3B MİKRO-VOKSEL TAVŞAN (`SPECIES_RABBIT`, norm_ao.w = -5.0 -> zıplayan tavşan + kulak kıpırtısı)
+    // 52: 3B MİKRO-VOKSEL TAVŞAN (`SPECIES_RABBIT`, norm_ao.w = -5.0 -> zıplayan tavşan + kulak kıpırtısı)
     {
         let vs = verts.len();
         let is = idxs.len();
@@ -763,7 +763,7 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_RABBIT, vs, is, &idxs);
     }
 
-    // 42: 3B MİKRO-VOKSEL TİLKİ (`SPECIES_FOX`, norm_ao.w = -6.0 -> 4 bacaklı yürüyüş + kuyruk sallama)
+    // 53: 3B MİKRO-VOKSEL TİLKİ (`SPECIES_FOX`, norm_ao.w = -6.0 -> 4 bacaklı yürüyüş + kuyruk sallama)
     {
         let vs = verts.len();
         let is = idxs.len();
@@ -809,7 +809,7 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_FOX, vs, is, &idxs);
     }
 
-    // 43: 3B MİKRO-VOKSEL ÖRDEK (`SPECIES_DUCK`, norm_ao.w = -7.0 -> su üstü süzülme)
+    // 54: 3B MİKRO-VOKSEL ÖRDEK (`SPECIES_DUCK`, norm_ao.w = -7.0 -> su üstü süzülme)
     {
         let vs = verts.len();
         let is = idxs.len();
@@ -833,7 +833,7 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_DUCK, vs, is, &idxs);
     }
 
-    // 44: 3B MİKRO-VOKSEL GEYİK (`SPECIES_DEER`, norm_ao.w = -6.0 -> 4 bacaklı yürüyüş)
+    // 55: 3B MİKRO-VOKSEL GEYİK (`SPECIES_DEER`, norm_ao.w = -6.0 -> 4 bacaklı yürüyüş)
     {
         let vs = verts.len();
         let is = idxs.len();
@@ -866,7 +866,7 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_DEER, vs, is, &idxs);
     }
 
-    // 45: SU ÜSTÜ NİLÜFER + LOTUS ÇİÇEĞİ (`SPECIES_LILYPAD`)
+    // 56: SU ÜSTÜ NİLÜFER + LOTUS ÇİÇEĞİ (`SPECIES_LILYPAD`)
     {
         let vs = verts.len();
         let is = idxs.len();
@@ -884,7 +884,7 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_LILYPAD, vs, is, &idxs);
     }
 
-    // 46: RENKLİ YÜKSEK ÇİÇEK DEMETİ — LALE / LAVANTA / AYÇİÇEĞİ (`SPECIES_TULIP_CLUSTER`)
+    // 57: RENKLİ YÜKSEK ÇİÇEK DEMETİ — LALE / LAVANTA / AYÇİÇEĞİ (`SPECIES_TULIP_CLUSTER`)
     {
         let vs = verts.len();
         let is = idxs.len();
@@ -901,7 +901,7 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_TULIP_CLUSTER, vs, is, &idxs);
     }
 
-    // 47: 1. ŞAHIS MİKRO-VOKSEL SAĞ ÖN KOL + EL (`SPECIES_VM_HAND`, +Z ileri bakar, kök bilekte)
+    // 58: 1. ŞAHIS MİKRO-VOKSEL SAĞ ÖN KOL + EL (`SPECIES_VM_HAND`, +Z ileri bakar, kök bilekte)
     {
         let vs = verts.len();
         let is = idxs.len();
@@ -939,7 +939,7 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_VM_HAND, vs, is, &idxs);
     }
 
-    // 48: 3B MİKRO-VOKSEL BALTA (`SPECIES_VM_AXE`: `assets/sprites/axe.png` > `axe.vox` > yordamsal)
+    // 59: 3B MİKRO-VOKSEL BALTA (`SPECIES_VM_AXE`: `assets/sprites/axe.png` > `axe.vox` > yordamsal)
     {
         let vs = verts.len();
         let is = idxs.len();
@@ -995,7 +995,7 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_VM_AXE, vs, is, &idxs);
     }
 
-    // 49: 3B MİKRO-VOKSEL KAZMA (`SPECIES_VM_PICKAXE`: `assets/sprites/pickaxe.png` > `pickaxe.vox` > yordamsal)
+    // 60: 3B MİKRO-VOKSEL KAZMA (`SPECIES_VM_PICKAXE`: `assets/sprites/pickaxe.png` > `pickaxe.vox` > yordamsal)
     {
         let vs = verts.len();
         let is = idxs.len();
@@ -1052,7 +1052,7 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_VM_PICKAXE, vs, is, &idxs);
     }
 
-    // 50: 3B MİKRO-VOKSEL ÇUBUK (`SPECIES_VM_STICK`: `assets/sprites/stick.png` veya yordamsal dal)
+    // 61: 3B MİKRO-VOKSEL ÇUBUK (`SPECIES_VM_STICK`: `assets/sprites/stick.png` veya yordamsal dal)
     {
         let vs = verts.len();
         let is = idxs.len();
@@ -1082,7 +1082,7 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_VM_STICK, vs, is, &idxs);
     }
 
-    // 51: 3B MİKRO-VOKSEL KÜTÜK (`SPECIES_VM_LOG`: `log.vox` veya yordamsal yedek)
+    // 62: 3B MİKRO-VOKSEL KÜTÜK (`SPECIES_VM_LOG`: `log.vox` veya yordamsal yedek)
     {
         let vs = verts.len();
         let is = idxs.len();
@@ -1118,7 +1118,7 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_VM_LOG, vs, is, &idxs);
     }
 
-    // 52: 3B KIRMA PARÇACIĞI / MİNİ DÜŞEN BLOK KÜPÜ (`SPECIES_PARTICLE_CUBE`: merkezli 0.14m küp, tint_mask=1.0)
+    // 63: 3B KIRMA PARÇACIĞI / MİNİ DÜŞEN BLOK KÜPÜ (`SPECIES_PARTICLE_CUBE`: merkezli 0.14m küp, tint_mask=1.0)
     {
         let vs = verts.len();
         let is = idxs.len();
@@ -1143,7 +1143,7 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_PARTICLE_CUBE, vs, is, &idxs);
     }
 
-    // 53..56: 2B Piksel Sprite -> 3B Kabartmalı (Extruded) Eşyalar (`assets/sprites/<ad>.png` veya yerleşik 16x16)
+    // 64..67: 2B Piksel Sprite -> 3B Kabartmalı (Extruded) Eşyalar (`assets/sprites/<ad>.png` veya yerleşik 16x16)
     let sprite_items: [(usize, &str, fn() -> SpriteImage); 4] = [
         (SPECIES_VM_RAW_MEAT, "raw_meat.png", builtin_raw_meat_sprite),
         (SPECIES_VM_COOKED_MEAT, "cooked_meat.png", builtin_cooked_meat_sprite),
@@ -1191,6 +1191,16 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_flora_atlas_species_layout_for_10_trees() {
+        assert_eq!(TREE_KIND_COUNT, 10);
+        assert_eq!(TREE_ATLAS_SLOTS, 30);
+        assert_eq!(SPECIES_OBJ_BASE, 45);
+        assert_eq!(SPECIES_CREATURE_BASE, 51);
+        assert_eq!(SPECIES_VM_BASE, 58);
+        assert_eq!(FLORA_SPECIES_COUNT, 68);
+    }
 
     #[test]
     fn test_flora_atlas_loads_starter_vox_models() {

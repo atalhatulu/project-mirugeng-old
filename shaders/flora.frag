@@ -153,11 +153,15 @@ void main() {
                 vec3 bark_hue = mix(vec3(0.94, 0.96, 1.00), vec3(1.05, 0.98, 0.90), h_grain * 0.5 + 0.5);
                 base_col = clamp(base_col * bark_val * bark_hue * bevel, 0.01, 1.0);
             } else {
-                // Ağaç yaprakları: her 12.5 cm küpe özel sıcak sarı-zeytin <-> derin orman yeşili tonu
+                // Ağaç yaprakları: her 12.5 cm küpe özel tonlama (pembe kiraz çiçeğinde yeşil kaymayı önle!)
                 float h_val = fract(sin(dot(vox_cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 2.0 - 1.0;
                 float h_hue = fract(sin(dot(vox_cell, vec3(93.989, 67.345, 41.231))) * 43758.5453);
-                vec3 leaf_shift = mix(vec3(0.90, 0.96, 1.02), vec3(1.08, 1.04, 0.88), h_hue);
-                base_col = clamp(base_col * (1.0 + h_val * 0.12) * leaf_shift * bevel, 0.01, 1.0);
+                bool is_blossom = (v_color.r > v_color.g + 0.15);
+                vec3 leaf_shift = is_blossom
+                    ? mix(vec3(0.97, 0.95, 0.98), vec3(1.03, 0.99, 1.02), h_hue)
+                    : mix(vec3(0.90, 0.96, 1.02), vec3(1.08, 1.04, 0.88), h_hue);
+                float val_amp = is_blossom ? 0.07 : 0.12;
+                base_col = clamp(base_col * (1.0 + h_val * val_amp) * leaf_shift * bevel, 0.01, 1.0);
             }
         }
     } else if (v_uv_kind.z >= 0.5 && v_uv_kind.z < 2.5) {

@@ -7,13 +7,17 @@ use mirugeng_voxel::{
     sample_landscape_height_m, EditableMicroWorld, LANDSCAPE_WATER_Y_M,
 };
 
-pub const DISCOVERY_TARGETS: [(BiomeId, &str); 6] = [
+pub const DISCOVERY_TARGETS: [(BiomeId, &str); 10] = [
+    (BiomeId::Plains, "PLAINS / BLOSSOM"),
     (BiomeId::TemperateForest, "FOREST / ARCH"),
-    (BiomeId::Taiga, "TAIGA / WATCHTOWER"),
+    (BiomeId::Taiga, "TAIGA / REDWOOD"),
+    (BiomeId::Swamp, "SWAMP / WILLOW"),
     (BiomeId::Jungle, "JUNGLE / MUSHROOM"),
     (BiomeId::Savanna, "SAVANNA / CAMPFIRE"),
     (BiomeId::Desert, "DESERT / OASIS"),
+    (BiomeId::Badlands, "BADLANDS / CANYON"),
     (BiomeId::Tundra, "TUNDRA / ICE SPIRE"),
+    (BiomeId::Volcanic, "VOLCANIC / BASALT"),
 ];
 
 /// Verilen başlangıç noktasından dışa doğru çok-ölçekli spiral taramayla hedef biyomda
@@ -60,6 +64,20 @@ pub fn find_biome_teleport_target(origin: Vec3, seed: u64, target: BiomeId) -> O
             if let Some(pos) = check_candidate(dx * dist, dz * dist) {
                 return Some(pos);
             }
+        }
+    }
+
+    // Nadir/dar iklim cepleri (Volcanic, Badlands, Swamp) için altın-açılı gezegen spirali yedeği
+    let planet_r = mirugeng_voxel::active_world_gen_config().planet_radius_m();
+    let max_span = planet_r * std::f32::consts::PI;
+    const GOLDEN_ANGLE: f32 = 2.399_963_2;
+    let total = 2048usize;
+    for i in 0..total {
+        let frac = ((i as f32 + 0.5) / total as f32).sqrt();
+        let r = frac * max_span;
+        let theta = i as f32 * GOLDEN_ANGLE;
+        if let Some(pos) = check_candidate(theta.cos() * r, theta.sin() * r) {
+            return Some(pos);
         }
     }
 

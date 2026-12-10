@@ -42,34 +42,48 @@ fn stamp_coarse_tree(
         ProcTreeKind::Pine => (3.8, 0.24),
         ProcTreeKind::Jungle => (5.4, 0.66),
         ProcTreeKind::Acacia => (4.6, 0.74),
+        ProcTreeKind::Palm => (3.2, 0.76),
+        ProcTreeKind::Cherry => (3.9, 0.54),
+        ProcTreeKind::Redwood => (4.4, 0.42),
     };
     if base_y > ty + h + 1.5 || base_y + chunk_m < ty - 0.5 {
         return;
     }
 
-    let trunk_r = if kind == ProcTreeKind::Birch {
+    let trunk_r = if kind == ProcTreeKind::Redwood {
+        (0.62f32).max(voxel_m * 0.75)
+    } else if kind == ProcTreeKind::Birch {
         base_r.max(voxel_m * 0.75)
+    } else if kind == ProcTreeKind::Palm {
+        (0.24f32).max(voxel_m * 0.75)
     } else {
         (0.32f32).max(voxel_m * 0.75)
     };
-    let is_pine = kind == ProcTreeKind::Pine;
+    let is_pine = kind == ProcTreeKind::Pine || kind == ProcTreeKind::Redwood;
     let is_acacia = kind == ProcTreeKind::Acacia;
+    let is_palm = kind == ProcTreeKind::Palm;
     let is_willow = kind == ProcTreeKind::WeepingWillow;
     let trunk_top = if is_pine {
         h * 0.90
     } else if is_acacia {
         h * 0.78
+    } else if is_palm {
+        h * 0.88
     } else {
         h * (trunk_frac + 0.18).min(0.92)
     };
     let canopy_bot = h * trunk_frac;
     let canopy_mid = if is_acacia {
         h * 0.85
+    } else if is_palm {
+        h * 0.88
     } else {
         (canopy_bot + h) * 0.5
     };
     let canopy_half_y = if is_acacia {
         (h * 0.11).max(0.55)
+    } else if is_palm {
+        (h * 0.14).max(0.75)
     } else {
         ((h - canopy_bot) * 0.5).max(1.0)
     };
@@ -151,6 +165,14 @@ fn stamp_coarse_tree(
                         let r_norm2 = d2_xz / (crown_r * crown_r) + ny * ny;
                         r_edge = r_norm2.sqrt();
                         r_norm2 <= 0.84 + h_j * 0.24
+                    } else if is_palm {
+                        // Palmiye tacı: gövde tepesinden ışınsal sarkan yaprak demetleri
+                        let ny = (rel_y - canopy_mid) / canopy_half_y;
+                        let frond_mod = 0.72 + 0.28 * (ang * 6.0 + base_yaw).cos();
+                        let eff_r = crown_r * frond_mod;
+                        let r_norm2 = d2_xz / (eff_r * eff_r) + ny * ny;
+                        r_edge = r_norm2.sqrt();
+                        r_norm2 <= 0.82 + h_j * 0.20
                     } else {
                         let ny = (rel_y - canopy_mid) / canopy_half_y;
                         let r_norm2 = d2_xz / (crown_r * crown_r) + ny * ny;
@@ -686,12 +708,15 @@ pub fn generate_landscape_chunk_ex(
                     local_water_y > LANDSCAPE_WATER_Y_M + 0.5 && surf_h <= local_water_y + 1.5;
                 let is_river_bed =
                     (river_f > 0.28 && surf_h <= local_water_y + 1.5) || is_high_lake_shore;
-                let is_coastal_beach = !is_river_bed
+                let is_coastal_beach_raw = !is_river_bed
                     && local_water_y <= LANDSCAPE_WATER_Y_M + 0.5
                     && biome_c != BiomeId::Tundra
                     && !is_polar_ice_c
                     && surf_h >= local_water_y - 3.5
                     && surf_h <= local_water_y + 2.5;
+                let is_coastal_beach = is_coastal_beach_raw
+                    && biome_c != BiomeId::Volcanic
+                    && biome_c != BiomeId::Swamp;
                 let surf_thick = if voxel_m >= 16.0 {
                     voxel_m * 0.7
                 } else {
@@ -699,6 +724,9 @@ pub fn generate_landscape_chunk_ex(
                 };
                 let rock_moss_patch =
                     ((wx * 0.17).sin() * (wz * 0.19).cos() + (wx * 0.07 - wz * 0.11).sin()) * 0.5;
+                let volcanic_fissure = ((wx * 0.11 + (wz * 0.07).sin() * 2.4).sin()
+                    + (wz * 0.13 - (wx * 0.05).cos() * 2.2).cos())
+                    * 0.5;
                 // Yüzey modunda eğimsiz sütunlarda ve kıyı/su kenarlarında 3B mağara oyuğunu tamamen atla
                 let col_caves_possible = caves_enabled
                     && (caves_allowed || (slope > 0.35 && surf_h > local_water_y + 8.0))
@@ -727,12 +755,14 @@ pub fn generate_landscape_chunk_ex(
                                 continue;
                             }
                         }
-                        let mat = if (temp_c < 0.11 || abs_lat_c > 0.955)
+                        let mat = if (temp_c < 0.11 && biome_c != BiomeId::Volcanic
+                            || abs_lat_c > 0.955)
                             && slope < 1.85
                             && depth < 3.5
                         {
                             material::SNOW
-                        } else if (biome_c == BiomeId::Tundra || temp_c < 0.16)
+                        } else if (biome_c == BiomeId::Tundra
+                            || (temp_c < 0.16 && biome_c != BiomeId::Volcanic))
                             && slope < 1.35
                             && depth < surf_thick.max(1.5)
                         {
@@ -742,38 +772,86 @@ pub fn generate_landscape_chunk_ex(
                                 material::TUNDRA_GROUND
                             }
                         } else if is_river_bed && depth < 2.2 {
-                            if moist_c > 0.42 && rock_moss_patch > 0.20 {
+                            if biome_c == BiomeId::Volcanic {
+                                material::VOLCANIC_SAND
+                            } else if biome_c == BiomeId::Badlands {
+                                material::RED_SANDSTONE
+                            } else if (moist_c > 0.42 && rock_moss_patch > 0.20)
+                                || biome_c == BiomeId::Swamp
+                            {
                                 material::MOSS_STONE
                             } else {
                                 material::WET_GRAVEL
                             }
                         } else if surf_h < local_water_y - 3.5 {
-                            if wy < 44.0 || surf_h < 42.0 {
+                            if wy < 44.0 || surf_h < 42.0 || biome_c == BiomeId::Volcanic {
                                 material::BASALT
                             } else if surf_h > local_water_y - 5.5 && depth < 1.2 {
                                 material::WET_GRAVEL
                             } else {
                                 material::STONE
                             }
+                        } else if biome_c == BiomeId::Volcanic {
+                            let vein_band = ((wy * 0.35 + wx * 0.09 - wz * 0.08).sin()).abs();
+                            if (slope > 0.75 || surf_h > local_water_y + 38.0)
+                                && depth < 2.0
+                                && volcanic_fissure.abs() < 0.13
+                                && vein_band > 0.64
+                            {
+                                material::CAMPFIRE_EMBER
+                            } else if depth < surf_thick
+                                && slope < 1.05
+                                && (is_coastal_beach_raw
+                                    || (slope < 0.45 && rock_moss_patch > -0.10))
+                            {
+                                material::VOLCANIC_SAND
+                            } else {
+                                material::BASALT
+                            }
                         } else if (biome_c == BiomeId::Desert || is_coastal_beach)
                             && slope < 1.30
                             && depth < 2.4
                         {
                             material::SAND
+                        } else if biome_c == BiomeId::Swamp
+                            && is_coastal_beach_raw
+                            && slope < 1.15
+                            && depth < 2.0
+                        {
+                            if rock_moss_patch > 0.05 {
+                                material::MOSS_TURF
+                            } else {
+                                material::WET_GRAVEL
+                            }
                         } else if slope > 1.25 || surf_h > 440.0 || depth > surf_thick.max(2.0) {
                             let strata = (wy * 0.18 + (wx + wz) * 0.012).sin();
-                            if biome_c == BiomeId::Desert && surf_h < 340.0 && depth < 16.0 {
+                            if biome_c == BiomeId::Badlands && surf_h < 420.0 && depth < 24.0 {
+                                let band = (wy * 0.42 + (wx * 0.02 + wz * 0.02).sin() * 1.4).sin()
+                                    * 3.0
+                                    + (wy * 0.14).cos() * 2.0;
+                                if band > 1.65 {
+                                    material::SAND
+                                } else if band < -2.1 {
+                                    material::DIRT
+                                } else {
+                                    material::RED_SANDSTONE
+                                }
+                            } else if biome_c == BiomeId::Desert && surf_h < 340.0 && depth < 16.0 {
                                 material::RED_SANDSTONE
                             } else if wy < 46.0 || (surf_h > 400.0 && strata > 0.25) {
                                 material::BASALT
                             } else if matches!(
                                 biome_c,
-                                BiomeId::TemperateForest | BiomeId::Taiga | BiomeId::Jungle
+                                BiomeId::TemperateForest
+                                    | BiomeId::Taiga
+                                    | BiomeId::Jungle
+                                    | BiomeId::Swamp
                             ) && depth < 0.90
                                 && slope < 2.30
                                 && surf_h < 280.0
                                 && (rock_moss_patch > 0.08
-                                    || (biome_c == BiomeId::Jungle && rock_moss_patch > -0.12))
+                                    || (matches!(biome_c, BiomeId::Jungle | BiomeId::Swamp)
+                                        && rock_moss_patch > -0.12))
                             {
                                 material::MOSS_STONE
                             } else {
@@ -781,13 +859,38 @@ pub fn generate_landscape_chunk_ex(
                             }
                         } else if depth < surf_thick {
                             match biome_c {
-                                BiomeId::Tundra => material::TUNDRA_GROUND,
-                                BiomeId::Savanna => material::SAVANNA_GRASS,
+                                BiomeId::Plains => {
+                                    if slope > 0.92 && rock_moss_patch > 0.15 {
+                                        material::STONE
+                                    } else if rock_moss_patch > 0.02 {
+                                        material::LIGHT_GRASS
+                                    } else {
+                                        material::GRASS
+                                    }
+                                }
+                                BiomeId::TemperateForest => {
+                                    if slope > 0.90 && rock_moss_patch > 0.05 {
+                                        material::MOSS_STONE
+                                    } else if (moist_c > 0.58 && surf_h > 110.0)
+                                        || rock_moss_patch > 0.35
+                                    {
+                                        material::MOSS_TURF
+                                    } else {
+                                        material::GRASS
+                                    }
+                                }
                                 BiomeId::Taiga => {
                                     if slope > 0.85 && rock_moss_patch > 0.0 {
                                         material::MOSS_STONE
                                     } else {
                                         material::TAIGA_GRASS
+                                    }
+                                }
+                                BiomeId::Swamp => {
+                                    if surf_h < local_water_y + 1.8 || rock_moss_patch < -0.10 {
+                                        material::WET_GRAVEL
+                                    } else {
+                                        material::MOSS_TURF
                                     }
                                 }
                                 BiomeId::Jungle => {
@@ -797,19 +900,27 @@ pub fn generate_landscape_chunk_ex(
                                         material::JUNGLE_GRASS
                                     }
                                 }
+                                BiomeId::Savanna => material::SAVANNA_GRASS,
                                 BiomeId::Desert => material::SAND,
-                                BiomeId::TemperateForest => {
-                                    if slope > 0.90 && rock_moss_patch > 0.05 {
-                                        material::MOSS_STONE
-                                    } else if moist_c > 0.66 && surf_h > 130.0 {
-                                        material::MOSS_TURF
+                                BiomeId::Badlands => {
+                                    if slope < 0.38
+                                        && rock_moss_patch > 0.22
+                                        && surf_h > local_water_y + 6.0
+                                    {
+                                        material::SAVANNA_GRASS
+                                    } else if slope < 0.25 && rock_moss_patch < -0.35 {
+                                        material::SAND
                                     } else {
-                                        material::GRASS
+                                        material::RED_SANDSTONE
                                     }
                                 }
+                                BiomeId::Tundra => material::TUNDRA_GROUND,
+                                BiomeId::Volcanic => material::BASALT,
                             }
-                        } else if biome_c == BiomeId::Desert {
+                        } else if biome_c == BiomeId::Desert || biome_c == BiomeId::Badlands {
                             material::RED_SANDSTONE
+                        } else if biome_c == BiomeId::Volcanic {
+                            material::BASALT
                         } else {
                             material::DIRT
                         };
@@ -922,7 +1033,11 @@ pub fn generate_landscape_chunk_ex(
                     let feat = crate::biome_gen::pick_temperate_feature(h_feat);
                     let proc_kind = match feat {
                         crate::biome_gen::ForestFeature::Oak => {
-                            Some(crate::procedural_trees::ProcTreeKind::Oak)
+                            if hash2_seed(tcx, tcz, seed ^ 0xCE77) < 0.16 {
+                                Some(crate::procedural_trees::ProcTreeKind::Cherry)
+                            } else {
+                                Some(crate::procedural_trees::ProcTreeKind::Oak)
+                            }
                         }
                         crate::biome_gen::ForestFeature::Birch => {
                             Some(crate::procedural_trees::ProcTreeKind::Birch)
@@ -997,16 +1112,36 @@ pub fn generate_landscape_chunk_ex(
                 }
 
                 let is_desert = biome == BiomeId::Desert;
-                if h0 >= 0.65
-                    && !is_desert
-                    && matches!(
-                        biome,
-                        BiomeId::Jungle | BiomeId::Savanna | BiomeId::Taiga
-                    )
+                let is_desert_oasis_palm = is_desert
+                    && h0 >= 0.72
+                    && ty < local_wy_t + 4.8
+                    && (local_wy_t <= LANDSCAPE_WATER_Y_M + 0.5 || moist_t > 0.16);
+                let is_plains_tree = biome == BiomeId::Plains && h0 >= 0.78;
+                let is_tundra_pine =
+                    biome == BiomeId::Tundra && h0 >= 0.88 && temp_t > 0.08 && ty < 340.0;
+                if is_desert_oasis_palm
+                    || is_plains_tree
+                    || is_tundra_pine
+                    || (h0 >= 0.65
+                        && matches!(
+                            biome,
+                            BiomeId::Jungle | BiomeId::Savanna | BiomeId::Taiga | BiomeId::Swamp
+                        ))
                 {
+                    let h_feat = hash2_seed(tcx, tcz, seed ^ 0x4F1B);
                     let pk = match biome {
+                        BiomeId::Plains => {
+                            if h_feat < 0.30 {
+                                crate::procedural_trees::ProcTreeKind::Cherry
+                            } else {
+                                crate::procedural_trees::ProcTreeKind::Oak
+                            }
+                        }
+                        BiomeId::Swamp => crate::procedural_trees::ProcTreeKind::WeepingWillow,
                         BiomeId::Jungle => {
-                            if hash2_seed(tcx, tcz, seed ^ 0x4F1B) < 0.72 {
+                            if ty < local_wy_t + 4.8 && h_feat < 0.28 {
+                                crate::procedural_trees::ProcTreeKind::Palm
+                            } else if h_feat < 0.76 {
                                 crate::procedural_trees::ProcTreeKind::Jungle
                             } else {
                                 crate::procedural_trees::ProcTreeKind::WeepingWillow
@@ -1014,12 +1149,16 @@ pub fn generate_landscape_chunk_ex(
                         }
                         BiomeId::Savanna => crate::procedural_trees::ProcTreeKind::Acacia,
                         BiomeId::Taiga => {
-                            if hash2_seed(tcx, tcz, seed ^ 0x4F1B) < 0.24 {
+                            if h_feat < 0.18 {
                                 crate::procedural_trees::ProcTreeKind::Birch
+                            } else if h_feat < 0.42 {
+                                crate::procedural_trees::ProcTreeKind::Redwood
                             } else {
                                 crate::procedural_trees::ProcTreeKind::Pine
                             }
                         }
+                        BiomeId::Desert => crate::procedural_trees::ProcTreeKind::Palm,
+                        BiomeId::Tundra => crate::procedural_trees::ProcTreeKind::Pine,
                         _ => unreachable!(),
                     };
                     let snow_pine = pk == crate::procedural_trees::ProcTreeKind::Pine
@@ -1045,14 +1184,24 @@ pub fn generate_landscape_chunk_ex(
                     continue;
                 }
 
-                let prefab = if h0 < 0.65 && (ty > 380.0 || biome == BiomeId::Tundra || is_desert) {
+                let prefab = if h0 < 0.65
+                    && (ty > 380.0
+                        || matches!(
+                            biome,
+                            BiomeId::Tundra | BiomeId::Desert | BiomeId::Badlands | BiomeId::Volcanic
+                        ))
+                    || (matches!(biome, BiomeId::Badlands | BiomeId::Volcanic) && h0 < 0.80)
+                {
                     VoxelPrefab::Boulder
                 } else if is_desert {
                     if h0 < 0.86 {
                         continue;
                     }
                     VoxelPrefab::Cactus
-                } else if biome == BiomeId::Tundra {
+                } else if matches!(
+                    biome,
+                    BiomeId::Tundra | BiomeId::Badlands | BiomeId::Volcanic | BiomeId::Plains
+                ) {
                     continue;
                 } else if temp_t < 0.38 || ty > 420.0 {
                     VoxelPrefab::Pine
@@ -1156,7 +1305,21 @@ pub fn generate_landscape_chunk_ex(
                                     let ry = rel_y / tree_h;
                                     let r_rock = max_canopy_r * (1.0 - ry * 0.72);
                                     if dist_xz <= r_rock && chunk.get(lx, ly, lz) == material::AIR {
-                                        chunk.set(lx, ly, lz, material::STONE);
+                                        let b_mat = match biome {
+                                            BiomeId::Badlands => material::RED_SANDSTONE,
+                                            BiomeId::Volcanic => {
+                                                if ry < 0.45
+                                                    && dist_xz < r_rock * 0.35
+                                                    && hash2_seed(tcx, tcz, seed ^ 0xE3B3) > 0.72
+                                                {
+                                                    material::CAMPFIRE_EMBER
+                                                } else {
+                                                    material::BASALT
+                                                }
+                                            }
+                                            _ => material::STONE,
+                                        };
+                                        chunk.set(lx, ly, lz, b_mat);
                                     }
                                 }
                                 VoxelPrefab::Cactus => {
@@ -1380,6 +1543,29 @@ mod tests {
                     "vox_m={vox_m} lx={lx} Z kenar egimi (33 vs 1) esit olmali: {s_l33} vs {s_s1}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn test_stamp_coarse_tree_handles_all_10_species() {
+        for kind in crate::procedural_trees::ALL_TREE_KINDS {
+            let mut chunk = PaddedChunk::new_empty();
+            stamp_coarse_tree(
+                &mut chunk,
+                kind,
+                0xCAFE_BABE_1234_5678,
+                32.0,
+                0.0,
+                32.0,
+                0.0,
+                0.0,
+                0.0,
+                2.0,
+                64.0,
+                false,
+            );
+            let filled = chunk.voxels.iter().filter(|&&m| m != material::AIR).count();
+            assert!(filled > 0, "{kind:?} kaba agac en az 1 voksel uretmeli");
         }
     }
 }

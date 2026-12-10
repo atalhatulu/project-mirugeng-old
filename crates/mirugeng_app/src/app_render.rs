@@ -378,16 +378,20 @@ impl MirugengApp {
         let day_t = ((sun_dir.y + 0.10) / 0.34).clamp(0.0, 1.0);
         let sunset_t = ((sun_dir.y + 0.16) / 0.24).clamp(0.0, 1.0)
             * (1.0 - ((sun_dir.y - 0.14) / 0.32).clamp(0.0, 1.0));
-        // Biyom-duyarlı adaptif sis rengi ve yoğunluk çarpanı (orman/vadi daha puslu, çöl sıcak tozlu, tundra serin)
+        // Biyom-duyarlı adaptif sis rengi ve yoğunluk çarpanı (bataklık/orman daha puslu, çöl/kanyon sıcak tozlu, volkan dumanlı, tundra serin)
         let (biome_fog_tint, biome_fog_mult) = match self.weather.active_biome {
+            mirugeng_voxel::biome_gen::BiomeId::Plains => (Vec3::new(1.00, 1.02, 0.96), 0.96f32),
             mirugeng_voxel::biome_gen::BiomeId::Jungle => (Vec3::new(0.88, 1.02, 0.94), 1.18f32),
+            mirugeng_voxel::biome_gen::BiomeId::Swamp => (Vec3::new(0.84, 0.94, 0.86), 1.24f32),
             mirugeng_voxel::biome_gen::BiomeId::TemperateForest => {
                 (Vec3::new(0.98, 1.00, 0.96), 1.08f32)
             }
             mirugeng_voxel::biome_gen::BiomeId::Taiga => (Vec3::new(0.90, 0.96, 1.05), 1.06f32),
             mirugeng_voxel::biome_gen::BiomeId::Desert => (Vec3::new(1.12, 0.98, 0.80), 0.96f32),
+            mirugeng_voxel::biome_gen::BiomeId::Badlands => (Vec3::new(1.14, 0.92, 0.78), 1.00f32),
             mirugeng_voxel::biome_gen::BiomeId::Savanna => (Vec3::new(1.08, 0.98, 0.84), 0.98f32),
             mirugeng_voxel::biome_gen::BiomeId::Tundra => (Vec3::new(0.92, 0.98, 1.08), 1.02f32),
+            mirugeng_voxel::biome_gen::BiomeId::Volcanic => (Vec3::new(0.92, 0.76, 0.70), 1.22f32),
         };
         let fog_day = Vec3::new(0.60, 0.72, 0.88) * biome_fog_tint;
         let fog_sunset = Vec3::new(0.94, 0.56, 0.32);

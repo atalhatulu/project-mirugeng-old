@@ -360,6 +360,7 @@ impl MirugengApp {
                         | material::LEAVES
                         | material::BIRCH_LEAVES
                         | material::AUTUMN_LEAVES
+                        | material::CHERRY_LEAVES
                 );
                 let is_hard_rock_hit = matches!(
                     hit_mat,
@@ -453,6 +454,8 @@ impl MirugengApp {
                     if is_wood_hit {
                         let bark_rgb = if hit_mat == material::BIRCH_WOOD {
                             [0.82, 0.80, 0.76]
+                        } else if hit_mat == material::CHERRY_LEAVES {
+                            [0.94, 0.60, 0.74]
                         } else {
                             [0.42, 0.28, 0.16]
                         };

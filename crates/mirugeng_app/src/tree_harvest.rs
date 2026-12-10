@@ -26,6 +26,9 @@ pub fn tree_species_label(species_idx: usize) -> &'static str {
         4 => "CAM AGACI",
         5 => "ORMAN AGACI",
         6 => "AKASYA AGACI",
+        7 => "PALMIYE AGACI",
+        8 => "KIRAZ AGACI",
+        9 => "DEV SEKOYA",
         _ => "MESE AGACI",
     }
 }
@@ -43,6 +46,9 @@ pub fn tree_species_colors(species_idx: usize) -> ([f32; 3], [f32; 3]) {
         4 => ([0.30, 0.19, 0.12], [0.14, 0.38, 0.18]), // Çam (koyu gövde + koyu ibre)
         5 => ([0.46, 0.26, 0.15], [0.18, 0.52, 0.16]), // Yağmur Ormanı
         6 => ([0.46, 0.36, 0.26], [0.48, 0.56, 0.20]), // Akasya
+        7 => ([0.52, 0.38, 0.22], [0.26, 0.62, 0.20]), // Palmiye
+        8 => ([0.36, 0.22, 0.16], [0.94, 0.60, 0.74]), // Kiraz (pembe çiçek yaprak)
+        9 => ([0.48, 0.20, 0.12], [0.12, 0.34, 0.16]), // Dev Sekoya
         _ => ([0.42, 0.27, 0.15], [0.22, 0.56, 0.18]), // Meşe
     }
 }
@@ -177,9 +183,12 @@ impl TreeHarvestState {
         let kind_idx = species_idx.saturating_sub(SPECIES_TREE_BASE) / TREE_LOD_COUNT;
         let base_thresh = match kind_idx {
             1 => 36usize, // Huş (ince gövde)
+            7 => 50,      // Palmiye
             6 => 52,      // Akasya
             4 => 64,      // Çam
+            8 => 68,      // Kiraz
             5 => 110,     // Yağmur ormanı (kalın gövde)
+            9 => 140,     // Dev Sekoya (dev gövde)
             _ => 80,      // Meşe / Söğüt / Sonbahar
         };
         let sever_threshold = ((base_thresh as f32) * scale.clamp(0.75, 1.35)).round() as usize;

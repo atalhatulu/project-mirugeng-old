@@ -553,6 +553,7 @@ impl EditableMicroWorld {
                             | material::LEAVES
                             | material::BIRCH_LEAVES
                             | material::AUTUMN_LEAVES
+                            | material::CHERRY_LEAVES
                     );
                     if !is_tree_mat {
                         continue;
@@ -957,6 +958,7 @@ impl EditableMicroWorld {
                                     | material::LEAVES
                                     | material::BIRCH_LEAVES
                                     | material::AUTUMN_LEAVES
+                                    | material::CHERRY_LEAVES
                             ) && self.set_voxel_and_padding(
                                 vx,
                                 vy,

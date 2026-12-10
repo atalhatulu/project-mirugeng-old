@@ -93,6 +93,7 @@ pub mod material {
     pub const CACTUS: u8 = 30;
     pub const ICE_CORE: u8 = 31;
     pub const PACKED_ICE: u8 = 32;
+    pub const CHERRY_LEAVES: u8 = 33;
 
     pub const fn name(mat: u8) -> &'static str {
         match mat {
@@ -129,6 +130,7 @@ pub mod material {
             CACTUS => "CACTUS",
             ICE_CORE => "ICE_CORE",
             PACKED_ICE => "PACKED_ICE",
+            CHERRY_LEAVES => "CHERRY_LEAVES",
             _ => "UNKNOWN",
         }
     }

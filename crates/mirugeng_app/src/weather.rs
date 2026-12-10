@@ -37,12 +37,16 @@ impl WeatherMode {
 
 pub const fn biome_label(biome: BiomeId) -> &'static str {
     match biome {
+        BiomeId::Plains => "OVA",
         BiomeId::TemperateForest => "ORMAN",
         BiomeId::Taiga => "TAYGA",
+        BiomeId::Swamp => "BATAKLIK",
         BiomeId::Jungle => "YAGMUR-ORM",
         BiomeId::Savanna => "SAVAN",
         BiomeId::Desert => "COL",
+        BiomeId::Badlands => "KANYON",
         BiomeId::Tundra => "TUNDRA",
+        BiomeId::Volcanic => "VOLKAN",
     }
 }
 
@@ -136,15 +140,31 @@ impl WeatherSystem {
                         };
                         (r, 0.0, w, storm)
                     }
+                    BiomeId::Swamp => {
+                        let r = ((moisture * 0.45 + cycle * 0.72 - 0.50) * 1.35).clamp(0.0, 0.92);
+                        let storm = r > 0.80;
+                        let w = if storm {
+                            Vec2::new(4.8, 2.0)
+                        } else {
+                            Vec2::new(1.8, 0.8)
+                        };
+                        (r, 0.0, w, storm)
+                    }
                     BiomeId::TemperateForest => {
                         let drive = (moisture * 0.48 + cycle * 0.65 - 0.58).clamp(0.0, 1.0);
                         (drive, 0.0, Vec2::new(2.6, 1.1), false)
+                    }
+                    BiomeId::Plains => {
+                        let drive = (moisture * 0.40 + cycle * 0.58 - 0.60).clamp(0.0, 0.75);
+                        (drive, 0.0, Vec2::new(3.2, 1.3), false)
                     }
                     BiomeId::Savanna => {
                         let drive = ((moisture * 0.40 + cycle * 0.45 - 0.62) * 1.2).clamp(0.0, 0.45);
                         (drive, 0.0, Vec2::new(4.2, 1.4), false)
                     }
+                    BiomeId::Badlands => (0.0, 0.0, Vec2::new(4.8, 1.9), false),
                     BiomeId::Desert => (0.0, 0.0, Vec2::new(5.0, 1.8), false),
+                    BiomeId::Volcanic => (0.0, 0.0, Vec2::new(5.6, 2.4), false),
                 }
             }
         };
@@ -156,12 +176,21 @@ impl WeatherSystem {
         let gust = (self.precip_time * 0.65).sin() * 0.25 + 1.0;
         self.wind = self.wind.lerp(target_wind * gust, (dt * 1.2).min(1.0));
 
-        // Islaklık: yağmurda artar, çöl/açık havada hızlı kurur
+        // Islaklık: yağmurda artar, çöl/kanyon/volkanda hızlı, bataklıkta yavaş kurur
         if self.rain_intensity > 0.05 {
             self.wetness = (self.wetness + dt * 0.16 * self.rain_intensity).min(1.0);
             self.snow_cover = (self.snow_cover - dt * 0.10 * self.rain_intensity).max(0.0);
         } else {
-            let dry_rate = if biome == BiomeId::Desert { 0.18 } else { 0.06 };
+            let dry_rate = if matches!(
+                biome,
+                BiomeId::Desert | BiomeId::Badlands | BiomeId::Volcanic
+            ) {
+                0.18
+            } else if biome == BiomeId::Swamp {
+                0.03
+            } else {
+                0.06
+            };
             self.wetness = (self.wetness - dt * dry_rate).max(0.0);
         }
 
@@ -169,7 +198,10 @@ impl WeatherSystem {
         if self.snow_intensity > 0.05 {
             self.snow_cover = (self.snow_cover + dt * 0.12 * self.snow_intensity).min(1.0);
         } else if !is_cold && self.mode != WeatherMode::Snow {
-            let melt_rate = if biome == BiomeId::Desert || biome == BiomeId::Savanna {
+            let melt_rate = if matches!(
+                biome,
+                BiomeId::Desert | BiomeId::Badlands | BiomeId::Savanna | BiomeId::Volcanic
+            ) {
                 0.18
             } else {
                 0.05
@@ -180,10 +212,14 @@ impl WeatherSystem {
         // Biyom bazlı atmosferik sis tonu yumuşak geçişi
         let target_tint = match biome {
             BiomeId::Desert => Vec3::new(1.08, 0.99, 0.86),
+            BiomeId::Badlands => Vec3::new(1.10, 0.94, 0.82),
             BiomeId::Savanna => Vec3::new(1.04, 1.00, 0.91),
             BiomeId::Tundra => Vec3::new(0.90, 0.97, 1.08),
             BiomeId::Taiga => Vec3::new(0.94, 0.99, 1.04),
             BiomeId::Jungle => Vec3::new(0.93, 1.04, 0.97),
+            BiomeId::Swamp => Vec3::new(0.86, 0.94, 0.88),
+            BiomeId::Plains => Vec3::new(1.01, 1.02, 0.98),
+            BiomeId::Volcanic => Vec3::new(0.96, 0.82, 0.76),
             BiomeId::TemperateForest => Vec3::ONE,
         };
         self.fog_tint = self.fog_tint.lerp(target_tint, (dt * 1.5).min(1.0));

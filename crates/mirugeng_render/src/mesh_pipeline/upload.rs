@@ -41,7 +41,7 @@ impl VoxelMeshPipeline {
         }
     }
 
-    /// Bağımsız prosedürel voksel ağaç LOD mesh'lerini (7 tür × 3 LOD = 21 slot) statik flora atlasına ekler.
+    /// Bağımsız prosedürel voksel ağaç LOD mesh'lerini (10 tür × 3 LOD = 30 slot) statik flora atlasına ekler.
     pub fn set_extra_flora_tree_meshes(
         &mut self,
         ctx: &VulkanContext,

@@ -263,6 +263,7 @@ impl MirugengApp {
                         | material::LEAVES
                         | material::BIRCH_LEAVES
                         | material::AUTUMN_LEAVES
+                        | material::CHERRY_LEAVES
                 );
                 let (lbl, accent) = match mat {
                     material::STONE | material::MOSS_STONE | material::WET_GRAVEL => {
@@ -274,6 +275,7 @@ impl MirugengApp {
                     material::SNOW => ("KAR", HUD_CYAN),
                     material::BIRCH_WOOD => ("HUS GOVDESI", HUD_GREEN),
                     material::WOOD => ("AGAC GOVDESI", HUD_GREEN),
+                    material::CHERRY_LEAVES => ("KIRAZ YAPRAGI", HUD_GREEN),
                     material::LEAVES | material::BIRCH_LEAVES | material::AUTUMN_LEAVES => {
                         ("YAPRAK", HUD_GREEN)
                     }

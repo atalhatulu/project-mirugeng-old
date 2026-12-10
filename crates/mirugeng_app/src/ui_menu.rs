@@ -5,8 +5,8 @@ use mirugeng_render::{
     DebugHudCanvas, MeshFrameStats, HUD_BG, HUD_BORDER, HUD_CYAN, HUD_GOLD, HUD_GREEN, HUD_HEIGHT,
     HUD_MUTED, HUD_RED, HUD_WHITE, HUD_WIDTH, MAP_DEEP_OCEAN, MAP_DESERT, MAP_FAULT_ORANGE,
     MAP_FAULT_RED, MAP_GRID, MAP_MOUNTAIN, MAP_PLATE_CONT, MAP_PLATE_OCEAN, MAP_POLAR_SNOW,
-    MAP_RAINFOREST, MAP_RED_CANYON, MAP_RIFT_CYAN, MAP_SAVANNA, MAP_SEA_ICE, MAP_SHALLOW_OCEAN,
-    MAP_TAIGA, MAP_TEMPERATE, MAP_TROPICAL_REEF, MAP_TUNDRA,
+    MAP_PURPLE, MAP_RAINFOREST, MAP_RED_CANYON, MAP_RIFT_CYAN, MAP_SAVANNA, MAP_SEA_ICE,
+    MAP_SHALLOW_OCEAN, MAP_TAIGA, MAP_TEMPERATE, MAP_TROPICAL_REEF, MAP_TUNDRA,
 };
 use mirugeng_voxel::{get_or_build_atlas, ATLAS_H, ATLAS_W, LANDSCAPE_WATER_Y_M};
 
@@ -563,6 +563,10 @@ pub fn draw_world_map_2d(
                         w_desert += area_w;
                         MAP_DESERT
                     }
+                    mirugeng_voxel::biome_gen::BiomeId::Badlands => {
+                        w_desert += area_w;
+                        MAP_RED_CANYON
+                    }
                     mirugeng_voxel::biome_gen::BiomeId::Savanna => {
                         w_desert += area_w;
                         MAP_SAVANNA
@@ -575,9 +579,21 @@ pub fn draw_world_map_2d(
                         w_forest += area_w;
                         MAP_RAINFOREST
                     }
+                    mirugeng_voxel::biome_gen::BiomeId::Swamp => {
+                        w_forest += area_w;
+                        MAP_PLATE_OCEAN
+                    }
+                    mirugeng_voxel::biome_gen::BiomeId::Plains => {
+                        w_forest += area_w;
+                        MAP_PLATE_CONT
+                    }
                     mirugeng_voxel::biome_gen::BiomeId::TemperateForest => {
                         w_forest += area_w;
                         MAP_TEMPERATE
+                    }
+                    mirugeng_voxel::biome_gen::BiomeId::Volcanic => {
+                        w_mountain += area_w;
+                        MAP_PURPLE
                     }
                 }
             };
@@ -733,9 +749,9 @@ pub fn draw_world_map_2d(
     } else {
         draw_stat(canvas, 16, 312, MAP_SHALLOW_OCEAN, &format!("SU/OKY:{:4.1}%", p_water));
         draw_stat(canvas, 256, 312, MAP_POLAR_SNOW, &format!("KUTUP/KAR:{:4.1}%", p_polar));
-        draw_stat(canvas, 16, 336, MAP_TEMPERATE, &format!("ORMAN: {:4.1}%", p_forest));
+        draw_stat(canvas, 16, 336, MAP_TEMPERATE, &format!("ORMAN/OVA:{:4.1}%", p_forest));
         draw_stat(canvas, 256, 336, MAP_DESERT, &format!("COL/SAVAN:{:4.1}%", p_desert));
-        draw_stat(canvas, 16, 360, MAP_MOUNTAIN, &format!("DAG:   {:4.1}%", p_mtn));
+        draw_stat(canvas, 16, 360, MAP_MOUNTAIN, &format!("DAG/VOLK: {:4.1}%", p_mtn));
         canvas.draw_text_at(256, 360, &format!("KARA TOPLAM:{:4.1}%", p_land), HUD_GOLD, 2);
     }
 

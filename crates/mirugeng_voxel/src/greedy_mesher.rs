@@ -285,6 +285,7 @@ pub(crate) fn material_color_rgba(mat: u8, world_y_m: f32, normal_id: u32) -> [u
         material::BIRCH_WOOD => [216, 212, 202, 0],   // beyaz huş gövdesi
         material::BIRCH_LEAVES => [76, 146, 52, 4],   // taze bahar yeşili huş yaprağı
         material::AUTUMN_LEAVES => [186, 108, 34, 4], // sıcak sonbahar kehribar yaprağı
+        material::CHERRY_LEAVES => [238, 152, 184, 4], // kiraz çiçeği pembe yaprağı (bit2 = foliage)
         material::MOSS_STONE => [88, 118, 62, 0],      // yosunlu orman taşı/kütüğü
         material::MUSHROOM_CAP => [182, 56, 48, 0],   // doğal kırmızı orman mantarı şapkası
         material::CAMPFIRE_EMBER => [255, 118, 28, 2], // parlayan kamp ateşi koru (emissive)
@@ -1086,6 +1087,7 @@ mod tests {
     #[test]
     fn test_material_flags_and_stone_band_merging() {
         assert_eq!(material_color_rgba(material::CACTUS, 70.0, 2)[3] & 4, 0);
+        assert_eq!(material_color_rgba(material::CHERRY_LEAVES, 70.0, 2), [238, 152, 184, 4]);
         assert_eq!(material_color_rgba(material::ICE_CORE, 70.0, 2)[3] & 2, 2);
         assert_eq!(material_color_rgba(material::WATER, 64.0, 2)[3] & 1, 1);
 

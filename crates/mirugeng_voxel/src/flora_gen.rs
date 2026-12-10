@@ -26,6 +26,11 @@ pub const SPECIES_TULIP_CLUSTER: usize = SPECIES_CREATURE_BASE + 6;
 pub const SPECIES_VM_BASE: usize = SPECIES_CREATURE_BASE + 7;
 pub const SPECIES_TOOL_BASE: usize = SPECIES_VM_BASE;
 pub const FLORA_SPECIES_COUNT: usize = SPECIES_CREATURE_BASE + 7 + 10;
+
+const _: () = assert!(SPECIES_OBJ_BASE == 45);
+const _: () = assert!(SPECIES_CREATURE_BASE == 51);
+const _: () = assert!(SPECIES_VM_BASE == 58);
+const _: () = assert!(FLORA_SPECIES_COUNT == 68);
 /// Çevresel canlıları (kuş, balık, kelebek, yusufçuk, ateşböceği) aç/kapat.
 pub const ENABLE_LIVING_CREATURES: bool = true;
 
@@ -100,7 +105,7 @@ fn approx_slope(wx: f32, wz: f32, h: f32, step: f32, seed: u64) -> f32 {
     ((hx - h).abs() + (hz - h).abs()) / step
 }
 
-/// Verilen `(anchor_x, anchor_z)` merkezi etrafında 8 tür için GPU-Instanced bitki listeleri üretir (~4 ms!).
+/// Verilen `(anchor_x, anchor_z)` merkezi etrafında tüm biyom bitki/ağaç/canlı türleri için GPU-Instanced listeler üretir.
 pub fn generate_flora_around(
     anchor_x: f64,
     anchor_z: f64,
@@ -173,21 +178,38 @@ pub fn generate_flora_around(
                         });
                     }
 
-                    // Sığ ve sakin sularda yüzen nilüfer + renkli lotus çiçekleri (`SPECIES_LILYPAD`)
-                    if surf_h > local_water_y - 3.2 && sea_roll > 0.72 && sea_roll <= 0.86 {
-                        let lr = rand_u64(&mut h_rng);
-                        let l_col = if lr < 0.35 {
-                            [1.00, 0.54, 0.76] // Pembe lotus
-                        } else if lr < 0.70 {
-                            [1.00, 0.96, 0.92] // Beyaz nilüfer
+                    // Sığ ve sakin sularda yüzen nilüfer + renkli lotus çiçekleri (`SPECIES_LILYPAD`; Bataklıkta çok yoğun!)
+                    if surf_h > local_water_y - 3.2 && sea_roll > 0.52 && sea_roll <= 0.86 {
+                        let (abs_lat_w, temp_w, moist_w, _) =
+                            sample_planet_climate(wx_f, wz_f, surf_h, seed);
+                        let biome_w = crate::biome_gen::classify_biome_dithered(
+                            abs_lat_w, temp_w, moist_w, wx_f, wz_f, seed,
+                        );
+                        let allow_lily = if biome_w == crate::biome_gen::BiomeId::Swamp {
+                            true
+                        } else if biome_w == crate::biome_gen::BiomeId::Tundra
+                            || biome_w == crate::biome_gen::BiomeId::Volcanic
+                            || temp_w < 0.16
+                        {
+                            false
                         } else {
-                            [0.98, 0.74, 0.42] // Şeftali lotus
+                            sea_roll > 0.72
                         };
-                        let l_scale = 0.78 + rand_u64(&mut h_rng) * 0.55;
-                        lists[SPECIES_LILYPAD].push(FloraInstanceRaw {
-                            pos_scale: [rx, local_water_y + 0.01, rz, l_scale],
-                            rot_color: [yaw_sea, l_col[0], l_col[1], l_col[2]],
-                        });
+                        if allow_lily {
+                            let lr = rand_u64(&mut h_rng);
+                            let l_col = if lr < 0.35 {
+                                [1.00, 0.54, 0.76] // Pembe lotus
+                            } else if lr < 0.70 {
+                                [1.00, 0.96, 0.92] // Beyaz nilüfer
+                            } else {
+                                [0.98, 0.74, 0.42] // Şeftali lotus
+                            };
+                            let l_scale = 0.78 + rand_u64(&mut h_rng) * 0.55;
+                            lists[SPECIES_LILYPAD].push(FloraInstanceRaw {
+                                pos_scale: [rx, local_water_y + 0.01, rz, l_scale],
+                                rot_color: [yaw_sea, l_col[0], l_col[1], l_col[2]],
+                            });
+                        }
                     }
 
                     if ENABLE_LIVING_CREATURES && surf_h < local_water_y - 1.5 {
@@ -243,17 +265,26 @@ pub fn generate_flora_around(
                     && slope < 0.72
                     && matches!(
                         biome,
-                        crate::biome_gen::BiomeId::TemperateForest
+                        crate::biome_gen::BiomeId::Plains
+                            | crate::biome_gen::BiomeId::TemperateForest
+                            | crate::biome_gen::BiomeId::Swamp
                             | crate::biome_gen::BiomeId::Jungle
                             | crate::biome_gen::BiomeId::Savanna
                             | crate::biome_gen::BiomeId::Taiga
                     )
                 {
                     let reed_cluster = grove_noise(wx_f * 2.2, wz_f * 2.2, seed ^ 0x3EED);
-                    if reed_cluster > 0.36 && prob < 0.46 {
+                    let (min_cluster, max_prob) = if biome == crate::biome_gen::BiomeId::Swamp {
+                        (0.24, 0.64)
+                    } else {
+                        (0.36, 0.46)
+                    };
+                    if reed_cluster > min_cluster && prob < max_prob {
                         let scale = 0.78 + rand_u64(&mut h_rng) * 0.62;
                         let r_tint = if biome == crate::biome_gen::BiomeId::Savanna {
                             [1.06, 0.96, 0.74]
+                        } else if biome == crate::biome_gen::BiomeId::Swamp {
+                            [0.84, 0.96, 0.80]
                         } else {
                             [0.92, 1.02, 0.88]
                         };
@@ -273,6 +304,10 @@ pub fn generate_flora_around(
                 // Biyom-uyumlu kayalar ve çakıllar (`SPECIES_BOULDER`) — dik yamaçlarda daha sık
                 let rock_prob = if slope > 0.78 {
                     0.34
+                } else if biome == crate::biome_gen::BiomeId::Badlands {
+                    0.24
+                } else if biome == crate::biome_gen::BiomeId::Volcanic {
+                    0.16
                 } else if temp < 0.16 || (moist < 0.28 && temp > 0.44) {
                     0.18
                 } else if near_water {
@@ -291,14 +326,26 @@ pub fn generate_flora_around(
                         crate::biome_gen::BiomeId::Desert | crate::biome_gen::BiomeId::Savanna => {
                             [1.10 * v, 0.92 * v, 0.72 * v] // Sıcak kumtaşı / aşı boyası
                         }
+                        crate::biome_gen::BiomeId::Badlands => {
+                            [1.16 * v, 0.62 * v, 0.42 * v] // Kızıl kanyon taşı
+                        }
+                        crate::biome_gen::BiomeId::Volcanic => {
+                            [0.34 * v, 0.32 * v, 0.34 * v] // Kömürleşmiş bazalt taşı
+                        }
                         crate::biome_gen::BiomeId::Tundra => {
                             [0.90 * v, 0.96 * v, 1.04 * v] // Buzul grisi
                         }
                         crate::biome_gen::BiomeId::Jungle => {
                             [0.72 * v, 0.88 * v, 0.70 * v] // Yosunlu dere taşı
                         }
+                        crate::biome_gen::BiomeId::Swamp => {
+                            [0.64 * v, 0.76 * v, 0.60 * v] // Koyu yosunlu bataklık taşı
+                        }
                         crate::biome_gen::BiomeId::Taiga => {
                             [0.82 * v, 0.85 * v, 0.90 * v] // Soğuk granit
+                        }
+                        crate::biome_gen::BiomeId::Plains => {
+                            [0.96 * v, 0.95 * v, 0.92 * v] // Açık çayır çakılı
                         }
                         crate::biome_gen::BiomeId::TemperateForest => {
                             if near_water {
@@ -315,7 +362,7 @@ pub fn generate_flora_around(
                     continue;
                 }
 
-                if slope > 0.78 {
+                if slope > 0.78 || biome == crate::biome_gen::BiomeId::Volcanic {
                     continue;
                 }
                 if biome == crate::biome_gen::BiomeId::Tundra || temp < 0.16 {
@@ -331,6 +378,30 @@ pub fn generate_flora_around(
                             lists[SPECIES_GRASS].push(FloraInstanceRaw {
                                 pos_scale: [rx, ground_y, rz, 0.52 + rand_u64(&mut h_rng) * 0.38],
                                 rot_color: [yaw, 0.48 * lv, 0.58 * lv, 0.54 * lv],
+                            });
+                        }
+                    }
+                    continue;
+                }
+                if biome == crate::biome_gen::BiomeId::Badlands {
+                    // Kanyon / Badlands: seyrek kuru çalı, kızıl-altın kuru ot ve dik sukulent öbekleri
+                    if prob < 0.18 {
+                        let dv = 0.84 + rand_u64(&mut h_rng) * 0.28;
+                        let r_b = rand_u64(&mut h_rng);
+                        if r_b < 0.52 {
+                            lists[SPECIES_BUSH].push(FloraInstanceRaw {
+                                pos_scale: [rx, ground_y, rz, 0.56 + rand_u64(&mut h_rng) * 0.44],
+                                rot_color: [yaw, 0.78 * dv, 0.56 * dv, 0.34 * dv], // Kuru kanyon çalısı
+                            });
+                        } else if r_b < 0.84 {
+                            lists[SPECIES_GRASS].push(FloraInstanceRaw {
+                                pos_scale: [rx, ground_y, rz, 0.54 + rand_u64(&mut h_rng) * 0.38],
+                                rot_color: [yaw, 1.14 * dv, 0.86 * dv, 0.44 * dv], // Kuru sarı-kızıl çalı otu
+                            });
+                        } else {
+                            lists[SPECIES_OAK].push(FloraInstanceRaw {
+                                pos_scale: [rx, ground_y, rz, 0.64 + rand_u64(&mut h_rng) * 0.42],
+                                rot_color: [yaw, 0.34 * dv, 0.58 * dv, 0.28 * dv], // Kuru sukulent
                             });
                         }
                     }
@@ -373,7 +444,14 @@ pub fn generate_flora_around(
                 let grove = grove_noise(wx_f, wz_f, seed);
                 let patch = grove_noise(wx_f * 3.1, wz_f * 3.1, seed ^ 0xF10E);
                 // Her yeri eşit çimenle kaplamak yerine doğal öbekler + açık çayır boşlukları bırak!
-                if patch < 0.44 && grove < 0.52 {
+                let (min_patch, min_grove) = if biome == crate::biome_gen::BiomeId::Plains {
+                    (0.36, 0.46)
+                } else if biome == crate::biome_gen::BiomeId::Swamp {
+                    (0.38, 0.46)
+                } else {
+                    (0.44, 0.52)
+                };
+                if patch < min_patch && grove < min_grove {
                     continue;
                 }
                 let density = (0.22 + moist * 0.26 + grove * 0.16).clamp(0.16, 0.56);
@@ -383,16 +461,16 @@ pub fn generate_flora_around(
 
                 let roll = rand_u64(&mut h_rng);
                 if ENABLE_LIVING_CREATURES {
-                    // Ateş böcekleri (`SPECIES_FIREFLY`): orman, yağmur ormanı ve su kıyılarında parlayan böcekler
-                    if matches!(
+                    // Ateş böcekleri (`SPECIES_FIREFLY`): bataklık, orman, yağmur ormanı ve su kıyılarında parlayan böcekler
+                    let swamp_firefly = biome == crate::biome_gen::BiomeId::Swamp && roll > 0.78;
+                    let forest_firefly = matches!(
                         biome,
                         crate::biome_gen::BiomeId::TemperateForest
                             | crate::biome_gen::BiomeId::Jungle
                             | crate::biome_gen::BiomeId::Taiga
                     ) && (grove > 0.44 || near_water)
-                        && roll > 0.915
-                        && (rx * rx + rz * rz) < 95.0 * 95.0
-                    {
+                        && roll > 0.915;
+                    if (swamp_firefly || forest_firefly) && (rx * rx + rz * rz) < 95.0 * 95.0 {
                         let ff_y = ground_y + 0.65 + rand_u64(&mut h_rng) * 1.85;
                         let ff_scale = 0.85 + rand_u64(&mut h_rng) * 0.55;
                         lists[SPECIES_FIREFLY].push(FloraInstanceRaw {
@@ -402,7 +480,11 @@ pub fn generate_flora_around(
                     }
 
                     // Su kıyısı yusufçukları (`SPECIES_CACTUS`) ve kelebekler (`SPECIES_JUNGLE`) — doğal ~0.18..0.26 m boyut!
-                    if temp > 0.24 && surf_h < local_water_y + 4.8 && roll > 0.942 {
+                    if temp > 0.24
+                        && surf_h < local_water_y + 4.8
+                        && (roll > 0.942
+                            || (biome == crate::biome_gen::BiomeId::Swamp && roll > 0.89))
+                    {
                         let fly_y = ground_y + 0.55 + rand_u64(&mut h_rng) * 0.9;
                         let d_scale = 0.47 + rand_u64(&mut h_rng) * 0.21;
                         lists[SPECIES_CACTUS].push(FloraInstanceRaw {
@@ -411,7 +493,9 @@ pub fn generate_flora_around(
                         });
                     } else if matches!(
                         biome,
-                        crate::biome_gen::BiomeId::TemperateForest
+                        crate::biome_gen::BiomeId::Plains
+                            | crate::biome_gen::BiomeId::TemperateForest
+                            | crate::biome_gen::BiomeId::Swamp
                             | crate::biome_gen::BiomeId::Jungle
                             | crate::biome_gen::BiomeId::Savanna
                     ) && (roll > 0.935 || (patch > 0.60 && roll > 0.86))
@@ -438,12 +522,14 @@ pub fn generate_flora_around(
                 // Eğrelti & Çalı öbekleri (`SPECIES_BUSH`): doğal zeytin tonlu, yalnızca koruluk altlarında
                 let bush_chance = match biome {
                     crate::biome_gen::BiomeId::Jungle => 0.16,
+                    crate::biome_gen::BiomeId::Swamp => 0.14,
                     crate::biome_gen::BiomeId::TemperateForest => 0.11,
                     crate::biome_gen::BiomeId::Taiga => 0.09,
                     crate::biome_gen::BiomeId::Savanna => 0.06,
+                    crate::biome_gen::BiomeId::Plains => 0.04,
                     _ => 0.03,
                 };
-                if grove > 0.44 && roll < bush_chance {
+                if (grove > 0.44 || biome == crate::biome_gen::BiomeId::Swamp) && roll < bush_chance {
                     let v = 0.86 + rand_u64(&mut h_rng) * 0.24;
                     let scale = if biome == crate::biome_gen::BiomeId::Jungle {
                         0.72 + rand_u64(&mut h_rng) * 0.60
@@ -452,8 +538,10 @@ pub fn generate_flora_around(
                     };
                     let f_tint = match biome {
                         crate::biome_gen::BiomeId::Jungle => [0.84 * v, 0.92 * v, 0.62 * v],
+                        crate::biome_gen::BiomeId::Swamp => [0.70 * v, 0.86 * v, 0.56 * v],
                         crate::biome_gen::BiomeId::Savanna => [1.08 * v, 0.90 * v, 0.48 * v],
                         crate::biome_gen::BiomeId::Taiga => [0.74 * v, 0.86 * v, 0.68 * v],
+                        crate::biome_gen::BiomeId::Plains => [0.96 * v, 1.02 * v, 0.68 * v],
                         _ => [0.90 * v, 0.95 * v, 0.68 * v],
                     };
                     lists[SPECIES_BUSH].push(FloraInstanceRaw {
@@ -462,10 +550,11 @@ pub fn generate_flora_around(
                     });
                 } else if matches!(
                     biome,
-                    crate::biome_gen::BiomeId::TemperateForest
+                    crate::biome_gen::BiomeId::Plains
+                        | crate::biome_gen::BiomeId::TemperateForest
                         | crate::biome_gen::BiomeId::Jungle
                         | crate::biome_gen::BiomeId::Savanna
-                ) && (patch > 0.70 && roll > 0.88 && roll <= 0.94)
+                ) && (patch > 0.66 && roll > 0.86 && roll <= 0.94)
                 {
                     // Seyrek doğal kır çiçeği demetleri (konfeti yerine nadir vurgu)
                     let tc = rand_u64(&mut h_rng);
@@ -487,8 +576,10 @@ pub fn generate_flora_around(
                     biome,
                     crate::biome_gen::BiomeId::TemperateForest
                         | crate::biome_gen::BiomeId::Taiga
+                        | crate::biome_gen::BiomeId::Swamp
                         | crate::biome_gen::BiomeId::Jungle
-                ) && grove > 0.58 && roll < bush_chance + 0.009
+                ) && (grove > 0.58 || biome == crate::biome_gen::BiomeId::Swamp)
+                    && roll < bush_chance + 0.014
                 {
                     let pal_m = rand_u64(&mut h_rng);
                     let m_tint = if pal_m < 0.45 {
@@ -501,7 +592,11 @@ pub fn generate_flora_around(
                         pos_scale: [rx, ground_y, rz, scale],
                         rot_color: [yaw, m_tint[0], m_tint[1], m_tint[2]],
                     });
-                } else if temp > 0.26 && moist > 0.34 && (patch > 0.74 && roll < 0.14) {
+                } else if temp > 0.26
+                    && moist > 0.32
+                    && ((biome == crate::biome_gen::BiomeId::Plains && patch > 0.64 && roll < 0.22)
+                        || (patch > 0.74 && roll < 0.14))
+                {
                     // Kümelenmiş kır çiçekleri: nadir, doğal ölçekli
                     let pal_r = (patch * 0.65 + rand_u64(&mut h_rng) * 0.35).clamp(0.0, 0.999);
                     let tint = if pal_r < 0.35 {
@@ -521,6 +616,8 @@ pub fn generate_flora_around(
                 } else {
                     let v = 0.84 + rand_u64(&mut h_rng) * 0.28;
                     let tint = match biome {
+                        crate::biome_gen::BiomeId::Plains => [1.00 * v, 1.04 * v, 0.68 * v],
+                        crate::biome_gen::BiomeId::Swamp => [0.72 * v, 0.88 * v, 0.58 * v],
                         crate::biome_gen::BiomeId::Savanna => [1.14 * v, 0.96 * v, 0.52 * v],
                         crate::biome_gen::BiomeId::Taiga => [0.76 * v, 0.88 * v, 0.66 * v],
                         crate::biome_gen::BiomeId::Jungle => [0.88 * v, 0.94 * v, 0.64 * v],
@@ -586,6 +683,11 @@ pub fn generate_flora_around(
                 let (abs_lat, temp, moist, _) = sample_planet_climate(wx_f, wz_f, surf_h, seed);
                 let biome =
                     crate::biome_gen::classify_biome_dithered(abs_lat, temp, moist, wx_f, wz_f, seed);
+                if biome == crate::biome_gen::BiomeId::Volcanic
+                    && surf_h >= local_water_y + 4.0
+                {
+                    continue;
+                }
                 let base_sky_y = surf_h.max(local_water_y) + 25.0 + rand_u64(&mut h_rng) * 70.0;
                 let flock_yaw = rand_u64(&mut h_rng) * std::f32::consts::TAU;
                 let flock_cnt = 2 + (rand_u64(&mut h_rng) * 3.0) as usize;
@@ -617,8 +719,8 @@ pub fn generate_flora_around(
     // Her ağaç arazi chunk'larından bağımsız tek örnek olarak yerleştirilir; mesafeye göre
     // tüm ağaç için TEK bir voksel LOD (0: 20 cm, 1: 40 cm, 2: 80 cm) seçilir -> sıfır bölünme!
     {
-        use crate::biome_gen::{classify_biome_dithered, pick_temperate_feature, BiomeId, ForestFeature};
-        use crate::procedural_trees::{tree_kind_index, ProcTreeKind};
+        use crate::biome_gen::{classify_biome_dithered, BiomeId};
+        use crate::procedural_trees::tree_kind_index;
 
         let tree_cell = 10.5f64;
         let tree_rad = 48i32; // ~504 m yarıçap
@@ -644,11 +746,11 @@ pub fn generate_flora_around(
                 // Not: `grove_noise` içeride zaten `0.0085` (~118 m dalga boyu) uygular!
                 // Açık çayır (<0.38 -> 0 ağaç), orman kenarı (0.38..0.52 -> %32), sık orman kümesi (>=0.52 -> %82)!
                 let forest_density = grove_noise(wx_f, wz_f, seed ^ 0xF0E5);
-                if forest_density < 0.38 {
+                if forest_density < 0.38 && h0 < 0.46 {
                     continue;
                 }
                 let min_h0 = if forest_density < 0.52 { 0.68 } else { 0.18 };
-                if h0 < min_h0 {
+                if forest_density >= 0.38 && h0 < min_h0 {
                     continue;
                 }
 
@@ -675,43 +777,21 @@ pub fn generate_flora_around(
                 let (abs_lat, temp, moist, _) = sample_planet_climate(wx_f, wz_f, surf_h, seed);
                 let biome = classify_biome_dithered(abs_lat, temp, moist, wx_f, wz_f, seed);
                 let h_feat = rand_u64(&mut h_rng);
-                let kind = match biome {
-                    BiomeId::Desert => {
-                        // Çöl vaha cepleri: su kenarında tek tük akasya/vaha ağacı!
-                        if surf_h < local_water_y + 3.4 && h0 > 0.68 {
-                            ProcTreeKind::Acacia
-                        } else {
-                            continue;
-                        }
-                    }
-                    BiomeId::Tundra => continue,
-                    BiomeId::TemperateForest => match pick_temperate_feature(h_feat) {
-                        ForestFeature::Oak => ProcTreeKind::Oak,
-                        ForestFeature::Birch => ProcTreeKind::Birch,
-                        ForestFeature::AutumnOak => ProcTreeKind::AutumnOak,
-                        ForestFeature::WeepingWillow => ProcTreeKind::WeepingWillow,
-                        _ => continue,
-                    },
-                    BiomeId::Jungle => {
-                        if h_feat < 0.72 {
-                            ProcTreeKind::Jungle
-                        } else {
-                            ProcTreeKind::WeepingWillow
-                        }
-                    }
-                    BiomeId::Savanna => {
-                        if h0 < 0.72 {
-                            continue;
-                        }
-                        ProcTreeKind::Acacia
-                    }
-                    BiomeId::Taiga => {
-                        if h_feat < 0.24 {
-                            ProcTreeKind::Birch
-                        } else {
-                            ProcTreeKind::Pine
-                        }
-                    }
+                if forest_density < 0.38
+                    && !(biome == BiomeId::Desert && surf_h < local_water_y + 5.5)
+                {
+                    continue;
+                }
+                let Some(kind) = pick_tree_kind_for_biome(
+                    biome,
+                    surf_h,
+                    local_water_y,
+                    temp,
+                    moist,
+                    h0,
+                    h_feat,
+                ) else {
+                    continue;
                 };
 
                 let lod_idx = if dist2 < 24.0 * 24.0 {
@@ -741,6 +821,95 @@ pub fn generate_flora_around(
     lists
 }
 
+#[allow(clippy::too_many_arguments)]
+fn pick_tree_kind_for_biome(
+    biome: crate::biome_gen::BiomeId,
+    surf_h: f32,
+    local_water_y: f32,
+    temp: f32,
+    moist: f32,
+    h0: f32,
+    h_feat: f32,
+) -> Option<crate::procedural_trees::ProcTreeKind> {
+    use crate::biome_gen::{pick_temperate_feature, BiomeId, ForestFeature};
+    use crate::procedural_trees::ProcTreeKind;
+
+    match biome {
+        BiomeId::Plains => {
+            if h0 < 0.78 {
+                None
+            } else if h_feat < 0.32 {
+                Some(ProcTreeKind::Cherry)
+            } else {
+                Some(ProcTreeKind::Oak)
+            }
+        }
+        BiomeId::TemperateForest => match pick_temperate_feature(h_feat) {
+            ForestFeature::Oak => {
+                if h0 > 0.76 {
+                    Some(ProcTreeKind::Cherry)
+                } else {
+                    Some(ProcTreeKind::Oak)
+                }
+            }
+            ForestFeature::Birch => Some(ProcTreeKind::Birch),
+            ForestFeature::AutumnOak => Some(ProcTreeKind::AutumnOak),
+            ForestFeature::WeepingWillow => Some(ProcTreeKind::WeepingWillow),
+            _ => None,
+        },
+        BiomeId::Taiga => {
+            if h_feat < 0.18 {
+                Some(ProcTreeKind::Birch)
+            } else if h_feat < 0.44 {
+                Some(ProcTreeKind::Redwood)
+            } else {
+                Some(ProcTreeKind::Pine)
+            }
+        }
+        BiomeId::Swamp => {
+            if h_feat < 0.86 {
+                Some(ProcTreeKind::WeepingWillow)
+            } else {
+                Some(ProcTreeKind::Oak)
+            }
+        }
+        BiomeId::Jungle => {
+            if surf_h < local_water_y + 4.8 && h_feat < 0.28 {
+                Some(ProcTreeKind::Palm)
+            } else if h_feat < 0.78 {
+                Some(ProcTreeKind::Jungle)
+            } else {
+                Some(ProcTreeKind::WeepingWillow)
+            }
+        }
+        BiomeId::Savanna => {
+            if h0 < 0.70 {
+                None
+            } else {
+                Some(ProcTreeKind::Acacia)
+            }
+        }
+        BiomeId::Desert => {
+            if surf_h < local_water_y + 5.5
+                && (local_water_y <= LANDSCAPE_WATER_Y_M + 0.5 || moist > 0.16)
+                && h0 > 0.45
+            {
+                Some(ProcTreeKind::Palm)
+            } else {
+                None
+            }
+        }
+        BiomeId::Tundra => {
+            if h0 > 0.88 && temp > 0.08 && surf_h < 340.0 {
+                Some(ProcTreeKind::Pine)
+            } else {
+                None
+            }
+        }
+        BiomeId::Badlands | BiomeId::Volcanic => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -748,8 +917,26 @@ mod tests {
     #[test]
     fn test_flora_gen_produces_plants_and_living_creatures() {
         let seed = 421337u64;
-        // (0, 0) çevresinde canlılar ENABLE_LIVING_CREATURES ayarına göre üretilir veya askıda kalır
-        let ocean_lists = generate_flora_around(0.0, 0.0, seed);
+        // Okyanus üzerinde canlılar ENABLE_LIVING_CREATURES ayarına göre üretilir veya askıda kalır
+        let planet_r = crate::active_world_gen_config().planet_radius_m();
+        let max_span = planet_r * std::f32::consts::PI;
+        const GOLDEN_ANGLE: f32 = 2.399_963_2;
+        let mut ocean_pos = None;
+        let total = 512usize;
+        for i in 0..total {
+            let frac = ((i as f32 + 0.5) / total as f32).sqrt();
+            let r = frac * max_span;
+            let theta = i as f32 * GOLDEN_ANGLE;
+            let wx = theta.cos() * r;
+            let wz = theta.sin() * r;
+            let h = sample_landscape_height_m(wx, wz, seed);
+            if h < LANDSCAPE_WATER_Y_M - 3.0 {
+                ocean_pos = Some((wx as f64, wz as f64));
+                break;
+            }
+        }
+        let ocean_pos = ocean_pos.expect("En az bir okyanus bolgesi bulunmali");
+        let ocean_lists = generate_flora_around(ocean_pos.0, ocean_pos.1, seed);
         if ENABLE_LIVING_CREATURES {
             assert!(
                 !ocean_lists[SPECIES_BIRD].is_empty(),
@@ -809,6 +996,162 @@ mod tests {
             );
         } else {
             assert!(land_lists[SPECIES_BIRD].is_empty());
+        }
+    }
+
+    #[test]
+    fn test_flora_gen_covers_all_10_biomes_and_10_tree_kinds() {
+        use crate::biome_gen::{classify_biome, BiomeId};
+        use crate::procedural_trees::{tree_kind_index, ALL_TREE_KINDS, ProcTreeKind, TREE_KIND_COUNT};
+
+        assert_eq!(TREE_KIND_COUNT, 10);
+        assert_eq!(SPECIES_OBJ_BASE, 45);
+        assert_eq!(SPECIES_CREATURE_BASE, 51);
+        assert_eq!(SPECIES_VM_BASE, 58);
+        assert_eq!(FLORA_SPECIES_COUNT, 68);
+
+        let all_biomes = [
+            BiomeId::Plains,
+            BiomeId::TemperateForest,
+            BiomeId::Taiga,
+            BiomeId::Swamp,
+            BiomeId::Jungle,
+            BiomeId::Savanna,
+            BiomeId::Desert,
+            BiomeId::Badlands,
+            BiomeId::Tundra,
+            BiomeId::Volcanic,
+        ];
+
+        // 1. Tüm 10 biyom için ağaç eşlemesinin ve tüm 10 ağaç türünün kapsandığını doğrula
+        let mut seen_trees = [false; TREE_KIND_COUNT];
+        for &b in &all_biomes {
+            for i in 0..40 {
+                let h0 = 0.50 + (i as f32 / 40.0) * 0.49;
+                for j in 0..20 {
+                    let h_feat = (j as f32 + 0.25) / 20.0;
+                    if let Some(kind) = pick_tree_kind_for_biome(
+                        b,
+                        LANDSCAPE_WATER_Y_M + 2.0,
+                        LANDSCAPE_WATER_Y_M,
+                        0.55,
+                        0.45,
+                        h0,
+                        h_feat,
+                    ) {
+                        seen_trees[tree_kind_index(kind)] = true;
+                    }
+                }
+            }
+        }
+        for (idx, kind) in ALL_TREE_KINDS.iter().enumerate() {
+            assert!(seen_trees[idx], "{kind:?} en az bir biyomda secilmeli");
+        }
+        // Özel yerleşim kuralları: Badlands ve Volcanic ağaç üretmemeli, Taiga Redwood, Swamp WeepingWillow, Plains/TemperateForest Cherry, Desert/Jungle kıyı Palm
+        assert!(pick_tree_kind_for_biome(
+            BiomeId::Badlands,
+            100.0,
+            LANDSCAPE_WATER_Y_M,
+            0.7,
+            0.2,
+            0.95,
+            0.5,
+        )
+        .is_none());
+        assert!(pick_tree_kind_for_biome(
+            BiomeId::Volcanic,
+            100.0,
+            LANDSCAPE_WATER_Y_M,
+            0.8,
+            0.1,
+            0.95,
+            0.5,
+        )
+        .is_none());
+        assert_eq!(
+            pick_tree_kind_for_biome(
+                BiomeId::Taiga,
+                100.0,
+                LANDSCAPE_WATER_Y_M,
+                0.25,
+                0.5,
+                0.80,
+                0.30,
+            ),
+            Some(ProcTreeKind::Redwood)
+        );
+        assert_eq!(
+            pick_tree_kind_for_biome(
+                BiomeId::Desert,
+                LANDSCAPE_WATER_Y_M + 2.0,
+                LANDSCAPE_WATER_Y_M,
+                0.75,
+                0.20,
+                0.70,
+                0.50,
+            ),
+            Some(ProcTreeKind::Palm)
+        );
+
+        // 2. Gerçek dünya koordinatlarında tüm 10 biyomu bul ve generate_flora_around çıktılarını doğrula
+        let seed = crate::DEFAULT_WORLD_SEED;
+        let planet_r = crate::active_world_gen_config().planet_radius_m();
+        let max_span = planet_r * std::f32::consts::PI;
+        const GOLDEN_ANGLE: f32 = 2.399_963_2;
+        let mut found_coords: [Option<(f64, f64)>; 10] = [None; 10];
+        let total = 2048usize;
+        for i in 0..total {
+            let frac = ((i as f32 + 0.5) / total as f32).sqrt();
+            let r = frac * max_span;
+            let theta = i as f32 * GOLDEN_ANGLE;
+            let wx = theta.cos() * r;
+            let wz = theta.sin() * r;
+            let h = sample_landscape_height_m(wx, wz, seed);
+            if h < LANDSCAPE_WATER_Y_M + 2.0 {
+                continue;
+            }
+            let (abs_lat, temp, moist, _) = sample_planet_climate(wx, wz, h, seed);
+            let b = classify_biome(abs_lat, temp, moist);
+            let bi = all_biomes.iter().position(|&x| x == b).unwrap();
+            if found_coords[bi].is_none() {
+                found_coords[bi] = Some((wx as f64, wz as f64));
+                if found_coords.iter().all(|c| c.is_some()) {
+                    break;
+                }
+            }
+        }
+
+        for (bi, &b) in all_biomes.iter().enumerate() {
+            let (wx, wz) = found_coords[bi].unwrap_or_else(|| {
+                panic!("{b:?} biyomu DEFAULT_WORLD_SEED uzerinde bulunamadi");
+            });
+            let lists = generate_flora_around(wx, wz, seed);
+            match b {
+                BiomeId::Volcanic => {
+                    assert!(
+                        !lists[SPECIES_BOULDER].is_empty(),
+                        "Volcanic biyomda bazalt kayalar uretilmeli"
+                    );
+                }
+                BiomeId::Badlands => {
+                    assert!(
+                        !lists[SPECIES_BOULDER].is_empty(),
+                        "Badlands biyomda kizil kayalar uretilmeli"
+                    );
+                }
+                BiomeId::Tundra => {
+                    assert!(
+                        !lists[SPECIES_BOULDER].is_empty() || !lists[SPECIES_GRASS].is_empty(),
+                        "Tundra biyomda kaya veya liken uretilmeli"
+                    );
+                }
+                _ => {
+                    assert!(
+                        !lists[SPECIES_GRASS].is_empty() || !lists[SPECIES_BOULDER].is_empty(),
+                        "{b:?} biyomda bitki ortusu veya kaya uretilmeli"
+                    );
+                }
+            }
         }
     }
 }

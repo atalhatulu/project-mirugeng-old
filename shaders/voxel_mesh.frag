@@ -299,6 +299,7 @@ int block_tex_layer(uint mat_id, vec3 n) {
     if (mat_id == 29u) return 26;
     if (mat_id == 30u) return (top || bot) ? 28 : 27;
     if (mat_id == 31u || mat_id == 32u) return 29;
+    if (mat_id == 33u) return 14;
     if (mat_id >= 12u && mat_id <= 15u) return 31;
     return 3;
 }
@@ -416,7 +417,7 @@ void main() {
     bool is_sand_mat = (mat_id == 5u);
     bool is_black_sand = (mat_id == 17u || mat_id == 18u);
     bool is_wood_mat = (mat_id == 6u || mat_id == 19u);
-    bool is_leaf_mat = is_foliage || (mat_id == 7u || mat_id == 12u || mat_id == 13u || mat_id == 14u || mat_id == 20u || mat_id == 21u || mat_id == 23u || mat_id == 30u);
+    bool is_leaf_mat = is_foliage || (mat_id == 7u || mat_id == 12u || mat_id == 13u || mat_id == 14u || mat_id == 20u || mat_id == 21u || mat_id == 23u || mat_id == 30u || mat_id == 33u);
     bool is_rock_mat = (mat_id == 3u || mat_id == 4u || mat_id == 22u || mat_id == 29u);
     float steep_cliff = 1.0 - smoothstep(0.18, 0.55, abs(n.y));
 

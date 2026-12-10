@@ -1,19 +1,23 @@
 //! Modüler Biyom Sınıflandırması ve Biyom Özellik (Feature / Prefab) Üreticisi.
 //!
 //! Her biyom kendi yüzey dokusu, ağaç/kaya tipleri ve bitki dağılımıyla bağımsız olarak
-//! zenginleştirilebilir. Şu an 1. Biyom (`TemperateForest` - Ilıman Yeşil Ova & Orman) aktiftir.
+//! zenginleştirilebilir. 10 gezegen biyomu (`Plains` .. `Volcanic`) desteklenir.
 
 use crate::greedy_mesher::{PaddedChunk, PADDED_SIZE};
 use crate::material;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BiomeId {
+    Plains,
     TemperateForest,
     Taiga,
+    Swamp,
     Jungle,
     Savanna,
     Desert,
+    Badlands,
     Tundra,
+    Volcanic,
 }
 
 /// İklim parametrelerinden (`abs_lat`, `temp`, `moisture`) tek merkezli biyom seçimi.
@@ -28,14 +32,22 @@ pub fn classify_biome(abs_lat: f32, temp: f32, moisture: f32) -> BiomeId {
     }
     if abs_lat > 0.955 || temp < 0.16 {
         BiomeId::Tundra
-    } else if moisture < 0.24 && temp > 0.56 {
+    } else if temp < 0.34 {
+        BiomeId::Taiga
+    } else if moisture < 0.165 && temp > 0.72 {
+        BiomeId::Volcanic
+    } else if (abs_lat > 0.44 || temp < 0.72) && moisture < 0.26 && temp > 0.56 {
+        BiomeId::Badlands
+    } else if moisture < 0.25 && temp > 0.56 {
         BiomeId::Desert
     } else if moisture < 0.36 && temp > 0.48 {
         BiomeId::Savanna
     } else if moisture > 0.56 && temp > 0.62 {
         BiomeId::Jungle
-    } else if temp < 0.34 {
-        BiomeId::Taiga
+    } else if moisture > 0.64 {
+        BiomeId::Swamp
+    } else if moisture < 0.48 {
+        BiomeId::Plains
     } else {
         BiomeId::TemperateForest
     }
@@ -180,7 +192,14 @@ pub fn stamp_temperate_feature(
 
                 if mat != material::AIR && lx < PADDED_SIZE && ly < PADDED_SIZE && lz < PADDED_SIZE {
                     let cur = chunk.get(lx, ly, lz);
-                    if cur == material::AIR || cur == material::LEAVES || cur == material::BIRCH_LEAVES {
+                    if matches!(
+                        cur,
+                        material::AIR
+                            | material::LEAVES
+                            | material::BIRCH_LEAVES
+                            | material::AUTUMN_LEAVES
+                            | material::CHERRY_LEAVES
+                    ) {
                         chunk.set(lx, ly, lz, mat);
                     }
                 }
@@ -201,6 +220,10 @@ pub enum BiomeProp {
     WatchtowerRuin,
     GiantGlowingMushroom,
     OasisPalmBoulder,
+    SwampCattails,
+    BadlandsRedRock,
+    VolcanicBasaltSpire,
+    PlainsBoulder,
 }
 
 impl BiomeProp {
@@ -215,6 +238,10 @@ impl BiomeProp {
             Self::WatchtowerRuin => 2.60,
             Self::GiantGlowingMushroom => 2.80,
             Self::OasisPalmBoulder => 3.20,
+            Self::SwampCattails => 1.20,
+            Self::BadlandsRedRock => 1.65,
+            Self::VolcanicBasaltSpire => 1.45,
+            Self::PlainsBoulder => 1.30,
         }
     }
 
@@ -229,6 +256,10 @@ impl BiomeProp {
             Self::WatchtowerRuin => 5.20,
             Self::GiantGlowingMushroom => 4.80,
             Self::OasisPalmBoulder => 4.80,
+            Self::SwampCattails => 1.95,
+            Self::BadlandsRedRock => 3.40,
+            Self::VolcanicBasaltSpire => 3.60,
+            Self::PlainsBoulder => 1.35,
         }
     }
 }
@@ -237,6 +268,21 @@ impl BiomeProp {
 #[inline]
 pub fn pick_biome_prop(biome: BiomeId, h_prop: f32) -> Option<BiomeProp> {
     match biome {
+        BiomeId::Plains => {
+            if h_prop < 0.24 {
+                Some(BiomeProp::PlainsBoulder)
+            } else if h_prop < 0.38 {
+                Some(BiomeProp::Campfire)
+            } else if h_prop < 0.50 {
+                Some(BiomeProp::RuinsPillar)
+            } else if h_prop < 0.60 {
+                Some(BiomeProp::AncientStoneArch)
+            } else if h_prop < 0.68 {
+                Some(BiomeProp::WatchtowerRuin)
+            } else {
+                None
+            }
+        }
         BiomeId::TemperateForest => {
             if h_prop < 0.22 {
                 Some(BiomeProp::MushroomCluster)
@@ -265,6 +311,19 @@ pub fn pick_biome_prop(biome: BiomeId, h_prop: f32) -> Option<BiomeProp> {
                 Some(BiomeProp::WatchtowerRuin)
             } else if h_prop < 0.66 {
                 Some(BiomeProp::AncientStoneArch)
+            } else {
+                None
+            }
+        }
+        BiomeId::Swamp => {
+            if h_prop < 0.30 {
+                Some(BiomeProp::SwampCattails)
+            } else if h_prop < 0.46 {
+                Some(BiomeProp::MushroomCluster)
+            } else if h_prop < 0.58 {
+                Some(BiomeProp::GiantGlowingMushroom)
+            } else if h_prop < 0.68 {
+                Some(BiomeProp::RuinsPillar)
             } else {
                 None
             }
@@ -308,6 +367,19 @@ pub fn pick_biome_prop(biome: BiomeId, h_prop: f32) -> Option<BiomeProp> {
                 None
             }
         }
+        BiomeId::Badlands => {
+            if h_prop < 0.36 {
+                Some(BiomeProp::BadlandsRedRock)
+            } else if h_prop < 0.52 {
+                Some(BiomeProp::DesertCairn)
+            } else if h_prop < 0.62 {
+                Some(BiomeProp::RuinsPillar)
+            } else if h_prop < 0.68 {
+                Some(BiomeProp::AncientStoneArch)
+            } else {
+                None
+            }
+        }
         BiomeId::Tundra => {
             if h_prop < 0.38 {
                 Some(BiomeProp::IceSpire)
@@ -315,6 +387,17 @@ pub fn pick_biome_prop(biome: BiomeId, h_prop: f32) -> Option<BiomeProp> {
                 Some(BiomeProp::Campfire)
             } else if h_prop < 0.62 {
                 Some(BiomeProp::AncientStoneArch)
+            } else {
+                None
+            }
+        }
+        BiomeId::Volcanic => {
+            if h_prop < 0.44 {
+                Some(BiomeProp::VolcanicBasaltSpire)
+            } else if h_prop < 0.58 {
+                Some(BiomeProp::Campfire)
+            } else if h_prop < 0.66 {
+                Some(BiomeProp::RuinsPillar)
             } else {
                 None
             }
@@ -406,10 +489,29 @@ pub fn stamp_biome_prop(
                                 material::AIR
                             }
                         }
+                        BiomeProp::SwampCattails => {
+                            if r_xz <= 0.82 { material::MOSS_TURF } else { material::AIR }
+                        }
+                        BiomeProp::BadlandsRedRock => {
+                            if r_xz <= 1.25 { material::RED_SANDSTONE } else { material::AIR }
+                        }
+                        BiomeProp::VolcanicBasaltSpire => {
+                            if r_xz <= 1.12 { material::BASALT } else { material::AIR }
+                        }
+                        BiomeProp::PlainsBoulder => {
+                            if r_xz <= 0.96 { material::STONE } else { material::AIR }
+                        }
                     };
                     if fnd != material::AIR && lx < PADDED_SIZE && ly < PADDED_SIZE && lz < PADDED_SIZE {
                         let cur = chunk.get(lx, ly, lz);
-                        if cur == material::AIR || cur == material::LEAVES || cur == material::BIRCH_LEAVES {
+                        if matches!(
+                            cur,
+                            material::AIR
+                                | material::LEAVES
+                                | material::BIRCH_LEAVES
+                                | material::AUTUMN_LEAVES
+                                | material::CHERRY_LEAVES
+                        ) {
                             chunk.set(lx, ly, lz, fnd);
                         }
                     }
@@ -642,11 +744,106 @@ pub fn stamp_biome_prop(
                             material::AIR
                         }
                     }
+                    BiomeProp::SwampCattails => {
+                        let stalk = |ox: f32, oz: f32, h: f32| -> u8 {
+                            let d = ((rx - ox).powi(2) + (rz - oz).powi(2)).sqrt();
+                            if d <= 0.14 && dy <= h {
+                                if dy >= h - 0.34 {
+                                    material::WOOD
+                                } else {
+                                    material::REED_LILY
+                                }
+                            } else {
+                                material::AIR
+                            }
+                        };
+                        if dy <= 0.18 && r_xz <= 0.84 {
+                            material::MOSS_TURF
+                        } else {
+                            let s0 = stalk(0.0, 0.0, 1.75);
+                            if s0 != material::AIR {
+                                s0
+                            } else {
+                                let s1 = stalk(0.45, -0.32, 1.45);
+                                if s1 != material::AIR {
+                                    s1
+                                } else {
+                                    let s2 = stalk(-0.42, 0.36, 1.55);
+                                    if s2 != material::AIR {
+                                        s2
+                                    } else {
+                                        stalk(-0.28, -0.44, 1.30)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    BiomeProp::BadlandsRedRock => {
+                        let p1 = ((rx * rx + rz * rz) / 1.45) + (dy / 3.10).powi(2);
+                        let p2 = (((rx - 0.72).powi(2) + (rz + 0.48).powi(2)) / 0.70)
+                            + (dy / 1.85).powi(2);
+                        if p1 <= 1.0 || p2 <= 1.0 {
+                            let band = ((dy * 3.2).floor() as i32).rem_euclid(4);
+                            if band == 1 {
+                                material::SAND
+                            } else if band == 3 {
+                                material::STONE
+                            } else {
+                                material::RED_SANDSTONE
+                            }
+                        } else {
+                            material::AIR
+                        }
+                    }
+                    BiomeProp::VolcanicBasaltSpire => {
+                        let spire_h = 3.25;
+                        let side_h = 1.85;
+                        let in_main = if dy <= spire_h {
+                            let frac = (1.0 - dy / spire_h).clamp(0.0, 1.0);
+                            r_xz <= 0.82 * frac + 0.14
+                        } else {
+                            false
+                        };
+                        let side_r = ((rx + 0.65).powi(2) + (rz - 0.42).powi(2)).sqrt();
+                        let in_side = dy <= side_h && side_r <= 0.56 * (1.0 - dy / side_h).clamp(0.0, 1.0) + 0.10;
+                        if in_main || in_side {
+                            if dy <= 0.55 && r_xz <= 0.36 {
+                                material::CAMPFIRE_EMBER
+                            } else if dy < 0.42 && r_xz > 0.72 {
+                                material::VOLCANIC_SAND
+                            } else {
+                                material::BASALT
+                            }
+                        } else {
+                            material::AIR
+                        }
+                    }
+                    BiomeProp::PlainsBoulder => {
+                        let b1 = (rx * rx + rz * rz) / 0.95 + (dy - 0.25).powi(2) / 0.65;
+                        let b2 = ((rx - 0.55).powi(2) + (rz + 0.42).powi(2)) / 0.45
+                            + (dy - 0.15).powi(2) / 0.35;
+                        if b1 <= 1.0 || b2 <= 1.0 {
+                            if dy > 0.62 {
+                                material::MOSS_STONE
+                            } else {
+                                material::STONE
+                            }
+                        } else {
+                            material::AIR
+                        }
+                    }
                 };
 
                 if mat != material::AIR && lx < PADDED_SIZE && ly < PADDED_SIZE && lz < PADDED_SIZE {
                     let cur = chunk.get(lx, ly, lz);
-                    if cur == material::AIR || cur == material::LEAVES || cur == material::BIRCH_LEAVES {
+                    if matches!(
+                        cur,
+                        material::AIR
+                            | material::LEAVES
+                            | material::BIRCH_LEAVES
+                            | material::AUTUMN_LEAVES
+                            | material::CHERRY_LEAVES
+                    ) {
                         chunk.set(lx, ly, lz, mat);
                     }
                 }
@@ -695,6 +892,10 @@ mod tests {
             BiomeProp::WatchtowerRuin,
             BiomeProp::GiantGlowingMushroom,
             BiomeProp::OasisPalmBoulder,
+            BiomeProp::SwampCattails,
+            BiomeProp::BadlandsRedRock,
+            BiomeProp::VolcanicBasaltSpire,
+            BiomeProp::PlainsBoulder,
         ] {
             let mut chunk = PaddedChunk::new_empty();
             stamp_biome_prop(&mut chunk, prop, 2.0, 0.5, 2.0, 0.0, 0.0, 0.0, 0.125, 0.4);
@@ -731,5 +932,47 @@ mod tests {
         assert!(has_ice_core, "IceSpire soguk ICE_CORE icermeli");
         assert!(!has_orange_crystal, "IceSpire sicak turuncu CRYSTAL icermemeli");
         assert!(BiomeProp::OasisPalmBoulder.max_radius_m() >= 3.2);
+    }
+
+    #[test]
+    fn test_classify_biome_covers_all_10_biomes_and_props() {
+        let samples = [
+            (0.97, 0.50, 0.50, BiomeId::Tundra),
+            (0.20, 0.10, 0.50, BiomeId::Tundra),
+            (0.50, 0.25, 0.50, BiomeId::Taiga),
+            (0.10, 0.78, 0.12, BiomeId::Volcanic),
+            (0.50, 0.68, 0.20, BiomeId::Badlands),
+            (0.35, 0.65, 0.20, BiomeId::Badlands),
+            (0.30, 0.78, 0.20, BiomeId::Desert),
+            (0.30, 0.55, 0.30, BiomeId::Savanna),
+            (0.10, 0.75, 0.70, BiomeId::Jungle),
+            (0.40, 0.50, 0.75, BiomeId::Swamp),
+            (0.40, 0.50, 0.40, BiomeId::Plains),
+            (0.40, 0.50, 0.55, BiomeId::TemperateForest),
+        ];
+        for &(lat, temp, moist, expected) in &samples {
+            assert_eq!(
+                classify_biome(lat, temp, moist),
+                expected,
+                "lat={lat}, temp={temp}, moist={moist}"
+            );
+        }
+
+        let all_biomes = [
+            BiomeId::Plains,
+            BiomeId::TemperateForest,
+            BiomeId::Taiga,
+            BiomeId::Swamp,
+            BiomeId::Jungle,
+            BiomeId::Savanna,
+            BiomeId::Desert,
+            BiomeId::Badlands,
+            BiomeId::Tundra,
+            BiomeId::Volcanic,
+        ];
+        for &biome in &all_biomes {
+            let has_prop = (0..20).any(|i| pick_biome_prop(biome, i as f32 * 0.04).is_some());
+            assert!(has_prop, "{biome:?} en az bir dekorasyon objesi secebilmeli");
+        }
     }
 }
