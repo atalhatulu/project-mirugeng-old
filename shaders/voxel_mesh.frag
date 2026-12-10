@@ -104,14 +104,14 @@ vec2 dual_voronoi_caustics(vec2 uv, float t) {
     );
 }
 
-// Devasa bulut katmanının arazi ve su yüzeyine düşürdüğü hareketli gölge (volumetric_clouds.frag 1450..3050 m, cov=0.62 ile %100 senkron!)
+// Bulut katmanının arazi ve su yüzeyine düşürdüğü hareketli gölge (volumetric_clouds.frag 335..520 m ile %100 senkron!)
 float compute_cloud_shadow(vec3 world_pos, vec3 light_dir, float time) {
-    float height_fade = smoothstep(850.0, 520.0, world_pos.y);
+    float height_fade = smoothstep(560.0, 350.0, world_pos.y);
     if (height_fade <= 0.001) {
         return 1.0;
     }
-    // Bulut çekirdek yüksekliği (~600 m) yönünde güneş ışını projeksiyonu (volumetric_clouds.frag 460..760 m ile %100 senkron!)
-    float t_up = max(600.0 - world_pos.y, 0.0) / max(light_dir.y, 0.14);
+    // Bulut çekirdek yüksekliği (~415 m) yönünde güneş ışını projeksiyonu (dağ zirvelerinin hemen üstü!)
+    float t_up = max(415.0 - world_pos.y, 0.0) / max(light_dir.y, 0.14);
     vec2 hit_xz = world_pos.xz + light_dir.xz * t_up + vec2(time * 28.0, time * 13.0);
     vec2 w = vec2(
         noise2(hit_xz * 0.00068 + vec2(5.2, -3.7)) - 0.5,
@@ -123,10 +123,10 @@ float compute_cloud_shadow(vec3 world_pos, vec3 light_dir, float time) {
     float n2 = noise2(p * 0.00480 + vec2(-5.4, 23.7));
     float macro = n0 * 0.60 + n1 * 0.28 + n2 * 0.12;
     float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
-    float th = 0.41 - overcast * 0.23;
-    float cover = smoothstep(th, th + 0.20, macro) * height_fade;
-    // Bütün olarak belirgin hareketli bulut gölgeleri (güneş ışığının %80'ini keser!)
-    return mix(1.0, 0.20, cover);
+    float th = (1.0 - 0.62 * 0.90) - overcast * 0.22;
+    float cover = smoothstep(th - 0.02, th + 0.15, macro) * height_fade;
+    // Belirgin hareketli bulut gölgesi (güneş ışığının %88'ini keser)
+    return mix(1.0, 0.12, cover);
 }
 
 float hash31f(vec3 p) {
@@ -705,6 +705,8 @@ void main() {
         float vert_bounce_str = mix(0.22, 0.64, overcast) * mix(0.45, 1.0, sky_vis_amb) * rock_boost;
         ambient += vert_sky_col * steep_cliff * vert_bounce_str;
     }
+    // Bulut altındaki ortam ışığını hafif serinletip kısarak bulut gölgesini belirginleştir
+    ambient *= mix(0.62, 1.0, cloud_shadow);
     // Yeraltında (mağara/tünel içi) gökyüzü ortam ışığını ve aşırı parlamayı karart
     float cave_dark = smoothstep(2.0, 22.0, scene.planet_seed_params.w);
     ambient *= mix(1.0, mix(0.06, 0.35, shadow), cave_dark);

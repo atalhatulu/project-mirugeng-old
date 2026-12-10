@@ -75,11 +75,11 @@ float flora_caustic_voronoi(vec2 p, float t) {
     return pow(clamp(1.0 - edge * 2.15, 0.0, 1.0), 2.8);
 }
 
-// voxel_mesh.frag & volumetric_clouds.frag ile %100 senkron bulut gölgesi
+// voxel_mesh.frag & volumetric_clouds.frag ile %100 senkron bulut gölgesi (335..520 m alt katman)
 float compute_cloud_shadow(vec3 world_pos, vec3 light_dir, float time) {
-    float height_fade = smoothstep(850.0, 520.0, world_pos.y);
+    float height_fade = smoothstep(560.0, 350.0, world_pos.y);
     if (height_fade <= 0.001) return 1.0;
-    float t_up = max(600.0 - world_pos.y, 0.0) / max(light_dir.y, 0.14);
+    float t_up = max(415.0 - world_pos.y, 0.0) / max(light_dir.y, 0.14);
     vec2 hit_xz = world_pos.xz + light_dir.xz * t_up + vec2(time * 28.0, time * 13.0);
     vec2 w = vec2(
         noise2(hit_xz * 0.00068 + vec2(5.2, -3.7)) - 0.5,
@@ -90,9 +90,9 @@ float compute_cloud_shadow(vec3 world_pos, vec3 light_dir, float time) {
                 + noise2(p * 0.00210 + vec2(17.3, -9.1)) * 0.28
                 + noise2(p * 0.00480 + vec2(-5.4, 23.7)) * 0.12;
     float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
-    float th = 0.41 - overcast * 0.23;
-    float cover = smoothstep(th, th + 0.20, macro) * height_fade;
-    return mix(1.0, 0.20, cover);
+    float th = (1.0 - 0.62 * 0.90) - overcast * 0.22;
+    float cover = smoothstep(th - 0.02, th + 0.15, macro) * height_fade;
+    return mix(1.0, 0.12, cover);
 }
 
 float sample_csm_flora(vec3 rel_pos, vec3 normal, vec3 light_dir, float dist) {
@@ -223,7 +223,7 @@ void main() {
     float back_lit = pow(clamp(dot(rd, light_dir), 0.0, 1.0), 2.6) * v_translucency * 0.78;
 
     float csm = sample_csm_flora(v_rel_pos, n, light_dir, dist);
-    float cld = (ndotl > 0.001 || back_lit > 0.001)
+    float cld = (scene.shadow_params.z > 0.5)
         ? compute_cloud_shadow(v_world_pos, light_dir, scene.cam_pos_time.w)
         : 1.0;
     float vis = csm * cld;
@@ -241,6 +241,7 @@ void main() {
     // Karşı yönlü sıcak güneş sekme ışığı (gölge tarafındaki ağaç, canlı ve el/aletler düz karanlık kalmaz!)
     float bounce_f = max(dot(n, normalize(vec3(-light_dir.x, 0.35, -light_dir.z))), 0.0);
     hemi_amb += (is_day ? sun_col : moon_col) * bounce_f * (is_day ? 0.11 : 0.020);
+    hemi_amb *= mix(0.62, 1.0, cld);
 
     bool is_placed_solid = (v_uv_kind.z > 3.5 && v_uv_kind.z < 4.5);
     bool is_placed_emissive = (v_uv_kind.z > 4.5 && v_uv_kind.z < 5.5);

@@ -56,9 +56,9 @@ pub fn start_menu_hit_test(
     }
     match screen {
         StartScreen::Home => {
-            let ys = [142, 200, 258, 316];
+            let ys = [128, 180, 232, 284, 336];
             for (i, &y0) in ys.iter().enumerate() {
-                if ly >= y0 && ly < y0 + 46 {
+                if ly >= y0 && ly < y0 + 44 {
                     return Some(i);
                 }
             }
@@ -117,6 +117,20 @@ pub fn landing_hit_test(px: f32, py: f32, ext_w: u32, ext_h: u32) -> Option<Land
     None
 }
 
+fn draw_dice_icon(canvas: &mut DebugHudCanvas, x0: usize, y0: usize, hovered: bool) {
+    // 20x20 piksel zar ikonu (beyaz-fildişi yüz, koyu/altın kenar, 5 nokta)
+    let face = if hovered { HUD_GOLD } else { HUD_WHITE };
+    canvas.fill_rect(x0, y0, 20, 20, HUD_BORDER);
+    canvas.fill_rect(x0 + 2, y0 + 2, 16, 16, face);
+    // Köşe gölgesi
+    canvas.fill_rect(x0 + 16, y0 + 2, 2, 16, HUD_MUTED);
+    canvas.fill_rect(x0 + 2, y0 + 16, 16, 2, HUD_MUTED);
+    // 5 zar noktası (pips)
+    for &(px, py) in &[(4, 4), (12, 4), (8, 8), (4, 12), (12, 12)] {
+        canvas.fill_rect(x0 + px, y0 + py, 3, 3, HUD_BG);
+    }
+}
+
 pub fn draw_start_home(
     canvas: &mut DebugHudCanvas,
     hovered_idx: Option<usize>,
@@ -142,19 +156,23 @@ pub fn draw_start_home(
     } else {
         format!("{save_count} KAYIT")
     };
-    let btns: [(&str, Option<(&str, u8)>, u8, i32); 4] = [
-        ("YENI DUNYA (NEW GAME)", Some(("OLUSTUR", HUD_GREEN)), HUD_GREEN, 142),
-        ("KAYITLI DUNYA (LOAD)", Some((&save_badge, HUD_CYAN)), HUD_WHITE, 200),
-        ("SU TEST SAHNESI", Some(("SELALE+SUALTI", HUD_CYAN)), HUD_CYAN, 258),
-        ("OYUNDAN CIK", None, HUD_RED, 316),
+    let btns: [(&str, Option<(&str, u8)>, u8, i32); 5] = [
+        ("YENI DUNYA (NEW GAME)", Some(("OLUSTUR", HUD_GREEN)), HUD_GREEN, 128),
+        ("    RASTGELE DUNYA", Some(("ZAR / HIZLI", HUD_GOLD)), HUD_GOLD, 180),
+        ("KAYITLI DUNYA (LOAD)", Some((&save_badge, HUD_CYAN)), HUD_WHITE, 232),
+        ("SU TEST SAHNESI", Some(("SELALE+SUALTI", HUD_CYAN)), HUD_CYAN, 284),
+        ("OYUNDAN CIK", None, HUD_RED, 336),
     ];
 
     for (i, &(label, val, col, y0)) in btns.iter().enumerate() {
-        canvas.draw_button(24, y0 as usize, 464, 46, label, val, hovered_idx == Some(i), col);
+        canvas.draw_button(24, y0 as usize, 464, 44, label, val, hovered_idx == Some(i), col);
+        if i == 1 {
+            draw_dice_icon(canvas, 34, y0 as usize + 12, hovered_idx == Some(i));
+        }
     }
 
     canvas.fill_rect(24, 428, 464, 1, HUD_BORDER);
-    canvas.draw_text_at(70, 444, "FARE ILE SEC VEYA 1 / 2 / 3 TUSUNA BAS", HUD_MUTED, 1);
+    canvas.draw_text_at(48, 444, "FARE ILE SEC VEYA 1..4 / R (RASTGELE) TUSLA", HUD_MUTED, 1);
 }
 
 #[allow(clippy::too_many_arguments)]

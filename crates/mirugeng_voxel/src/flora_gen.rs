@@ -18,19 +18,31 @@ fn exact_voxel_top_12_5cm(surf_h: f32) -> f32 {
 
 pub const SPECIES_TREE_BASE: usize = 15;
 pub const TREE_LOD_COUNT: usize = crate::procedural_trees::TREE_LOD_COUNT;
-pub const SPECIES_OBJ_BASE: usize =
-    SPECIES_TREE_BASE + crate::procedural_trees::TREE_ATLAS_SLOTS;
-pub const SPECIES_CREATURE_BASE: usize = SPECIES_OBJ_BASE + 6;
+pub const SPECIES_PROP_BASE: usize =
+    SPECIES_TREE_BASE + crate::procedural_trees::TREE_ATLAS_SLOTS; // 45
+pub const PROP_CACTUS_VARIANTS: usize = 4;
+pub const PROP_ROCK_VARIANTS: usize = 4;
+pub const PROP_MUSHROOM_VARIANTS: usize = 4;
+pub const PROP_LOG_VARIANTS: usize = 2;
+pub const SPECIES_PROP_CACTUS_BASE: usize = SPECIES_PROP_BASE; // 45..49
+pub const SPECIES_PROP_ROCK_BASE: usize = SPECIES_PROP_CACTUS_BASE + PROP_CACTUS_VARIANTS; // 49..53
+pub const SPECIES_PROP_MUSHROOM_BASE: usize = SPECIES_PROP_ROCK_BASE + PROP_ROCK_VARIANTS; // 53..57
+pub const SPECIES_PROP_LOG_BASE: usize = SPECIES_PROP_MUSHROOM_BASE + PROP_MUSHROOM_VARIANTS; // 57..59
+pub const PROP_SPECIES_COUNT: usize =
+    PROP_CACTUS_VARIANTS + PROP_ROCK_VARIANTS + PROP_MUSHROOM_VARIANTS + PROP_LOG_VARIANTS; // 14
+pub const SPECIES_OBJ_BASE: usize = SPECIES_PROP_BASE + PROP_SPECIES_COUNT; // 59
+pub const SPECIES_CREATURE_BASE: usize = SPECIES_OBJ_BASE + 6; // 65
 pub const SPECIES_LILYPAD: usize = SPECIES_CREATURE_BASE + 5;
 pub const SPECIES_TULIP_CLUSTER: usize = SPECIES_CREATURE_BASE + 6;
-pub const SPECIES_VM_BASE: usize = SPECIES_CREATURE_BASE + 7;
+pub const SPECIES_VM_BASE: usize = SPECIES_CREATURE_BASE + 7; // 72
 pub const SPECIES_TOOL_BASE: usize = SPECIES_VM_BASE;
-pub const FLORA_SPECIES_COUNT: usize = SPECIES_CREATURE_BASE + 7 + 10;
+pub const FLORA_SPECIES_COUNT: usize = SPECIES_VM_BASE + 10; // 82
 
-const _: () = assert!(SPECIES_OBJ_BASE == 45);
-const _: () = assert!(SPECIES_CREATURE_BASE == 51);
-const _: () = assert!(SPECIES_VM_BASE == 58);
-const _: () = assert!(FLORA_SPECIES_COUNT == 68);
+const _: () = assert!(SPECIES_PROP_BASE == 45);
+const _: () = assert!(SPECIES_OBJ_BASE == 59);
+const _: () = assert!(SPECIES_CREATURE_BASE == 65);
+const _: () = assert!(SPECIES_VM_BASE == 72);
+const _: () = assert!(FLORA_SPECIES_COUNT == 82);
 /// Çevresel canlıları (kuş, balık, kelebek, yusufçuk, ateşböceği) aç/kapat.
 pub const ENABLE_LIVING_CREATURES: bool = true;
 
@@ -582,13 +594,21 @@ pub fn generate_flora_around(
                     && roll < bush_chance + 0.014
                 {
                     let pal_m = rand_u64(&mut h_rng);
-                    let m_tint = if pal_m < 0.45 {
-                        [0.86, 0.78, 0.74]
+                    let m_tint = if pal_m < 0.35 {
+                        [0.92, 0.86, 0.80]
+                    } else if pal_m < 0.70 {
+                        [0.80, 0.62, 0.44]
                     } else {
-                        [0.74, 0.58, 0.42]
+                        [0.98, 0.72, 0.56]
                     };
-                    let scale = 0.46 + rand_u64(&mut h_rng) * 0.36;
-                    lists[SPECIES_PINE].push(FloraInstanceRaw {
+                    let scale = 0.58 + rand_u64(&mut h_rng) * 0.52;
+                    let m_var = (rand_u64(&mut h_rng) * (PROP_MUSHROOM_VARIANTS as f32 + 1.0)) as usize;
+                    let m_sp = if m_var >= PROP_MUSHROOM_VARIANTS {
+                        SPECIES_PINE
+                    } else {
+                        SPECIES_PROP_MUSHROOM_BASE + m_var
+                    };
+                    lists[m_sp].push(FloraInstanceRaw {
                         pos_scale: [rx, ground_y, rz, scale],
                         rot_color: [yaw, m_tint[0], m_tint[1], m_tint[2]],
                     });
@@ -818,6 +838,167 @@ pub fn generate_flora_around(
         }
     }
 
+    // 4. HARİCİ PROSEDÜREL DOĞA OBJELERİ (Kaktüs, Biyom Kayası, Orman Mantarı, Devrik Kütük — 0..240 m):
+    // Arazi chunk geometrisini asla bölmeden her birine farklı varyant, yön, ölçek ve renk tonu verir.
+    {
+        use crate::biome_gen::{classify_biome_dithered, BiomeId};
+
+        let prop_cell = 9.0f64;
+        let prop_rad = 26i32; // ~234 m yarıçap
+        let pcx0 = (anchor_x / prop_cell).floor() as i32;
+        let pcz0 = (anchor_z / prop_cell).floor() as i32;
+        for dz in -prop_rad..=prop_rad {
+            for dx in -prop_rad..=prop_rad {
+                if dx * dx + dz * dz > prop_rad * prop_rad {
+                    continue;
+                }
+                let gx = pcx0 + dx;
+                let gz = pcz0 + dz;
+                let mut h_rng = hash_cell(gx, gz, 0x9F11_C4C7, seed);
+                let p0 = rand_u64(&mut h_rng);
+                if p0 < 0.62 {
+                    continue;
+                }
+                let jx = (rand_u64(&mut h_rng) - 0.5) * 6.4;
+                let jz = (rand_u64(&mut h_rng) - 0.5) * 6.4;
+                let wx = (gx as f64 + 0.5) * prop_cell + jx as f64;
+                let wz = (gz as f64 + 0.5) * prop_cell + jz as f64;
+                let wx_f = wx as f32;
+                let wz_f = wz as f32;
+                if wx_f * wx_f + wz_f * wz_f < 36.0 {
+                    continue;
+                }
+                let rx = (wx - anchor_x) as f32;
+                let rz = (wz - anchor_z) as f32;
+                if rx * rx + rz * rz > 240.0 * 240.0 {
+                    continue;
+                }
+                let (surf_h, _, local_water_y) = sample_landscape_full_m(wx_f, wz_f, seed);
+                if surf_h < local_water_y + 1.1 || surf_h > 960.0 {
+                    continue;
+                }
+                let slope = approx_slope(wx_f, wz_f, surf_h, 1.5, seed);
+                if slope > 0.85 {
+                    continue;
+                }
+                let (abs_lat, temp, moist, _) = sample_planet_climate(wx_f, wz_f, surf_h, seed);
+                let biome = classify_biome_dithered(abs_lat, temp, moist, wx_f, wz_f, seed);
+                let yaw = rand_u64(&mut h_rng) * std::f32::consts::TAU;
+                let v_pick = rand_u64(&mut h_rng);
+                let c_var = 0.84 + rand_u64(&mut h_rng) * 0.28;
+                let base_y = exact_voxel_top_12_5cm(surf_h) - 0.04;
+
+                match biome {
+                    BiomeId::Desert => {
+                        if slope < 0.52 && p0 > 0.80 {
+                            let cv = ((v_pick * PROP_CACTUS_VARIANTS as f32) as usize)
+                                % PROP_CACTUS_VARIANTS;
+                            let sc = 0.78 + rand_u64(&mut h_rng) * 0.52;
+                            lists[SPECIES_PROP_CACTUS_BASE + cv].push(FloraInstanceRaw {
+                                pos_scale: [rx, base_y, rz, sc],
+                                rot_color: [yaw, 0.90 * c_var, 1.04 * c_var, 0.86 * c_var],
+                            });
+                        } else if p0 > 0.72 {
+                            let rv = if v_pick > 0.55 { 2 } else { (v_pick * 3.0) as usize % 3 };
+                            let sc = 0.70 + rand_u64(&mut h_rng) * 0.65;
+                            lists[SPECIES_PROP_ROCK_BASE + rv].push(FloraInstanceRaw {
+                                pos_scale: [rx, base_y, rz, sc],
+                                rot_color: [yaw, 1.08 * c_var, 0.90 * c_var, 0.68 * c_var],
+                            });
+                        }
+                    }
+                    BiomeId::Badlands => {
+                        if p0 > 0.70 {
+                            let rv = if v_pick > 0.45 { 2 } else { 3 };
+                            let sc = 0.75 + rand_u64(&mut h_rng) * 0.85;
+                            lists[SPECIES_PROP_ROCK_BASE + rv].push(FloraInstanceRaw {
+                                pos_scale: [rx, base_y, rz, sc],
+                                rot_color: [yaw, 1.16 * c_var, 0.60 * c_var, 0.42 * c_var],
+                            });
+                        }
+                    }
+                    BiomeId::Volcanic => {
+                        if p0 > 0.68 {
+                            let rv = if v_pick > 0.40 { 3 } else { 1 };
+                            let sc = 0.80 + rand_u64(&mut h_rng) * 0.95;
+                            lists[SPECIES_PROP_ROCK_BASE + rv].push(FloraInstanceRaw {
+                                pos_scale: [rx, base_y, rz, sc],
+                                rot_color: [yaw, 0.34 * c_var, 0.32 * c_var, 0.35 * c_var],
+                            });
+                        }
+                    }
+                    BiomeId::Tundra => {
+                        if p0 > 0.74 {
+                            let rv = if v_pick > 0.60 { 3 } else { 0 };
+                            let sc = 0.75 + rand_u64(&mut h_rng) * 0.85;
+                            let tint = if rv == 3 {
+                                [0.76 * c_var, 0.90 * c_var, 1.06 * c_var]
+                            } else {
+                                [0.84 * c_var, 0.88 * c_var, 0.94 * c_var]
+                            };
+                            lists[SPECIES_PROP_ROCK_BASE + rv].push(FloraInstanceRaw {
+                                pos_scale: [rx, base_y, rz, sc],
+                                rot_color: [yaw, tint[0], tint[1], tint[2]],
+                            });
+                        }
+                    }
+                    BiomeId::TemperateForest | BiomeId::Swamp | BiomeId::Taiga | BiomeId::Jungle => {
+                        let grove = grove_noise(wx_f, wz_f, seed);
+                        if slope < 0.38 && p0 > 0.88 && (grove > 0.46 || biome == BiomeId::Swamp) {
+                            let lv = ((v_pick * PROP_LOG_VARIANTS as f32) as usize)
+                                % PROP_LOG_VARIANTS;
+                            let sc = 0.85 + rand_u64(&mut h_rng) * 0.32;
+                            lists[SPECIES_PROP_LOG_BASE + lv].push(FloraInstanceRaw {
+                                pos_scale: [rx, base_y, rz, sc],
+                                rot_color: [yaw, 0.94 * c_var, 0.96 * c_var, 0.88 * c_var],
+                            });
+                        } else if p0 > 0.82 && grove > 0.44 {
+                            let mv = ((v_pick * PROP_MUSHROOM_VARIANTS as f32) as usize)
+                                % PROP_MUSHROOM_VARIANTS;
+                            let sc = 0.80 + rand_u64(&mut h_rng) * 0.60;
+                            let mtint = if mv == 3 {
+                                [0.88, 0.82, 0.62]
+                            } else {
+                                [0.96 * c_var, 0.88 * c_var, 0.84 * c_var]
+                            };
+                            lists[SPECIES_PROP_MUSHROOM_BASE + mv].push(FloraInstanceRaw {
+                                pos_scale: [rx, base_y, rz, sc],
+                                rot_color: [yaw, mtint[0], mtint[1], mtint[2]],
+                            });
+                        } else if p0 > 0.72 {
+                            let rv = ((v_pick * 3.0) as usize) % 3;
+                            let sc = 0.72 + rand_u64(&mut h_rng) * 0.75;
+                            let rtint = if biome == BiomeId::Swamp || biome == BiomeId::Jungle {
+                                [0.68 * c_var, 0.82 * c_var, 0.62 * c_var]
+                            } else {
+                                [0.82 * c_var, 0.84 * c_var, 0.82 * c_var]
+                            };
+                            lists[SPECIES_PROP_ROCK_BASE + rv].push(FloraInstanceRaw {
+                                pos_scale: [rx, base_y, rz, sc],
+                                rot_color: [yaw, rtint[0], rtint[1], rtint[2]],
+                            });
+                        }
+                    }
+                    BiomeId::Savanna | BiomeId::Plains => {
+                        if p0 > 0.78 {
+                            let rv = ((v_pick * 3.0) as usize) % 3;
+                            let sc = 0.65 + rand_u64(&mut h_rng) * 0.60;
+                            let rtint = if biome == BiomeId::Savanna {
+                                [1.06 * c_var, 0.92 * c_var, 0.72 * c_var]
+                            } else {
+                                [0.92 * c_var, 0.92 * c_var, 0.90 * c_var]
+                            };
+                            lists[SPECIES_PROP_ROCK_BASE + rv].push(FloraInstanceRaw {
+                                pos_scale: [rx, base_y, rz, sc],
+                                rot_color: [yaw, rtint[0], rtint[1], rtint[2]],
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     lists
 }
 
@@ -1005,10 +1186,12 @@ mod tests {
         use crate::procedural_trees::{tree_kind_index, ALL_TREE_KINDS, ProcTreeKind, TREE_KIND_COUNT};
 
         assert_eq!(TREE_KIND_COUNT, 10);
-        assert_eq!(SPECIES_OBJ_BASE, 45);
-        assert_eq!(SPECIES_CREATURE_BASE, 51);
-        assert_eq!(SPECIES_VM_BASE, 58);
-        assert_eq!(FLORA_SPECIES_COUNT, 68);
+        assert_eq!(SPECIES_PROP_BASE, 45);
+        assert_eq!(PROP_SPECIES_COUNT, 14);
+        assert_eq!(SPECIES_OBJ_BASE, 59);
+        assert_eq!(SPECIES_CREATURE_BASE, 65);
+        assert_eq!(SPECIES_VM_BASE, 72);
+        assert_eq!(FLORA_SPECIES_COUNT, 82);
 
         let all_biomes = [
             BiomeId::Plains,
@@ -1143,6 +1326,18 @@ mod tests {
                     assert!(
                         !lists[SPECIES_BOULDER].is_empty() || !lists[SPECIES_GRASS].is_empty(),
                         "Tundra biyomda kaya veya liken uretilmeli"
+                    );
+                }
+                BiomeId::Desert => {
+                    let cactus_kinds = (0..PROP_CACTUS_VARIANTS)
+                        .filter(|&v| !lists[SPECIES_PROP_CACTUS_BASE + v].is_empty())
+                        .count();
+                    let rock_kinds = (0..PROP_ROCK_VARIANTS)
+                        .filter(|&v| !lists[SPECIES_PROP_ROCK_BASE + v].is_empty())
+                        .count();
+                    assert!(
+                        cactus_kinds >= 2 || rock_kinds >= 1 || !lists[SPECIES_BOULDER].is_empty(),
+                        "Desert biyomda harici prosedurel kaktus/kaya uretilmeli (c={cactus_kinds}, r={rock_kinds})"
                     );
                 }
                 _ => {

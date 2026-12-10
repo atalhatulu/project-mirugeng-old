@@ -203,6 +203,27 @@ pub fn next_random_seed(current_seed: u64) -> u64 {
     if s == current_seed { s + 1 } else { s }
 }
 
+/// Rastgele dünya butonu için gezegen genelinde rastgele su üstü bir kara iniş noktası seçer.
+pub fn find_random_planet_spawn(seed: u64) -> Vec3 {
+    let mut rng = seed ^ 0x5A17_F00D_D1CE_0001;
+    let mut next_u01 = || -> f32 {
+        rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((rng >> 40) as f32) / ((1u32 << 24) as f32)
+    };
+    for _ in 0..96 {
+        let ang = next_u01() * std::f32::consts::TAU;
+        let dist = 12_000.0 + next_u01() * 1_650_000.0;
+        let wx = ang.cos() * dist;
+        let wz = ang.sin() * dist;
+        let h = sample_landscape_height_m(wx, wz, seed);
+        if h >= LANDSCAPE_WATER_Y_M + 2.5 && h <= 320.0 {
+            return Vec3::new(wx, h + 1.5, wz);
+        }
+    }
+    let (scenic, _) = find_scenic_spawn(seed);
+    scenic
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

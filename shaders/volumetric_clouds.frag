@@ -163,19 +163,19 @@ float sample_mid_cloud_density(vec3 pos, float min_y, float max_y, float time) {
     return smoothstep(0.18, 0.64, v_mask * island + (b - 0.45) * 0.26) * 0.72;
 }
 
-// Devasa bulut katmanının bir noktaya düşürdüğü hareketli gölge (1450..3050 m bulut bandıyla senkron)
+// Bulut katmanının bir noktaya düşürdüğü hareketli gölge (335..520 m alt katmanla %100 senkron)
 float sample_cloud_shadow_at(vec3 pos, vec3 sun_dir, float time) {
-    float height_fade = smoothstep(2400.0, 1650.0, pos.y);
+    float height_fade = smoothstep(560.0, 350.0, pos.y);
     if (height_fade <= 0.001) {
         return 1.0;
     }
-    float t_up = max(600.0 - pos.y, 0.0) / max(sun_dir.y, 0.14);
+    float t_up = max(415.0 - pos.y, 0.0) / max(sun_dir.y, 0.14);
     vec2 hit_xz = pos.xz + sun_dir.xz * t_up + vec2(time * 28.0, time * 13.0);
     float macro = cloud_macro_2d(hit_xz);
     float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
-    float th = 0.41 - overcast * 0.23;
-    float cover = smoothstep(th, th + 0.20, macro) * height_fade;
-    return mix(1.0, 0.16, cover);
+    float th = (1.0 - 0.62 * 0.90) - overcast * 0.22;
+    float cover = smoothstep(th - 0.02, th + 0.15, macro) * height_fade;
+    return mix(1.0, 0.12, cover);
 }
 
 // CSM gölge haritasından tek hızlı donanım PCF örneği (3B ışık süzmeleri / god rays için!)
@@ -307,8 +307,8 @@ void main() {
     float transmittance = 1.0;
 
     float PLANET_R = max(scene.planet_seed_params.x, 1000.0);
-    const float MID_MIN_Y = 1350.0;
-    const float MID_MAX_Y = 1650.0;
+    const float MID_MIN_Y = 820.0;
+    const float MID_MAX_Y = 1150.0;
     float cam_y = cam_pos.y;
     float b_c = (PLANET_R + cam_y) * rd.y;
 

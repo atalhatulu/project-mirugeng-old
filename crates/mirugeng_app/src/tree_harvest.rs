@@ -6,8 +6,8 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use glam::{DVec3, Vec2, Vec3};
 use mirugeng_render::flora::{
-    FloraInstance, FLORA_SPECIES_COUNT, SPECIES_OBJ_BASE, SPECIES_PARTICLE_CUBE, SPECIES_TREE_BASE,
-    TREE_LOD_COUNT,
+    FloraInstance, FLORA_SPECIES_COUNT, SPECIES_PARTICLE_CUBE, SPECIES_PROP_BASE,
+    SPECIES_TREE_BASE, TREE_LOD_COUNT,
 };
 
 #[allow(dead_code)]
@@ -77,7 +77,7 @@ pub struct FallingTree {
     pub base_pos: DVec3,
     pub fall_dir: Vec2,
     pub scale: f32,
-    /// Ağacın LOD 0 tür indeksi (`SPECIES_TREE_BASE..SPECIES_OBJ_BASE`).
+    /// Ağacın LOD 0 tür indeksi (`SPECIES_TREE_BASE..SPECIES_PROP_BASE`).
     #[allow(dead_code)]
     pub species_idx: usize,
     #[allow(dead_code)]
@@ -296,7 +296,7 @@ impl TreeHarvestState {
             Vec2::X
         };
         // Her zaman ilgili ağaç türünün LOD 0 (12.5 cm) meshini kullan
-        let lod0_sp = if (SPECIES_TREE_BASE..SPECIES_OBJ_BASE).contains(&species_idx) {
+        let lod0_sp = if (SPECIES_TREE_BASE..SPECIES_PROP_BASE).contains(&species_idx) {
             let rel = species_idx - SPECIES_TREE_BASE;
             SPECIES_TREE_BASE + (rel / TREE_LOD_COUNT) * TREE_LOD_COUNT
         } else {
@@ -657,7 +657,7 @@ impl TreeHarvestState {
     }
 }
 
-/// `SPECIES_TREE_BASE..SPECIES_OBJ_BASE` aralığındaki tüm örneklenmiş ağaç gövdelerini
+/// `SPECIES_TREE_BASE..SPECIES_PROP_BASE` aralığındaki tüm örneklenmiş ağaç gövdelerini
 /// dikey silindir olarak ışınla test eder (yarıçap `0.65 * scale`, yükseklik `6.5 * scale`).
 /// Zaten `chopped` kümesinde bulunan ağaçları atlar ve en yakın `TreeTrunkHit` sonucunu döndürür.
 pub fn raycast_tree_trunk(
@@ -677,7 +677,7 @@ pub fn raycast_tree_trunk(
 
     let mut best: Option<TreeTrunkHit> = None;
 
-    for sp in SPECIES_TREE_BASE..SPECIES_OBJ_BASE {
+    for sp in SPECIES_TREE_BASE..SPECIES_PROP_BASE {
         for inst in &base_flora[sp] {
             let scale = inst.pos_scale[3];
             if scale <= 0.01 {

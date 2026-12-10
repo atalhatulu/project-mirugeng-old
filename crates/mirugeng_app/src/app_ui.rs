@@ -110,11 +110,14 @@ impl MirugengApp {
                     self.hovered_menu_idx = None;
                 }
                 1 => {
+                    self.launch_random_world();
+                }
+                2 => {
                     self.saved_worlds = list_saved_worlds();
                     self.start_screen = Some(StartScreen::LoadWorld);
                     self.hovered_menu_idx = None;
                 }
-                2 => {
+                3 => {
                     self.world_name = "SU TEST SAHNESI".to_string();
                     self.start_async_world_load(
                         mirugeng_voxel::WATER_TEST_SCENE_SEED,
@@ -122,7 +125,7 @@ impl MirugengApp {
                         false,
                     );
                 }
-                3 => event_loop.exit(),
+                4 => event_loop.exit(),
                 _ => {}
             },
             StartScreen::NewWorld => match idx {

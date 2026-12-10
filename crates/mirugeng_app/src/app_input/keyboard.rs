@@ -29,8 +29,11 @@ impl MirugengApp {
                                 } else if !event.repeat {
                                     match code {
                                         KeyCode::Digit1 => self.activate_start_menu(0, event_loop),
-                                        KeyCode::Digit2 => self.activate_start_menu(1, event_loop),
+                                        KeyCode::Digit2 | KeyCode::KeyR => {
+                                            self.activate_start_menu(1, event_loop)
+                                        }
                                         KeyCode::Digit3 => self.activate_start_menu(2, event_loop),
+                                        KeyCode::Digit4 => self.activate_start_menu(3, event_loop),
                                         _ => {}
                                     }
                                 }

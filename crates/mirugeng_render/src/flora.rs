@@ -13,36 +13,47 @@ pub const SPECIES_TREE_BASE: usize = 15;
 pub const TREE_KIND_COUNT: usize = 10;
 pub const TREE_LOD_COUNT: usize = 3;
 pub const TREE_ATLAS_SLOTS: usize = TREE_KIND_COUNT * TREE_LOD_COUNT; // 30
-pub const SPECIES_OBJ_BASE: usize = SPECIES_TREE_BASE + TREE_ATLAS_SLOTS; // 45
-pub const SPECIES_OBJ_CUBE: usize = SPECIES_OBJ_BASE; // 45
-pub const SPECIES_OBJ_TORCH: usize = SPECIES_OBJ_BASE + 1; // 46
-pub const SPECIES_OBJ_LAMP: usize = SPECIES_OBJ_BASE + 2; // 47
-pub const SPECIES_OBJ_CAMPFIRE: usize = SPECIES_OBJ_BASE + 3; // 48
-pub const SPECIES_OBJ_WORKBENCH: usize = SPECIES_OBJ_BASE + 4; // 49
-pub const SPECIES_OBJ_FURNACE: usize = SPECIES_OBJ_BASE + 5; // 50
+pub const SPECIES_PROP_BASE: usize = SPECIES_TREE_BASE + TREE_ATLAS_SLOTS; // 45
+pub const PROP_CACTUS_VARIANTS: usize = 4;
+pub const PROP_ROCK_VARIANTS: usize = 4;
+pub const PROP_MUSHROOM_VARIANTS: usize = 4;
+pub const PROP_LOG_VARIANTS: usize = 2;
+pub const SPECIES_PROP_CACTUS_BASE: usize = SPECIES_PROP_BASE; // 45..49
+pub const SPECIES_PROP_ROCK_BASE: usize = SPECIES_PROP_CACTUS_BASE + PROP_CACTUS_VARIANTS; // 49..53
+pub const SPECIES_PROP_MUSHROOM_BASE: usize = SPECIES_PROP_ROCK_BASE + PROP_ROCK_VARIANTS; // 53..57
+pub const SPECIES_PROP_LOG_BASE: usize = SPECIES_PROP_MUSHROOM_BASE + PROP_MUSHROOM_VARIANTS; // 57..59
+pub const PROP_SPECIES_COUNT: usize =
+    PROP_CACTUS_VARIANTS + PROP_ROCK_VARIANTS + PROP_MUSHROOM_VARIANTS + PROP_LOG_VARIANTS; // 14
+pub const SPECIES_OBJ_BASE: usize = SPECIES_PROP_BASE + PROP_SPECIES_COUNT; // 59
+pub const SPECIES_OBJ_CUBE: usize = SPECIES_OBJ_BASE; // 59
+pub const SPECIES_OBJ_TORCH: usize = SPECIES_OBJ_BASE + 1; // 60
+pub const SPECIES_OBJ_LAMP: usize = SPECIES_OBJ_BASE + 2; // 61
+pub const SPECIES_OBJ_CAMPFIRE: usize = SPECIES_OBJ_BASE + 3; // 62
+pub const SPECIES_OBJ_WORKBENCH: usize = SPECIES_OBJ_BASE + 4; // 63
+pub const SPECIES_OBJ_FURNACE: usize = SPECIES_OBJ_BASE + 5; // 64
 pub const OBJ_SPECIES_COUNT: usize = 6;
-pub const SPECIES_CREATURE_BASE: usize = SPECIES_OBJ_BASE + OBJ_SPECIES_COUNT; // 51
-pub const SPECIES_BUTTERFLY: usize = SPECIES_CREATURE_BASE; // 51
-pub const SPECIES_RABBIT: usize = SPECIES_CREATURE_BASE + 1; // 52
-pub const SPECIES_FOX: usize = SPECIES_CREATURE_BASE + 2; // 53
-pub const SPECIES_DUCK: usize = SPECIES_CREATURE_BASE + 3; // 54
-pub const SPECIES_DEER: usize = SPECIES_CREATURE_BASE + 4; // 55
-pub const SPECIES_LILYPAD: usize = SPECIES_CREATURE_BASE + 5; // 56
-pub const SPECIES_TULIP_CLUSTER: usize = SPECIES_CREATURE_BASE + 6; // 57
+pub const SPECIES_CREATURE_BASE: usize = SPECIES_OBJ_BASE + OBJ_SPECIES_COUNT; // 65
+pub const SPECIES_BUTTERFLY: usize = SPECIES_CREATURE_BASE; // 65
+pub const SPECIES_RABBIT: usize = SPECIES_CREATURE_BASE + 1; // 66
+pub const SPECIES_FOX: usize = SPECIES_CREATURE_BASE + 2; // 67
+pub const SPECIES_DUCK: usize = SPECIES_CREATURE_BASE + 3; // 68
+pub const SPECIES_DEER: usize = SPECIES_CREATURE_BASE + 4; // 69
+pub const SPECIES_LILYPAD: usize = SPECIES_CREATURE_BASE + 5; // 70
+pub const SPECIES_TULIP_CLUSTER: usize = SPECIES_CREATURE_BASE + 6; // 71
 pub const CREATURE_SPECIES_COUNT: usize = 7;
-pub const SPECIES_VM_BASE: usize = SPECIES_CREATURE_BASE + CREATURE_SPECIES_COUNT; // 58
-pub const SPECIES_VM_HAND: usize = SPECIES_VM_BASE; // 58
-pub const SPECIES_VM_AXE: usize = SPECIES_VM_BASE + 1; // 59
-pub const SPECIES_VM_PICKAXE: usize = SPECIES_VM_BASE + 2; // 60
-pub const SPECIES_VM_STICK: usize = SPECIES_VM_BASE + 3; // 61
-pub const SPECIES_VM_LOG: usize = SPECIES_VM_BASE + 4; // 62
-pub const SPECIES_PARTICLE_CUBE: usize = SPECIES_VM_BASE + 5; // 63
-pub const SPECIES_VM_RAW_MEAT: usize = SPECIES_VM_BASE + 6; // 64
-pub const SPECIES_VM_COOKED_MEAT: usize = SPECIES_VM_BASE + 7; // 65
-pub const SPECIES_VM_IRON_ORE: usize = SPECIES_VM_BASE + 8; // 66
-pub const SPECIES_VM_IRON_INGOT: usize = SPECIES_VM_BASE + 9; // 67
+pub const SPECIES_VM_BASE: usize = SPECIES_CREATURE_BASE + CREATURE_SPECIES_COUNT; // 72
+pub const SPECIES_VM_HAND: usize = SPECIES_VM_BASE; // 72
+pub const SPECIES_VM_AXE: usize = SPECIES_VM_BASE + 1; // 73
+pub const SPECIES_VM_PICKAXE: usize = SPECIES_VM_BASE + 2; // 74
+pub const SPECIES_VM_STICK: usize = SPECIES_VM_BASE + 3; // 75
+pub const SPECIES_VM_LOG: usize = SPECIES_VM_BASE + 4; // 76
+pub const SPECIES_PARTICLE_CUBE: usize = SPECIES_VM_BASE + 5; // 77
+pub const SPECIES_VM_RAW_MEAT: usize = SPECIES_VM_BASE + 6; // 78
+pub const SPECIES_VM_COOKED_MEAT: usize = SPECIES_VM_BASE + 7; // 79
+pub const SPECIES_VM_IRON_ORE: usize = SPECIES_VM_BASE + 8; // 80
+pub const SPECIES_VM_IRON_INGOT: usize = SPECIES_VM_BASE + 9; // 81
 pub const VM_SPECIES_COUNT: usize = 10;
-pub const FLORA_SPECIES_COUNT: usize = SPECIES_VM_BASE + VM_SPECIES_COUNT; // 68
+pub const FLORA_SPECIES_COUNT: usize = SPECIES_VM_BASE + VM_SPECIES_COUNT; // 82
 pub const SPECIES_TOOL_BASE: usize = SPECIES_VM_BASE;
 pub const SPECIES_VM_ARM: usize = SPECIES_VM_HAND;
 
@@ -539,6 +550,262 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
     };
     add_crossed_billboard(SPECIES_DISTANT_TREE, 10.0, 0.45, 1.0);
     add_crossed_billboard(SPECIES_DISTANT_PINE, 12.0, 0.42, 1.0);
+
+    // 45..59: PROSEDÜREL HARİCİ DOĞA OBJELERİ (4 kaktüs, 4 kaya/taş, 4 mantar, 2 kütük/kök)
+    // Her biri deterministik tohumdan farklı boyut, dal/kol ve blok silüetiyle üretilir;
+    // arazi chunk geometrisini asla bölmez!
+    let prop_rng = |s: u64| -> Box<dyn FnMut() -> f32> {
+        let mut st = s ^ 0xA5A5_1234_5678_9ABC;
+        Box::new(move || {
+            st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((st >> 40) as f32) / ((1u32 << 24) as f32)
+        })
+    };
+
+    // 45..49: 4 Prosedürel Çöl Kaktüsü varyantı
+    for vi in 0..PROP_CACTUS_VARIANTS {
+        let vs = verts.len();
+        let is = idxs.len();
+        let base_v = vs as u32;
+        let mut rnd = prop_rng(0xCA00 + vi as u64 * 97);
+        let stem_h = 1.65 + (vi as f32) * 0.42 + rnd() * 0.35;
+        let stem_r = 0.17 + (vi % 2) as f32 * 0.03;
+        let col_main = [0.24, 0.54, 0.21];
+        let col_rib = [0.30, 0.62, 0.24];
+        let col_dark = [0.18, 0.43, 0.16];
+        // Ana gövde + üst kubbe
+        add_voxel_box(
+            &mut verts, &mut idxs, base_v, 0.0, 0.0, stem_r, stem_r, 0.0, stem_h, 0.0, 0.0,
+            0.55, 0.96, col_main, 1.0,
+        );
+        add_voxel_box(
+            &mut verts,
+            &mut idxs,
+            base_v,
+            0.0,
+            0.0,
+            stem_r * 0.72,
+            stem_r * 0.72,
+            stem_h,
+            stem_h + 0.16,
+            0.0,
+            0.0,
+            0.90,
+            1.0,
+            col_rib,
+            1.0,
+        );
+        // Kaburga çıkıntıları
+        for &(rx, rz) in &[(stem_r * 0.92, 0.0), (-stem_r * 0.92, 0.0), (0.0, stem_r * 0.92), (0.0, -stem_r * 0.92)] {
+            add_voxel_box(
+                &mut verts,
+                &mut idxs,
+                base_v,
+                rx,
+                rz,
+                0.045,
+                0.045,
+                0.08,
+                stem_h - 0.10,
+                0.0,
+                0.0,
+                0.62,
+                0.92,
+                col_dark,
+                1.0,
+            );
+        }
+        // Asimetrik 1..3 kol (her varyantta farklı sayı, yükseklik ve yön)
+        let arm_count = match vi {
+            0 => 2,
+            1 => 1,
+            2 => 3,
+            _ => 2,
+        };
+        for ai in 0..arm_count {
+            let ang = (ai as f32) * 2.15 + (vi as f32) * 0.85 + (rnd() - 0.5) * 0.4;
+            let dx = ang.cos();
+            let dz = ang.sin();
+            let ay = stem_h * (0.34 + 0.18 * ai as f32 + rnd() * 0.12);
+            let reach = 0.36 + rnd() * 0.18;
+            let arm_r = stem_r * 0.72;
+            let arm_rise = 0.48 + rnd() * 0.46;
+            // Yatay dirsek
+            add_voxel_box(
+                &mut verts,
+                &mut idxs,
+                base_v,
+                dx * reach * 0.55,
+                dz * reach * 0.55,
+                (dx.abs() * reach * 0.5).max(arm_r),
+                (dz.abs() * reach * 0.5).max(arm_r),
+                ay - arm_r * 0.8,
+                ay + arm_r * 0.8,
+                0.0,
+                0.0,
+                0.70,
+                0.90,
+                col_main,
+                1.0,
+            );
+            // Dikey kol uzantısı
+            add_voxel_box(
+                &mut verts,
+                &mut idxs,
+                base_v,
+                dx * reach,
+                dz * reach,
+                arm_r,
+                arm_r,
+                ay - arm_r * 0.6,
+                ay + arm_rise,
+                0.0,
+                0.0,
+                0.76,
+                0.98,
+                col_rib,
+                1.0,
+            );
+        }
+        // Bazı varyantların tepesinde çöl kaktüs çiçeği
+        if vi % 2 == 1 {
+            let bloom = if vi == 1 {
+                [0.95, 0.42, 0.56]
+            } else {
+                [0.98, 0.82, 0.24]
+            };
+            add_voxel_box(
+                &mut verts,
+                &mut idxs,
+                base_v,
+                0.0,
+                0.0,
+                0.075,
+                0.075,
+                stem_h + 0.14,
+                stem_h + 0.28,
+                0.0,
+                0.0,
+                0.95,
+                1.0,
+                bloom,
+                0.0,
+            );
+        }
+        finish_species(SPECIES_PROP_CACTUS_BASE + vi, vs, is, &idxs);
+    }
+
+    // 49..53: 4 Prosedürel Biyom Kayası / Taş Kütlesi varyantı
+    for vi in 0..PROP_ROCK_VARIANTS {
+        let vs = verts.len();
+        let is = idxs.len();
+        let base_v = vs as u32;
+        let mut rnd = prop_rng(0x80C4 + vi as u64 * 131);
+        let c_hi = [0.92, 0.91, 0.89];
+        let c_mid = [0.80, 0.79, 0.77];
+        let c_lo = [0.66, 0.65, 0.64];
+        match vi {
+            0 => {
+                // Kademeli çok yüzlü yuvarlak kaya öbeği
+                add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.58, 0.48, -0.10, 0.44, 0.0, 0.0, 0.62, 0.90, c_lo, 1.0);
+                add_voxel_box(&mut verts, &mut idxs, base_v, 0.06, -0.05, 0.42, 0.36, 0.36, 0.72, 0.0, 0.0, 0.78, 0.98, c_mid, 1.0);
+                add_voxel_box(&mut verts, &mut idxs, base_v, -0.12, 0.10, 0.24, 0.22, 0.62, 0.90, 0.0, 0.0, 0.86, 1.0, c_hi, 1.0);
+                add_voxel_box(&mut verts, &mut idxs, base_v, 0.46, 0.24, 0.26, 0.24, -0.08, 0.28, 0.0, 0.0, 0.65, 0.88, c_mid, 1.0);
+            }
+            1 => {
+                // İkiz kırık kaya kümesi
+                add_voxel_box(&mut verts, &mut idxs, base_v, -0.16, 0.0, 0.36, 0.42, -0.10, 0.56, 0.0, 0.0, 0.65, 0.92, c_mid, 1.0);
+                add_voxel_box(&mut verts, &mut idxs, base_v, -0.14, 0.04, 0.22, 0.26, 0.54, 0.86, 0.0, 0.0, 0.84, 1.0, c_hi, 1.0);
+                add_voxel_box(&mut verts, &mut idxs, base_v, 0.30, -0.14, 0.28, 0.28, -0.10, 0.38, 0.0, 0.0, 0.64, 0.88, c_lo, 1.0);
+                add_voxel_box(&mut verts, &mut idxs, base_v, 0.14, 0.32, 0.20, 0.18, -0.08, 0.24, 0.0, 0.0, 0.64, 0.85, c_lo, 1.0);
+            }
+            2 => {
+                // Yassı katmanlı kanyon / çöl taşı levhası
+                add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.72, 0.54, -0.10, 0.24, 0.0, 0.0, 0.62, 0.88, c_lo, 1.0);
+                add_voxel_box(&mut verts, &mut idxs, base_v, -0.08, 0.04, 0.50, 0.38, 0.22, 0.44, 0.0, 0.0, 0.76, 0.95, c_mid, 1.0);
+                add_voxel_box(&mut verts, &mut idxs, base_v, -0.16, -0.06, 0.28, 0.22, 0.42, 0.58, 0.0, 0.0, 0.86, 1.0, c_hi, 1.0);
+            }
+            _ => {
+                // Dik sivri bazalt / buzul dikiti / anıt kaya
+                let h_main = 1.15 + rnd() * 0.45;
+                add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.40, 0.40, -0.12, 0.42, 0.0, 0.0, 0.60, 0.86, c_lo, 1.0);
+                add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.26, 0.26, 0.40, h_main * 0.82, 0.0, 0.0, 0.76, 0.95, c_mid, 1.0);
+                add_voxel_box(&mut verts, &mut idxs, base_v, 0.03, -0.02, 0.14, 0.14, h_main * 0.78, h_main, 0.0, 0.0, 0.88, 1.0, c_hi, 1.0);
+                add_voxel_box(&mut verts, &mut idxs, base_v, -0.34, 0.18, 0.20, 0.20, -0.10, 0.54, 0.0, 0.0, 0.68, 0.92, c_mid, 1.0);
+            }
+        }
+        finish_species(SPECIES_PROP_ROCK_BASE + vi, vs, is, &idxs);
+    }
+
+    // 53..57: 4 Prosedürel Mantar varyantı (büyük benekli, üçlü ince, geniş bolete, yığın)
+    for vi in 0..PROP_MUSHROOM_VARIANTS {
+        let vs = verts.len();
+        let is = idxs.len();
+        let base_v = vs as u32;
+        let stem = [0.92, 0.88, 0.80];
+        let cap = [0.88, 0.24, 0.20];
+        let spot = [0.98, 0.96, 0.92];
+        match vi {
+            0 => {
+                // Büyük benekli mantar + yavru mantar
+                add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.055, 0.055, 0.0, 0.26, 0.0, 0.15, 0.62, 0.88, stem, 0.0);
+                add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.19, 0.19, 0.24, 0.36, 0.15, 0.25, 0.86, 1.0, cap, 3.0);
+                add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.12, 0.12, 0.35, 0.41, 0.22, 0.28, 0.90, 1.0, cap, 3.0);
+                add_voxel_box(&mut verts, &mut idxs, base_v, 0.08, 0.06, 0.04, 0.04, 0.35, 0.38, 0.25, 0.3, 0.95, 1.0, spot, 0.0);
+                add_voxel_box(&mut verts, &mut idxs, base_v, -0.09, -0.05, 0.035, 0.035, 0.34, 0.37, 0.25, 0.3, 0.95, 1.0, spot, 0.0);
+                add_voxel_box(&mut verts, &mut idxs, base_v, -0.18, 0.11, 0.03, 0.03, 0.0, 0.14, 0.0, 0.15, 0.64, 0.86, stem, 0.0);
+                add_voxel_box(&mut verts, &mut idxs, base_v, -0.18, 0.11, 0.09, 0.09, 0.13, 0.20, 0.15, 0.22, 0.88, 1.0, cap, 3.0);
+            }
+            1 => {
+                // Üçlü uzun ince orman mantarı
+                for &(mx, mz, mh, cr) in &[(0.0f32, 0.0f32, 0.34f32, 0.12f32), (0.12, -0.07, 0.25, 0.09), (-0.10, -0.09, 0.19, 0.075)] {
+                    add_voxel_box(&mut verts, &mut idxs, base_v, mx, mz, 0.028, 0.028, 0.0, mh, 0.0, 0.25, 0.60, 0.88, stem, 0.0);
+                    add_voxel_box(&mut verts, &mut idxs, base_v, mx, mz, cr, cr, mh - 0.02, mh + 0.08, 0.25, 0.35, 0.86, 1.0, cap, 3.0);
+                }
+            }
+            2 => {
+                // Geniş kalın gövdeli çörek (bolete) mantarı
+                add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.085, 0.085, 0.0, 0.18, 0.0, 0.1, 0.64, 0.88, stem, 0.0);
+                add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.22, 0.22, 0.16, 0.29, 0.1, 0.2, 0.86, 1.0, cap, 3.0);
+                add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.14, 0.14, 0.28, 0.34, 0.15, 0.22, 0.90, 1.0, cap, 3.0);
+            }
+            _ => {
+                // 4'lü küçük parıltılı/doğal mantar demeti
+                for &(mx, mz, mh, cr) in &[(0.0, 0.0, 0.22, 0.095), (0.11, 0.08, 0.16, 0.07), (-0.09, 0.09, 0.18, 0.08), (-0.04, -0.10, 0.13, 0.06)] {
+                    add_voxel_box(&mut verts, &mut idxs, base_v, mx, mz, 0.024, 0.024, 0.0, mh, 0.0, 0.15, 0.62, 0.86, stem, 0.0);
+                    add_voxel_box(&mut verts, &mut idxs, base_v, mx, mz, cr, cr, mh - 0.01, mh + 0.06, 0.15, 0.22, 0.88, 1.0, cap, 3.0);
+                }
+            }
+        }
+        finish_species(SPECIES_PROP_MUSHROOM_BASE + vi, vs, is, &idxs);
+    }
+
+    // 57..59: 2 Prosedürel Devrik Kütük / Yosunlu Kök varyantı
+    for vi in 0..PROP_LOG_VARIANTS {
+        let vs = verts.len();
+        let is = idxs.len();
+        let base_v = vs as u32;
+        let bark = [0.36, 0.24, 0.14];
+        let heart = [0.62, 0.44, 0.25];
+        let moss = [0.28, 0.50, 0.20];
+        if vi == 0 {
+            // Yatay yosunlu devrik kütük
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 1.15, 0.24, -0.06, 0.40, 0.0, 0.0, 0.58, 0.86, bark, 1.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 1.17, 0.16, 0.04, 0.30, 0.0, 0.0, 0.74, 0.90, heart, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, -0.25, 0.02, 0.48, 0.18, 0.38, 0.46, 0.0, 0.0, 0.86, 0.98, moss, 1.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.45, -0.04, 0.32, 0.15, 0.38, 0.45, 0.0, 0.0, 0.86, 0.98, moss, 1.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.38, 0.28, 0.08, 0.14, 0.18, 0.42, 0.0, 0.0, 0.72, 0.90, bark, 1.0);
+        } else {
+            // Eski ağaç kökü / kovuklu kütük
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.36, 0.36, -0.08, 0.56, 0.0, 0.0, 0.62, 0.90, bark, 1.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.24, 0.24, 0.54, 0.60, 0.0, 0.0, 0.78, 0.94, heart, 0.0);
+            for &(rx, rz) in &[(0.38, 0.10), (-0.38, -0.08), (0.08, 0.38), (-0.10, -0.38)] {
+                add_voxel_box(&mut verts, &mut idxs, base_v, rx, rz, 0.18, 0.14, -0.08, 0.22, 0.0, 0.0, 0.64, 0.86, bark, 1.0);
+            }
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.28, 0.22, 0.12, 0.10, 0.22, 0.32, 0.0, 0.0, 0.88, 1.0, moss, 1.0);
+        }
+        finish_species(SPECIES_PROP_LOG_BASE + vi, vs, is, &idxs);
+    }
 
     // 45: TEK PARÇA 1 m × 1 m × 1 m ATOMİK BLOK / IŞIK BLOĞU (`SPECIES_OBJ_CUBE`)
     {
@@ -1196,10 +1463,12 @@ mod tests {
     fn test_flora_atlas_species_layout_for_10_trees() {
         assert_eq!(TREE_KIND_COUNT, 10);
         assert_eq!(TREE_ATLAS_SLOTS, 30);
-        assert_eq!(SPECIES_OBJ_BASE, 45);
-        assert_eq!(SPECIES_CREATURE_BASE, 51);
-        assert_eq!(SPECIES_VM_BASE, 58);
-        assert_eq!(FLORA_SPECIES_COUNT, 68);
+        assert_eq!(SPECIES_PROP_BASE, 45);
+        assert_eq!(PROP_SPECIES_COUNT, 14);
+        assert_eq!(SPECIES_OBJ_BASE, 59);
+        assert_eq!(SPECIES_CREATURE_BASE, 65);
+        assert_eq!(SPECIES_VM_BASE, 72);
+        assert_eq!(FLORA_SPECIES_COUNT, 82);
     }
 
     #[test]

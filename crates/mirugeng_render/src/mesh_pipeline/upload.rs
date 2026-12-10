@@ -9,9 +9,9 @@ use crate::context::{VulkanContext, FRAMES_IN_FLIGHT};
 use crate::flora::{
     build_flora_mesh_atlas, FloraInstance, FloraMeshRange, FloraVertex, FLORA_SPECIES_COUNT,
     SPECIES_BIRD, SPECIES_BOULDER, SPECIES_BUSH, SPECIES_CACTUS, SPECIES_CORAL,
-    SPECIES_DISTANT_PINE, SPECIES_DISTANT_TREE, SPECIES_FIREFLY, SPECIES_FISH, SPECIES_FLOWER,
-    SPECIES_GRASS, SPECIES_JUNGLE, SPECIES_KELP, SPECIES_OAK, SPECIES_CREATURE_BASE,
-    SPECIES_OBJ_BASE, SPECIES_PINE, SPECIES_TREE_BASE, TREE_ATLAS_SLOTS,
+    SPECIES_CREATURE_BASE, SPECIES_DISTANT_PINE, SPECIES_DISTANT_TREE, SPECIES_FIREFLY,
+    SPECIES_FISH, SPECIES_FLOWER, SPECIES_GRASS, SPECIES_JUNGLE, SPECIES_KELP, SPECIES_OAK,
+    SPECIES_OBJ_BASE, SPECIES_PINE, SPECIES_PROP_BASE, SPECIES_TREE_BASE, TREE_ATLAS_SLOTS,
 };
 use crate::hud::HUD_BYTES;
 
@@ -131,7 +131,7 @@ impl VoxelMeshPipeline {
             if take == 0 {
                 return;
             }
-            let (pad_xz, pad_y_top) = if sp >= SPECIES_TREE_BASE
+            let (pad_xz, pad_y_top) = if (sp >= SPECIES_TREE_BASE && sp < SPECIES_PROP_BASE)
                 || matches!(
                     sp,
                     SPECIES_PINE
@@ -141,6 +141,8 @@ impl VoxelMeshPipeline {
                         | SPECIES_DISTANT_PINE
                 ) {
                 (14.0f32, 34.0f32)
+            } else if sp >= SPECIES_PROP_BASE && sp < SPECIES_OBJ_BASE {
+                (3.0f32, 6.0f32)
             } else if sp == SPECIES_BIRD {
                 (12.0f32, 6.0f32)
             } else {

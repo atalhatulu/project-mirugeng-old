@@ -8,8 +8,9 @@ use crate::terrain_noise::{
     sample_landscape_height_m, sample_planet_climate,
 };
 
-/// Gerçek 12.5 cm / 25 cm voksel çimen, çiçek, taş/kaya üretimi aktif.
-const ENABLE_FLORA_AND_TREES: bool = true;
+/// Taş, kaktüs, mantar ve ağaç gibi yüzey nesneleri artık arazi chunk'larına gömülmez;
+/// arazi mesh'ini bölmeden bağımsız prosedürel GPU-instanced sistemde (`flora_gen`) çizilir.
+const ENABLE_FLORA_AND_TREES: bool = false;
 /// Prosedürel ağaçlar artık arazi chunk'larına gömülmez; chunk'tan bağımsız çok-LOD'lu instanced sistemde çizilir.
 const ENABLE_TERRAIN_TREES: bool = false;
 /// Düz dikey şelale perdesi şimdilik kapalı (gerçek dinamik sıvı akışı eklendiğinde açılacak).
@@ -690,7 +691,10 @@ pub fn generate_landscape_chunk_ex(
                     let tb1 = corner_clim[2].1 + (corner_clim[3].1 - corner_clim[2].1) * tx_c;
                     let tb = tb0 + (tb1 - tb0) * tz_c;
                     let alt_above = (surf_h - LANDSCAPE_WATER_Y_M).max(0.0);
-                    let temp = (tb - alt_above / 2600.0).clamp(0.0, 1.0);
+                    // Alçak/orta tepelerde (<= 180 m) yükseklik yüzünden biyom şeritlenmesini önle;
+                    // yalnızca gerçek yüksek dağ zirveleri serinlesin.
+                    let high_alt = (alt_above - 180.0).max(0.0);
+                    let temp = (tb - high_alt / 1400.0).clamp(0.0, 1.0);
 
                     let m0 = corner_clim[0].2 + (corner_clim[1].2 - corner_clim[0].2) * tx_c;
                     let m1 = corner_clim[2].2 + (corner_clim[3].2 - corner_clim[2].2) * tx_c;
@@ -823,15 +827,13 @@ pub fn generate_landscape_chunk_ex(
                             } else {
                                 material::WET_GRAVEL
                             }
-                        } else if slope > 1.25 || surf_h > 440.0 || depth > surf_thick.max(2.0) {
+                        } else if slope > 1.48 || surf_h > 440.0 || depth > surf_thick.max(2.0) {
                             let strata = (wy * 0.18 + (wx + wz) * 0.012).sin();
                             if biome_c == BiomeId::Badlands && surf_h < 420.0 && depth < 24.0 {
-                                let band = (wy * 0.42 + (wx * 0.02 + wz * 0.02).sin() * 1.4).sin()
-                                    * 3.0
-                                    + (wy * 0.14).cos() * 2.0;
-                                if band > 1.65 {
-                                    material::SAND
-                                } else if band < -2.1 {
+                                let band = (wy * 0.36 + (wx * 0.014 + wz * 0.014).sin() * 1.1).sin()
+                                    * 2.4
+                                    + (wy * 0.12).cos() * 1.4;
+                                if band < -1.8 {
                                     material::DIRT
                                 } else {
                                     material::RED_SANDSTONE
@@ -902,18 +904,7 @@ pub fn generate_landscape_chunk_ex(
                                 }
                                 BiomeId::Savanna => material::SAVANNA_GRASS,
                                 BiomeId::Desert => material::SAND,
-                                BiomeId::Badlands => {
-                                    if slope < 0.38
-                                        && rock_moss_patch > 0.22
-                                        && surf_h > local_water_y + 6.0
-                                    {
-                                        material::SAVANNA_GRASS
-                                    } else if slope < 0.25 && rock_moss_patch < -0.35 {
-                                        material::SAND
-                                    } else {
-                                        material::RED_SANDSTONE
-                                    }
-                                }
+                                BiomeId::Badlands => material::RED_SANDSTONE,
                                 BiomeId::Tundra => material::TUNDRA_GROUND,
                                 BiomeId::Volcanic => material::BASALT,
                             }

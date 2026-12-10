@@ -53,7 +53,7 @@ pub fn classify_biome(abs_lat: f32, temp: f32, moisture: f32) -> BiomeId {
     }
 }
 
-/// Biyom sınırlarında sert çizgiler yerine yumuşak geçişli (dithered) biyom seçimi.
+/// Biyom sınırlarında 20-30 m'lik beneklenmeler yerine geniş (~220 m) makro kıvrımlı geçişli biyom seçimi.
 #[inline]
 pub fn classify_biome_dithered(
     abs_lat: f32,
@@ -63,8 +63,8 @@ pub fn classify_biome_dithered(
     wz: f32,
     seed: u64,
 ) -> BiomeId {
-    let dt = (crate::terrain_noise::vnoise2(wx * 0.032, wz * 0.032, seed ^ 0xB10E) - 0.5) * 0.075;
-    let dm = (crate::terrain_noise::vnoise2(wx * 0.028, wz * 0.028, seed ^ 0xB10F) - 0.5) * 0.095;
+    let dt = (crate::terrain_noise::vnoise2(wx * 0.0042, wz * 0.0042, seed ^ 0xB10E) - 0.5) * 0.026;
+    let dm = (crate::terrain_noise::vnoise2(wx * 0.0038, wz * 0.0038, seed ^ 0xB10F) - 0.5) * 0.032;
     classify_biome(
         abs_lat,
         (temp + dt).clamp(0.0, 1.0),

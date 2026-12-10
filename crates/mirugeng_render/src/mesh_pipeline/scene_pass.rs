@@ -6,8 +6,8 @@ use glam::{DVec3, Vec4};
 
 use crate::context::VulkanContext;
 use crate::flora::{
-    FLORA_SPECIES_COUNT, SPECIES_CREATURE_BASE, SPECIES_OBJ_BASE, SPECIES_TREE_BASE,
-    SPECIES_VM_BASE, TREE_LOD_COUNT,
+    FLORA_SPECIES_COUNT, SPECIES_CREATURE_BASE, SPECIES_OBJ_BASE, SPECIES_PROP_BASE,
+    SPECIES_TREE_BASE, SPECIES_VM_BASE, TREE_LOD_COUNT,
 };
 
 use super::culling::{aabb_in_frustum, curved_cull_aabb, MeshFrameStats};
@@ -223,13 +223,16 @@ impl VoxelMeshPipeline {
                     let is_vm = sp >= SPECIES_VM_BASE;
                     let is_creature_extra = sp >= SPECIES_CREATURE_BASE && !is_vm;
                     let is_obj = sp >= SPECIES_OBJ_BASE && sp < SPECIES_CREATURE_BASE;
-                    let is_tree = sp >= SPECIES_TREE_BASE && sp < SPECIES_OBJ_BASE;
+                    let is_prop = sp >= SPECIES_PROP_BASE && sp < SPECIES_OBJ_BASE;
+                    let is_tree = sp >= SPECIES_TREE_BASE && sp < SPECIES_PROP_BASE;
                     let fade_dist = if is_obj {
                         1200.0
                     } else if is_vm {
                         120.0
                     } else if is_creature_extra {
                         180.0
+                    } else if is_prop {
+                        260.0
                     } else if is_tree {
                         620.0
                     } else {
@@ -522,7 +525,8 @@ impl VoxelMeshPipeline {
                     .max(self.last_weather_params[1] * 0.85)
                     .clamp(0.0, 1.0);
                 let cloud_push = MeshPushConstants {
-                    origin_scale: [cloud_mode as f32, 460.0, 760.0, 0.62 + overcast * 0.26],
+                    // Bulut katmanını maksimum dağ sınırına (~424 m) yaklaştır: 335..520 m
+                    origin_scale: [cloud_mode as f32, 335.0, 520.0, 0.62 + overcast * 0.26],
                     cascade_pad: [0; 4],
                 };
                 ctx.device.cmd_push_constants(

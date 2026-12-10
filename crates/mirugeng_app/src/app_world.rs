@@ -12,7 +12,7 @@ use mirugeng_voxel::{
     InfiniteChunkStreamer, VoxelVertex, LANDSCAPE_WATER_Y_M,
 };
 
-use crate::spawn::{ensure_safe_spawn_above_world, find_scenic_spawn};
+use crate::spawn::{ensure_safe_spawn_above_world, find_random_planet_spawn, find_scenic_spawn};
 use crate::start_menu::StartScreen;
 use crate::world_gen::build_landscape_parallel_with_progress;
 use crate::world_save::{
@@ -96,6 +96,31 @@ impl MirugengApp {
         self.hovered_menu_idx = None;
         self.hovered_landing = None;
         self.start_async_world_load(self.seed, true, true);
+    }
+
+    /// Zar ikonu (Rastgele Dünya) tıklandığında rastgele tohum + rastgele konumla hemen yeni dünya başlatır.
+    pub(crate) fn launch_random_world(&mut self) {
+        let new_seed = self.next_random_seed();
+        self.seed = new_seed;
+        self.new_world_cfg = mirugeng_voxel::WorldGenConfig::default();
+        mirugeng_voxel::set_active_world_gen_config(self.new_world_cfg);
+        let spawn_feet = find_random_planet_spawn(new_seed);
+        self.player.feet_pos = spawn_feet.as_dvec3();
+        self.player.yaw = ((new_seed % 360) as f32).to_radians();
+        self.player.pitch = -0.08;
+        self.player.vel_y = 0.0;
+        self.player.glide_vel = Vec3::ZERO;
+        self.player.grounded = false;
+        self.player.glide_mode = false;
+        self.player.fly_mode = false;
+        let short_tag = (new_seed % 9000) + 1000;
+        self.world_name = format!("RASTGELE-{short_tag}");
+        self.world_slug = sanitize_slug(&self.world_name);
+        self.new_name_buf = self.world_name.clone();
+        self.new_seed_buf = new_seed.to_string();
+        self.hovered_menu_idx = None;
+        self.hovered_landing = None;
+        self.start_async_world_load(new_seed, true, true);
     }
 
     pub(crate) fn load_saved_world(&mut self, w: SavedWorld) {
