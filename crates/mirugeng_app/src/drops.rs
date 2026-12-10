@@ -5,8 +5,9 @@ use std::f32::consts::PI;
 
 use glam::{DVec3, Vec3};
 use mirugeng_render::flora::{
-    FloraInstance, FLORA_SPECIES_COUNT, SPECIES_PARTICLE_CUBE, SPECIES_VM_AXE, SPECIES_VM_HAND,
-    SPECIES_VM_LOG, SPECIES_VM_PICKAXE, SPECIES_VM_STICK,
+    FloraInstance, FLORA_SPECIES_COUNT, SPECIES_PARTICLE_CUBE, SPECIES_VM_AXE,
+    SPECIES_VM_COOKED_MEAT, SPECIES_VM_HAND, SPECIES_VM_IRON_INGOT, SPECIES_VM_IRON_ORE,
+    SPECIES_VM_LOG, SPECIES_VM_PICKAXE, SPECIES_VM_RAW_MEAT, SPECIES_VM_STICK,
 };
 use mirugeng_voxel::sample_landscape_height_m;
 
@@ -639,6 +640,10 @@ impl WorldEffects {
             ItemKind::WoodPickaxe | ItemKind::StonePickaxe | ItemKind::IronPickaxe => {
                 SPECIES_VM_PICKAXE
             }
+            ItemKind::RawMeat => SPECIES_VM_RAW_MEAT,
+            ItemKind::CookedMeat => SPECIES_VM_COOKED_MEAT,
+            ItemKind::IronOre => SPECIES_VM_IRON_ORE,
+            ItemKind::IronIngot => SPECIES_VM_IRON_INGOT,
             _ => kind.species_idx(),
         }
     }
@@ -646,7 +651,12 @@ impl WorldEffects {
     #[inline]
     fn item_tint_rgb(kind: ItemKind) -> [f32; 3] {
         match kind {
-            ItemKind::Log | ItemKind::Stick => [1.0, 1.0, 1.0],
+            ItemKind::Log
+            | ItemKind::Stick
+            | ItemKind::RawMeat
+            | ItemKind::CookedMeat
+            | ItemKind::IronOre
+            | ItemKind::IronIngot => [1.0, 1.0, 1.0],
             _ => kind.rgb(),
         }
     }
@@ -692,6 +702,10 @@ impl WorldEffects {
                 | ItemKind::StonePickaxe
                 | ItemKind::IronPickaxe
                 | ItemKind::Stick => 0.36,
+                ItemKind::RawMeat
+                | ItemKind::CookedMeat
+                | ItemKind::IronOre
+                | ItemKind::IronIngot => 0.44,
                 ItemKind::Log => 0.32,
                 _ => 0.28,
             };
@@ -737,6 +751,10 @@ impl WorldEffects {
                         | ItemKind::StonePickaxe
                         | ItemKind::IronPickaxe
                         | ItemKind::Stick
+                        | ItemKind::RawMeat
+                        | ItemKind::CookedMeat
+                        | ItemKind::IronOre
+                        | ItemKind::IronIngot
                 )
             );
             let is_torch_or_lamp = matches!(

@@ -11,3 +11,4 @@ winit = { workspace = true }
 glam = { workspace = true }
 gpu-allocator = { workspace = true }
 bytemuck = { workspace = true }
+png = { workspace = true }

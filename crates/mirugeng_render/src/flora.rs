@@ -2,6 +2,11 @@
 
 use bytemuck::{Pod, Zeroable};
 
+use crate::sprite_extrude::{
+    builtin_cooked_meat_sprite, builtin_iron_ingot_sprite, builtin_iron_ore_sprite,
+    builtin_raw_meat_sprite, load_png_sprite, mesh_sprite_to_flora, SpriteExtrudeConfig,
+    SpriteImage,
+};
 use crate::vox_loader::{load_vox_file, mesh_vox_to_flora, VoxMeshConfig, VoxModel};
 
 pub const SPECIES_TREE_BASE: usize = 15;
@@ -32,8 +37,12 @@ pub const SPECIES_VM_PICKAXE: usize = SPECIES_VM_BASE + 2; // 49
 pub const SPECIES_VM_STICK: usize = SPECIES_VM_BASE + 3; // 50
 pub const SPECIES_VM_LOG: usize = SPECIES_VM_BASE + 4; // 51
 pub const SPECIES_PARTICLE_CUBE: usize = SPECIES_VM_BASE + 5; // 52
-pub const VM_SPECIES_COUNT: usize = 6;
-pub const FLORA_SPECIES_COUNT: usize = SPECIES_VM_BASE + VM_SPECIES_COUNT; // 53
+pub const SPECIES_VM_RAW_MEAT: usize = SPECIES_VM_BASE + 6; // 53
+pub const SPECIES_VM_COOKED_MEAT: usize = SPECIES_VM_BASE + 7; // 54
+pub const SPECIES_VM_IRON_ORE: usize = SPECIES_VM_BASE + 8; // 55
+pub const SPECIES_VM_IRON_INGOT: usize = SPECIES_VM_BASE + 9; // 56
+pub const VM_SPECIES_COUNT: usize = 10;
+pub const FLORA_SPECIES_COUNT: usize = SPECIES_VM_BASE + VM_SPECIES_COUNT; // 57
 pub const SPECIES_TOOL_BASE: usize = SPECIES_VM_BASE;
 pub const SPECIES_VM_ARM: usize = SPECIES_VM_HAND;
 
@@ -177,6 +186,34 @@ fn try_load_vox(filename: &str) -> Option<VoxModel> {
     None
 }
 
+/// `assets/sprites/<filename>` 2B PNG piksel çizimini diskten arayıp yükler.
+fn try_load_sprite(filename: &str) -> Option<SpriteImage> {
+    let candidates = [
+        std::path::PathBuf::from("assets/sprites").join(filename),
+        std::path::PathBuf::from("../../assets/sprites").join(filename),
+    ];
+    for p in &candidates {
+        if p.exists() {
+            if let Ok(img) = load_png_sprite(p) {
+                return Some(img);
+            }
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for up in [dir.to_path_buf(), dir.join("../..")] {
+                let p = up.join("assets/sprites").join(filename);
+                if p.exists() {
+                    if let Ok(img) = load_png_sprite(&p) {
+                        return Some(img);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 fn fox_limb_wind(_cidx: u8, x: f32, y: f32, z: f32) -> f32 {
     if y < 0.24 {
         if (x > 0.0) == (z > 0.0) {
@@ -209,6 +246,7 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
     let mut idxs = Vec::with_capacity(8192);
     let mut ranges = [FloraMeshRange::default(); FLORA_SPECIES_COUNT];
     let mut vox_loaded_count = 0usize;
+    let mut sprite_loaded_count = 0usize;
 
     let mut finish_species = |sp: usize, v_start: usize, i_start: usize, idxs: &Vec<u32>| {
         ranges[sp] = FloraMeshRange {
@@ -901,12 +939,26 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_VM_HAND, vs, is, &idxs);
     }
 
-    // 48: 3B MİKRO-VOKSEL BALTA (`SPECIES_VM_AXE`: `axe.vox` veya yordamsal yedek)
+    // 48: 3B MİKRO-VOKSEL BALTA (`SPECIES_VM_AXE`: `assets/sprites/axe.png` > `axe.vox` > yordamsal)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        if let Some(vox) = try_load_vox("axe.vox") {
+        if let Some(sp) = try_load_sprite("axe.png") {
+            let ps = (0.72 / sp.height.max(1) as f32).clamp(0.015, 0.055);
+            mesh_sprite_to_flora(
+                &sp,
+                SpriteExtrudeConfig {
+                    pixel_size: ps,
+                    thickness: ps,
+                    ..SpriteExtrudeConfig::default()
+                },
+                &mut verts,
+                &mut idxs,
+                base_v,
+            );
+            sprite_loaded_count += 1;
+        } else if let Some(vox) = try_load_vox("axe.vox") {
             mesh_vox_to_flora(
                 &vox,
                 VoxMeshConfig {
@@ -943,12 +995,26 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_VM_AXE, vs, is, &idxs);
     }
 
-    // 49: 3B MİKRO-VOKSEL KAZMA (`SPECIES_VM_PICKAXE`: `pickaxe.vox` veya yordamsal yedek)
+    // 49: 3B MİKRO-VOKSEL KAZMA (`SPECIES_VM_PICKAXE`: `assets/sprites/pickaxe.png` > `pickaxe.vox` > yordamsal)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        if let Some(vox) = try_load_vox("pickaxe.vox") {
+        if let Some(sp) = try_load_sprite("pickaxe.png") {
+            let ps = (0.72 / sp.height.max(1) as f32).clamp(0.015, 0.055);
+            mesh_sprite_to_flora(
+                &sp,
+                SpriteExtrudeConfig {
+                    pixel_size: ps,
+                    thickness: ps,
+                    ..SpriteExtrudeConfig::default()
+                },
+                &mut verts,
+                &mut idxs,
+                base_v,
+            );
+            sprite_loaded_count += 1;
+        } else if let Some(vox) = try_load_vox("pickaxe.vox") {
             mesh_vox_to_flora(
                 &vox,
                 VoxMeshConfig {
@@ -986,17 +1052,33 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_VM_PICKAXE, vs, is, &idxs);
     }
 
-    // 50: 3B MİKRO-VOKSEL ÇUBUK (`SPECIES_VM_STICK`: ince ahşap dal)
+    // 50: 3B MİKRO-VOKSEL ÇUBUK (`SPECIES_VM_STICK`: `assets/sprites/stick.png` veya yordamsal dal)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        let wood_lo = [0.56, 0.36, 0.18];
-        let wood_hi = [0.64, 0.43, 0.22];
-        let knot = [0.40, 0.25, 0.13];
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.032, 0.032, 0.0, 0.36, 0.0, 0.0, 0.92, 0.98, wood_lo, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, 0.012, 0.008, 0.028, 0.028, 0.34, 0.68, 0.0, 0.0, 0.94, 1.0, wood_hi, 0.0);
-        add_voxel_box(&mut verts, &mut idxs, base_v, -0.032, 0.0, 0.018, 0.018, 0.42, 0.48, 0.0, 0.0, 0.93, 0.98, knot, 0.0);
+        if let Some(sp) = try_load_sprite("stick.png") {
+            let ps = (0.68 / sp.height.max(1) as f32).clamp(0.015, 0.055);
+            mesh_sprite_to_flora(
+                &sp,
+                SpriteExtrudeConfig {
+                    pixel_size: ps,
+                    thickness: ps,
+                    ..SpriteExtrudeConfig::default()
+                },
+                &mut verts,
+                &mut idxs,
+                base_v,
+            );
+            sprite_loaded_count += 1;
+        } else {
+            let wood_lo = [0.56, 0.36, 0.18];
+            let wood_hi = [0.64, 0.43, 0.22];
+            let knot = [0.40, 0.25, 0.13];
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.0, 0.0, 0.032, 0.032, 0.0, 0.36, 0.0, 0.0, 0.92, 0.98, wood_lo, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, 0.012, 0.008, 0.028, 0.028, 0.34, 0.68, 0.0, 0.0, 0.94, 1.0, wood_hi, 0.0);
+            add_voxel_box(&mut verts, &mut idxs, base_v, -0.032, 0.0, 0.018, 0.018, 0.42, 0.48, 0.0, 0.0, 0.93, 0.98, knot, 0.0);
+        }
         finish_species(SPECIES_VM_STICK, vs, is, &idxs);
     }
 
@@ -1061,8 +1143,46 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         finish_species(SPECIES_PARTICLE_CUBE, vs, is, &idxs);
     }
 
+    // 53..56: 2B Piksel Sprite -> 3B Kabartmalı (Extruded) Eşyalar (`assets/sprites/<ad>.png` veya yerleşik 16x16)
+    let sprite_items: [(usize, &str, fn() -> SpriteImage); 4] = [
+        (SPECIES_VM_RAW_MEAT, "raw_meat.png", builtin_raw_meat_sprite),
+        (SPECIES_VM_COOKED_MEAT, "cooked_meat.png", builtin_cooked_meat_sprite),
+        (SPECIES_VM_IRON_ORE, "iron_ore.png", builtin_iron_ore_sprite),
+        (SPECIES_VM_IRON_INGOT, "iron_ingot.png", builtin_iron_ingot_sprite),
+    ];
+    for (sp_id, fname, fallback_fn) in sprite_items {
+        let vs = verts.len();
+        let is = idxs.len();
+        let base_v = vs as u32;
+        let img = if let Some(loaded) = try_load_sprite(fname) {
+            sprite_loaded_count += 1;
+            loaded
+        } else {
+            fallback_fn()
+        };
+        let ps = (0.58 / img.height.max(1) as f32).clamp(0.015, 0.050);
+        mesh_sprite_to_flora(
+            &img,
+            SpriteExtrudeConfig {
+                pixel_size: ps,
+                thickness: ps * 1.15,
+                ..SpriteExtrudeConfig::default()
+            },
+            &mut verts,
+            &mut idxs,
+            base_v,
+        );
+        finish_species(sp_id, vs, is, &idxs);
+    }
+
     if vox_loaded_count > 0 {
         println!("[Mirugeng] {} adet .vox modeli yuklendi (assets/models/)", vox_loaded_count);
+    }
+    if sprite_loaded_count > 0 {
+        println!(
+            "[Mirugeng] {} adet 2B->3B kabartmali sprite yuklendi (assets/sprites/)",
+            sprite_loaded_count
+        );
     }
 
     (verts, idxs, ranges)
@@ -1082,6 +1202,10 @@ mod tests {
             SPECIES_VM_AXE,
             SPECIES_VM_PICKAXE,
             SPECIES_VM_LOG,
+            SPECIES_VM_RAW_MEAT,
+            SPECIES_VM_COOKED_MEAT,
+            SPECIES_VM_IRON_ORE,
+            SPECIES_VM_IRON_INGOT,
         ] {
             assert!(
                 ranges[sp].index_count > 0,

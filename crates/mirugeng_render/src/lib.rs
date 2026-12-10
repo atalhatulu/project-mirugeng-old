@@ -9,6 +9,7 @@ pub mod context;
 pub mod flora;
 pub mod hud;
 pub mod mesh_pipeline;
+pub mod sprite_extrude;
 pub mod vox_loader;
 
 pub use camera_3d::{AmbientLight, Camera3D, DirectionalLight};
