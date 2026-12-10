@@ -318,13 +318,13 @@ pub(crate) fn sample_tree_dims(
     let lean_z = (rng_f32(&mut rng) - 0.5) * 0.14;
 
     let (trunk_mat, leaf_mat, h_min, h_max, base_r): (u8, u8, f32, f32, f32) = match kind {
-        ProcTreeKind::Oak => (material::WOOD, material::LEAVES, 9.0, 14.2, 0.64),
-        ProcTreeKind::Birch => (material::BIRCH_WOOD, material::BIRCH_LEAVES, 8.0, 12.4, 0.38),
-        ProcTreeKind::AutumnOak => (material::WOOD, material::AUTUMN_LEAVES, 8.4, 13.4, 0.58),
-        ProcTreeKind::WeepingWillow => (material::WOOD, material::LEAVES, 8.6, 12.6, 0.66),
-        ProcTreeKind::Pine => (material::WOOD, material::LEAVES, 9.8, 15.6, 0.54),
-        ProcTreeKind::Jungle => (material::WOOD, material::LEAVES, 12.4, 17.6, 0.80),
-        ProcTreeKind::Acacia => (material::WOOD, material::LEAVES, 7.0, 10.6, 0.50),
+        ProcTreeKind::Oak => (material::WOOD, material::LEAVES, 7.6, 11.4, 0.68),
+        ProcTreeKind::Birch => (material::BIRCH_WOOD, material::BIRCH_LEAVES, 7.4, 11.2, 0.40),
+        ProcTreeKind::AutumnOak => (material::WOOD, material::AUTUMN_LEAVES, 7.4, 11.0, 0.62),
+        ProcTreeKind::WeepingWillow => (material::WOOD, material::LEAVES, 7.6, 11.2, 0.68),
+        ProcTreeKind::Pine => (material::WOOD, material::LEAVES, 9.4, 14.6, 0.56),
+        ProcTreeKind::Jungle => (material::WOOD, material::LEAVES, 9.2, 13.8, 0.82),
+        ProcTreeKind::Acacia => (material::WOOD, material::LEAVES, 6.8, 10.2, 0.52),
     };
 
     let height = h_min + rng_f32(&mut rng) * (h_max - h_min);
@@ -347,11 +347,11 @@ pub fn build_tree_skeleton(kind: ProcTreeKind, tree_seed: u64, voxel_m: f32) -> 
 
     // 1. Kıvrımlı ana gövde (5 segment)
     let trunk_top_frac = match kind {
-        ProcTreeKind::Pine => 0.92,
-        ProcTreeKind::Birch => 0.84,
-        ProcTreeKind::Jungle => 0.76,
+        ProcTreeKind::Pine => 0.90,
+        ProcTreeKind::Birch => 0.78,
+        ProcTreeKind::Jungle => 0.64,
         ProcTreeKind::Acacia => 0.54,
-        _ => 0.64,
+        _ => 0.56,
     };
     let wiggle_amp = match kind {
         ProcTreeKind::Pine => 0.16,
@@ -525,9 +525,9 @@ pub fn build_tree_skeleton(kind: ProcTreeKind, tree_seed: u64, voxel_m: f32) -> 
         for bi in 0..branch_cnt {
             let bf = bi as f32 / branch_cnt.max(1) as f32;
             let start_y = match kind {
-                ProcTreeKind::Jungle => trunk_tip.y * (0.64 + bf * 0.34),
-                ProcTreeKind::Acacia => trunk_tip.y * (0.58 + bf * 0.38),
-                _ => trunk_tip.y * (0.42 + bf * 0.52),
+                ProcTreeKind::Jungle => trunk_tip.y * (0.44 + bf * 0.46),
+                ProcTreeKind::Acacia => trunk_tip.y * (0.56 + bf * 0.38),
+                _ => trunk_tip.y * (0.36 + bf * 0.50),
             };
             let f_t = (start_y / (height * trunk_top_frac)).clamp(0.0, 1.0);
             let start = Vec3::new(
@@ -658,24 +658,24 @@ pub fn build_tree_skeleton(kind: ProcTreeKind, tree_seed: u64, voxel_m: f32) -> 
                             }
                         }
                         ProcTreeKind::Jungle => {
-                            // Yağmur Ormanı Ağacı: geniş çok katmanlı şemsiye taç + seyrek sarkan sarmaşıklar
-                            let rx = 1.12 + rng_f32(&mut rng) * 0.48;
-                            let rz = rx * (0.66 + rng_f32(&mut rng) * 0.24);
-                            let ry = 0.34 + rng_f32(&mut rng) * 0.16;
+                            // Gür Kubbeli Orman Ağacı: dolgun, katmanlı, doğal hacimli yaprak kümeleri
+                            let rx = 1.28 + rng_f32(&mut rng) * 0.52;
+                            let rz = rx * (0.76 + rng_f32(&mut rng) * 0.22);
+                            let ry = 0.78 + rng_f32(&mut rng) * 0.36;
                             push_shelf(
-                                tw_tip + tw_dir * 0.24 + Vec3::Y * (0.28 + rng_f32(&mut rng) * 0.18),
+                                tw_tip + tw_dir * 0.20 + Vec3::Y * (0.34 + rng_f32(&mut rng) * 0.24),
                                 tw_dir,
                                 Vec3::Y,
                                 rx,
                                 ry,
                                 rz,
-                                0.10,
+                                0.14,
                             );
-                            if rng_f32(&mut rng) > 0.52 {
+                            if rng_f32(&mut rng) > 0.62 {
                                 let vine_seed = 900 + (bi as i32) * 29 + (tw_i as i32) * 17;
                                 willow_strands.push((
                                     tw_tip + Vec3::Y * 0.1,
-                                    2.2 + rng_f32(&mut rng) * 3.0,
+                                    1.8 + rng_f32(&mut rng) * 2.4,
                                     vine_seed,
                                 ));
                             }
@@ -696,33 +696,33 @@ pub fn build_tree_skeleton(kind: ProcTreeKind, tree_seed: u64, voxel_m: f32) -> 
                             );
                         }
                         ProcTreeKind::Oak | ProcTreeKind::AutumnOak => {
-                            // Meşe & Sonbahar Meşesi: dal yönüne uzanan, üstü yassılaşmış, kenarları girintili geniş yaprak rafları
-                            let rx = 0.88 + rng_f32(&mut rng) * 0.42;
-                            let rz = rx * (0.58 + rng_f32(&mut rng) * 0.28);
-                            let ry = 0.30 + rng_f32(&mut rng) * 0.14;
+                            // Meşe & Sonbahar Meşesi: dolgun kubbeli, birbirine yaslanan gür yaprak öbekleri
+                            let rx = 1.12 + rng_f32(&mut rng) * 0.48;
+                            let rz = rx * (0.76 + rng_f32(&mut rng) * 0.22);
+                            let ry = 0.72 + rng_f32(&mut rng) * 0.34;
                             push_shelf(
-                                tw_tip + tw_dir * 0.22 + Vec3::Y * (0.26 + rng_f32(&mut rng) * 0.14),
+                                tw_tip + tw_dir * 0.20 + Vec3::Y * (0.34 + rng_f32(&mut rng) * 0.20),
                                 tw_dir,
                                 Vec3::Y,
                                 rx,
                                 ry,
                                 rz,
-                                0.08,
+                                0.12,
                             );
-                            // Basamaklı yan/üst alt-raf (aralardan gökyüzü süzülmesi için boşluklu)
-                            if rng_f32(&mut rng) > 0.25 {
+                            // Hacimli üst/yan kubbe alt-öbeği
+                            if rng_f32(&mut rng) > 0.22 {
                                 let lat_dir = Vec3::new(-tw_dir.z, 0.0, tw_dir.x) * tw_sign;
                                 let sub_c = tw_tip
-                                    + lat_dir * (0.48 + rng_f32(&mut rng) * 0.35)
-                                    + Vec3::Y * (0.42 + rng_f32(&mut rng) * 0.22);
+                                    + lat_dir * (0.44 + rng_f32(&mut rng) * 0.34)
+                                    + Vec3::Y * (0.58 + rng_f32(&mut rng) * 0.28);
                                 push_shelf(
                                     sub_c,
                                     (tw_dir + lat_dir * 0.5).normalize(),
                                     Vec3::Y,
-                                    rx * 0.68,
-                                    ry * 0.90,
-                                    rz * 0.74,
-                                    0.06,
+                                    rx * 0.78,
+                                    ry * 0.88,
+                                    rz * 0.80,
+                                    0.10,
                                 );
                             }
                         }
@@ -1075,13 +1075,24 @@ pub fn bake_procedural_tree_lod_meshes() -> BakedTreeAtlas {
                 };
                 let _ = axis;
                 let h_frac = (y_mid * inv_h).clamp(0.0, 1.0);
-                let ao = (dir_ao * (0.74 + 0.26 * h_frac)).clamp(0.50, 1.0);
+                // Güneşli taç tepesi sıcak sarı-zeytin, alt gölge yapraklar derin serin orman tonu
+                let final_col = if !is_wood {
+                    let crown_sun = (h_frac * 0.85 + if face_id == 2 { 0.35 } else if face_id == 3 { -0.25 } else { 0.0 }).clamp(0.0, 1.0);
+                    [
+                        (col[0] * (0.78 + 0.42 * crown_sun)).clamp(0.0, 1.0),
+                        (col[1] * (0.80 + 0.30 * crown_sun)).clamp(0.0, 1.0),
+                        (col[2] * (0.86 + 0.06 * crown_sun)).clamp(0.0, 1.0),
+                    ]
+                } else {
+                    col
+                };
+                let ao = (dir_ao * (0.70 + 0.30 * h_frac)).clamp(0.46, 1.0);
                 let v_base = (vertices.len() as u32) - base_v;
                 for c in [c0, c1, c2, c3] {
                     vertices.push(BakedTreeVertex {
                         pos_wind: [c[0], c[1], c[2], 0.0],
                         norm_ao: [norm[0], norm[1], norm[2], ao],
-                        color_tint: [col[0], col[1], col[2], tint_mask],
+                        color_tint: [final_col[0], final_col[1], final_col[2], tint_mask],
                     });
                 }
                 indices.extend_from_slice(&[v_base, v_base + 1, v_base + 2, v_base, v_base + 2, v_base + 3]);

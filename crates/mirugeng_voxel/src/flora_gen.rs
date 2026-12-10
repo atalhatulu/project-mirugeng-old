@@ -435,26 +435,26 @@ pub fn generate_flora_around(
                     }
                 }
 
-                // Eğrelti & Çalı öbekleri (`SPECIES_BUSH`): yağmur ormanı ve orman gölgeliklerinde gür alt bitki tabakası
+                // Eğrelti & Çalı öbekleri (`SPECIES_BUSH`): doğal zeytin tonlu, yalnızca koruluk altlarında
                 let bush_chance = match biome {
-                    crate::biome_gen::BiomeId::Jungle => 0.34,
-                    crate::biome_gen::BiomeId::TemperateForest => 0.14,
-                    crate::biome_gen::BiomeId::Taiga => 0.12,
-                    crate::biome_gen::BiomeId::Savanna => 0.08,
-                    _ => 0.04,
+                    crate::biome_gen::BiomeId::Jungle => 0.16,
+                    crate::biome_gen::BiomeId::TemperateForest => 0.11,
+                    crate::biome_gen::BiomeId::Taiga => 0.09,
+                    crate::biome_gen::BiomeId::Savanna => 0.06,
+                    _ => 0.03,
                 };
-                if grove > 0.38 && roll < bush_chance {
-                    let v = 0.85 + rand_u64(&mut h_rng) * 0.28;
+                if grove > 0.44 && roll < bush_chance {
+                    let v = 0.86 + rand_u64(&mut h_rng) * 0.24;
                     let scale = if biome == crate::biome_gen::BiomeId::Jungle {
-                        0.95 + rand_u64(&mut h_rng) * 0.90
+                        0.72 + rand_u64(&mut h_rng) * 0.60
                     } else {
-                        0.78 + rand_u64(&mut h_rng) * 0.72
+                        0.66 + rand_u64(&mut h_rng) * 0.54
                     };
                     let f_tint = match biome {
-                        crate::biome_gen::BiomeId::Jungle => [0.64 * v, 1.18 * v, 0.72 * v],
-                        crate::biome_gen::BiomeId::Savanna => [1.14 * v, 0.90 * v, 0.44 * v],
-                        crate::biome_gen::BiomeId::Taiga => [0.68 * v, 0.94 * v, 0.78 * v],
-                        _ => [0.90 * v, 1.06 * v, 0.84 * v],
+                        crate::biome_gen::BiomeId::Jungle => [0.84 * v, 0.92 * v, 0.62 * v],
+                        crate::biome_gen::BiomeId::Savanna => [1.08 * v, 0.90 * v, 0.48 * v],
+                        crate::biome_gen::BiomeId::Taiga => [0.74 * v, 0.86 * v, 0.68 * v],
+                        _ => [0.90 * v, 0.95 * v, 0.68 * v],
                     };
                     lists[SPECIES_BUSH].push(FloraInstanceRaw {
                         pos_scale: [rx, ground_y, rz, scale],
@@ -465,22 +465,20 @@ pub fn generate_flora_around(
                     crate::biome_gen::BiomeId::TemperateForest
                         | crate::biome_gen::BiomeId::Jungle
                         | crate::biome_gen::BiomeId::Savanna
-                ) && (patch > 0.54 && roll > 0.76 && roll <= 0.88)
+                ) && (patch > 0.70 && roll > 0.88 && roll <= 0.94)
                 {
-                    // Renkli çok-saplı yüksek çiçek demetleri (lale, lavanta, ayçiçeği, gelincik)
+                    // Seyrek doğal kır çiçeği demetleri (konfeti yerine nadir vurgu)
                     let tc = rand_u64(&mut h_rng);
-                    let t_col = if tc < 0.22 {
-                        [0.98, 0.24, 0.28] // Kırmızı lale
-                    } else if tc < 0.44 {
-                        [1.00, 0.82, 0.16] // Altın ayçiçeği
-                    } else if tc < 0.66 {
-                        [0.68, 0.42, 0.98] // Lavanta moru
-                    } else if tc < 0.84 {
-                        [0.28, 0.68, 1.00] // Gök mavisi çan çiçeği
+                    let t_col = if tc < 0.28 {
+                        [0.88, 0.34, 0.32]
+                    } else if tc < 0.56 {
+                        [0.92, 0.78, 0.28]
+                    } else if tc < 0.80 {
+                        [0.92, 0.90, 0.82]
                     } else {
-                        [1.00, 0.48, 0.74] // Mercan pembe
+                        [0.64, 0.52, 0.86]
                     };
-                    let t_scale = 0.80 + rand_u64(&mut h_rng) * 0.52;
+                    let t_scale = 0.58 + rand_u64(&mut h_rng) * 0.36;
                     lists[SPECIES_TULIP_CLUSTER].push(FloraInstanceRaw {
                         pos_scale: [rx, ground_y, rz, t_scale],
                         rot_color: [yaw, t_col[0], t_col[1], t_col[2]],
@@ -490,50 +488,48 @@ pub fn generate_flora_around(
                     crate::biome_gen::BiomeId::TemperateForest
                         | crate::biome_gen::BiomeId::Taiga
                         | crate::biome_gen::BiomeId::Jungle
-                ) && roll < bush_chance + 0.045
+                ) && grove > 0.58 && roll < bush_chance + 0.009
                 {
                     let pal_m = rand_u64(&mut h_rng);
-                    let m_tint = if pal_m < 0.65 {
-                        [1.0, 0.95, 0.95]
+                    let m_tint = if pal_m < 0.45 {
+                        [0.86, 0.78, 0.74]
                     } else {
-                        [0.82, 0.62, 0.44]
+                        [0.74, 0.58, 0.42]
                     };
-                    let scale = 0.75 + rand_u64(&mut h_rng) * 0.65;
+                    let scale = 0.46 + rand_u64(&mut h_rng) * 0.36;
                     lists[SPECIES_PINE].push(FloraInstanceRaw {
                         pos_scale: [rx, ground_y, rz, scale],
                         rot_color: [yaw, m_tint[0], m_tint[1], m_tint[2]],
                     });
-                } else if temp > 0.26 && moist > 0.34 && (patch > 0.56 || roll < 0.24) {
-                    // Kümelenmiş kır çiçekleri: yama gürültüsüne göre uyumlu renk öbekleri (0.38..0.62 m)
+                } else if temp > 0.26 && moist > 0.34 && (patch > 0.74 && roll < 0.14) {
+                    // Kümelenmiş kır çiçekleri: nadir, doğal ölçekli
                     let pal_r = (patch * 0.65 + rand_u64(&mut h_rng) * 0.35).clamp(0.0, 0.999);
-                    let tint = if pal_r < 0.22 {
-                        [0.74, 0.42, 0.98] // Mor lavanta öbeği
-                    } else if pal_r < 0.42 {
-                        [0.98, 0.46, 0.76] // Pembe
-                    } else if pal_r < 0.62 {
-                        [0.98, 0.97, 0.92] // Papatya beyazı
-                    } else if pal_r < 0.80 {
-                        [0.42, 0.72, 1.00] // Gök mavisi
+                    let tint = if pal_r < 0.35 {
+                        [0.92, 0.90, 0.82] // Papatya beyazı
+                    } else if pal_r < 0.65 {
+                        [0.92, 0.80, 0.30] // Altın sarısı
+                    } else if pal_r < 0.85 {
+                        [0.68, 0.52, 0.86] // Yumuşak lavanta
                     } else {
-                        [1.00, 0.88, 0.20] // Altın sarısı
+                        [0.86, 0.48, 0.62] // Doğal kır pembesi
                     };
-                    let scale = 1.06 + rand_u64(&mut h_rng) * 0.66;
+                    let scale = 0.64 + rand_u64(&mut h_rng) * 0.40;
                     lists[SPECIES_FLOWER].push(FloraInstanceRaw {
                         pos_scale: [rx, ground_y, rz, scale],
                         rot_color: [yaw, tint[0], tint[1], tint[2]],
                     });
                 } else {
-                    let v = 0.82 + rand_u64(&mut h_rng) * 0.36;
+                    let v = 0.84 + rand_u64(&mut h_rng) * 0.28;
                     let tint = match biome {
-                        crate::biome_gen::BiomeId::Savanna => [1.34 * v, 1.04 * v, 0.48 * v],
-                        crate::biome_gen::BiomeId::Taiga => [0.74 * v, 0.92 * v, 0.72 * v],
-                        crate::biome_gen::BiomeId::Jungle => [0.66 * v, 1.08 * v, 0.64 * v],
-                        _ => [0.92 * v, 0.98 * v, 0.72 * v],
+                        crate::biome_gen::BiomeId::Savanna => [1.14 * v, 0.96 * v, 0.52 * v],
+                        crate::biome_gen::BiomeId::Taiga => [0.76 * v, 0.88 * v, 0.66 * v],
+                        crate::biome_gen::BiomeId::Jungle => [0.88 * v, 0.94 * v, 0.64 * v],
+                        _ => [0.94 * v, 0.96 * v, 0.70 * v],
                     };
                     let scale = if biome == crate::biome_gen::BiomeId::Savanna {
-                        0.85 + rand_u64(&mut h_rng) * 0.85
+                        0.72 + rand_u64(&mut h_rng) * 0.64
                     } else {
-                        0.62 + rand_u64(&mut h_rng) * 0.88
+                        0.54 + rand_u64(&mut h_rng) * 0.62
                     };
                     lists[SPECIES_GRASS].push(FloraInstanceRaw {
                         pos_scale: [rx, ground_y, rz, scale],
@@ -644,16 +640,13 @@ pub fn generate_flora_around(
                 let wx_f = wx as f32;
                 let wz_f = wz as f32;
 
-                // Minecraft / Valheim tarzı makro ova–koru–orman maskesi:
-                // Açık ova (<0.40 -> %4 tek tük ağaç), koruluk (0.40..0.66 -> %18), sık orman (>0.66 -> %46)!
-                let forest_density = grove_noise(wx_f * 0.0085, wz_f * 0.0085, seed ^ 0xF0E5);
-                let min_h0 = if forest_density < 0.40 {
-                    0.96
-                } else if forest_density < 0.66 {
-                    0.82
-                } else {
-                    0.54
-                };
+                // Lay of the Land / Valheim tarzı makro orman kümeleme + açık çayır boşlukları:
+                // Açık çayır (<0.44 -> 0 ağaç!), orman kenarı (0.44..0.58 -> %28), sık orman kümesi (>=0.58 -> %78)!
+                let forest_density = grove_noise(wx_f * 0.0072, wz_f * 0.0072, seed ^ 0xF0E5);
+                if forest_density < 0.44 {
+                    continue;
+                }
+                let min_h0 = if forest_density < 0.58 { 0.72 } else { 0.22 };
                 if h0 < min_h0 {
                     continue;
                 }

@@ -242,33 +242,33 @@ pub(crate) fn material_color_rgba(mat: u8, world_y_m: f32, normal_id: u32) -> [u
     match mat {
         material::GRASS => {
             if normal_id == 2 {
-                [74, 118, 42, 0] // Ilıman zengin zeytin-zümrüt çayır
+                [102, 134, 52, 0] // Güneşli sıcak zeytin-çayır yeşili
             } else {
-                [68, 108, 40, 0]
+                [88, 114, 46, 0]
             }
         }
-        material::DIRT => [92, 72, 52, 0], // sıcak nemli toprak/turba
+        material::DIRT => [108, 82, 56, 0], // sıcak doğal orman toprağı
         material::STONE => {
-            // Doğal orta-açık kireçtaşı / arduvaz / granit katmanları (color_key ile %100 senkron 6 bant)
+            // Sıcak kireçtaşı / kumtaşı / eskitilmiş kaya katmanları (color_key ile %100 senkron 6 bant)
             let band = ((world_y_m * 0.09).floor() as i32).rem_euclid(6);
             match band {
-                0 => [142, 138, 132, 0], // orta sıcak granit-kireçtaşı
-                1 => [126, 128, 132, 0], // serin arduvaz grisi
-                2 => [158, 148, 134, 0], // açık sıcak eskitilmiş kireçtaşı
-                3 => [118, 122, 128, 0], // orta koyu arduvaz
-                4 => [150, 140, 128, 0], // sıcak kumtaşı-granit katmanı
-                _ => [134, 134, 136, 0], // nötr orta kaya
+                0 => [166, 158, 140, 0], // sıcak açık kireçtaşı
+                1 => [148, 144, 134, 0], // yumuşak kaya grisi
+                2 => [178, 168, 146, 0], // güneşli kumlu kireçtaşı
+                3 => [138, 136, 128, 0], // gölgeli orta kaya
+                4 => [168, 156, 136, 0], // sıcak eskitilmiş kumtaşı
+                _ => [156, 150, 138, 0], // doğal nötr kireçtaşı
             }
         }
-        material::BASALT => [88, 92, 98, 0],    // okunabilir koyu volkanik arduvaz/bazalt
-        material::SAND => [196, 174, 128, 0],   // sıcak altın kıyı/çöl kumu
-        material::WOOD => [94, 62, 38, 0],
-        material::LEAVES => [46, 108, 48, 4],   // bit2 = foliage
+        material::BASALT => [84, 86, 92, 0],    // volkanik koyu bazalt
+        material::SAND => [206, 186, 140, 0],   // sıcak altın kıyı/çöl kumu
+        material::WOOD => [104, 74, 46, 0],     // sıcak ceviz/meşe kabuğu
+        material::LEAVES => [84, 122, 44, 4],   // doğal güneşli zeytin yaprağı (bit2 = foliage)
         material::CRYSTAL => [255, 194, 72, 2], // bit1 = emissive
-        material::WATER => [24, 112, 134, 1],   // bit0 = water (canlı turkuaz kıyı suyu)
+        material::WATER => [30, 142, 148, 1],   // bit0 = water (berrak turkuaz nehir/kıyı suyu)
         material::SNOW => [236, 242, 248, 0],
         // Ek bitki/çiçek ve biyom zemin kimlikleri (11..18)
-        material::LIGHT_GRASS => [118, 178, 64, 4],   // açık çimen tutamı
+        material::LIGHT_GRASS => [112, 144, 58, 4],   // zeminle uyumlu sıcak çimen tutamı
         material::RED_FLOWER => [226, 56, 52, 4],     // kırmızı çiçek
         material::YELLOW_FLOWER => [234, 186, 48, 4], // sarı çiçek
         material::PURPLE_FLOWER => [168, 86, 224, 4], // mor çiçek
@@ -311,9 +311,9 @@ pub(crate) fn material_color_rgba(mat: u8, world_y_m: f32, normal_id: u32) -> [u
         }
         material::JUNGLE_GRASS => {
             if normal_id == 2 {
-                [44, 102, 36, 0] // zengin koyu tropikal yağmur ormanı zemini
+                [86, 122, 46, 0] // güneşli gür orman zemini (koyu çamur yerine sıcak zeytin)
             } else {
-                [40, 90, 34, 0]
+                [74, 104, 42, 0]
             }
         }
         material::RED_SANDSTONE => [162, 96, 60, 0], // kızıl çöl/kanyon kumtaşı

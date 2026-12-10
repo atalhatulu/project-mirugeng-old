@@ -261,9 +261,9 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        let col_mid = [0.36, 0.58, 0.16];
-        let col_hi = [0.44, 0.65, 0.20];
-        let col_lo = [0.28, 0.49, 0.14];
+        let col_mid = [0.34, 0.45, 0.16];
+        let col_hi = [0.42, 0.53, 0.20];
+        let col_lo = [0.26, 0.36, 0.13];
         let vox = 0.085f32;
         let h = vox * 0.5;
 
