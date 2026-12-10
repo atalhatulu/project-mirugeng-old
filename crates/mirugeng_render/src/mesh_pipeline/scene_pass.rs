@@ -526,7 +526,7 @@ impl VoxelMeshPipeline {
                     .clamp(0.0, 1.0);
                 let cloud_push = MeshPushConstants {
                     // Bulut katmanını maksimum dağ sınırına (~424 m) yaklaştır: 335..520 m
-                    origin_scale: [cloud_mode as f32, 335.0, 520.0, 0.62 + overcast * 0.26],
+                    origin_scale: [cloud_mode as f32, 335.0, 520.0, 0.56 + overcast * 0.16],
                     cascade_pad: [0; 4],
                 };
                 ctx.device.cmd_push_constants(

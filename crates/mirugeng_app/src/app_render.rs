@@ -426,7 +426,7 @@ impl MirugengApp {
             * alt_factor
             * low_alt_mist
             * self.fog_density_mult
-            * (1.0 + sunset_t * 0.25 + overcast * 0.85);
+            * (1.0 + sunset_t * 0.20 + overcast * 0.22);
 
         let cam_surf_y = sample_landscape_height_m(eye.x, eye.z, self.seed);
         let in_or_near_water = self.world.is_water_at(eye)
@@ -469,7 +469,7 @@ impl MirugengApp {
                 light_vps[1].to_cols_array_2d(),
             ],
             cam_pos_time: [eye.x, eye.y, eye.z, elapsed],
-            sun_dir_intensity: [sun_dir.x, sun_dir.y, sun_dir.z, 2.35 * (1.0 - overcast * 0.52)],
+            sun_dir_intensity: [sun_dir.x, sun_dir.y, sun_dir.z, 2.35 * (1.0 - overcast * 0.28)],
             fog_color_density: [fog_rgb.x, fog_rgb.y, fog_rgb.z, adaptive_fog_density],
             screen_hud_params: [
                 ext.width as f32,

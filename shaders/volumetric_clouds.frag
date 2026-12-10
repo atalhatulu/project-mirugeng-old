@@ -299,8 +299,8 @@ void main() {
     }
     float precip_oc = overcast * atmo_vis;
     if (precip_oc > 0.01) {
-        vec3 storm_sky = mix(vec3(0.006, 0.009, 0.015), vec3(0.11, 0.13, 0.17), day_t);
-        sky_hor_exact = mix(sky_hor_exact, storm_sky * atmo_vis, precip_oc * 0.72);
+        vec3 storm_sky = mix(vec3(0.016, 0.022, 0.036), vec3(0.22, 0.25, 0.30), day_t);
+        sky_hor_exact = mix(sky_hor_exact, storm_sky * atmo_vis, precip_oc * 0.64);
     }
     if (lightning > 0.001) {
         sky_hor_exact += vec3(0.55, 0.72, 1.0) * lightning * 0.95 * atmo_vis;
@@ -468,7 +468,7 @@ void main() {
                     scatter = mix(sky_hor_exact, scatter, dist_fade);
 
                     float near_fade = smoothstep(3.0, 16.0, t);
-                    float far_fade = 1.0 - smoothstep(17500.0, 25000.0, t);
+                    float far_fade = (1.0 - smoothstep(13500.0, 22500.0, t)) * smoothstep(0.0, 0.035, max(rd.y, 0.0) + 0.014);
                     float step_ext = dens * near_fade * far_fade * dt * 0.068;
                     float step_trans = exp(-step_ext);
                     accum_light += transmittance * scatter * (1.0 - step_trans);
@@ -521,11 +521,11 @@ void main() {
     } else {
         // Bulut aralıklarından vadiye ve gökyüzüne uzanan hacimsel ışık süzmeleri (God Rays / Crepuscular Rays!)
         float shaft_end = min(t_scene, 2400.0);
-        float sun_cone = smoothstep(0.18, 0.94, cos_th);
+        float sun_cone = smoothstep(0.05, 0.90, cos_th);
         if (shaft_end > 8.0 && light_dir.y > 0.04 && sun_cone > 0.005) {
             int ray_steps = (mode >= 2) ? 10 : 7;
             float r_dt = (shaft_end - 6.0) / float(ray_steps);
-            float shaft_phase = sun_cone * (0.18 + hg_phase(cos_th, 0.72) * 1.65);
+            float shaft_phase = sun_cone * (0.20 + hg_phase(cos_th, 0.72) * 1.65);
             float shaft_accum = 0.0;
             for (int i = 0; i < ray_steps; ++i) {
                 float rt = 6.0 + (float(i) + dither) * r_dt;
@@ -535,15 +535,15 @@ void main() {
                     : 1.0;
                 float vis_cloud = sample_cloud_shadow_at(rp, light_dir, time);
                 // Yalnızca bulut boşluklarından geçen güneş ışını sütunu belirgin parlar
-                float beam_contrast = smoothstep(0.25, 0.95, vis_cloud);
+                float beam_contrast = smoothstep(0.22, 0.92, vis_cloud);
                 float alt_density = exp(-max(rp.y - 80.0, 0.0) * 0.00095);
                 shaft_accum += vis_terrain * beam_contrast * alt_density * r_dt;
             }
             float shaft_vis = smoothstep(0.04, 0.14, light_dir.y);
-            float shaft_strength = (shaft_accum / 780.0) * shaft_phase * (is_day ? 1.15 : 0.24) * shaft_vis;
-            shaft_strength *= (1.0 - overcast * 0.80);
+            float shaft_strength = (shaft_accum / 520.0) * shaft_phase * (is_day ? 1.25 : 0.24) * shaft_vis;
+            shaft_strength *= (1.0 - overcast * 0.28);
             vec3 shaft_col = is_day ? mix(vec3(1.04, 0.85, 0.54), vec3(1.06, 0.66, 0.34), sunset_t) : vec3(0.42, 0.56, 0.88);
-            god_rays = shaft_col * clamp(shaft_strength, 0.0, 0.68);
+            god_rays = shaft_col * clamp(shaft_strength, 0.0, 0.72);
         }
     }
 
