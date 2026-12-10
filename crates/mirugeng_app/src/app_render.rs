@@ -674,7 +674,8 @@ impl MirugengApp {
         {
             let snap_x = (eye_f64.x / 24.0).floor() as i32;
             let snap_z = (eye_f64.z / 24.0).floor() as i32;
-            let flora_key = (snap_x, snap_z, self.seed);
+            let lod_q = self.lod_quality.min(3);
+            let flora_key = (snap_x, snap_z, self.seed, lod_q);
             if self.last_flora_key != Some(flora_key) {
                 self.last_flora_key = Some(flora_key);
                 let ax = (snap_x as f64 + 0.5) * 24.0;
@@ -684,7 +685,9 @@ impl MirugengApp {
                 self.flora_rx = Some(rx);
                 std::thread::spawn(move || {
                     let raw_lists =
-                        mirugeng_voxel::flora_gen::generate_flora_around(ax, az, req_seed);
+                        mirugeng_voxel::flora_gen::generate_flora_around_quality(
+                            ax, az, req_seed, lod_q,
+                        );
                     let _ = tx.send((req_seed, DVec3::new(ax, 0.0, az), raw_lists));
                 });
             }

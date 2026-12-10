@@ -123,6 +123,24 @@ pub fn generate_flora_around(
     anchor_z: f64,
     seed: u64,
 ) -> [Vec<FloraInstanceRaw>; FLORA_SPECIES_COUNT] {
+    generate_flora_around_quality(anchor_x, anchor_z, seed, 2)
+}
+
+/// LOD kalite profiline (`0=DUSUK, 1=ORTA, 2=YUKSEK, 3=COK YUKSEK`) göre bitki, ağaç ve doğa objesi yarıçaplarını ölçekleyerek üretir.
+pub fn generate_flora_around_quality(
+    anchor_x: f64,
+    anchor_z: f64,
+    seed: u64,
+    lod_quality: u8,
+) -> [Vec<FloraInstanceRaw>; FLORA_SPECIES_COUNT] {
+    let q = lod_quality.min(3);
+    let (rad_cells, bird_rad, tree_rad, tree_max_r, tree_lod0_r, tree_lod1_r, prop_rad, prop_max_r) =
+        match q {
+            0 => (36i32, 6i32, 24i32, 280.0f32, 14.0f32, 65.0f32, 15i32, 150.0f32),
+            1 => (52, 8, 36, 410.0, 20.0, 95.0, 21, 205.0),
+            2 => (68, 9, 48, 560.0, 24.0, 115.0, 26, 240.0),
+            _ => (86, 11, 60, 680.0, 38.0, 165.0, 32, 305.0),
+        };
     let mut lists: [Vec<FloraInstanceRaw>; FLORA_SPECIES_COUNT] = std::array::from_fn(|sp| match sp {
         SPECIES_GRASS => Vec::with_capacity(16384),
         SPECIES_FLOWER => Vec::with_capacity(3072),
@@ -136,7 +154,6 @@ pub fn generate_flora_around(
     // 1. MİKRO-VOKSEL ÇİMEN, ÇİÇEK, EĞRELTİ, SAZLIK & BİYOM KAYALARI
     {
         let cell = 1.80f64;
-        let rad_cells = 68i32;
         let cx0 = (anchor_x / cell).floor() as i32;
         let cz0 = (anchor_z / cell).floor() as i32;
         for dz in -rad_cells..=rad_cells {
@@ -681,7 +698,6 @@ pub fn generate_flora_around(
     // 2. GÖKYÜZÜ KUŞ SÜRÜLERİ (`SPECIES_BIRD`, 25..95 m yükseklikte deterministik süzülen sürüler)
     if ENABLE_LIVING_CREATURES {
         let bird_cell = 28.0f64;
-        let bird_rad = 9i32;
         let bx0 = (anchor_x / bird_cell).floor() as i32;
         let bz0 = (anchor_z / bird_cell).floor() as i32;
         for dz in -bird_rad..=bird_rad {
@@ -743,7 +759,6 @@ pub fn generate_flora_around(
         use crate::procedural_trees::tree_kind_index;
 
         let tree_cell = 10.5f64;
-        let tree_rad = 48i32; // ~504 m yarıçap
         let tcx0 = (anchor_x / tree_cell).floor() as i32;
         let tcz0 = (anchor_z / tree_cell).floor() as i32;
         for dz in -tree_rad..=tree_rad {
@@ -782,7 +797,7 @@ pub fn generate_flora_around(
                 let rx = (wx - anchor_x) as f32;
                 let rz = (wz - anchor_z) as f32;
                 let dist2 = rx * rx + rz * rz;
-                if dist2 > 560.0 * 560.0 {
+                if dist2 > tree_max_r * tree_max_r {
                     continue;
                 }
 
@@ -814,9 +829,9 @@ pub fn generate_flora_around(
                     continue;
                 };
 
-                let lod_idx = if dist2 < 24.0 * 24.0 {
+                let lod_idx = if dist2 < tree_lod0_r * tree_lod0_r {
                     0usize
-                } else if dist2 < 115.0 * 115.0 {
+                } else if dist2 < tree_lod1_r * tree_lod1_r {
                     1usize
                 } else {
                     2usize
@@ -844,7 +859,6 @@ pub fn generate_flora_around(
         use crate::biome_gen::{classify_biome_dithered, BiomeId};
 
         let prop_cell = 9.0f64;
-        let prop_rad = 26i32; // ~234 m yarıçap
         let pcx0 = (anchor_x / prop_cell).floor() as i32;
         let pcz0 = (anchor_z / prop_cell).floor() as i32;
         for dz in -prop_rad..=prop_rad {
@@ -870,7 +884,7 @@ pub fn generate_flora_around(
                 }
                 let rx = (wx - anchor_x) as f32;
                 let rz = (wz - anchor_z) as f32;
-                if rx * rx + rz * rz > 240.0 * 240.0 {
+                if rx * rx + rz * rz > prop_max_r * prop_max_r {
                     continue;
                 }
                 let (surf_h, _, local_water_y) = sample_landscape_full_m(wx_f, wz_f, seed);
@@ -1348,5 +1362,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn test_flora_gen_lod_quality_scales_object_distances() {
+        let seed = 421337u64;
+        let low = generate_flora_around_quality(0.0, 0.0, seed, 0);
+        let ultra = generate_flora_around_quality(0.0, 0.0, seed, 3);
+        let total_low: usize = low.iter().map(|v| v.len()).sum();
+        let total_ultra: usize = ultra.iter().map(|v| v.len()).sum();
+        assert!(
+            total_ultra > total_low,
+            "COK YUKSEK LOD profili ({total_ultra}) DUSUK profilden ({total_low}) daha fazla nesne/bitki uretmeli"
+        );
     }
 }

@@ -194,7 +194,6 @@ impl MirugengApp {
         let view = MenuViewState {
             tab: self.menu_tab,
             lod_quality: self.lod_quality,
-            render_chunks: self.render_chunks,
             lod_radii: self.streamer.lod_radii(),
             fog_density_mult: self.fog_density_mult,
             forest_mist_mult: self.forest_mist_mult,
@@ -361,21 +360,16 @@ impl MirugengApp {
                 self.set_cursor_lock(true);
             }
             1 => {
-                const CHUNK_STEPS: [u16; 12] =
-                    [2, 4, 8, 12, 16, 32, 64, 128, 256, 512, 768, 1536];
-                let pos = CHUNK_STEPS
-                    .iter()
-                    .position(|&c| c == self.render_chunks)
-                    .unwrap_or(9) as i32;
-                let next = (pos + delta).rem_euclid(CHUNK_STEPS.len() as i32) as usize;
-                self.render_chunks = CHUNK_STEPS[next];
-                self.streamer.set_render_chunks(self.render_chunks);
-                self.lod_quality = match self.render_chunks {
-                    0..=256 => 0,
-                    257..=512 => 1,
-                    513..=768 => 2,
-                    _ => 3,
+                let next_q = (self.lod_quality as i32 + delta).rem_euclid(4) as u8;
+                self.lod_quality = next_q;
+                self.render_chunks = match next_q {
+                    0 => 128,
+                    1 => 384,
+                    2 => 768,
+                    _ => 1536,
                 };
+                self.streamer.set_lod_quality(next_q);
+                self.last_flora_key = None;
             }
             2 => {
                 self.fog_density_mult =

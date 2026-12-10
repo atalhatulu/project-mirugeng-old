@@ -135,7 +135,7 @@ pub(crate) struct MirugengApp {
     pub(crate) genesis_timer: Instant,
     pub(crate) pending_world_rebuild: bool,
     pub(crate) pending_world_load: Option<PendingWorldLoad>,
-    pub(crate) last_flora_key: Option<(i32, i32, u64)>,
+    pub(crate) last_flora_key: Option<(i32, i32, u64, u8)>,
     pub(crate) flora_rx: Option<
         Receiver<(
             u64,
