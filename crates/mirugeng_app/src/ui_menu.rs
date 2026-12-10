@@ -247,8 +247,9 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
         }
     } else {
         let cld_val = match st.cloud_mode {
-            2 => ("ULTRA", HUD_GREEN),
-            1 => ("MED", HUD_GOLD),
+            3 => ("VOKSEL 3B", HUD_CYAN),
+            2 => ("KUMULUS ULT", HUD_GREEN),
+            1 => ("KUMULUS MED", HUD_GOLD),
             _ => ("KAPALI", HUD_RED),
         };
         let csm_val = on_off(st.shadows_enabled, HUD_GREEN, HUD_RED);
@@ -328,8 +329,9 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     };
     let frz_tag = if h.frustum_frozen { " [FRZ]" } else { "" };
     let cld_str = match h.cloud_mode {
+        3 => "VOX",
         2 => "ULT",
-        1 => "MED",
+        1 => "KUM",
         _ => "OFF",
     };
 

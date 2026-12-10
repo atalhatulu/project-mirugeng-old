@@ -382,11 +382,10 @@ impl MirugengApp {
                     (self.fog_density_mult + delta as f32 * 0.25).clamp(0.0, 3.0);
             }
             3 => {
-                self.cloud_mode = match self.cloud_mode {
-                    1 => 2,
-                    2 => 0,
-                    _ => 1,
-                };
+                let order = [0u32, 1, 2, 3];
+                let pos = order.iter().position(|&m| m == self.cloud_mode).unwrap_or(1) as i32;
+                let step = if delta >= 0 { 1 } else { -1 };
+                self.cloud_mode = order[(pos + step).rem_euclid(order.len() as i32) as usize];
             }
             4 => self.shadows_enabled = !self.shadows_enabled,
             5 => {
