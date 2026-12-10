@@ -824,7 +824,7 @@ impl InfiniteChunkStreamer {
             cy >= (cy_min - 1).max(min_cy) && cy <= cy_max + 1
         };
 
-        let player_underground = player_pos.y < ground_y - 2.5;
+        let player_underground = player_pos.y < ground_y - 1.5;
         let in_keep_range =
             |col_bounds_map: &HashMap<(u8, i32, i32), (i32, i32)>, key: ChunkKey| -> bool {
                 let (lod, cx, cy, cz) = key;
@@ -894,6 +894,14 @@ impl InfiniteChunkStreamer {
 
                 let col_bounds_ro = &self.col_bounds;
                 self.pending.retain(|&k| in_keep_range(col_bounds_ro, k));
+
+                // Oyuncu mağaraya / kazılan tünele girdiğinde daha önce `caves_allowed = false` ile
+                // yüklenmiş LOD 0..3 chunk'larını sessizce yeniden kuyruğa al (eski mesh yeni gelene
+                // kadar ekranda kalır -> 0 yanıp sönme, 0 gökyüzü boşluğu!).
+                if underground_changed && player_underground {
+                    self.loaded.retain(|&(lod, _, _, _)| lod > 3);
+                    self.pending.retain(|&(lod, _, _, _)| lod > 3);
+                }
 
                 // 2. Yeni işleri ve LOD 0..9 sütun yükseklik sınırlarını mutex dışında hesapla.
                 // Önce tüm sütun sınırları (col_bounds) doldurulur ki make_stream_job içinde all_lod0_children_loaded doğru çalışsın!
