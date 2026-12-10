@@ -707,10 +707,10 @@ void main() {
     }
     // Bulut altındaki ortam ışığını hafif serinletip kısarak bulut gölgesini belirginleştir
     ambient *= mix(0.62, 1.0, cloud_shadow);
-    // Yeraltında (mağara/tünel içi) gökyüzü ortam ışığını ve aşırı parlamayı karart
+    // Yeraltında (mağara/tünel içi) gökyüzü ortam ışığını ve aşırı güneş sızmasını karart
     float cave_dark = smoothstep(2.0, 22.0, scene.planet_seed_params.w);
-    ambient *= mix(1.0, mix(0.06, 0.35, shadow), cave_dark);
-    active_int *= mix(1.0, 0.55, cave_dark * 0.75);
+    ambient *= mix(1.0, mix(0.04, 0.28, shadow), cave_dark);
+    active_int *= mix(1.0, 0.35, cave_dark);
 
     // Yaprak/cimen icin yesil isik gecirgenligi (subsurface scattering - gunes ve ay isigi arkadan vurunca!)
     float sss_view = pow(max(dot(-view_dir, light_dir), 0.0), 2.8);

@@ -399,7 +399,7 @@ impl MirugengApp {
         let base_fog =
             fog_night.lerp(fog_day.lerp(fog_sunset, sunset_t), day_t) * self.weather.fog_tint;
         let storm_fog = Vec3::new(0.008, 0.012, 0.020).lerp(Vec3::new(0.16, 0.19, 0.24), day_t);
-        let fog_rgb = base_fog
+        let mut fog_rgb = base_fog
             .lerp(storm_fog, overcast * 0.65)
             .clamp(Vec3::ZERO, Vec3::ONE);
         // Adaptive Fog: LOD menzili + biyom + gün doğumu/batımı + hava kapalılığı + irtifa + kullanıcı ayarı
@@ -433,11 +433,21 @@ impl MirugengApp {
             || (eye.y >= 63.5
                 && eye.y < 64.35
                 && self.world.is_water_at(Vec3::new(eye.x, 63.5, eye.z)));
+        let overhead_cover = !in_or_near_water && self.world.has_overhead_cover(eye, 48.0);
         let cam_depth = if in_or_near_water {
             -1.0
         } else {
-            (cam_surf_y - eye.y).max(0.0)
+            let raw_d = (cam_surf_y - eye.y).max(0.0);
+            if overhead_cover {
+                raw_d.max(10.0)
+            } else {
+                raw_d
+            }
         };
+        if cam_depth > 4.0 {
+            let cave_fog_t = ((cam_depth - 4.0) / 16.0).clamp(0.0, 1.0);
+            fog_rgb = fog_rgb.lerp(Vec3::new(0.014, 0.017, 0.024), cave_fog_t);
+        }
 
         let (
             mut point_light_meta,
@@ -492,7 +502,7 @@ impl MirugengApp {
             brush_sphere,
             weather_params: {
                 let mut wp = self.weather.weather_params();
-                if self.world.has_overhead_cover(eye_f64.as_vec3(), 28.0) {
+                if overhead_cover {
                     // Başının üstünde gerçek katı tavan/mağara/tünel varsa yağmur ve kar yağmasın
                     wp[0] = 0.0;
                     wp[1] = 0.0;

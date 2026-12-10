@@ -760,6 +760,11 @@ void main() {
             }
         }
 
+        float cave_sky_t = smoothstep(4.0, 20.0, scene.planet_seed_params.w);
+        if (cave_sky_t > 0.001) {
+            col = mix(col, vec3(0.014, 0.017, 0.024), cave_sky_t);
+        }
+
         // Lineer HDR çıkış: tonemap ve gamma 2.2 yalnızca post_process.frag içinde uygulanır!
         out_color = vec4(max(col, vec3(0.0)), 1.0);
         return;

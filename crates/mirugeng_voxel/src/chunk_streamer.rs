@@ -918,13 +918,10 @@ impl InfiniteChunkStreamer {
                 let col_bounds_ro = &self.col_bounds;
                 self.pending.retain(|&k| in_keep_range(col_bounds_ro, k));
 
-                // Oyuncu mağaraya / kazılan tünele girdiğinde daha önce `caves_allowed = false` ile
-                // yüklenmiş LOD 0..3 chunk'larını sessizce yeniden kuyruğa al (eski mesh yeni gelene
-                // kadar ekranda kalır -> 0 yanıp sönme, 0 gökyüzü boşluğu!).
-                if underground_changed && player_underground {
-                    self.loaded.retain(|&(lod, _, _, _)| lod > 3);
-                    self.pending.retain(|&(lod, _, _, _)| lod > 3);
-                }
+                // Oyuncu mağaraya / kazılan tünele girdiğinde mevcut LOD 0..3'ü ekrandan silmeden
+                // (`self.loaded` korunur -> `LOD 4` üstüne patlamaz!) arka planda mağaralı olarak
+                // yeniden kuyruğa alıyoruz.
+                let requeue_caves = underground_changed && player_underground;
 
                 // 2. Yeni işleri ve LOD 0..9 sütun yükseklik sınırlarını mutex dışında hesapla.
                 // Önce tüm sütun sınırları (col_bounds) doldurulur ki make_stream_job içinde all_lod0_children_loaded doğru çalışsın!
@@ -1087,9 +1084,12 @@ impl InfiniteChunkStreamer {
                             }
                             col_bounds.insert((lod as u8, cx, cz), (col_cy_min, col_cy_max));
 
+                            let force_cave_refresh = requeue_caves && lod <= 2;
                             for cy in col_cy_min..=col_cy_max {
                                 let key = (lod as u8, cx, cy, cz);
-                                if !loaded.contains(&key) && !pending.contains(&key) {
+                                if (force_cave_refresh || !loaded.contains(&key))
+                                    && !pending.contains(&key)
+                                {
                                     pending.insert(key);
                                     let underground = if !smooth
                                         && lod <= 3

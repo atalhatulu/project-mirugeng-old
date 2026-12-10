@@ -268,6 +268,7 @@ struct CachedColumnMap {
     water_ys: [f32; PADDED_SIZE * PADDED_SIZE],
     max_h: f32,
     min_h: f32,
+    nbr_min_h: f32,
     max_water_y: f32,
     min_water_y: f32,
 }
@@ -282,6 +283,7 @@ impl CachedColumnMap {
             water_ys: [LANDSCAPE_WATER_Y_M; PADDED_SIZE * PADDED_SIZE],
             max_h: LANDSCAPE_WATER_Y_M,
             min_h: f32::MAX,
+            nbr_min_h: f32::MAX,
             max_water_y: LANDSCAPE_WATER_Y_M,
             min_water_y: f32::MAX,
         }
@@ -489,8 +491,27 @@ fn compute_column_map(
         }
     }
 
+    // Komşu chunk'lardaki vadilerin yeraltından bakıldığında yan duvar boşluğu bırakmaması için dış çerçeve tabanı
+    let mut nbr_min_h = min_h;
+    for &(ox, oz) in &[
+        (-0.5f32, 0.5f32),
+        (1.5, 0.5),
+        (0.5, -0.5),
+        (0.5, 1.5),
+        (-0.5, -0.5),
+        (1.5, -0.5),
+        (-0.5, 1.5),
+        (1.5, 1.5),
+    ] {
+        let h = sample_landscape_height_m(base_x + ox * chunk_m, base_z + oz * chunk_m, seed);
+        if h < nbr_min_h {
+            nbr_min_h = h;
+        }
+    }
+
     dst.max_h = max_h;
     dst.min_h = min_h;
+    dst.nbr_min_h = nbr_min_h;
     dst.max_water_y = max_water_y;
     dst.min_water_y = min_water_y;
 }
@@ -584,7 +605,7 @@ pub fn generate_landscape_chunk_ex(
     let mut slopes = [0.0f32; PADDED_SIZE * PADDED_SIZE];
     let mut river_factors = [0.0f32; PADDED_SIZE * PADDED_SIZE];
     let mut water_ys = [LANDSCAPE_WATER_Y_M; PADDED_SIZE * PADDED_SIZE];
-    let (max_h, min_h, max_water_y, min_water_y) = COL_HEIGHT_CACHE.with(|cell| {
+    let (max_h, min_h, nbr_min_h, max_water_y, min_water_y) = COL_HEIGHT_CACHE.with(|cell| {
         let mut ring = cell.borrow_mut();
         let slot_idx = if let Some(pos) = ring.slots.iter().position(|s| s.key == col_key) {
             pos
@@ -599,7 +620,13 @@ pub fn generate_landscape_chunk_ex(
         slopes.copy_from_slice(&slot.slopes);
         river_factors.copy_from_slice(&slot.river_factors);
         water_ys.copy_from_slice(&slot.water_ys);
-        (slot.max_h, slot.min_h, slot.max_water_y, slot.min_water_y)
+        (
+            slot.max_h,
+            slot.min_h,
+            slot.nbr_min_h,
+            slot.max_water_y,
+            slot.min_water_y,
+        )
     });
 
     // Ağaçlar artık arazi chunk'larından bağımsız çizildiği için gökyüzü erken-çıkış payı 6 m'ye indirildi
@@ -610,24 +637,29 @@ pub fn generate_landscape_chunk_ex(
     } else {
         voxel_m * 2.0
     };
-    // Tamamen gökyüzünde (hava) VEYA tamamen yerin altında gömülü (sıfır dış yüz -> 5x hızlı akış!)
+    // Tamamen gökyüzünde (hava) VEYA tüm komşularıyla birlikte yerin altında gömülü chunk'ları erken atla
     if base_y > max_h.max(max_water_y) + sky_margin {
         return chunk;
     }
     let caves_enabled = if caves_allowed {
-        voxel_m <= 0.30
+        voxel_m <= 0.55
     } else {
         // Yüzey modunda LOD 1+ mağaralar kapalı; LOD 0'da yalnızca yüzey yakını eğimli girişler
         voxel_m <= 0.15
     };
-    let underground_skip = if !caves_enabled {
-        base_y + chunk_m < min_h - voxel_m * 2.5
-    } else if !caves_allowed {
-        base_y + chunk_m < min_h - 4.5
-    } else {
-        base_y + chunk_m < min_h - 15.0
-            && !chunk_has_potential_cave(base_x, base_y, base_z, chunk_m, max_h, min_water_y, seed)
+    let is_below_skipped = |top_y: f32, bot_y: f32| -> bool {
+        if !caves_enabled {
+            top_y < nbr_min_h - voxel_m * 2.5
+        } else if !caves_allowed {
+            top_y < nbr_min_h - 4.5
+        } else {
+            top_y < nbr_min_h - 15.0
+                && !chunk_has_potential_cave(
+                    base_x, bot_y, base_z, chunk_m, max_h, min_water_y, seed,
+                )
+        }
     };
+    let underground_skip = is_below_skipped(base_y + chunk_m, base_y);
     if underground_skip {
         return if fill_underground_stone {
             PaddedChunk::new_filled(material::STONE)
@@ -635,6 +667,10 @@ pub fn generate_landscape_chunk_ex(
             chunk
         };
     }
+    // Alttaki chunk atlandıysa (veya taban dışıysa), bu chunk'ın en alt yüzeyini (-Y) kapat ki
+    // yeraltından/mağaradan yukarı bakınca dağların içi tek taraflı saydam görünüp gökyüzü sızdırmasın!
+    let seal_bottom = !fill_underground_stone && is_below_skipped(base_y, base_y - chunk_m);
+    let _ = min_h;
 
     let flora_on = ENABLE_FLORA_AND_TREES && detail_flora;
 
@@ -738,7 +774,8 @@ pub fn generate_landscape_chunk_ex(
 
                 let max_ly = (((col_top - base_y) / voxel_m + 0.5).floor() as isize + 1)
                     .clamp(0, PADDED_SIZE as isize - 1) as usize;
-                for ly in 0..=max_ly {
+                let min_ly = if seal_bottom { 1usize } else { 0usize };
+                for ly in min_ly..=max_ly {
                     let wy = base_y + (ly as f32 - 0.5) * voxel_m;
                     if wy <= surf_h {
                         let depth = surf_h - wy;
@@ -1558,5 +1595,62 @@ mod tests {
             let filled = chunk.voxels.iter().filter(|&&m| m != material::AIR).count();
             assert!(filled > 0, "{kind:?} kaba agac en az 1 voksel uretmeli");
         }
+    }
+
+    #[test]
+    fn test_underground_skip_boundary_seals_bottom_faces() {
+        let seed = 421337u64;
+        let vox_m = 0.50f32;
+        let span = GREEDY_CHUNK_SIZE as f32 * vox_m;
+        let mut found = None;
+        'search: for zi in (-1500..=1500).step_by(200) {
+            for xi in (-1500..=1500).step_by(200) {
+                let wx = xi as f32;
+                let wz = zi as f32;
+                let h = sample_landscape_height_m(wx, wz, seed);
+                if h > 140.0 {
+                    let cx = (wx / span).floor() as i32;
+                    let cz = (wz / span).floor() as i32;
+                    let cy_top = (h / span).floor() as i32;
+                    for cy in (-2..cy_top).rev() {
+                        let cur = generate_landscape_chunk_ex(
+                            cx, cy, cz, vox_m, seed, false, false, false,
+                        );
+                        let below = generate_landscape_chunk_ex(
+                            cx,
+                            cy - 1,
+                            cz,
+                            vox_m,
+                            seed,
+                            false,
+                            false,
+                            false,
+                        );
+                        let cur_non_empty = cur.voxels.iter().any(|&m| m != material::AIR);
+                        let below_empty = below.voxels.iter().all(|&m| m == material::AIR);
+                        if cur_non_empty && below_empty {
+                            found = Some((cy, cur));
+                            break 'search;
+                        }
+                    }
+                }
+            }
+        }
+        let (cy_bot, chunk_bot) = found.expect("En az bir dag/yeralti sinir chunki bulunmali");
+        assert_eq!(
+            chunk_bot.get(16, 0, 16),
+            material::AIR,
+            "Atlanan alt chunk sinirindaki y_pad=0 katmani -Y yuzu uretmek icin AIR kalmali"
+        );
+        assert_ne!(
+            chunk_bot.get(16, 1, 16),
+            material::AIR,
+            "Taban sinirindaki ilk ic voksel katmani dolu olmali"
+        );
+        let mesh = crate::greedy_mesher::greedy_mesh_chunk(&chunk_bot, cy_bot as f32 * span, vox_m);
+        assert!(
+            mesh.dir_index_counts[3] > 0,
+            "Atlanan yeralti ustundeki chunk alt yuzeyi (-Y) tek tarafli saydam kalmamak icin kapatmali"
+        );
     }
 }
