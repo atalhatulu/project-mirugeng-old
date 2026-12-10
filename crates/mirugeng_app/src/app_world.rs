@@ -374,9 +374,16 @@ impl MirugengApp {
         } else {
             None
         };
-        let tick = self
-            .streamer
-            .update(feet_p, forward, zoom_focus, self.chunk_drain_per_frame);
+        let overhead_cover = self
+            .world
+            .has_overhead_cover(self.player.eye_position(), 28.0);
+        let tick = self.streamer.update_with_cover(
+            feet_p,
+            forward,
+            zoom_focus,
+            self.chunk_drain_per_frame,
+            overhead_cover,
+        );
         if let Some(cp) = tick.covered_parents {
             self.covered_parents = cp;
         }
@@ -409,7 +416,16 @@ impl MirugengApp {
         let mut meshes_to_upload: Vec<(ChunkKey, [f32; 3], f32, GreedyChunkMesh)> =
             Vec::with_capacity(tick.added.len());
         for res in tick.added {
-            let (_lod, cx, cy, cz) = res.key;
+            let (lod, cx, cy, cz) = res.key;
+            if lod == 0 && self.world.is_edited_lod0((cx, cy, cz)) {
+                // Oyuncunun kazdığı/düzenlediği chunk'ı taze akış verisiyle ASLA ezme!
+                if let Some((origin, mesh)) = self.world.remesh_lod0((cx, cy, cz)) {
+                    if !mesh.is_empty() {
+                        meshes_to_upload.push((res.key, origin, res.voxel_m, mesh));
+                    }
+                }
+                continue;
+            }
             if !res.mesh.is_empty() {
                 if let Some(padded) = res.padded_lod0 {
                     self.world.insert_streamed_lod0((cx, cy, cz), padded);

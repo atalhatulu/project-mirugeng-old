@@ -26,6 +26,7 @@ pub struct CarveResult {
 pub struct EditableMicroWorld {
     seed: u64,
     chunks: HashMap<(i32, i32, i32), PaddedChunk>,
+    edited_chunks: HashSet<(i32, i32, i32)>,
 }
 
 impl EditableMicroWorld {
@@ -33,22 +34,63 @@ impl EditableMicroWorld {
         Self {
             seed,
             chunks: HashMap::with_capacity(512),
+            edited_chunks: HashSet::new(),
         }
     }
 
     pub fn new_from_chunks(seed: u64, chunks: HashMap<(i32, i32, i32), PaddedChunk>) -> Self {
-        Self { seed, chunks }
+        Self {
+            seed,
+            chunks,
+            edited_chunks: HashSet::new(),
+        }
     }
 
     pub fn seed(&self) -> u64 {
         self.seed
     }
 
+    pub fn is_edited_lod0(&self, key: (i32, i32, i32)) -> bool {
+        self.edited_chunks.contains(&key)
+    }
+
+    /// Oyuncunun kazdığı/düzenlediği bir LOD 0 chunk'ı güncel voksel verisinden yeniden örer.
+    pub fn remesh_lod0(&self, key: (i32, i32, i32)) -> Option<([f32; 3], GreedyChunkMesh)> {
+        let ch = self.chunks.get(&key)?;
+        let chunk_m = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
+        let origin = [
+            key.0 as f32 * chunk_m,
+            key.1 as f32 * chunk_m,
+            key.2 as f32 * chunk_m,
+        ];
+        let mesh = greedy_mesh_chunk(ch, origin[1], MICRO_VOXEL_M);
+        Some((origin, mesh))
+    }
+
+    /// Prosedürel / fiziksel üst örtü kontrolü: oyuncunun başının üstünde gerçek katı kaya/tavan
+    /// vokseli varsa (doğal mağara, kazılmış tünel veya çıkıntı) `true` döner.
+    pub fn has_overhead_cover(&self, eye: Vec3, max_check_m: f32) -> bool {
+        let mut h = 0.45f32;
+        while h <= max_check_m {
+            if self.is_solid_at(Vec3::new(eye.x, eye.y + h, eye.z)) {
+                return true;
+            }
+            h += 0.50;
+        }
+        false
+    }
+
     pub fn insert_streamed_lod0(&mut self, key: (i32, i32, i32), chunk: PaddedChunk) {
+        if self.edited_chunks.contains(&key) {
+            return;
+        }
         self.chunks.insert(key, chunk);
     }
 
     pub fn evict_lod0(&mut self, key: (i32, i32, i32)) {
+        if self.edited_chunks.contains(&key) {
+            return;
+        }
         self.chunks.remove(&key);
     }
 
@@ -299,6 +341,7 @@ impl EditableMicroWorld {
 
         let mut dirty_chunks = Vec::with_capacity(dirty_keys.len());
         for (cx, cy, cz) in dirty_keys {
+            self.edited_chunks.insert((cx, cy, cz));
             if let Some(ch) = self.chunks.get(&(cx, cy, cz)) {
                 let origin = [cx as f32 * chunk_m, cy as f32 * chunk_m, cz as f32 * chunk_m];
                 let mesh = greedy_mesh_chunk(ch, origin[1], MICRO_VOXEL_M);
@@ -383,6 +426,7 @@ impl EditableMicroWorld {
         let chunk_m = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
         let mut dirty_chunks = Vec::with_capacity(dirty_keys.len());
         for (cx, cy, cz) in dirty_keys {
+            self.edited_chunks.insert((cx, cy, cz));
             if let Some(ch) = self.chunks.get(&(cx, cy, cz)) {
                 let origin = [cx as f32 * chunk_m, cy as f32 * chunk_m, cz as f32 * chunk_m];
                 let mesh = greedy_mesh_chunk(ch, origin[1], MICRO_VOXEL_M);
@@ -778,6 +822,7 @@ impl EditableMicroWorld {
         let chunk_m = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
         let mut dirty_chunks = Vec::with_capacity(dirty_keys.len());
         for (cx, cy, cz) in dirty_keys {
+            self.edited_chunks.insert((cx, cy, cz));
             if let Some(ch) = self.chunks.get(&(cx, cy, cz)) {
                 let origin = [cx as f32 * chunk_m, cy as f32 * chunk_m, cz as f32 * chunk_m];
                 let mesh = greedy_mesh_chunk(ch, origin[1], MICRO_VOXEL_M);
@@ -808,6 +853,7 @@ impl EditableMicroWorld {
         let chunk_m = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
         let mut dirty_chunks = Vec::with_capacity(dirty_keys.len());
         for (cx, cy, cz) in dirty_keys {
+            self.edited_chunks.insert((cx, cy, cz));
             if let Some(ch) = self.chunks.get(&(cx, cy, cz)) {
                 let origin = [cx as f32 * chunk_m, cy as f32 * chunk_m, cz as f32 * chunk_m];
                 let mesh = greedy_mesh_chunk(ch, origin[1], MICRO_VOXEL_M);
@@ -833,6 +879,7 @@ impl EditableMicroWorld {
         let chunk_m = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
         let mut dirty_chunks = Vec::with_capacity(dirty_keys.len());
         for (cx, cy, cz) in dirty_keys {
+            self.edited_chunks.insert((cx, cy, cz));
             if let Some(ch) = self.chunks.get(&(cx, cy, cz)) {
                 let origin = [cx as f32 * chunk_m, cy as f32 * chunk_m, cz as f32 * chunk_m];
                 let mesh = greedy_mesh_chunk(ch, origin[1], MICRO_VOXEL_M);

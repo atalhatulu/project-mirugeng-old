@@ -488,9 +488,8 @@ impl MirugengApp {
             brush_sphere,
             weather_params: {
                 let mut wp = self.weather.weather_params();
-                let eye_surf = sample_landscape_height_m(eye_f64.x as f32, eye_f64.z as f32, self.seed);
-                if (eye_f64.y as f32) < eye_surf - 2.0 {
-                    // Mağara / yeraltı tünellerinin içine yağmur ve kar yağmasın
+                if self.world.has_overhead_cover(eye_f64.as_vec3(), 28.0) {
+                    // Başının üstünde gerçek katı tavan/mağara/tünel varsa yağmur ve kar yağmasın
                     wp[0] = 0.0;
                     wp[1] = 0.0;
                 }

@@ -698,6 +698,17 @@ impl InfiniteChunkStreamer {
         zoom_focus: Option<Vec3>,
         max_drain_per_frame: usize,
     ) -> StreamTick {
+        self.update_with_cover(player_pos, cam_forward, zoom_focus, max_drain_per_frame, false)
+    }
+
+    pub fn update_with_cover(
+        &mut self,
+        player_pos: Vec3,
+        cam_forward: Vec3,
+        zoom_focus: Option<Vec3>,
+        max_drain_per_frame: usize,
+        overhead_cover: bool,
+    ) -> StreamTick {
         self.update_tick = self.update_tick.wrapping_add(1);
         let smooth_mode = smooth_terrain_enabled();
         let quality = if player_pos.y > 1500.0 {
@@ -824,7 +835,19 @@ impl InfiniteChunkStreamer {
             cy >= (cy_min - 1).max(min_cy) && cy <= cy_max + 1
         };
 
-        let player_underground = player_pos.y < ground_y - 1.5;
+        let in_proc_cave = player_pos.y < ground_y
+            && crate::terrain_noise::sample_cave_override_with_water(
+                player_pos.x,
+                player_pos.y,
+                player_pos.z,
+                ground_y,
+                LANDSCAPE_WATER_Y_M,
+                0.3,
+                self.seed,
+                true,
+            )
+            .is_some();
+        let player_underground = overhead_cover || in_proc_cave || player_pos.y < ground_y - 3.0;
         let in_keep_range =
             |col_bounds_map: &HashMap<(u8, i32, i32), (i32, i32)>, key: ChunkKey| -> bool {
                 let (lod, cx, cy, cz) = key;
