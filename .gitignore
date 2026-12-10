@@ -2,13 +2,19 @@
 /target/
 **/*.rs.bk
 
-# Gecici gunluk, profil ve test ciktilari
+# Yerel oyun kayitlari (kullaniciya ozel dunya kayitlari)
+saves/*.miru
+saves/*.miru.tmp
+
+# Gecici gunluk, profil, ekran goruntusu ve test ciktilari
 *.log
 *.profraw
 *.profdata
 *.criterion
 *.tmp
 *.ppm
+*.swp
+*~
 
 # Derlenen shader ara dosyalari (build.rs OUT_DIR icinde uretir)
 *.spv
