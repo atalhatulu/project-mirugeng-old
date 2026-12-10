@@ -413,14 +413,10 @@ impl VulkanContext {
             "IMMEDIATE" if present_modes.contains(&vk::PresentModeKHR::IMMEDIATE) => {
                 vk::PresentModeKHR::IMMEDIATE
             }
-            "FIFO" => vk::PresentModeKHR::FIFO,
             "MAILBOX" if present_modes.contains(&vk::PresentModeKHR::MAILBOX) => {
                 vk::PresentModeKHR::MAILBOX
             }
-            _ if present_modes.contains(&vk::PresentModeKHR::MAILBOX) => {
-                vk::PresentModeKHR::MAILBOX
-            }
-            _ => vk::PresentModeKHR::FIFO,
+            "FIFO" | _ => vk::PresentModeKHR::FIFO,
         };
 
         let mut image_usage = vk::ImageUsageFlags::COLOR_ATTACHMENT;

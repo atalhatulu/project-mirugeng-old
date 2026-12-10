@@ -26,18 +26,27 @@ struct PostPushConstants {
 
 pub(super) struct PostProcessResources {
     pub(super) post_target: RenderTargetImage,
+    pub(super) cloud_target: RenderTargetImage,
     bloom_a: RenderTargetImage,
     bloom_b: RenderTargetImage,
     linear_sampler: vk::Sampler,
     dsl: vk::DescriptorSetLayout,
     pool: vk::DescriptorPool,
-    sets: [vk::DescriptorSet; 4],
+    sets: [vk::DescriptorSet; 5],
     pipeline_layout: vk::PipelineLayout,
     bloom_pipeline: vk::Pipeline,
+    cloud_blend_pipeline: vk::Pipeline,
     final_pipeline: vk::Pipeline,
     smoothed_exposure: f32,
     exposure_initialized: bool,
     last_exposure_instant: Instant,
+}
+
+fn cloud_extent(ext: vk::Extent2D) -> vk::Extent2D {
+    vk::Extent2D {
+        width: (ext.width / 2).max(1),
+        height: (ext.height / 2).max(1),
+    }
 }
 
 fn bloom_extent(ext: vk::Extent2D) -> vk::Extent2D {
@@ -62,6 +71,7 @@ impl PostProcessResources {
         let ldr_format = vk::Format::R8G8B8A8_UNORM;
         let hdr_format = vk::Format::R16G16B16A16_SFLOAT;
         let b_ext = bloom_extent(ext);
+        let c_ext = cloud_extent(ext);
 
         let post_target = RenderTargetImage::create(
             ctx,
@@ -72,6 +82,14 @@ impl PostProcessResources {
                 | vk::ImageUsageFlags::SAMPLED,
             vk::ImageAspectFlags::COLOR,
             "mesh_post_ldr_target",
+        )?;
+        let cloud_target = RenderTargetImage::create(
+            ctx,
+            c_ext,
+            hdr_format,
+            vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+            vk::ImageAspectFlags::COLOR,
+            "mesh_halfres_cloud_target",
         )?;
         let bloom_a = RenderTargetImage::create(
             ctx,
@@ -128,18 +146,18 @@ impl PostProcessResources {
 
         let pool_size = vk::DescriptorPoolSize::default()
             .ty(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-            .descriptor_count(8);
+            .descriptor_count(10);
         let pool = unsafe {
             ctx.device
                 .create_descriptor_pool(
                     &vk::DescriptorPoolCreateInfo::default()
-                        .max_sets(4)
+                        .max_sets(5)
                         .pool_sizes(std::slice::from_ref(&pool_size)),
                     None,
                 )
                 .map_err(|e| format!("Post DescriptorPool hatasi: {e}"))?
         };
-        let layouts = [dsl; 4];
+        let layouts = [dsl; 5];
         let alloc_sets = unsafe {
             ctx.device
                 .allocate_descriptor_sets(
@@ -149,7 +167,13 @@ impl PostProcessResources {
                 )
                 .map_err(|e| format!("Post DescriptorSet hatasi: {e}"))?
         };
-        let sets = [alloc_sets[0], alloc_sets[1], alloc_sets[2], alloc_sets[3]];
+        let sets = [
+            alloc_sets[0],
+            alloc_sets[1],
+            alloc_sets[2],
+            alloc_sets[3],
+            alloc_sets[4],
+        ];
 
         let push_range = vk::PushConstantRange::default()
             .stage_flags(vk::ShaderStageFlags::FRAGMENT)
@@ -184,6 +208,20 @@ impl PostProcessResources {
             false,
             false,
         )?;
+        let cloud_blend_pipeline = build_graphics_pipeline(
+            ctx,
+            pipeline_layout,
+            sky_vs,
+            post_fs,
+            hdr_format,
+            vk::Format::UNDEFINED,
+            false,
+            vk::PolygonMode::FILL,
+            vk::CullModeFlags::NONE,
+            false,
+            false,
+            true,
+        )?;
         let final_pipeline = build_graphics_pipeline(
             ctx,
             pipeline_layout,
@@ -204,6 +242,7 @@ impl PostProcessResources {
 
         let mut this = Self {
             post_target,
+            cloud_target,
             bloom_a,
             bloom_b,
             linear_sampler,
@@ -212,6 +251,7 @@ impl PostProcessResources {
             sets,
             pipeline_layout,
             bloom_pipeline,
+            cloud_blend_pipeline,
             final_pipeline,
             smoothed_exposure: 0.95,
             exposure_initialized: false,
@@ -227,6 +267,7 @@ impl PostProcessResources {
             (self.bloom_a.view, hdr_color_view),
             (self.bloom_b.view, hdr_color_view),
             (hdr_color_view, self.bloom_a.view),
+            (self.cloud_target.view, hdr_color_view),
         ];
         for (idx, (v0, v1)) in pairs.into_iter().enumerate() {
             let info0 = vk::DescriptorImageInfo::default()
@@ -262,9 +303,11 @@ impl PostProcessResources {
         hdr_color_view: vk::ImageView,
     ) -> Result<(), String> {
         self.post_target.destroy(ctx);
+        self.cloud_target.destroy(ctx);
         self.bloom_a.destroy(ctx);
         self.bloom_b.destroy(ctx);
         let b_ext = bloom_extent(ext);
+        let c_ext = cloud_extent(ext);
         self.post_target = RenderTargetImage::create(
             ctx,
             ext,
@@ -274,6 +317,14 @@ impl PostProcessResources {
                 | vk::ImageUsageFlags::SAMPLED,
             vk::ImageAspectFlags::COLOR,
             "mesh_post_ldr_target",
+        )?;
+        self.cloud_target = RenderTargetImage::create(
+            ctx,
+            c_ext,
+            vk::Format::R16G16B16A16_SFLOAT,
+            vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+            vk::ImageAspectFlags::COLOR,
+            "mesh_halfres_cloud_target",
         )?;
         self.bloom_a = RenderTargetImage::create(
             ctx,
@@ -625,9 +676,92 @@ impl PostProcessResources {
         ctx.device.cmd_end_rendering(cmd);
     }
 
+    /// Yarım çözünürlüklü bulut hedefini (`cloud_target`) tam çözünürlüklü HDR `color_target` üzerine bilinear harmanlar.
+    pub(super) fn blend_half_res_clouds(
+        &self,
+        ctx: &VulkanContext,
+        cmd: vk::CommandBuffer,
+        hdr_view: vk::ImageView,
+        full_ext: vk::Extent2D,
+        color_sub: vk::ImageSubresourceRange,
+    ) {
+        let to_read = vk::ImageMemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+            .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+            .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+            .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
+            .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+            .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+            .image(self.cloud_target.image)
+            .subresource_range(color_sub);
+        let att = vk::RenderingAttachmentInfo::default()
+            .image_view(hdr_view)
+            .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+            .load_op(vk::AttachmentLoadOp::LOAD)
+            .store_op(vk::AttachmentStoreOp::STORE);
+        let ri = vk::RenderingInfo::default()
+            .render_area(vk::Rect2D {
+                offset: vk::Offset2D { x: 0, y: 0 },
+                extent: full_ext,
+            })
+            .layer_count(1)
+            .color_attachments(std::slice::from_ref(&att));
+        let vp = vk::Viewport {
+            x: 0.0,
+            y: 0.0,
+            width: full_ext.width as f32,
+            height: full_ext.height as f32,
+            min_depth: 0.0,
+            max_depth: 1.0,
+        };
+        let sc = vk::Rect2D {
+            offset: vk::Offset2D { x: 0, y: 0 },
+            extent: full_ext,
+        };
+        let push = PostPushConstants {
+            params: [4.0, 0.0, 0.0, 0.0],
+            texel_fxaa: [0.0; 4],
+            underwater: [0.0; 4],
+            sun_screen: [0.0; 4],
+        };
+        unsafe {
+            ctx.device.cmd_pipeline_barrier2(
+                cmd,
+                &vk::DependencyInfo::default()
+                    .image_memory_barriers(std::slice::from_ref(&to_read)),
+            );
+            ctx.device.cmd_begin_rendering(cmd, &ri);
+            ctx.device.cmd_set_viewport(cmd, 0, &[vp]);
+            ctx.device.cmd_set_scissor(cmd, 0, &[sc]);
+            ctx.device.cmd_bind_pipeline(
+                cmd,
+                vk::PipelineBindPoint::GRAPHICS,
+                self.cloud_blend_pipeline,
+            );
+            ctx.device.cmd_bind_descriptor_sets(
+                cmd,
+                vk::PipelineBindPoint::GRAPHICS,
+                self.pipeline_layout,
+                0,
+                &[self.sets[4]],
+                &[],
+            );
+            ctx.device.cmd_push_constants(
+                cmd,
+                self.pipeline_layout,
+                vk::ShaderStageFlags::FRAGMENT,
+                0,
+                bytemuck::bytes_of(&push),
+            );
+            ctx.device.cmd_draw(cmd, 3, 1, 0, 0);
+            ctx.device.cmd_end_rendering(cmd);
+        }
+    }
+
     pub(super) fn destroy(&mut self, ctx: &VulkanContext) {
         unsafe {
             ctx.device.destroy_pipeline(self.bloom_pipeline, None);
+            ctx.device.destroy_pipeline(self.cloud_blend_pipeline, None);
             ctx.device.destroy_pipeline(self.final_pipeline, None);
             ctx.device
                 .destroy_pipeline_layout(self.pipeline_layout, None);
@@ -636,6 +770,7 @@ impl PostProcessResources {
             ctx.device.destroy_sampler(self.linear_sampler, None);
         }
         self.post_target.destroy(ctx);
+        self.cloud_target.destroy(ctx);
         self.bloom_a.destroy(ctx);
         self.bloom_b.destroy(ctx);
     }

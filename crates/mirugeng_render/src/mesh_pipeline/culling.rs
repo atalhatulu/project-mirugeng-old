@@ -53,6 +53,11 @@ pub struct MeshFrameStats {
     pub rendered_triangles: u64,
     pub rendered_voxels: u64,
     pub lod_voxels: [u64; 10],
+    pub gpu_ms_shadow: f32,
+    pub gpu_ms_scene: f32,
+    pub gpu_ms_clouds: f32,
+    pub gpu_ms_post: f32,
+    pub gpu_ms_total: f32,
 }
 
 /// 6 düzlemli görüş kesik-piramidi (Gribb-Hartmann frustum çıkarımı).

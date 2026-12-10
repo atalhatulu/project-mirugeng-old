@@ -50,7 +50,7 @@ pub const MAX_FLORA_INSTANCES: usize = 65_536;
 pub const MAX_POINT_LIGHTS: usize = 32;
 
 /// Gölge haritası çözünürlüğü (2048x2048 x 2 kademe, donanımsal PCF).
-pub const SHADOW_MAP_RES: u32 = 2048;
+pub const SHADOW_MAP_RES: u32 = 1024;
 /// 4 Aşamalı Tektonik Gezegen Atlası GPU SSBO boyutu (`512 × 256 × vec4<f32>` = 2.0 MB).
 pub const PLANET_ATLAS_BYTES: usize = 512 * 256 * 16;
 
@@ -122,7 +122,9 @@ pub struct VoxelMeshPipeline {
     flora_index_buffer: GpuBuf,
     flora_instance_buffers: [GpuBuf; FRAMES_IN_FLIGHT],
     flora_packed_cpu: Vec<FloraInstance>,
+    flora_static_len: usize,
     flora_slot_dirty: [bool; FRAMES_IN_FLIGHT],
+    flora_dyn_dirty: [bool; FRAMES_IN_FLIGHT],
     flora_ranges: [FloraMeshRange; FLORA_SPECIES_COUNT],
     flora_offsets: [u32; FLORA_SPECIES_COUNT],
     flora_counts: [u32; FLORA_SPECIES_COUNT],
@@ -162,6 +164,10 @@ pub struct VoxelMeshPipeline {
     hud_pipeline: vk::Pipeline,
     post_process: PostProcessResources,
     hiz_cull: HizCullResources,
+    timestamp_pool: vk::QueryPool,
+    timestamp_period_ns: f32,
+    timestamp_written: [bool; FRAMES_IN_FLIGHT],
+    last_gpu_ms: [f32; 5],
     destroyed: bool,
 }
 
@@ -556,6 +562,10 @@ impl VoxelMeshPipeline {
             ctx,
             include_bytes!(concat!(env!("OUT_DIR"), "/voxel_mesh.frag.spv")),
         )?;
+        let water_fs = create_shader_module(
+            ctx,
+            include_bytes!(concat!(env!("OUT_DIR"), "/water_mesh.frag.spv")),
+        )?;
         let sky_vs = create_shader_module(
             ctx,
             include_bytes!(concat!(env!("OUT_DIR"), "/sky_hud.vert.spv")),
@@ -691,7 +701,7 @@ impl VoxelMeshPipeline {
             ctx,
             pipeline_layout,
             mesh_vs,
-            mesh_fs,
+            water_fs,
             color_format,
             depth_format,
             true,
@@ -727,7 +737,7 @@ impl VoxelMeshPipeline {
             vk::CullModeFlags::NONE,
             false,
             false,
-            true,
+            false,
         )?;
         let hud_pipeline = build_graphics_pipeline(
             ctx,
@@ -749,6 +759,7 @@ impl VoxelMeshPipeline {
             ctx.device.destroy_shader_module(shadow_vs, None);
             ctx.device.destroy_shader_module(mesh_vs, None);
             ctx.device.destroy_shader_module(mesh_fs, None);
+            ctx.device.destroy_shader_module(water_fs, None);
             ctx.device.destroy_shader_module(sky_vs, None);
             ctx.device.destroy_shader_module(sky_fs, None);
             ctx.device.destroy_shader_module(cloud_fs, None);
@@ -773,6 +784,25 @@ impl VoxelMeshPipeline {
             &chunk_meta_ssbos,
             &indirect_buffers,
         )?;
+        let props = unsafe {
+            ctx.instance
+                .get_physical_device_properties(ctx.physical_device)
+        };
+        let timestamp_period_ns = props.limits.timestamp_period;
+        let timestamp_pool = if timestamp_period_ns > 0.0 {
+            unsafe {
+                ctx.device
+                    .create_query_pool(
+                        &vk::QueryPoolCreateInfo::default()
+                            .query_type(vk::QueryType::TIMESTAMP)
+                            .query_count((6 * FRAMES_IN_FLIGHT) as u32),
+                        None,
+                    )
+                    .unwrap_or(vk::QueryPool::null())
+            }
+        } else {
+            vk::QueryPool::null()
+        };
 
         Ok(Self {
             color_target,
@@ -795,7 +825,9 @@ impl VoxelMeshPipeline {
             flora_index_buffer,
             flora_instance_buffers,
             flora_packed_cpu: Vec::with_capacity(MAX_FLORA_INSTANCES),
+            flora_static_len: 0,
             flora_slot_dirty: [false; FRAMES_IN_FLIGHT],
+            flora_dyn_dirty: [false; FRAMES_IN_FLIGHT],
             flora_ranges,
             flora_offsets: [0; FLORA_SPECIES_COUNT],
             flora_counts: [0; FLORA_SPECIES_COUNT],
@@ -835,6 +867,10 @@ impl VoxelMeshPipeline {
             hud_pipeline,
             post_process,
             hiz_cull,
+            timestamp_pool,
+            timestamp_period_ns,
+            timestamp_written: [false; FRAMES_IN_FLIGHT],
+            last_gpu_ms: [0.0; 5],
             destroyed: false,
         })
     }
@@ -916,6 +952,9 @@ impl VoxelMeshPipeline {
                 .destroy_pipeline_layout(self.pipeline_layout, None);
             ctx.device
                 .destroy_descriptor_pool(self.descriptor_pool, None);
+            if self.timestamp_pool != vk::QueryPool::null() {
+                ctx.device.destroy_query_pool(self.timestamp_pool, None);
+            }
             ctx.device
                 .destroy_descriptor_set_layout(self.descriptor_set_layout, None);
         }

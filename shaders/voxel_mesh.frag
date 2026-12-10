@@ -343,7 +343,13 @@ void main() {
     vec3 sun_dir = normalize(scene.sun_dir_intensity.xyz);
     float sun_int = scene.sun_dir_intensity.w;
     vec3 n = normalize(v_normal);
+#if defined(WATER_PASS) && WATER_PASS == 1
+    const bool is_water = true;
+#elif defined(WATER_PASS) && WATER_PASS == 0
+    const bool is_water = false;
+#else
     bool is_water = (v_flags & 1u) != 0u;
+#endif
     bool is_underside = (!gl_FrontFacing && !is_water);
     if (is_underside) {
         n = -n;

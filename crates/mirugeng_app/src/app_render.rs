@@ -543,6 +543,7 @@ impl MirugengApp {
                             });
                         self.cached_flora_anchor = anchor;
                         self.cached_base_flora = gpu_lists;
+                        self.flora_static_dirty = true;
                         self.inventory.dirty_gpu = true;
                     }
                 }
@@ -583,11 +584,18 @@ impl MirugengApp {
         let effects_dirty =
             effects_was_active || self.effects.has_active_fx() || self.last_vm_state != vm_state;
 
-        if self.inventory.dirty_gpu || creatures_dirty || effects_dirty || trees_dirty {
-            self.inventory.dirty_gpu = false;
-            self.last_vm_state = vm_state;
+        let chopped_changed = self.trees.chopped.len() != self.last_chopped_count;
+        if chopped_changed {
+            self.last_chopped_count = self.trees.chopped.len();
+            self.flora_static_dirty = true;
+        }
+        let dyn_dirty =
+            self.inventory.dirty_gpu || creatures_dirty || effects_dirty || trees_dirty;
+
+        if self.flora_static_dirty {
+            self.flora_static_dirty = false;
             let anchor = self.cached_flora_anchor;
-            for sp in 0..mirugeng_render::flora::FLORA_SPECIES_COUNT {
+            for sp in 0..mirugeng_render::flora::SPECIES_OBJ_BASE {
                 self.merged_flora_scratch[sp].clear();
                 if (mirugeng_render::flora::SPECIES_TREE_BASE
                     ..mirugeng_render::flora::SPECIES_OBJ_BASE)
@@ -605,6 +613,20 @@ impl MirugengApp {
                     self.merged_flora_scratch[sp].extend_from_slice(&self.cached_base_flora[sp]);
                 }
             }
+            state
+                .pipeline
+                .update_static_flora_instances(anchor, &self.merged_flora_scratch);
+        }
+
+        if dyn_dirty || chopped_changed {
+            self.inventory.dirty_gpu = false;
+            self.last_vm_state = vm_state;
+            let anchor = self.cached_flora_anchor;
+            for sp in mirugeng_render::flora::SPECIES_OBJ_BASE
+                ..mirugeng_render::flora::FLORA_SPECIES_COUNT
+            {
+                self.merged_flora_scratch[sp].clear();
+            }
             self.inventory
                 .append_flora_instances(anchor, &mut self.merged_flora_scratch);
             self.trees
@@ -619,7 +641,7 @@ impl MirugengApp {
             );
             state
                 .pipeline
-                .update_flora_instances(anchor, &self.merged_flora_scratch);
+                .update_dynamic_flora_instances(&self.merged_flora_scratch);
         }
 
         if self.start_screen.is_none()
@@ -646,6 +668,8 @@ impl MirugengApp {
             }
         }
 
+        let eff_shadows = shadows_enabled && self.start_screen.is_none();
+        let eff_clouds = if self.start_screen.is_some() { 0 } else { cloud_mode };
         self.last_stats = state.pipeline.record_and_blit(
             &state.ctx,
             cmd,
@@ -656,8 +680,8 @@ impl MirugengApp {
             light_vps,
             &self.covered_parents,
             wireframe,
-            shadows_enabled,
-            cloud_mode,
+            eff_shadows,
+            eff_clouds,
             overlay_open,
             self.frozen_cull_vp.is_some(),
         );
@@ -716,13 +740,7 @@ impl MirugengApp {
             let target = Duration::from_secs_f64(1.0 / self.fps_cap as f64);
             let spent = now.elapsed();
             if spent < target {
-                let rem = target - spent;
-                if rem > Duration::from_millis(2) {
-                    thread::sleep(rem - Duration::from_millis(1));
-                }
-                while now.elapsed() < target {
-                    std::hint::spin_loop();
-                }
+                thread::sleep(target - spent);
             }
         }
     }

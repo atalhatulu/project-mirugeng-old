@@ -204,7 +204,8 @@ float hg_phase(float cos_theta, float g) {
 void main() {
     int mode = int(pc.params.x + 0.5);
     if (mode <= 0) {
-        discard;
+        out_color = vec4(0.0);
+        return;
     }
 
     vec2 ndc = v_uv * 2.0 - 1.0;
@@ -536,11 +537,11 @@ void main() {
     float ray_alpha = clamp(max(god_rays.r, max(god_rays.g, god_rays.b)) * 0.85, 0.0, max_ray_a);
     float total_alpha = clamp(cloud_alpha + ray_alpha * (1.0 - cloud_alpha * 0.65), 0.0, 0.98);
     if (total_alpha < 0.003) {
-        discard;
+        out_color = vec4(0.0);
+        return;
     }
 
     vec3 combined_light = accum_light + god_rays * (0.45 + 0.55 * transmittance);
-    vec3 straight = combined_light / max(total_alpha, 1e-4);
-    // Lineer HDR çıkış: color_target (R16G16B16A16_SFLOAT) ile doğru harmanlanır, tonemap post_process.frag içinde!
-    out_color = vec4(max(straight, vec3(0.0)), total_alpha);
+    // Ön-çarpımlı (premultiplied) lineer HDR çıkış: yarım çözünürlüklü bilinear büyütmede sıfır kenar halesi!
+    out_color = vec4(max(combined_light, vec3(0.0)), total_alpha);
 }

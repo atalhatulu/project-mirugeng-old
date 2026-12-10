@@ -439,6 +439,17 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     canvas.fill_rect(6, 122, 500, 14, HUD_BG);
     canvas.draw_text_at(10, 126, &lod_row1, HUD_CYAN, 1);
 
+    let gpu_row = format!(
+        "GPU:{:.1}MS  SH:{:.1}  SC:{:.1}  CL:{:.1}  PT:{:.1}",
+        h.stats.gpu_ms_total,
+        h.stats.gpu_ms_shadow,
+        h.stats.gpu_ms_scene,
+        h.stats.gpu_ms_clouds,
+        h.stats.gpu_ms_post,
+    );
+    canvas.fill_rect(6, 140, 500, 14, HUD_BG);
+    canvas.draw_text_at(10, 144, &gpu_row, HUD_GOLD, 1);
+
     // Alt kontrol ipucu seridi (y = 161..174, sky_hud.frag 512x176 siniri icinde)
     canvas.fill_rect(6, 161, 500, 13, HUD_BG);
     canvas.draw_text_at(

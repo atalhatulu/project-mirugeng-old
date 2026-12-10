@@ -410,24 +410,68 @@ impl VoxelMeshPipeline {
             if !frustum_frozen && !wireframe {
                 self.hiz_cull.dispatch_build_hiz(ctx, cmd, frame_slot);
             }
+            let ts_base = (frame_slot * 6) as u32;
+            if self.timestamp_pool != vk::QueryPool::null() {
+                ctx.device.cmd_write_timestamp2(
+                    cmd,
+                    vk::PipelineStageFlags2::ALL_COMMANDS,
+                    self.timestamp_pool,
+                    ts_base + 2,
+                );
+            }
 
-            // Pass 1B (HDR `color_target`, LOAD_OP_LOAD): Derinlik-duyarlı 3B Hacimsel Bulut Denizi
+            // Pass 1B (Yarım çözünürlüklü `cloud_target` 1/2×1/2 -> 4× daha az ışın yürüyüşü -> bilinear harman):
             if cloud_mode > 0 && !wireframe {
+                let c_ext = self.post_process.cloud_target.extent;
+                let cloud_init = vk::ImageMemoryBarrier2::default()
+                    .src_stage_mask(
+                        vk::PipelineStageFlags2::FRAGMENT_SHADER
+                            | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                    )
+                    .src_access_mask(vk::AccessFlags2::empty())
+                    .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                    .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                    .old_layout(vk::ImageLayout::UNDEFINED)
+                    .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .image(self.post_process.cloud_target.image)
+                    .subresource_range(color_sub);
+                ctx.device.cmd_pipeline_barrier2(
+                    cmd,
+                    &vk::DependencyInfo::default()
+                        .image_memory_barriers(std::slice::from_ref(&cloud_init)),
+                );
                 let color_att_cloud = vk::RenderingAttachmentInfo::default()
-                    .image_view(self.color_target.view)
+                    .image_view(self.post_process.cloud_target.view)
                     .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                    .load_op(vk::AttachmentLoadOp::LOAD)
-                    .store_op(vk::AttachmentStoreOp::STORE);
+                    .load_op(vk::AttachmentLoadOp::CLEAR)
+                    .store_op(vk::AttachmentStoreOp::STORE)
+                    .clear_value(vk::ClearValue {
+                        color: vk::ClearColorValue {
+                            float32: [0.0, 0.0, 0.0, 0.0],
+                        },
+                    });
                 let cloud_ri = vk::RenderingInfo::default()
                     .render_area(vk::Rect2D {
                         offset: vk::Offset2D { x: 0, y: 0 },
-                        extent: ext,
+                        extent: c_ext,
                     })
                     .layer_count(1)
                     .color_attachments(std::slice::from_ref(&color_att_cloud));
+                let cloud_vp = vk::Viewport {
+                    x: 0.0,
+                    y: 0.0,
+                    width: c_ext.width as f32,
+                    height: c_ext.height as f32,
+                    min_depth: 0.0,
+                    max_depth: 1.0,
+                };
+                let cloud_sc = vk::Rect2D {
+                    offset: vk::Offset2D { x: 0, y: 0 },
+                    extent: c_ext,
+                };
                 ctx.device.cmd_begin_rendering(cmd, &cloud_ri);
-                ctx.device.cmd_set_viewport(cmd, 0, &[viewport]);
-                ctx.device.cmd_set_scissor(cmd, 0, &[scissor]);
+                ctx.device.cmd_set_viewport(cmd, 0, &[cloud_vp]);
+                ctx.device.cmd_set_scissor(cmd, 0, &[cloud_sc]);
                 ctx.device.cmd_bind_descriptor_sets(
                     cmd,
                     vk::PipelineBindPoint::GRAPHICS,
@@ -457,6 +501,22 @@ impl VoxelMeshPipeline {
                 );
                 ctx.device.cmd_draw(cmd, 3, 1, 0, 0);
                 ctx.device.cmd_end_rendering(cmd);
+
+                self.post_process.blend_half_res_clouds(
+                    ctx,
+                    cmd,
+                    self.color_target.view,
+                    ext,
+                    color_sub,
+                );
+            }
+            if self.timestamp_pool != vk::QueryPool::null() {
+                ctx.device.cmd_write_timestamp2(
+                    cmd,
+                    vk::PipelineStageFlags2::ALL_GRAPHICS,
+                    self.timestamp_pool,
+                    ts_base + 3,
+                );
             }
 
             // Pass 2: HDR -> Bloom + Auto-Exposure + ACES + Gamma 2.2 + FXAA -> LDR `post_target`
@@ -636,6 +696,14 @@ impl VoxelMeshPipeline {
                 &vk::DependencyInfo::default()
                     .image_memory_barriers(std::slice::from_ref(&to_present)),
             );
+            if self.timestamp_pool != vk::QueryPool::null() {
+                ctx.device.cmd_write_timestamp2(
+                    cmd,
+                    vk::PipelineStageFlags2::BOTTOM_OF_PIPE,
+                    self.timestamp_pool,
+                    ts_base + 4,
+                );
+            }
         }
     }
 }

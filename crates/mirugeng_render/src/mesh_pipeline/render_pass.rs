@@ -142,6 +142,22 @@ impl VoxelMeshPipeline {
                 }
             }
             self.flora_slot_dirty[frame_slot] = false;
+            self.flora_dyn_dirty[frame_slot] = false;
+        } else if self.flora_dyn_dirty[frame_slot] {
+            if self.flora_packed_cpu.len() > self.flora_static_len {
+                let dyn_slice = &self.flora_packed_cpu[self.flora_static_len..];
+                let bytes = bytemuck::cast_slice(dyn_slice);
+                let byte_off = self.flora_static_len
+                    * std::mem::size_of::<crate::flora::FloraInstance>();
+                if let Some(alloc) = self.flora_instance_buffers[frame_slot].allocation.as_mut() {
+                    if let Some(mapped) = alloc.mapped_slice_mut() {
+                        if byte_off + bytes.len() <= mapped.len() {
+                            mapped[byte_off..byte_off + bytes.len()].copy_from_slice(bytes);
+                        }
+                    }
+                }
+            }
+            self.flora_dyn_dirty[frame_slot] = false;
         }
         let frame_desc_set = self.descriptor_sets[frame_slot];
         let swapchain_image = ctx.swapchain.images[image_index as usize];
@@ -600,6 +616,47 @@ impl VoxelMeshPipeline {
             }
         }
         let indirect_buf = self.indirect_buffers[frame_slot].buffer;
+        let ts_base = (frame_slot * 6) as u32;
+        if self.timestamp_pool != vk::QueryPool::null() {
+            unsafe {
+                if self.timestamp_written[frame_slot] {
+                    let mut raw = [0u64; 5];
+                    if ctx
+                        .device
+                        .get_query_pool_results(
+                            self.timestamp_pool,
+                            ts_base,
+                            &mut raw,
+                            vk::QueryResultFlags::TYPE_64,
+                        )
+                        .is_ok()
+                    {
+                        let ns_to_ms = (self.timestamp_period_ns as f64) * 1e-6;
+                        let sh = raw[1].saturating_sub(raw[0]) as f64 * ns_to_ms;
+                        let sc = raw[2].saturating_sub(raw[1]) as f64 * ns_to_ms;
+                        let cl = raw[3].saturating_sub(raw[2]) as f64 * ns_to_ms;
+                        let pt = raw[4].saturating_sub(raw[3]) as f64 * ns_to_ms;
+                        let tot = raw[4].saturating_sub(raw[0]) as f64 * ns_to_ms;
+                        let cur = [sh as f32, sc as f32, cl as f32, pt as f32, tot as f32];
+                        for i in 0..5 {
+                            self.last_gpu_ms[i] = if self.last_gpu_ms[i] <= 0.001 {
+                                cur[i]
+                            } else {
+                                self.last_gpu_ms[i] * 0.85 + cur[i] * 0.15
+                            };
+                        }
+                    }
+                }
+                ctx.device
+                    .cmd_reset_query_pool(cmd, self.timestamp_pool, ts_base, 6);
+                ctx.device.cmd_write_timestamp2(
+                    cmd,
+                    vk::PipelineStageFlags2::TOP_OF_PIPE,
+                    self.timestamp_pool,
+                    ts_base,
+                );
+            }
+        }
 
         self.record_shadow_pass(
             ctx,
@@ -615,6 +672,16 @@ impl VoxelMeshPipeline {
             wireframe,
             cam_pos,
         );
+        if self.timestamp_pool != vk::QueryPool::null() {
+            unsafe {
+                ctx.device.cmd_write_timestamp2(
+                    cmd,
+                    vk::PipelineStageFlags2::ALL_GRAPHICS,
+                    self.timestamp_pool,
+                    ts_base + 1,
+                );
+            }
+        }
 
         // 0.5 GPU Compute Frustum + Hi-Z Occlusion Culling (F7 dondurmada da donmuş cull_vp + Hi-Z ile çalışır!)
         let (gpu_visible_draws, hiz_culled_draws) = self.hiz_cull.dispatch_cull(
@@ -655,6 +722,14 @@ impl VoxelMeshPipeline {
             &mut stats,
         );
 
+        if self.timestamp_pool != vk::QueryPool::null() {
+            self.timestamp_written[frame_slot] = true;
+        }
+        stats.gpu_ms_shadow = self.last_gpu_ms[0];
+        stats.gpu_ms_scene = self.last_gpu_ms[1];
+        stats.gpu_ms_clouds = self.last_gpu_ms[2];
+        stats.gpu_ms_post = self.last_gpu_ms[3];
+        stats.gpu_ms_total = self.last_gpu_ms[4];
         stats
     }
 }

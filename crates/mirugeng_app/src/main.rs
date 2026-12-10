@@ -149,6 +149,8 @@ pub(crate) struct MirugengApp {
         mirugeng_render::flora::FLORA_SPECIES_COUNT],
     pub(crate) merged_flora_scratch: [Vec<mirugeng_render::flora::FloraInstance>;
         mirugeng_render::flora::FLORA_SPECIES_COUNT],
+    pub(crate) flora_static_dirty: bool,
+    pub(crate) last_chopped_count: usize,
     pub(crate) creatures: creatures::CreatureSystem,
     pub(crate) trees: tree_harvest::TreeHarvestState,
     pub(crate) inventory: inventory::InventoryState,
@@ -273,7 +275,8 @@ impl MirugengApp {
         if start_screen.is_none() && !far_fly && !orbit_test && !mid_orbit_test {
             feet = ensure_safe_spawn_above_world(&world, feet);
         }
-        let streamer = InfiniteChunkStreamer::new(seed, initial_keys);
+        let mut streamer = InfiniteChunkStreamer::new(seed, initial_keys);
+        streamer.set_render_chunks(128);
         let saved_worlds = list_saved_worlds();
         let gen_ms = t0.elapsed().as_secs_f32() * 1000.0;
         let vram_bytes = built.vertices.len() * std::mem::size_of::<VoxelVertex>()
@@ -337,13 +340,13 @@ impl MirugengApp {
             show_chunk_borders: false,
             view_mode: 0,
             shadows_enabled: true,
-            cloud_mode: 1,  // Varsayilan ORTA (ESC menusunden ULTRA acilabilir)
-            lod_quality: 1, // Varsayilan ORTA (8.2 km sis ufku)
-            render_chunks: 512,
+            cloud_mode: 1,  // Varsayilan ORTA (yarim cozunurlukte hafif, ESC'den ULTRA/KAPALI)
+            lod_quality: 0, // Varsayilan 128 chunk (~2 km, yuksek FPS + sessiz fan)
+            render_chunks: 128,
             menu_tab: 0,
             fog_density_mult: 1.0,
             forest_mist_mult: 1.0,
-            chunk_drain_per_frame: 16,
+            chunk_drain_per_frame: 8,
             forward_shift_ratio: 0.35,
             fps_cap: 60,    // Varsayilan 60 FPS kilit
             frozen_cull_vp: None,
@@ -372,6 +375,8 @@ impl MirugengApp {
             cached_flora_anchor: DVec3::ZERO,
             cached_base_flora: std::array::from_fn(|_| Vec::new()),
             merged_flora_scratch: std::array::from_fn(|_| Vec::new()),
+            flora_static_dirty: true,
+            last_chopped_count: 0,
             creatures: creatures::CreatureSystem::new(seed),
             trees: tree_harvest::TreeHarvestState::new(),
             inventory: inventory::InventoryState::new(),

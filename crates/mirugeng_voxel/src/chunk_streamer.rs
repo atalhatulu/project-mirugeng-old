@@ -531,8 +531,8 @@ impl InfiniteChunkStreamer {
         ));
         let (res_tx, res_rx) = mpsc::channel::<StreamedChunkResult>();
         let worker_count = thread::available_parallelism()
-            .map(|n| (n.get() / 2).clamp(2, 6))
-            .unwrap_or(3);
+            .map(|n| (n.get() / 3).clamp(1, 3))
+            .unwrap_or(2);
 
         let mut workers = Vec::with_capacity(worker_count);
         for _ in 0..worker_count {
