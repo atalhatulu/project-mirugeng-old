@@ -16,22 +16,22 @@ project-mirugeng/
 │   ├── models/                # MagicaVoxel (.vox) 3B modeller
 │   ├── sprites/               # 2B PNG çizimler (açılışta otomatik 3B kabartmalı eşya olur)
 │   └── audio/                 # İsteğe bağlı 16-bit PCM .wav ses geçersiz kılmaları
-├── saves/                     # Atomik .miru dünya kayıt dosyaları (gitignore ile yerel tutulur)
+├── saves/                     # Atomik .miru + sıkıştırılmış .miru.vox delta kayıtları (gitignore ile yerel tutulur)
 ├── docs/                      # Tasarım belgeleri, referans görseller ve aşama notları
 └── arsiv/                     # Eski deneysel shader/post-process arşivi
 ```
 
 ## Mimari Özeti
 
-- **`crates/mirugeng_voxel`** (`12` dosya, ~11.2K satır): Tektonik/iklim simülasyonu (`planet_sim`), çok katmanlı arazi ve mağara alanı (`terrain_noise`), hidroloji (`hydrology`), 12.5 cm Binary Greedy Meshing (`greedy_mesher`), pürüzsüz uzak LOD (`smooth_mesher`), prosedürel ağaç iskeleti ve voksel fırını (`procedural_trees`), kümelemeli orman/biyom flora üretimi (`flora_gen`, `biome_gen`), asenkron 10-LOD chunk akışı (`chunk_streamer`) ve kalıcı düzenleme korumalı çarpışma katmanı (`editable_world`).
-- **`crates/mirugeng_render`** (`19` dosya, ~11.4K satır): Vulkan 1.3 çekirdeği (`context`), 3B kamera/CSM matrisleri (`camera_3d`), Multi-Draw Indirect + GPU Hi-Z occlusion + 64 m uzaysal hücreli flora frustum elemesi + GPU zaman ölçeri (`mesh_pipeline`), ayrı opak/su SPIR-V gölgelendiricileri (`build.rs`), yarım çözünürlüklü hacimsel bulutlar (`post_process`), `.vox` yükleyici (`vox_loader`), 2B PNG -> 3B kabartmalı eşya örücüsü (`sprite_extrude`), prosedürel blok dokuları (`block_textures`) ve bitmap HUD (`hud`).
-- **`crates/mirugeng_app`** (`18` dosya, ~15.4K satır): Başlangıç/iniş ekranı (`start_menu`), atomik `.miru` kayıt (`world_save`), oyuncu fiziği (`player`), 30 yuvalı envanter/tezgah/ocak üretim sistemi (`inventory`), 3B fiziksel düşen eşyalar ve 1. şahıs viewmodel (`drops`), ağaç kesme/devrilme fiziği (`tree_harvest`), canlı AI (`creatures`), biyom-duyarlı hava durumu (`weather`), `cpal` veri yolu tabanlı prosedürel ses motoru (`audio`), oyun içi konsol (`console`) ve ayarlar/harita arayüzü (`ui_menu`).
+- **`crates/mirugeng_voxel`**: Tektonik/iklim simülasyonu (`planet_sim`), 10 biyom (`biome_gen`), çok katmanlı arazi ve `LOD 0..3` mağara alanı (`terrain_noise`), hidroloji (`hydrology`), 12.5 cm Binary Greedy Meshing + `seal_bottom` alt-yüzey kapama (`greedy_mesher`, `terrain_gen`), 10 prosedürel ağaç türü (`procedural_trees`), 4 kademeli LOD ölçekli orman/biyom/obje üretimi (`flora_gen`), asenkron 10-LOD chunk akışı (`chunk_streamer`) ve kalıcı düzenleme korumalı çarpışma katmanı (`editable_world`).
+- **`crates/mirugeng_render`**: Vulkan 1.3 çekirdeği (`context`), 3B kamera/CSM matrisleri (`camera_3d`), Multi-Draw Indirect + GPU Hi-Z occlusion + 64 m uzaysal hücreli flora frustum elemesi + GPU zaman ölçeri (`mesh_pipeline`), ayrı opak/su/vadi sisi SPIR-V gölgelendiricileri (`build.rs`, `voxel_mesh.frag`, `flora.frag`), yarım çözünürlüklü güneşe duyarlı kümülüs bulutları & god rays (`volumetric_clouds.frag`, `post_process`), `.vox` yükleyici (`vox_loader`), 2B PNG -> 3B kabartmalı eşya örücüsü (`sprite_extrude`), prosedürel blok dokuları (`block_textures`) ve bitmap HUD (`hud`).
+- **`crates/mirugeng_app`**: Başlangıç/iniş ekranı ve `RASTGELE DUNYA` butonu (`start_menu`), atomik `.miru` + `.miru.vox` delta kaydı (`world_save`), oyuncu fiziği (`player`), 30 yuvalı envanter/tezgah/ocak üretim sistemi (`inventory`), 3B fiziksel düşen eşyalar ve 1. şahıs viewmodel (`drops`), ağaç kesme/devrilme fiziği (`tree_harvest`), canlı AI (`creatures`), biyom-duyarlı hava durumu (`weather`), `cpal` veri yolu tabanlı prosedürel ses motoru (`audio`), oyun içi konsol (`console`) ve 4 kademeli `LOD SEVIYESI` (`DUSUK / ORTA / YUKSEK / COK YUKSEK`) + `L0..L9` ayarlar/harita arayüzü (`ui_menu`).
 
 ## Temel Kontroller
 
 - **Hareket:** `WASD` yürüme, `Shift` koşma, `Ctrl` çömelme, `Space` zıplama, `2x Space` uçuş (`FLY`), `G` süzülme (`GLIDE`), `Z` yakınlaştırma.
 - **Etkileşim:** `Sol Tık` kazma / ağaç kesme / kırma, `Sağ Tık` blok/istasyon yerleştirme, ocakta eritme/pişirme, eşya taşıma, `E` envanter/üretim, `1..9` / fare tekeri hızlı çubuk.
-- **Dünya & Hata Ayıklama:** `Esc` ayarlar (Genel / LOD / Sis & Chunk / Ses), `M` 2B gezegen haritası, `Enter` komut konsolu (`/give`, `/tp`, `/gamemode`), `F2` telkafes, `F3` Debug HUD (GPU ms dahil), `F7` frustum dondurma, `F8` hava durumu, `F9` biyom keşfi, `F10` chunk sınırları.
+- **Dünya & Hata Ayıklama:** `Esc` ayarlar (Genel / LOD / Sis & Chunk / Ses — `DUSUK / ORTA / YUKSEK / COK YUKSEK` LOD seviyesi dahil), `M` 2B gezegen haritası, `Enter` komut konsolu (`/give`, `/tp`, `/gamemode`), `F2` telkafes, `F3` Debug HUD (GPU ms dahil), `F4` gölgeler, `F5` bulut modu (`MED / ULTRA / KAPALI`), `F6` FPS kilidi, `F7` frustum dondurma, `F8` hava durumu, `F9` biyom keşfi, `F10` chunk sınırları.
 
 ## Özel İçerik Ekleme
 
