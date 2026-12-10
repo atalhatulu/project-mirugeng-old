@@ -641,12 +641,13 @@ pub fn generate_flora_around(
                 let wz_f = wz as f32;
 
                 // Lay of the Land / Valheim tarzı makro orman kümeleme + açık çayır boşlukları:
-                // Açık çayır (<0.44 -> 0 ağaç!), orman kenarı (0.44..0.58 -> %28), sık orman kümesi (>=0.58 -> %78)!
-                let forest_density = grove_noise(wx_f * 0.0072, wz_f * 0.0072, seed ^ 0xF0E5);
-                if forest_density < 0.44 {
+                // Not: `grove_noise` içeride zaten `0.0085` (~118 m dalga boyu) uygular!
+                // Açık çayır (<0.38 -> 0 ağaç), orman kenarı (0.38..0.52 -> %32), sık orman kümesi (>=0.52 -> %82)!
+                let forest_density = grove_noise(wx_f, wz_f, seed ^ 0xF0E5);
+                if forest_density < 0.38 {
                     continue;
                 }
-                let min_h0 = if forest_density < 0.58 { 0.72 } else { 0.22 };
+                let min_h0 = if forest_density < 0.52 { 0.68 } else { 0.18 };
                 if h0 < min_h0 {
                     continue;
                 }
