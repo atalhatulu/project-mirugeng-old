@@ -532,8 +532,7 @@ impl MirugengApp {
                             KeyCode::F5 => {
                                 self.cloud_mode = match self.cloud_mode {
                                     1 => 2,
-                                    2 => 3,
-                                    3 => 0,
+                                    2 => 0,
                                     _ => 1,
                                 };
                             }

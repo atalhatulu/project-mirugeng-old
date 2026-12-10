@@ -21,7 +21,7 @@ layout(set = 0, binding = 2) uniform sampler2DArrayShadow shadow_map;
 layout(set = 0, binding = 3) uniform sampler2D depth_tex;
 
 layout(push_constant) uniform CloudPush {
-    vec4 params; // x: cloud_mode (0=off, 1=kumulus med, 2=kumulus ult, 3=voksel 3b), y: cloud_min_y, z: cloud_max_y, w: coverage
+    vec4 params; // x: cloud_mode (0=off, 1=med, 2=ultra), y: cloud_min_y, z: cloud_max_y, w: coverage
     uvec4 pad;
 } pc;
 
@@ -141,63 +141,8 @@ float sample_cloud_density(vec3 pos, float min_y, float max_y, float time, float
         + (b0 - 0.48) * 0.26
         + (b1 - 0.16)
         + (b2 - 0.06);
-    // Keskin, tok kenar: gaz/sis halesi yerine net pamuklu siluet
-    return smoothstep(0.28, 0.45, shape);
-}
-
-// Kübik 3B voksel bulut doluluğu (Seçenek A — 12 m küplerle çok katmanlı 3B kümülüs)
-bool sample_cloud_voxel(
-    ivec3 cell,
-    float vox_m,
-    vec2 cam_xz_wind,
-    float planet_r,
-    float min_y,
-    float max_y,
-    float coverage,
-    float overcast,
-    out float out_h_frac
-) {
-    out_h_frac = 0.0;
-    vec3 pw = (vec3(cell) + 0.5) * vox_m;
-    vec2 d_xz = pw.xz - cam_xz_wind;
-    float sph_y = pw.y + dot(d_xz, d_xz) / (2.0 * planet_r);
-    if (sph_y <= min_y || sph_y >= max_y) {
-        return false;
-    }
-
-    float macro = cloud_macro_2d(pw.xz);
-    float threshold = 1.0 - coverage * 0.90;
-    float island = smoothstep(threshold - 0.02, threshold + 0.14, macro);
-    if (island < 0.08) {
-        return false;
-    }
-
-    float alt_rnd = noise2(pw.xz * 0.00065 + vec2(41.2, -19.7));
-    float thick_rnd = noise2(pw.xz * 0.00095 - vec2(12.5, 31.4));
-    float span_y = max(max_y - min_y, 100.0);
-    float local_min_y = mix(min_y, min_y + span_y * 0.22, alt_rnd) * (1.0 - overcast * 0.06);
-    float storm_boost = mix(1.0, 1.25, overcast * smoothstep(0.45, 0.90, island));
-    float local_thick = mix(42.0, span_y * 0.94, thick_rnd * (0.45 + 0.55 * island)) * storm_boost;
-    float local_max_y = min(local_min_y + local_thick, max_y);
-
-    float h = (sph_y - local_min_y) / max(local_max_y - local_min_y, 1.0);
-    if (h <= 0.0 || h >= 1.0) {
-        return false;
-    }
-
-    float top_h = mix(0.55, 1.0, island);
-    float bottom_flat = smoothstep(0.0, 0.10, h);
-    float dome_top = 1.0 - smoothstep(top_h * 0.45, top_h, h);
-    float vertical_mask = bottom_flat * dome_top;
-    if (vertical_mask < 0.08) {
-        return false;
-    }
-
-    float p0 = noise3(vec3(pw.x, sph_y, pw.z) * vec3(0.0046, 0.0068, 0.0046));
-    float billow = 1.0 - abs(p0 * 2.0 - 1.0);
-    float shape = vertical_mask * island + (billow - 0.46) * 0.24;
-    out_h_frac = clamp((sph_y - min_y) / span_y, 0.0, 1.0);
-    return shape > 0.34;
+    // Keskin, tok kenar: gaz/sis halesi yerine net pamuklu kümülüs silueti
+    return smoothstep(0.32, 0.44, shape);
 }
 
 // Orta İrtifa 3B Altokümülüs / Örs Katmanı (5,200..6,500 m — zamanla evrilen jet-stream üst tabakası)
@@ -433,194 +378,101 @@ void main() {
         }
     }
 
-    // Yakından uzağa (front-to-back) sıralı 2 kabuk (Mode 1/2: Sıkı Pamuksu Kümülüs, Mode 3: Kübik 3B Voksel Bulutlar)
-    if (mode == 3) {
-        if (hit_lo) {
-            const float VOX = 12.0;
-            vec3 wind = vec3(time * 28.0, 0.0, time * 13.0);
-            vec3 cam_w = cam_pos + wind;
-            float t_start = max(t0_lo, 0.25);
-            float t_end = min(t1_lo, min(t_scene, t0_lo + 4800.0));
-            if (t_end > t_start) {
-                vec3 p0 = cam_w + rd * t_start;
-                ivec3 cell = ivec3(floor(p0 / VOX));
-                ivec3 step_dir = ivec3(
-                    (rd.x >= 0.0) ? 1 : -1,
-                    (rd.y >= 0.0) ? 1 : -1,
-                    (rd.z >= 0.0) ? 1 : -1
-                );
-                vec3 inv_rd = vec3(
-                    (abs(rd.x) > 1e-6) ? (1.0 / rd.x) : 1e12,
-                    (abs(rd.y) > 1e-6) ? (1.0 / rd.y) : 1e12,
-                    (abs(rd.z) > 1e-6) ? (1.0 / rd.z) : 1e12
-                );
-                vec3 next_bound = (vec3(cell) + max(vec3(step_dir), vec3(0.0))) * VOX;
-                vec3 t_max = (next_bound - p0) * inv_rd;
-                vec3 t_delta = abs(VOX * inv_rd);
-                vec3 hit_normal = vec3(0.0, (rd.y >= 0.0) ? -1.0 : 1.0, 0.0);
-                float t_cur = t_start;
-
-                for (int i = 0; i < 110; ++i) {
-                    float h_frac = 0.0;
-                    if (sample_cloud_voxel(cell, VOX, cam_w.xz, PLANET_R, min_y, max_y, coverage, overcast, h_frac)) {
-                        // Küp yüzü normali + komşu voksellere doğru kısa güneş öz-gölgesi
-                        float sun_occ = 0.0;
-                        float tmp_h = 0.0;
-                        ivec3 l1 = ivec3(round(light_dir * 1.5));
-                        ivec3 l2 = ivec3(round(light_dir * 3.5));
-                        ivec3 l3 = ivec3(round(light_dir * 7.0));
-                        if (sample_cloud_voxel(cell + l1, VOX, cam_w.xz, PLANET_R, min_y, max_y, coverage, overcast, tmp_h)) sun_occ += 0.44;
-                        if (sample_cloud_voxel(cell + l2, VOX, cam_w.xz, PLANET_R, min_y, max_y, coverage, overcast, tmp_h)) sun_occ += 0.36;
-                        if (sample_cloud_voxel(cell + l3, VOX, cam_w.xz, PLANET_R, min_y, max_y, coverage, overcast, tmp_h)) sun_occ += 0.28;
-
-                        float ndl = max(dot(hit_normal, light_dir), 0.0);
-                        float dir_shade = (hit_normal.y > 0.5)
-                            ? 1.00
-                            : ((hit_normal.y < -0.5) ? 0.48 : mix(0.74, 0.90, abs(hit_normal.x)));
-                        float light_energy = max(exp(-sun_occ * 1.45), 0.16);
-
-                        vec3 direct = sun_warm * (0.36 + 0.88 * ndl + 0.42 * cloud_phase) * light_energy;
-                        vec3 amb = mix(
-                            shadow_cool * 0.44,
-                            sky_top * 0.96,
-                            clamp(h_frac * 0.65 + (hit_normal.y * 0.5 + 0.5) * 0.35, 0.0, 1.0)
-                        );
-                        vec3 vox_col = (direct + amb) * dir_shade * 0.88;
-                        vox_col += vec3(0.62, 0.78, 1.05) * lightning * (0.28 + 0.55 * (1.0 - h_frac));
-
-                        float dist_fade = exp(-t_cur * 0.00016);
-                        vox_col = mix(sky_hor_exact, vox_col, dist_fade);
-
-                        float near_fade = smoothstep(3.0, 20.0, t_cur);
-                        float far_fade = 1.0 - smoothstep(3400.0, 4800.0, t_cur);
-                        float alpha = 0.95 * near_fade * far_fade;
-                        accum_light = vox_col * alpha;
-                        transmittance = 1.0 - alpha;
-                        break;
-                    }
-
-                    float t_rel;
-                    if (t_max.x < t_max.y) {
-                        if (t_max.x < t_max.z) {
-                            t_rel = t_max.x;
-                            t_max.x += t_delta.x;
-                            cell.x += step_dir.x;
-                            hit_normal = vec3(-float(step_dir.x), 0.0, 0.0);
-                        } else {
-                            t_rel = t_max.z;
-                            t_max.z += t_delta.z;
-                            cell.z += step_dir.z;
-                            hit_normal = vec3(0.0, 0.0, -float(step_dir.z));
-                        }
-                    } else {
-                        if (t_max.y < t_max.z) {
-                            t_rel = t_max.y;
-                            t_max.y += t_delta.y;
-                            cell.y += step_dir.y;
-                            hit_normal = vec3(0.0, -float(step_dir.y), 0.0);
-                        } else {
-                            t_rel = t_max.z;
-                            t_max.z += t_delta.z;
-                            cell.z += step_dir.z;
-                            hit_normal = vec3(0.0, 0.0, -float(step_dir.z));
-                        }
-                    }
-                    t_cur = t_start + t_rel;
-                    if (t_cur >= t_end) {
-                        break;
-                    }
-                }
-            }
+    // Yakından uzağa (front-to-back) sıralı 2 kabuk — güneşe göre yönlü ışık + öz-gölgeleme!
+    bool mid_first = (hit_mid && (!hit_lo || t0_mid < t0_lo));
+    for (int pass = 0; pass < 2; ++pass) {
+        if (transmittance < 0.02) {
+            break;
         }
-    } else {
-        bool mid_first = (hit_mid && (!hit_lo || t0_mid < t0_lo));
-        for (int pass = 0; pass < 2; ++pass) {
-            if (transmittance < 0.02) {
-                break;
-            }
-            bool do_mid = (pass == 0) ? mid_first : !mid_first;
-            if (do_mid) {
-                if (!hit_mid) continue;
-                float march_len = min(t1_mid - t0_mid, 6800.0);
-                int steps = (mode >= 2) ? 12 : 8;
-                float base_dt = march_len / float(steps);
-                for (int i = 0; i < steps; ++i) {
-                    if (transmittance < 0.02) break;
-                    float t_start = t0_mid + float(i) * base_dt;
-                    if (t_start >= t_scene) break;
-                    float t_end = min(t_start + base_dt, t_scene);
-                    float dt = max(t_end - t_start, 0.25);
-                    float t = t_start + dither * dt;
+        bool do_mid = (pass == 0) ? mid_first : !mid_first;
+        if (do_mid) {
+            if (!hit_mid) continue;
+            float march_len = min(t1_mid - t0_mid, 6800.0);
+            int steps = (mode >= 2) ? 12 : 8;
+            float base_dt = march_len / float(steps);
+            for (int i = 0; i < steps; ++i) {
+                if (transmittance < 0.02) break;
+                float t_start = t0_mid + float(i) * base_dt;
+                if (t_start >= t_scene) break;
+                float t_end = min(t_start + base_dt, t_scene);
+                float dt = max(t_end - t_start, 0.25);
+                float t = t_start + dither * dt;
 
-                    vec3 pos_raw = cam_pos + rd * t;
-                    vec2 rel_xz = pos_raw.xz - cam_pos.xz;
-                    float sph_alt = pos_raw.y + dot(rel_xz, rel_xz) / (2.0 * PLANET_R);
-                    vec3 pos = vec3(pos_raw.x, sph_alt, pos_raw.z);
-                    float dens = sample_mid_cloud_density(pos, MID_MIN_Y, MID_MAX_Y, time);
-                    if (dens > 0.004) {
-                        float sun_occ = sample_mid_cloud_density(pos + light_dir * 160.0, MID_MIN_Y, MID_MAX_Y, time) * 1.05;
-                        float beer = exp(-sun_occ * 1.65);
-                        float light_energy = max(beer * 1.05, 0.18);
-                        float h_frac = clamp((pos.y - MID_MIN_Y) / (MID_MAX_Y - MID_MIN_Y), 0.0, 1.0);
-                        vec3 direct = sun_warm * (0.72 + 1.35 * cloud_phase) * light_energy;
-                        vec3 amb = mix(shadow_cool * 0.48, sky_top * 0.98, pow(h_frac, 0.65));
-                        vec3 scatter = (direct + amb) * 0.78;
-                        scatter += vec3(0.62, 0.78, 1.05) * lightning * (0.28 + 0.55 * (1.0 - h_frac));
-                        float dist_fade = exp(-t * 0.00010);
-                        scatter = mix(sky_hor_exact, scatter, dist_fade);
-                        float near_fade = smoothstep(4.0, 42.0, t);
-                        float far_fade = 1.0 - smoothstep(18500.0, 25500.0, t);
-                        float step_ext = dens * near_fade * far_fade * dt * 0.011;
-                        float step_trans = exp(-step_ext);
-                        accum_light += transmittance * scatter * (1.0 - step_trans);
-                        transmittance *= step_trans;
-                    }
+                vec3 pos_raw = cam_pos + rd * t;
+                vec2 rel_xz = pos_raw.xz - cam_pos.xz;
+                float sph_alt = pos_raw.y + dot(rel_xz, rel_xz) / (2.0 * PLANET_R);
+                vec3 pos = vec3(pos_raw.x, sph_alt, pos_raw.z);
+                float dens = sample_mid_cloud_density(pos, MID_MIN_Y, MID_MAX_Y, time);
+                if (dens > 0.004) {
+                    float occ_near = sample_mid_cloud_density(pos + light_dir * 45.0, MID_MIN_Y, MID_MAX_Y, time);
+                    float occ_far = sample_mid_cloud_density(pos + light_dir * 165.0, MID_MIN_Y, MID_MAX_Y, time);
+                    float sun_occ = occ_near * 0.85 + occ_far * 1.15;
+                    float sun_face = clamp((dens - occ_near) * 2.2 + 0.35, 0.0, 1.0);
+                    float beer = exp(-sun_occ * 1.95);
+                    float light_energy = max(beer * 1.15 * mix(0.60, 1.22, sun_face), 0.12);
+                    float h_frac = clamp((pos.y - MID_MIN_Y) / (MID_MAX_Y - MID_MIN_Y), 0.0, 1.0);
+                    vec3 direct = sun_warm * (0.75 + 1.50 * cloud_phase) * light_energy;
+                    vec3 amb = mix(shadow_cool * 0.36, sky_top * 0.96, clamp(light_energy * 1.1, 0.0, 1.0) * pow(h_frac, 0.62));
+                    vec3 scatter = (direct + amb) * 0.80;
+                    scatter += vec3(0.62, 0.78, 1.05) * lightning * (0.28 + 0.55 * (1.0 - h_frac));
+                    float dist_fade = exp(-t * 0.00010);
+                    scatter = mix(sky_hor_exact, scatter, dist_fade);
+                    float near_fade = smoothstep(4.0, 36.0, t);
+                    float far_fade = 1.0 - smoothstep(18500.0, 25500.0, t);
+                    float step_ext = dens * near_fade * far_fade * dt * 0.013;
+                    float step_trans = exp(-step_ext);
+                    accum_light += transmittance * scatter * (1.0 - step_trans);
+                    transmittance *= step_trans;
                 }
-            } else {
-                if (!hit_lo) continue;
-                float march_len = min(t1_lo - t0_lo, 5800.0);
-                int steps = (mode >= 2) ? 38 : 26;
-                float base_dt = march_len / float(steps);
-                for (int i = 0; i < steps; ++i) {
-                    if (transmittance < 0.02) break;
-                    float t_start = t0_lo + float(i) * base_dt;
-                    if (t_start >= t_scene) break;
-                    float t_end = min(t_start + base_dt, t_scene);
-                    float dt = max(t_end - t_start, 0.25);
-                    float t = t_start + dither * dt;
+            }
+        } else {
+            if (!hit_lo) continue;
+            float march_len = min(t1_lo - t0_lo, 5600.0);
+            int steps = (mode >= 2) ? 38 : 26;
+            float base_dt = march_len / float(steps);
+            for (int i = 0; i < steps; ++i) {
+                if (transmittance < 0.02) break;
+                float t_start = t0_lo + float(i) * base_dt;
+                if (t_start >= t_scene) break;
+                float t_end = min(t_start + base_dt, t_scene);
+                float dt = max(t_end - t_start, 0.25);
+                float t = t_start + dither * dt;
 
-                    vec3 pos_raw = cam_pos + rd * t;
-                    vec2 rel_xz = pos_raw.xz - cam_pos.xz;
-                    float sph_alt = pos_raw.y + dot(rel_xz, rel_xz) / (2.0 * PLANET_R);
-                    vec3 pos = vec3(pos_raw.x, sph_alt, pos_raw.z);
-                    float dens = sample_cloud_density(pos, min_y, max_y, time, coverage, overcast);
-                    if (dens > 0.004) {
-                        float sun_occ = 0.0;
-                        sun_occ += sample_cloud_density(pos + light_dir * 28.0, min_y, max_y, time, coverage, overcast) * 0.70;
-                        sun_occ += sample_cloud_density(pos + light_dir * 85.0, min_y, max_y, time, coverage, overcast) * 0.95;
-                        sun_occ += sample_cloud_density(pos + light_dir * 210.0, min_y, max_y, time, coverage, overcast) * 1.15;
+                vec3 pos_raw = cam_pos + rd * t;
+                vec2 rel_xz = pos_raw.xz - cam_pos.xz;
+                float sph_alt = pos_raw.y + dot(rel_xz, rel_xz) / (2.0 * PLANET_R);
+                vec3 pos = vec3(pos_raw.x, sph_alt, pos_raw.z);
+                float dens = sample_cloud_density(pos, min_y, max_y, time, coverage, overcast);
+                if (dens > 0.004) {
+                    float occ_near = sample_cloud_density(pos + light_dir * 16.0, min_y, max_y, time, coverage, overcast);
+                    float occ_mid = sample_cloud_density(pos + light_dir * 64.0, min_y, max_y, time, coverage, overcast);
+                    float occ_far = sample_cloud_density(pos + light_dir * 170.0, min_y, max_y, time, coverage, overcast);
+                    float sun_occ = occ_near * 0.78 + occ_mid * 1.05 + occ_far * 1.20;
 
-                        float beer = max(exp(-sun_occ * (1.85 + overcast * 0.45)), exp(-sun_occ * 0.48) * 0.22);
-                        float powder = 1.0 - 0.58 * exp(-dens * 3.4);
-                        float light_energy = max(beer * mix(0.55, 1.42, powder), 0.08);
+                    // Güneşe dönük lob yüzeyi (gradient) + Beer-Lambert + powder kenar parıltısı
+                    float sun_face = clamp((dens - occ_near) * 2.4 + 0.35, 0.0, 1.0);
+                    float beer = max(exp(-sun_occ * (2.25 + overcast * 0.55)), exp(-sun_occ * 0.52) * 0.16);
+                    float powder = 1.0 - 0.65 * exp(-dens * 4.2);
+                    float light_energy = max(beer * mix(0.45, 1.48, powder) * mix(0.55, 1.25, sun_face), 0.05);
 
-                        float h_frac = clamp((pos.y - min_y) / max(max_y - min_y, 1.0), 0.0, 1.0);
-                        vec3 direct = sun_warm * (0.72 + 1.68 * cloud_phase) * light_energy;
-                        vec3 anvil_base = mix(shadow_cool * 0.26, shadow_cool * 0.42, h_frac);
-                        vec3 amb = mix(mix(shadow_cool * 0.34, anvil_base, overcast), sky_top * 0.98, pow(h_frac, 0.65));
-                        vec3 scatter = (direct + amb) * 0.80;
-                        scatter += vec3(0.62, 0.78, 1.05) * lightning * (0.28 + 0.55 * (1.0 - h_frac));
+                    float h_frac = clamp((pos.y - min_y) / max(max_y - min_y, 1.0), 0.0, 1.0);
+                    vec3 direct = sun_warm * (0.75 + 1.85 * cloud_phase) * light_energy;
+                    vec3 anvil_base = mix(shadow_cool * 0.22, shadow_cool * 0.36, h_frac);
+                    vec3 sky_lit = mix(shadow_cool * 0.52, sky_top * 0.96, pow(h_frac, 0.72));
+                    float amb_lit = mix(0.28, 1.0, clamp(light_energy * 1.15, 0.0, 1.0));
+                    vec3 amb = mix(mix(shadow_cool * 0.28, anvil_base, overcast), sky_lit, amb_lit * pow(h_frac, 0.55));
+                    vec3 scatter = (direct + amb) * 0.82;
+                    scatter += vec3(0.62, 0.78, 1.05) * lightning * (0.28 + 0.55 * (1.0 - h_frac));
 
-                        float dist_fade = exp(-t * 0.00013);
-                        scatter = mix(sky_hor_exact, scatter, dist_fade);
+                    float dist_fade = exp(-t * 0.00013);
+                    scatter = mix(sky_hor_exact, scatter, dist_fade);
 
-                        float near_fade = smoothstep(4.0, 28.0, t);
-                        float far_fade = 1.0 - smoothstep(17500.0, 25000.0, t);
-                        float step_ext = dens * near_fade * far_fade * dt * 0.044;
-                        float step_trans = exp(-step_ext);
-                        accum_light += transmittance * scatter * (1.0 - step_trans);
-                        transmittance *= step_trans;
-                    }
+                    float near_fade = smoothstep(3.0, 16.0, t);
+                    float far_fade = 1.0 - smoothstep(17500.0, 25000.0, t);
+                    float step_ext = dens * near_fade * far_fade * dt * 0.068;
+                    float step_trans = exp(-step_ext);
+                    accum_light += transmittance * scatter * (1.0 - step_trans);
+                    transmittance *= step_trans;
                 }
             }
         }
