@@ -27,7 +27,7 @@ use gpu_allocator::MemoryLocation;
 use crate::block_textures::BlockTextureArray;
 use crate::context::{VulkanContext, FRAMES_IN_FLIGHT};
 use crate::flora::{
-    build_flora_mesh_atlas, FloraInstance, FloraMeshRange, FLORA_SPECIES_COUNT,
+    build_flora_mesh_atlas, FloraInstance, FloraMeshRange, FLORA_SPECIES_COUNT, SPECIES_OBJ_BASE,
 };
 use crate::hud::HUD_BYTES;
 
@@ -96,6 +96,15 @@ pub(super) struct MeshPushConstants {
     pub(super) cascade_pad: [u32; 4],
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct FloraSpatialCell {
+    pub(super) first_instance: u32,
+    pub(super) instance_count: u32,
+    /// `flora_anchor`'a göre yerel AABB sınırları (ağaç/bitki yarıçap+boy payı dahil).
+    pub(super) aabb_min: [f32; 3],
+    pub(super) aabb_max: [f32; 3],
+}
+
 pub struct VoxelMeshPipeline {
     color_target: RenderTargetImage,
     depth_target: RenderTargetImage,
@@ -128,6 +137,7 @@ pub struct VoxelMeshPipeline {
     flora_ranges: [FloraMeshRange; FLORA_SPECIES_COUNT],
     flora_offsets: [u32; FLORA_SPECIES_COUNT],
     flora_counts: [u32; FLORA_SPECIES_COUNT],
+    flora_static_cells: [Vec<FloraSpatialCell>; SPECIES_OBJ_BASE],
     flora_anchor: DVec3,
     chunks: Vec<ChunkDrawRecord>,
     static_index_by_key: HashMap<(u8, i32, i32, i32), usize>,
@@ -831,6 +841,7 @@ impl VoxelMeshPipeline {
             flora_ranges,
             flora_offsets: [0; FLORA_SPECIES_COUNT],
             flora_counts: [0; FLORA_SPECIES_COUNT],
+            flora_static_cells: std::array::from_fn(|_| Vec::new()),
             flora_anchor: DVec3::ZERO,
             chunks,
             static_index_by_key,

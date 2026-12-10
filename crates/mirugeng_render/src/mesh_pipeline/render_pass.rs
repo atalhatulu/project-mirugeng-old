@@ -718,6 +718,8 @@ impl VoxelMeshPipeline {
             cloud_mode,
             menu_open,
             cam_pos,
+            cull_cam_pos,
+            &planes,
             frustum_frozen,
             &mut stats,
         );

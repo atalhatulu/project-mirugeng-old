@@ -18,7 +18,10 @@ use crate::hud::HUD_BYTES;
 use super::arena::{ArenaDynamicChunk, ArenaSlice, PendingDmaBlob};
 use super::culling::{ChunkDrawRecord, DynamicChunkUpload};
 use super::gpu_resources::{GpuBuf, RenderTargetImage};
-use super::{MeshSceneUniforms, VoxelMeshPipeline, MAX_FLORA_INSTANCES, PLANET_ATLAS_BYTES};
+use super::{
+    FloraSpatialCell, MeshSceneUniforms, VoxelMeshPipeline, MAX_FLORA_INSTANCES,
+    PLANET_ATLAS_BYTES,
+};
 
 impl VoxelMeshPipeline {
     pub fn move_dynamic_chunk_origin(
@@ -109,25 +112,109 @@ impl VoxelMeshPipeline {
         let static_cap = MAX_FLORA_INSTANCES.saturating_sub(DYNAMIC_RESERVE);
         self.flora_anchor = anchor;
         self.flora_packed_cpu.clear();
-        // 1. Bağımsız çok-LOD'lu voksel ağaçlar
+        for c in &mut self.flora_static_cells {
+            c.clear();
+        }
+
+        const CELL_SIZE_M: f32 = 64.0;
+        let pack_spatial_species = |sp: usize,
+                                    src: &[FloraInstance],
+                                    packed: &mut Vec<FloraInstance>,
+                                    cells_out: &mut Vec<FloraSpatialCell>,
+                                    offsets: &mut [u32; FLORA_SPECIES_COUNT],
+                                    counts: &mut [u32; FLORA_SPECIES_COUNT]| {
+            let start = packed.len() as u32;
+            let avail = static_cap.saturating_sub(packed.len());
+            let take = src.len().min(avail);
+            offsets[sp] = start;
+            counts[sp] = take as u32;
+            if take == 0 {
+                return;
+            }
+            let (pad_xz, pad_y_top) = if sp >= SPECIES_TREE_BASE
+                || matches!(
+                    sp,
+                    SPECIES_PINE
+                        | SPECIES_OAK
+                        | SPECIES_JUNGLE
+                        | SPECIES_DISTANT_TREE
+                        | SPECIES_DISTANT_PINE
+                ) {
+                (14.0f32, 34.0f32)
+            } else if sp == SPECIES_BIRD {
+                (12.0f32, 6.0f32)
+            } else {
+                (4.0f32, 8.0f32)
+            };
+
+            let mut buckets: std::collections::HashMap<(i32, i32), Vec<FloraInstance>> =
+                std::collections::HashMap::new();
+            for &inst in &src[..take] {
+                let gx = (inst.pos_scale[0] / CELL_SIZE_M).floor() as i32;
+                let gz = (inst.pos_scale[2] / CELL_SIZE_M).floor() as i32;
+                buckets.entry((gx, gz)).or_default().push(inst);
+            }
+            let mut keys: Vec<(i32, i32)> = buckets.keys().copied().collect();
+            keys.sort_unstable();
+            for key in keys {
+                let Some(list) = buckets.remove(&key) else {
+                    continue;
+                };
+                if list.is_empty() {
+                    continue;
+                }
+                let cell_first = packed.len() as u32;
+                let mut bmin = [f32::INFINITY; 3];
+                let mut bmax = [f32::NEG_INFINITY; 3];
+                for &inst in &list {
+                    let x = inst.pos_scale[0];
+                    let y = inst.pos_scale[1];
+                    let z = inst.pos_scale[2];
+                    bmin[0] = bmin[0].min(x);
+                    bmin[1] = bmin[1].min(y);
+                    bmin[2] = bmin[2].min(z);
+                    bmax[0] = bmax[0].max(x);
+                    bmax[1] = bmax[1].max(y);
+                    bmax[2] = bmax[2].max(z);
+                }
+                bmin[0] -= pad_xz;
+                bmin[1] -= 2.0;
+                bmin[2] -= pad_xz;
+                bmax[0] += pad_xz;
+                bmax[1] += pad_y_top;
+                bmax[2] += pad_xz;
+                let cell_count = list.len() as u32;
+                packed.extend_from_slice(&list);
+                cells_out.push(FloraSpatialCell {
+                    first_instance: cell_first,
+                    instance_count: cell_count,
+                    aabb_min: bmin,
+                    aabb_max: bmax,
+                });
+            }
+        };
+
+        // 1. Bağımsız çok-LOD'lu voksel ağaçlar (64m uzaysal hücrelerle paketlenir)
         for sp in SPECIES_TREE_BASE..SPECIES_OBJ_BASE {
-            let start = self.flora_packed_cpu.len() as u32;
-            let avail = static_cap.saturating_sub(self.flora_packed_cpu.len());
-            let take = species_lists[sp].len().min(avail);
-            self.flora_packed_cpu
-                .extend_from_slice(&species_lists[sp][..take]);
-            self.flora_offsets[sp] = start;
-            self.flora_counts[sp] = take as u32;
+            pack_spatial_species(
+                sp,
+                &species_lists[sp],
+                &mut self.flora_packed_cpu,
+                &mut self.flora_static_cells[sp],
+                &mut self.flora_offsets,
+                &mut self.flora_counts,
+            );
         }
         // 2. Canlı çevre, çiçek, çalı, kaya ve çimenler
         for &sp in &BASE_ORDER {
-            let start = self.flora_packed_cpu.len() as u32;
-            let avail = static_cap.saturating_sub(self.flora_packed_cpu.len());
-            let take = species_lists[sp].len().min(avail);
-            self.flora_packed_cpu
-                .extend_from_slice(&species_lists[sp][..take]);
-            self.flora_offsets[sp] = start;
-            self.flora_counts[sp] = take as u32;
+            pack_spatial_species(
+                sp,
+                &species_lists[sp],
+                &mut self.flora_packed_cpu,
+                &mut self.flora_static_cells[sp],
+                &mut self.flora_offsets,
+                &mut self.flora_counts,
+            );
         }
         let _ = SPECIES_CREATURE_BASE;
         self.flora_static_len = self.flora_packed_cpu.len();
@@ -457,6 +544,9 @@ impl VoxelMeshPipeline {
         self.chunk_flash.clear();
         self.lod_fade_initialized = false;
         self.flora_counts = [0; FLORA_SPECIES_COUNT];
+        for c in &mut self.flora_static_cells {
+            c.clear();
+        }
         self.flora_packed_cpu.clear();
         self.flora_static_len = 0;
         self.flora_slot_dirty = [true; FRAMES_IN_FLIGHT];
