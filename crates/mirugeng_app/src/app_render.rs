@@ -143,8 +143,76 @@ impl MirugengApp {
             false
         };
         if collected_any {
+            self.audio.play(crate::audio::SoundId::ItemPickup);
             self.menu_dirty = true;
             self.inventory.dirty_gpu = true;
+        }
+        if self.start_screen.is_none() {
+            let eye = self.player.eye_position();
+            let underwater = self.world.is_water_at(eye);
+            self.audio.set_ambience(
+                self.weather.wind.length(),
+                self.weather.rain_intensity,
+                eye.y,
+                underwater,
+            );
+            let cur_in_water = self.player.is_in_water();
+            if cur_in_water && !self.prev_in_water {
+                self.audio.play(crate::audio::SoundId::SplashEnter);
+            } else if !cur_in_water && self.prev_in_water {
+                self.audio.play(crate::audio::SoundId::SplashExit);
+            }
+            self.prev_in_water = cur_in_water;
+
+            let cur_grounded = self.player.grounded;
+            if cur_grounded
+                && !self.prev_grounded
+                && !self.player.fly_mode
+                && !self.player.glide_mode
+                && !cur_in_water
+            {
+                self.audio.play(crate::audio::SoundId::Land);
+            }
+            self.prev_grounded = cur_grounded;
+
+            if cur_grounded && moving_for_fx && !self.player.fly_mode && !self.player.glide_mode {
+                let step_idx = (self.player.bob_phase() / std::f32::consts::PI).floor() as i32;
+                if step_idx != self.prev_bob_step {
+                    self.prev_bob_step = step_idx;
+                    let step_snd = if cur_in_water {
+                        crate::audio::SoundId::FootstepWater
+                    } else {
+                        let fx = (self.player.feet_pos.x / 0.125).floor() as i32;
+                        let fy = ((self.player.feet_pos.y - 0.18) / 0.125).floor() as i32;
+                        let fz = (self.player.feet_pos.z / 0.125).floor() as i32;
+                        match self.world.get_voxel(fx, fy, fz) {
+                            mirugeng_voxel::material::STONE
+                            | mirugeng_voxel::material::MOSS_STONE
+                            | mirugeng_voxel::material::BASALT
+                            | mirugeng_voxel::material::WET_GRAVEL
+                            | mirugeng_voxel::material::CRYSTAL => {
+                                crate::audio::SoundId::FootstepStone
+                            }
+                            mirugeng_voxel::material::SAND
+                            | mirugeng_voxel::material::VOLCANIC_SAND => {
+                                crate::audio::SoundId::FootstepSand
+                            }
+                            mirugeng_voxel::material::SNOW => {
+                                crate::audio::SoundId::FootstepSnow
+                            }
+                            mirugeng_voxel::material::WOOD
+                            | mirugeng_voxel::material::BIRCH_WOOD => {
+                                crate::audio::SoundId::FootstepWood
+                            }
+                            _ => crate::audio::SoundId::FootstepGrass,
+                        }
+                    };
+                    let gain = if sprinting_for_fx { 1.05 } else { 0.80 };
+                    self.audio.play_scaled(step_snd, gain, 0.0);
+                }
+            }
+        } else {
+            self.audio.set_ambience(2.0, 0.0, 120.0, false);
         }
         self.pump_infinite_streaming();
 

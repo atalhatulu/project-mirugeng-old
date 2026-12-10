@@ -9,3 +9,4 @@ mirugeng_voxel = { path = "../mirugeng_voxel" }
 winit = { workspace = true }
 glam = { workspace = true }
 bytemuck = { workspace = true }
+cpal = { workspace = true }

@@ -9,6 +9,7 @@ mod app_input;
 mod app_render;
 mod app_ui;
 mod app_world;
+mod audio;
 mod console;
 mod creatures;
 mod drops;
@@ -158,6 +159,10 @@ pub(crate) struct MirugengApp {
     pub(crate) cursor_pos: (f32, f32),
     pub(crate) hovered_menu_idx: Option<usize>,
     pub(crate) weather: WeatherSystem,
+    pub(crate) audio: audio::AudioSystem,
+    pub(crate) prev_in_water: bool,
+    pub(crate) prev_grounded: bool,
+    pub(crate) prev_bob_step: i32,
     pub(crate) discovery_idx: usize,
     pub(crate) discovery_notice: Option<(String, Instant)>,
     pub(crate) player: PlayerController,
@@ -377,6 +382,10 @@ impl MirugengApp {
             cursor_pos: (0.0, 0.0),
             hovered_menu_idx: None,
             weather: WeatherSystem::default(),
+            audio: audio::AudioSystem::new(),
+            prev_in_water: false,
+            prev_grounded: true,
+            prev_bob_step: 0,
             discovery_idx: 0,
             discovery_notice: None,
             player,

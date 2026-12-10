@@ -13,6 +13,7 @@ use mirugeng_voxel::{get_or_build_atlas, ATLAS_H, ATLAS_W, LANDSCAPE_WATER_Y_M};
 pub const MENU_TAB_GENEL: usize = 100;
 pub const MENU_TAB_LOD: usize = 101;
 pub const MENU_TAB_SIS_CHUNK: usize = 102;
+pub const MENU_TAB_SES: usize = 103;
 
 pub struct MenuViewState<'a> {
     pub tab: u8,
@@ -32,6 +33,9 @@ pub struct MenuViewState<'a> {
     pub sun_phase: &'a str,
     pub show_hud: bool,
     pub fly_mode: bool,
+    pub master_volume: f32,
+    pub sfx_volume: f32,
+    pub ambience_volume: f32,
     pub hovered_idx: Option<usize>,
 }
 
@@ -75,10 +79,10 @@ pub fn menu_hit_test(px: f32, py: f32, ext_w: u32, ext_h: u32) -> Option<usize> 
     if !(24..488).contains(&lx) {
         return None;
     }
-    // Üst sekme çubuğu (y = 58..82): 3 sekme
+    // Üst sekme çubuğu (y = 58..82): 4 sekme
     if (58..82).contains(&ly) {
-        let tab_w = (488 - 24) / 3;
-        let t = ((lx - 24) / tab_w).clamp(0, 2) as usize;
+        let tab_w = (488 - 24) / 4;
+        let t = ((lx - 24) / tab_w).clamp(0, 3) as usize;
         return Some(MENU_TAB_GENEL + t);
     }
     for i in 0..11usize {
@@ -109,13 +113,14 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
     let subtitle = match st.tab {
         1 => "LOD 0..9 SINIRLARI (SOL:+  SAG:-)",
         2 => "SIS, CHUNK VE DUNYA (SOL:+  SAG:-)",
+        3 => "SES VE ORTAM MIKSERI (SOL:+  SAG:-)",
         _ => "OYUN VE GORUNTU SECENEKLERI",
     };
     canvas.draw_panel_frame("MIRUGENG AYARLAR", Some(subtitle));
 
-    // 3 Üst Sekme: GENEL | LOD (L0-L9) | SIS & CHUNK
-    let tabs = [("GENEL", 0u8), ("LOD L0-L9", 1u8), ("SIS & CHUNK", 2u8)];
-    let tab_w = 152usize;
+    // 4 Üst Sekme: GENEL | LOD | SIS/CHK | SES
+    let tabs = [("GENEL", 0u8), ("LOD", 1u8), ("SIS/CHK", 2u8), ("SES", 3u8)];
+    let tab_w = 113usize;
     for (ti, &(t_lbl, t_id)) in tabs.iter().enumerate() {
         let x0 = 24 + ti * (tab_w + 4);
         let active = st.tab == t_id;
@@ -176,6 +181,40 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
             st.hovered_idx == Some(10),
             HUD_GOLD,
         );
+    } else if st.tab == 3 {
+        let master_pct = format!("{}%", (st.master_volume * 100.0).round() as i32);
+        let sfx_pct = format!("{}%", (st.sfx_volume * 100.0).round() as i32);
+        let amb_pct = format!("{}%", (st.ambience_volume * 100.0).round() as i32);
+        let mute_val = if st.master_volume <= 0.001 {
+            ("SESSIZ", HUD_RED)
+        } else {
+            ("ACIK", HUD_GREEN)
+        };
+        let rows: [(&str, Option<(&str, u8)>, u8); 7] = [
+            (
+                "ANA SES (MASTER)",
+                Some((&master_pct, if st.master_volume > 0.01 { HUD_GREEN } else { HUD_RED })),
+                HUD_WHITE,
+            ),
+            (
+                "EFEKT SESI (SFX)",
+                Some((&sfx_pct, if st.sfx_volume > 0.01 { HUD_CYAN } else { HUD_RED })),
+                HUD_WHITE,
+            ),
+            (
+                "ORTAM SESI (RUZGAR/YAGMUR)",
+                Some((&amb_pct, if st.ambience_volume > 0.01 { HUD_GOLD } else { HUD_RED })),
+                HUD_WHITE,
+            ),
+            ("SES DURUMU", Some(mute_val), HUD_WHITE),
+            ("SESI SIFIRLA", None, HUD_GOLD),
+            ("DEVAM ET (ESC)", None, HUD_GREEN),
+            ("OYUNDAN CIK", None, HUD_RED),
+        ];
+        for (i, (label, val, col)) in rows.iter().enumerate() {
+            let y0 = 88 + i * 32;
+            canvas.draw_button(24, y0, 464, 28, label, *val, st.hovered_idx == Some(i), *col);
+        }
     } else if st.tab == 2 {
         let fog_pct = format!("{}%", (st.fog_density_mult * 100.0).round() as i32);
         let mist_pct = format!("{}%", (st.forest_mist_mult * 100.0).round() as i32);

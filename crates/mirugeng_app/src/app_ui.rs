@@ -206,6 +206,9 @@ impl MirugengApp {
             sun_phase: phase,
             show_hud: self.show_hud,
             fly_mode: self.player.fly_mode,
+            master_volume: self.audio.master_volume,
+            sfx_volume: self.audio.sfx_volume,
+            ambience_volume: self.audio.ambience_volume,
             hovered_idx: self.hovered_menu_idx,
         };
         draw_pause_menu(&mut self.hud_canvas, &view);
@@ -221,7 +224,8 @@ impl MirugengApp {
         delta: i32,
         event_loop: &ActiveEventLoop,
     ) {
-        // Üst sekme geçişleri (100=GENEL, 101=LOD L0-L9, 102=SIS & CHUNK)
+        // Üst sekme geçişleri (100=GENEL, 101=LOD, 102=SIS/CHK, 103=SES)
+        self.audio.play(crate::audio::SoundId::UiClick);
         if idx == crate::ui_menu::MENU_TAB_GENEL {
             self.menu_tab = 0;
             self.menu_dirty = true;
@@ -232,6 +236,40 @@ impl MirugengApp {
             return;
         } else if idx == crate::ui_menu::MENU_TAB_SIS_CHUNK {
             self.menu_tab = 2;
+            self.menu_dirty = true;
+            return;
+        } else if idx == crate::ui_menu::MENU_TAB_SES {
+            self.menu_tab = 3;
+            self.menu_dirty = true;
+            return;
+        }
+
+        if self.menu_tab == 3 {
+            match idx {
+                0 => self.audio.adjust_master(delta as f32 * 0.05),
+                1 => {
+                    self.audio.adjust_sfx(delta as f32 * 0.05);
+                    self.audio.play(crate::audio::SoundId::HitWood);
+                }
+                2 => self.audio.adjust_ambience(delta as f32 * 0.05),
+                3 => {
+                    if self.audio.master_volume <= 0.001 {
+                        self.audio.adjust_master(0.80);
+                    } else {
+                        self.audio.adjust_master(-1.0);
+                    }
+                }
+                4 => self.audio.reset_volumes(),
+                5 => {
+                    self.menu_open = false;
+                    self.set_cursor_lock(true);
+                }
+                6 => {
+                    self.save_current_world();
+                    event_loop.exit();
+                }
+                _ => {}
+            }
             self.menu_dirty = true;
             return;
         }

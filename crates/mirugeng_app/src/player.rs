@@ -117,6 +117,16 @@ impl PlayerController {
     }
 
     #[inline]
+    pub fn bob_phase(&self) -> f32 {
+        self.bob_phase
+    }
+
+    #[inline]
+    pub fn is_in_water(&self) -> bool {
+        self.was_in_water
+    }
+
+    #[inline]
     pub fn eye_position_f64(&self) -> DVec3 {
         let zoom_damp = (1.0 / self.zoom_factor().max(1.0)).clamp(0.15, 1.0);
         let bob_y = self.bob_amp * self.bob_phase.sin() * zoom_damp;

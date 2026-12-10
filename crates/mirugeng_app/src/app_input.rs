@@ -491,6 +491,12 @@ impl MirugengApp {
                                             return;
                                         }
                                         let now = Instant::now();
+                                        if self.player.grounded
+                                            && !self.player.fly_mode
+                                            && !self.player.glide_mode
+                                        {
+                                            self.audio.play(crate::audio::SoundId::Jump);
+                                        }
                                         if !self.player.grounded
                                             && !self.player.fly_mode
                                             && !self.player.glide_mode
@@ -598,6 +604,7 @@ impl MirugengApp {
                                     }
                                     KeyCode::KeyE => {
                                         self.inventory.open = !self.inventory.open;
+                                        self.audio.play(crate::audio::SoundId::UiOpen);
                                         if self.inventory.open {
                                             self.menu_open = false;
                                             self.map_open = false;
@@ -838,6 +845,7 @@ impl MirugengApp {
                                 if obj_kind == crate::inventory::ItemKind::Workbench {
                                     self.inventory.using_workbench = true;
                                     self.inventory.open = true;
+                                    self.audio.play(crate::audio::SoundId::UiOpen);
                                     self.set_cursor_lock(false);
                                     self.inventory
                                         .set_toast("CALISMA MASASI ACIK (TUM TARIFLER)");
@@ -871,6 +879,8 @@ impl MirugengApp {
                                                     8,
                                                 );
                                                 self.effects.spawn_drop(out_item, 1, furn_pos);
+                                                self.audio
+                                                    .play(crate::audio::SoundId::CraftSuccess);
                                                 self.inventory.set_toast(msg);
                                                 self.menu_dirty = true;
                                                 return;
@@ -910,6 +920,8 @@ impl MirugengApp {
                                                     1,
                                                     fire_pos,
                                                 );
+                                                self.audio
+                                                    .play(crate::audio::SoundId::CraftSuccess);
                                                 self.inventory
                                                     .set_toast("PISIRILDI: PISMIS ET!");
                                                 self.menu_dirty = true;
@@ -1006,6 +1018,11 @@ impl MirugengApp {
                                 );
                                 if let Some(h) = hit {
                                     self.inventory.begin_ui_drag(h);
+                                    if matches!(h, crate::inventory::InventoryHit::TrayCraft(_)) {
+                                        self.audio.play(crate::audio::SoundId::CraftSuccess);
+                                    } else {
+                                        self.audio.play(crate::audio::SoundId::UiClick);
+                                    }
                                     self.menu_dirty = true;
                                 }
                             } else if state == ElementState::Released
@@ -1355,6 +1372,7 @@ impl MirugengApp {
             [1.0, 1.0, 1.0],
         );
         self.inventory.dirty_gpu = true;
+        self.audio.play(crate::audio::SoundId::TreeFall);
         self.inventory.set_toast("AGAC DEVRILIYOR!");
         self.menu_dirty = true;
     }
@@ -1396,6 +1414,7 @@ impl MirugengApp {
                 let (done, broken) = self.effects.record_break_hit(key, hits_needed);
                 if broken {
                     if let Some(removed) = self.inventory.remove(idx) {
+                        self.audio.play(crate::audio::SoundId::BlockBreak);
                         self.effects
                             .spawn_break_burst(drop_pos, removed.kind.rgb(), 10);
                         if self.inventory.survival_mode {
@@ -1403,6 +1422,7 @@ impl MirugengApp {
                         }
                     }
                 } else {
+                    self.audio.play(crate::audio::SoundId::HitWood);
                     self.effects.spawn_break_burst(drop_pos, obj.kind.rgb(), 4);
                     self.inventory
                         .set_toast(format!("KIRILIYOR [{}/{}]", done, hits_needed));
@@ -1486,6 +1506,21 @@ impl MirugengApp {
                             _ => ItemKind::GrassBlock.rgb(),
                         };
                         self.effects.spawn_break_burst(drop_pos, chip_rgb, 4);
+                        let chip_snd = if is_wood_hit {
+                            crate::audio::SoundId::HitWood
+                        } else if matches!(
+                            hit_mat,
+                            material::STONE
+                                | material::MOSS_STONE
+                                | material::BASALT
+                                | material::WET_GRAVEL
+                                | material::CRYSTAL
+                        ) {
+                            crate::audio::SoundId::HitStone
+                        } else {
+                            crate::audio::SoundId::HitDirt
+                        };
+                        self.audio.play(chip_snd);
                         self.inventory
                             .set_toast(format!("KIRILIYOR [{}/{}]", done, hits_needed));
                         self.menu_dirty = true;
@@ -1504,6 +1539,21 @@ impl MirugengApp {
                 };
                 if res.carved_voxels > 0 {
                     self.upload_carved_chunks(&res.dirty_chunks);
+                    let carve_snd = if is_wood_hit {
+                        crate::audio::SoundId::HitWood
+                    } else if matches!(
+                        res.dominant_material,
+                        material::STONE
+                            | material::MOSS_STONE
+                            | material::BASALT
+                            | material::WET_GRAVEL
+                            | material::CRYSTAL
+                    ) {
+                        crate::audio::SoundId::HitStone
+                    } else {
+                        crate::audio::SoundId::BlockBreak
+                    };
+                    self.audio.play(carve_snd);
                     if is_wood_hit {
                         let bark_rgb = if hit_mat == material::BIRCH_WOOD {
                             [0.82, 0.80, 0.76]
@@ -1818,6 +1868,7 @@ impl MirugengApp {
             placed_any = true;
         }
         if placed_any {
+            self.audio.play(crate::audio::SoundId::BlockPlace);
             self.effects
                 .trigger_swing_styled(crate::drops::SwingStyle::PlaceBlock);
         }
@@ -2245,6 +2296,7 @@ impl MirugengApp {
                 return;
             }
             self.inventory.place(item, place_pos, yaw, scale);
+            self.audio.play(crate::audio::SoundId::BlockPlace);
             self.effects
                 .trigger_swing_styled(crate::drops::SwingStyle::PlaceBlock);
             self.menu_dirty = true;
