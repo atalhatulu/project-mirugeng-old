@@ -18,8 +18,9 @@ pub mod terrain_gen;
 pub mod terrain_noise;
 
 pub use editable_world::{
-    lod_aligned_xz_range, lod_aligned_xz_range_q, lod_cy_range, ChunkKey, EditableMicroWorld,
-    InfiniteChunkStreamer, StreamTick, StreamedChunkResult, LOD_COUNT, LOD_VOXEL_M,
+    lod_aligned_xz_range, lod_aligned_xz_range_q, lod_cy_range, ChunkKey, ChunkVoxelDelta,
+    EditableMicroWorld, InfiniteChunkStreamer, StreamTick, StreamedChunkResult, LOD_COUNT,
+    LOD_VOXEL_M,
 };
 pub use greedy_mesher::{
     generate_landscape_chunk, generate_landscape_chunk_ex, greedy_mesh_chunk,

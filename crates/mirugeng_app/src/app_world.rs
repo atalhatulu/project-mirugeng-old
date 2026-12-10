@@ -15,7 +15,10 @@ use mirugeng_voxel::{
 use crate::spawn::{ensure_safe_spawn_above_world, find_scenic_spawn};
 use crate::start_menu::StartScreen;
 use crate::world_gen::build_landscape_parallel_with_progress;
-use crate::world_save::{sanitize_slug, save_world, SavedObject, SavedWorld};
+use crate::world_save::{
+    load_world_voxel_deltas, sanitize_slug, save_world, save_world_voxel_deltas, SavedObject,
+    SavedWorld,
+};
 use crate::{MirugengApp, PendingWorldLoad, WorldBuildResult};
 
 impl MirugengApp {
@@ -64,6 +67,10 @@ impl MirugengApp {
         };
         if let Err(e) = save_world(&save) {
             eprintln!("[Mirugeng] Dunya kayit hatasi: {e}");
+        }
+        let deltas = self.world.export_deltas();
+        if let Err(e) = save_world_voxel_deltas(&self.world_slug, &deltas) {
+            eprintln!("[Mirugeng] Voksel delta kayit hatasi: {e}");
         }
     }
 
@@ -271,6 +278,16 @@ impl MirugengApp {
         let built = res.built;
         let init_len = built.initial_keys.len();
         self.world = EditableMicroWorld::new_from_chunks(res.seed, built.near_chunks);
+        let saved_deltas = if save_after {
+            Vec::new()
+        } else {
+            load_world_voxel_deltas(&self.world_slug)
+        };
+        let restored_dirty = if saved_deltas.is_empty() {
+            Vec::new()
+        } else {
+            self.world.import_deltas(saved_deltas)
+        };
         if !self.player.fly_mode && !self.player.glide_mode {
             let safe = ensure_safe_spawn_above_world(&self.world, self.player.feet_position_f32());
             self.player.feet_pos = safe.as_dvec3();
@@ -314,6 +331,9 @@ impl MirugengApp {
                     .pipeline
                     .update_flora_instances(glam::DVec3::ZERO, &empty_flora);
             }
+        }
+        if !restored_dirty.is_empty() {
+            self.upload_carved_chunks(&restored_dirty);
         }
 
         self.start_screen = None;
@@ -428,7 +448,14 @@ impl MirugengApp {
             }
             if !res.mesh.is_empty() {
                 if let Some(padded) = res.padded_lod0 {
-                    self.world.insert_streamed_lod0((cx, cy, cz), padded);
+                    if self.world.insert_streamed_lod0((cx, cy, cz), padded) {
+                        if let Some((origin, mesh)) = self.world.remesh_lod0((cx, cy, cz)) {
+                            if !mesh.is_empty() {
+                                meshes_to_upload.push((res.key, origin, res.voxel_m, mesh));
+                            }
+                        }
+                        continue;
+                    }
                 }
                 meshes_to_upload.push((res.key, res.origin, res.voxel_m, res.mesh));
             }

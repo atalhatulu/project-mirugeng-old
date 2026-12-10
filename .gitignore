@@ -5,6 +5,8 @@
 # Yerel oyun kayitlari (kullaniciya ozel dunya kayitlari)
 saves/*.miru
 saves/*.miru.tmp
+saves/*.miru.vox
+saves/*.miru.vox.tmp
 
 # Gecici gunluk, profil, ekran goruntusu ve test ciktilari
 *.log

@@ -1,8 +1,17 @@
 //! Dünya kayıt ve yükleme sistemi (`saves/*.miru`).
 
 use std::fs;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use flate2::read::ZlibDecoder;
+use flate2::write::ZlibEncoder;
+use flate2::Compression;
+use mirugeng_voxel::ChunkVoxelDelta;
+
+const VOXEL_DELTA_MAGIC: &[u8; 4] = b"MVXD";
+const VOXEL_DELTA_VERSION: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SavedObject {
@@ -256,6 +265,102 @@ pub fn save_world(world: &SavedWorld) -> std::io::Result<()> {
     save_world_in(&saves_dir(), world)
 }
 
+/// Kazılan mikro-voksel arazi deltalarını Zlib sıkıştırmalı ve atomik (`.tmp` + `rename`)
+/// olarak `saves/<slug>.miru.vox` yan dosyasına kaydeder.
+pub fn save_world_voxel_deltas_in(
+    dir: &Path,
+    slug: &str,
+    deltas: &[ChunkVoxelDelta],
+) -> std::io::Result<()> {
+    let path = dir.join(format!("{slug}.miru.vox"));
+    if deltas.is_empty() {
+        if path.exists() {
+            let _ = fs::remove_file(&path);
+        }
+        return Ok(());
+    }
+    fs::create_dir_all(dir)?;
+    let mut enc = ZlibEncoder::new(Vec::new(), Compression::fast());
+    enc.write_all(VOXEL_DELTA_MAGIC)?;
+    enc.write_all(&VOXEL_DELTA_VERSION.to_le_bytes())?;
+    enc.write_all(&(deltas.len() as u32).to_le_bytes())?;
+    for &((cx, cy, cz), ref entries) in deltas {
+        enc.write_all(&cx.to_le_bytes())?;
+        enc.write_all(&cy.to_le_bytes())?;
+        enc.write_all(&cz.to_le_bytes())?;
+        enc.write_all(&(entries.len() as u32).to_le_bytes())?;
+        let mut prev_idx = 0u16;
+        for &(idx, mat) in entries {
+            let delta = idx.wrapping_sub(prev_idx);
+            prev_idx = idx;
+            enc.write_all(&delta.to_le_bytes())?;
+            enc.write_all(&[mat])?;
+        }
+    }
+    let compressed = enc.finish()?;
+    let tmp_path = dir.join(format!("{slug}.miru.vox.tmp"));
+    fs::write(&tmp_path, compressed)?;
+    fs::rename(&tmp_path, &path)
+}
+
+/// `saves/<slug>.miru.vox` yan dosyasından sıkıştırılmış voksel deltalarını okur.
+/// Dosya yoksa (eski kayıt veya kazı yapılmamış dünya) boş liste döndürür.
+pub fn load_world_voxel_deltas_in(dir: &Path, slug: &str) -> Vec<ChunkVoxelDelta> {
+    let path = dir.join(format!("{slug}.miru.vox"));
+    let Ok(compressed) = fs::read(&path) else {
+        return Vec::new();
+    };
+    let mut dec = ZlibDecoder::new(compressed.as_slice());
+    let mut raw = Vec::new();
+    if dec.read_to_end(&mut raw).is_err() {
+        return Vec::new();
+    }
+    if raw.len() < 12 || &raw[0..4] != VOXEL_DELTA_MAGIC {
+        return Vec::new();
+    }
+    let ver = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]);
+    if ver != VOXEL_DELTA_VERSION {
+        return Vec::new();
+    }
+    let chunk_count = u32::from_le_bytes([raw[8], raw[9], raw[10], raw[11]]) as usize;
+    let mut pos = 12usize;
+    let mut out = Vec::with_capacity(chunk_count.min(4096));
+    for _ in 0..chunk_count {
+        if pos + 16 > raw.len() {
+            break;
+        }
+        let cx = i32::from_le_bytes([raw[pos], raw[pos + 1], raw[pos + 2], raw[pos + 3]]);
+        let cy = i32::from_le_bytes([raw[pos + 4], raw[pos + 5], raw[pos + 6], raw[pos + 7]]);
+        let cz = i32::from_le_bytes([raw[pos + 8], raw[pos + 9], raw[pos + 10], raw[pos + 11]]);
+        let count =
+            u32::from_le_bytes([raw[pos + 12], raw[pos + 13], raw[pos + 14], raw[pos + 15]])
+                as usize;
+        pos += 16;
+        if pos + count * 3 > raw.len() {
+            break;
+        }
+        let mut entries = Vec::with_capacity(count);
+        let mut prev_idx = 0u16;
+        for _ in 0..count {
+            let delta = u16::from_le_bytes([raw[pos], raw[pos + 1]]);
+            let mat = raw[pos + 2];
+            pos += 3;
+            prev_idx = prev_idx.wrapping_add(delta);
+            entries.push((prev_idx, mat));
+        }
+        out.push(((cx, cy, cz), entries));
+    }
+    out
+}
+
+pub fn save_world_voxel_deltas(slug: &str, deltas: &[ChunkVoxelDelta]) -> std::io::Result<()> {
+    save_world_voxel_deltas_in(&saves_dir(), slug, deltas)
+}
+
+pub fn load_world_voxel_deltas(slug: &str) -> Vec<ChunkVoxelDelta> {
+    load_world_voxel_deltas_in(&saves_dir(), slug)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,6 +434,32 @@ mod tests {
         assert_eq!(list[1].counts[7], 16);
         assert_eq!(list[1].chopped_trees, vec![(104, -40), (-12, 88)]);
         assert!(list[0].chopped_trees.is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_voxel_delta_compressed_roundtrip() {
+        let dir = std::env::temp_dir().join("mirugeng_test_voxel_deltas");
+        let _ = fs::remove_dir_all(&dir);
+
+        // 2000 kazılmış mikro-voksel (~6 KB ham) -> Zlib ile belirgin küçülmeli
+        let mut entries = Vec::with_capacity(2000);
+        for i in 0u16..2000 {
+            entries.push((i, 0u8));
+        }
+        let deltas: Vec<ChunkVoxelDelta> = vec![((-3, 14, 7), entries), ((0, 15, 0), vec![(42, 0)])];
+        save_world_voxel_deltas_in(&dir, "kazi-test", &deltas).unwrap();
+
+        let disk_size = fs::metadata(dir.join("kazi-test.miru.vox")).unwrap().len();
+        assert!(
+            disk_size < 2500,
+            "Zlib sıkıştırma 2000 voksel deltayı <2.5 KB altına indirmeli, ölçülen={disk_size}"
+        );
+
+        let loaded = load_world_voxel_deltas_in(&dir, "kazi-test");
+        assert_eq!(loaded, deltas);
+        assert!(load_world_voxel_deltas_in(&dir, "olmayan-dunya").is_empty());
 
         let _ = fs::remove_dir_all(&dir);
     }

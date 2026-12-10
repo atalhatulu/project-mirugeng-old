@@ -495,7 +495,14 @@ pub fn greedy_mesh_chunk(
                             } else {
                                 false
                             };
-                            self_near_top || nbr_steep_near_top
+                            // Mağara ağzı / ters çıkıntı (overhang) eteği: üstü katı ama altında
+                            // `skirt_depth` voksel içinde hava bulunan dış ±X / ±Z dudaklarını da kapat.
+                            let below_bits = by.min(skirt_depth);
+                            let self_near_overhang = below_bits > 0 && {
+                                let below_mask = ((1u64 << below_bits) - 1) << (by - below_bits);
+                                (cols_y[bx][bz] & below_mask) != below_mask
+                            };
+                            self_near_top || nbr_steep_near_top || self_near_overhang
                         };
 
                     if !is_visible && !is_lod_skirt {
@@ -1253,5 +1260,90 @@ mod tests {
         }
         assert!(has_low_ao, "Yukselen kiyiya degen su kosesi ao < 3 almali");
         assert!(has_full_ao, "Acik su kosesi ao == 3 almali");
+    }
+
+    #[test]
+    fn test_overhang_cave_mouth_lod0_lod1_seam_crack_ratio() {
+        // Mağara ağzı ters çıkıntısı (overhang) sahnesi:
+        // Üst katman tamamen katı tavan (y >= ceiling(x, z)), alt kısım açık mağara boşluğu.
+        // Eğimli tavan sınırı x = 4.0 m'de L0 (0.125 m) ile L1 (0.25 m) arasında dikey kuantizasyon
+        // farkı oluşturur.
+        let ceiling_y_m = |wx: f32, wz: f32| -> f32 {
+            1.85 + 0.35 * (wz * 0.7).sin().abs() + (wx - 4.0) * 0.28
+        };
+
+        let mut l0 = PaddedChunk::new_empty();
+        for pz in 0..PADDED_SIZE {
+            let wz = (pz as f32 - 0.5) * 0.125;
+            for px in 0..PADDED_SIZE {
+                let wx = (px as f32 - 0.5) * 0.125;
+                let cy = ceiling_y_m(wx, wz);
+                for py in 0..PADDED_SIZE {
+                    let wy = (py as f32 - 0.5) * 0.125;
+                    if wy >= cy {
+                        l0.set(px, py, pz, material::STONE);
+                    }
+                }
+            }
+        }
+
+        // x = 4.0 m sınırında L0 (+X yüzü, px=32) mesh'ini ör ve sınır düzlemindeki (x = 4.0 m)
+        // kaplanan (ly, lz) 0.125 m hücrelerini işaretle.
+        let mesh_l0 = greedy_mesh_chunk(&l0, 0.0, 0.125);
+        let mut sealed_px = [[false; GREEDY_CHUNK_SIZE]; GREEDY_CHUNK_SIZE];
+        let px_indices = &mesh_l0.indices[..mesh_l0.dir_index_counts[0] as usize];
+        for tri in px_indices.chunks_exact(6) {
+            let mut min_y = usize::MAX;
+            let mut max_y = 0usize;
+            let mut min_z = usize::MAX;
+            let mut max_z = 0usize;
+            let mut on_outer = true;
+            for &idx in &[tri[0], tri[1], tri[2], tri[5]] {
+                let p0 = mesh_l0.vertices[idx as usize].packed0;
+                let vx = (p0 & 0x3F) as usize;
+                let vy = ((p0 >> 6) & 0x3F) as usize;
+                let vz = ((p0 >> 12) & 0x3F) as usize;
+                if vx != GREEDY_CHUNK_SIZE {
+                    on_outer = false;
+                }
+                min_y = min_y.min(vy);
+                max_y = max_y.max(vy);
+                min_z = min_z.min(vz);
+                max_z = max_z.max(vz);
+            }
+            if on_outer && min_y < max_y && min_z < max_z {
+                for z in min_z..max_z.min(GREEDY_CHUNK_SIZE) {
+                    for y in min_y..max_y.min(GREEDY_CHUNK_SIZE) {
+                        sealed_px[z][y] = true;
+                    }
+                }
+            }
+        }
+
+        // Mağara tavan dudağının (x=4.0m sınırında üstü katı, altı hava olan tüm katı hücreler)
+        // L0 +X etek yüzüyle kapatılıp kapatılmadığını sayısal olarak ölç.
+        let mut lip_cells = 0usize;
+        let mut unsealed_lip_cells = 0usize;
+        for lz in 0..GREEDY_CHUNK_SIZE {
+            for ly in 1..GREEDY_CHUNK_SIZE {
+                let is_solid = l0.get(GREEDY_CHUNK_SIZE, ly + 1, lz + 1) != material::AIR;
+                let below_air = l0.get(GREEDY_CHUNK_SIZE, ly, lz + 1) == material::AIR;
+                if is_solid && below_air {
+                    lip_cells += 1;
+                    if !sealed_px[lz][ly] {
+                        unsealed_lip_cells += 1;
+                    }
+                }
+            }
+        }
+        assert!(lip_cells > 0, "Test sahnesi magara agzi overhang dudagi icermeli");
+        let crack_pct = (unsealed_lip_cells as f32 / lip_cells as f32) * 100.0;
+        eprintln!(
+            "[Overhang LOD Seam] lip_cells={lip_cells}, unsealed={unsealed_lip_cells}, crack_pct={crack_pct:.1}%"
+        );
+        assert_eq!(
+            unsealed_lip_cells, 0,
+            "Magara agzi ters cikinti (overhang) LOD sinirinda acik catlak kalmamali (crack={crack_pct:.1}%)"
+        );
     }
 }

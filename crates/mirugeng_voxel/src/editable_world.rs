@@ -23,10 +23,16 @@ pub struct CarveResult {
     pub dirty_chunks: Vec<(ChunkKey, [f32; 3], GreedyChunkMesh)>,
 }
 
+/// Bir LOD 0 chunk'ı içindeki değişen voksellerin sıkı delta temsili:
+/// `(chunk_key, [(local_idx_15bit, material_id)])`.
+/// `local_idx = lx | (ly << 5) | (lz << 10)` (`0..32` aralığında).
+pub type ChunkVoxelDelta = ((i32, i32, i32), Vec<(u16, u8)>);
+
 pub struct EditableMicroWorld {
     seed: u64,
     chunks: HashMap<(i32, i32, i32), PaddedChunk>,
     edited_chunks: HashSet<(i32, i32, i32)>,
+    voxel_deltas: HashMap<(i32, i32, i32), HashMap<u16, u8>>,
 }
 
 impl EditableMicroWorld {
@@ -35,6 +41,7 @@ impl EditableMicroWorld {
             seed,
             chunks: HashMap::with_capacity(512),
             edited_chunks: HashSet::new(),
+            voxel_deltas: HashMap::new(),
         }
     }
 
@@ -43,6 +50,137 @@ impl EditableMicroWorld {
             seed,
             chunks,
             edited_chunks: HashSet::new(),
+            voxel_deltas: HashMap::new(),
+        }
+    }
+
+    #[inline]
+    fn pack_local_idx(lx: usize, ly: usize, lz: usize) -> u16 {
+        (lx | (ly << 5) | (lz << 10)) as u16
+    }
+
+    #[inline]
+    fn unpack_local_idx(idx: u16) -> (usize, usize, usize) {
+        let v = idx as usize;
+        (v & 31, (v >> 5) & 31, (v >> 10) & 31)
+    }
+
+    fn record_delta(&mut self, ckey: (i32, i32, i32), lx: usize, ly: usize, lz: usize, mat: u8) {
+        self.voxel_deltas
+            .entry(ckey)
+            .or_default()
+            .insert(Self::pack_local_idx(lx, ly, lz), mat);
+    }
+
+    /// Tüm kazılan/düzenlenen arazi voksellerini deterministik sıralı delta listesi olarak dışa aktarır.
+    pub fn export_deltas(&self) -> Vec<ChunkVoxelDelta> {
+        let mut out: Vec<ChunkVoxelDelta> = self
+            .voxel_deltas
+            .iter()
+            .filter(|(_, map)| !map.is_empty())
+            .map(|(&ckey, map)| {
+                let mut entries: Vec<(u16, u8)> = map.iter().map(|(&k, &v)| (k, v)).collect();
+                entries.sort_unstable_by_key(|&(idx, _)| idx);
+                (ckey, entries)
+            })
+            .collect();
+        out.sort_unstable_by_key(|&(ckey, _)| ckey);
+        out
+    }
+
+    /// Diskten okunan voksel deltalarını dünyaya yükler; halihazırda RAM'de bulunan chunk'lara
+    /// anında uygular ve GPU'ya yeniden yüklenmesi gereken kirli mesh'leri döndürür.
+    pub fn import_deltas(
+        &mut self,
+        deltas: Vec<ChunkVoxelDelta>,
+    ) -> Vec<(ChunkKey, [f32; 3], GreedyChunkMesh)> {
+        let mut dirty_keys: HashSet<(i32, i32, i32)> = HashSet::new();
+        for (ckey, entries) in deltas {
+            if entries.is_empty() {
+                continue;
+            }
+            let entry_map = self.voxel_deltas.entry(ckey).or_default();
+            for &(idx, mat) in &entries {
+                entry_map.insert(idx, mat);
+            }
+            if self.chunks.contains_key(&ckey) {
+                self.apply_delta_entries_to_loaded(ckey, &entries, &mut dirty_keys);
+            }
+        }
+        let chunk_m = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
+        let mut dirty_chunks = Vec::with_capacity(dirty_keys.len());
+        for (cx, cy, cz) in dirty_keys {
+            self.edited_chunks.insert((cx, cy, cz));
+            if let Some(ch) = self.chunks.get(&(cx, cy, cz)) {
+                let origin = [cx as f32 * chunk_m, cy as f32 * chunk_m, cz as f32 * chunk_m];
+                let mesh = greedy_mesh_chunk(ch, origin[1], MICRO_VOXEL_M);
+                dirty_chunks.push(((0u8, cx, cy, cz), origin, mesh));
+            }
+        }
+        dirty_chunks
+    }
+
+    fn apply_delta_entries_to_loaded(
+        &mut self,
+        ckey: (i32, i32, i32),
+        entries: &[(u16, u8)],
+        dirty_keys: &mut HashSet<(i32, i32, i32)>,
+    ) {
+        let cs = GREEDY_CHUNK_SIZE as i32;
+        let (cx, cy, cz) = ckey;
+        if let Some(ch) = self.chunks.get_mut(&ckey) {
+            for &(idx, mat) in entries {
+                let (lx, ly, lz) = Self::unpack_local_idx(idx);
+                ch.set(lx + 1, ly + 1, lz + 1, mat);
+            }
+            dirty_keys.insert(ckey);
+        }
+        // Sınır voksellerinin komşu chunk 1-voksellik dolgu kabuğunu güncelle.
+        for &(idx, mat) in entries {
+            let (lx, ly, lz) = Self::unpack_local_idx(idx);
+            let ox_range = if lx == 0 {
+                -1..=0
+            } else if lx == GREEDY_CHUNK_SIZE - 1 {
+                0..=1
+            } else {
+                0..=0
+            };
+            let oy_range = if ly == 0 {
+                -1..=0
+            } else if ly == GREEDY_CHUNK_SIZE - 1 {
+                0..=1
+            } else {
+                0..=0
+            };
+            let oz_range = if lz == 0 {
+                -1..=0
+            } else if lz == GREEDY_CHUNK_SIZE - 1 {
+                0..=1
+            } else {
+                0..=0
+            };
+            for ncz in oz_range {
+                for ncy in oy_range.clone() {
+                    for ncx in ox_range.clone() {
+                        if ncx == 0 && ncy == 0 && ncz == 0 {
+                            continue;
+                        }
+                        let nkey = (cx + ncx, cy + ncy, cz + ncz);
+                        if let Some(nch) = self.chunks.get_mut(&nkey) {
+                            let nlx = (lx as i32 + 1 - ncx * cs) as usize;
+                            let nly = (ly as i32 + 1 - ncy * cs) as usize;
+                            let nlz = (lz as i32 + 1 - ncz * cs) as usize;
+                            if nlx <= GREEDY_CHUNK_SIZE + 1
+                                && nly <= GREEDY_CHUNK_SIZE + 1
+                                && nlz <= GREEDY_CHUNK_SIZE + 1
+                            {
+                                nch.set(nlx, nly, nlz, mat);
+                                dirty_keys.insert(nkey);
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -80,11 +218,26 @@ impl EditableMicroWorld {
         false
     }
 
-    pub fn insert_streamed_lod0(&mut self, key: (i32, i32, i32), chunk: PaddedChunk) {
+    /// Akıştan gelen taze bir LOD 0 chunk'ı ekler. Eğer bu chunk için kayıtlı voksel deltası varsa
+    /// deltayı anında uygular ve çağıranın yeniden mesh örmesi için `true` döndürür.
+    pub fn insert_streamed_lod0(&mut self, key: (i32, i32, i32), chunk: PaddedChunk) -> bool {
         if self.edited_chunks.contains(&key) {
-            return;
+            return false;
         }
         self.chunks.insert(key, chunk);
+        if let Some(entries) = self
+            .voxel_deltas
+            .get(&key)
+            .map(|m| m.iter().map(|(&k, &v)| (k, v)).collect::<Vec<_>>())
+        {
+            if !entries.is_empty() {
+                let mut dirty = HashSet::new();
+                self.apply_delta_entries_to_loaded(key, &entries, &mut dirty);
+                self.edited_chunks.insert(key);
+                return true;
+            }
+        }
+        false
     }
 
     pub fn evict_lod0(&mut self, key: (i32, i32, i32)) {
@@ -267,6 +420,7 @@ impl EditableMicroWorld {
                         continue;
                     }
                     ch.set(lx + 1, ly + 1, lz + 1, material::AIR);
+                    self.record_delta(ckey, lx, ly, lz, material::AIR);
                     dirty_keys.insert(ckey);
                     carved_voxels += 1;
                     if (m as usize) < mat_counts.len() {
@@ -1075,5 +1229,36 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn test_voxel_deltas_export_import_and_stream_apply() {
+        let mut world = EditableMicroWorld::new(42);
+        let make_solid = || {
+            let mut ch = PaddedChunk::new_empty();
+            for z in 1..=GREEDY_CHUNK_SIZE {
+                for y in 1..=GREEDY_CHUNK_SIZE {
+                    for x in 1..=GREEDY_CHUNK_SIZE {
+                        ch.set(x, y, z, material::STONE);
+                    }
+                }
+            }
+            ch
+        };
+        world.insert_streamed_lod0((0, 0, 0), make_solid());
+        let res = world.carve_sphere(Vec3::new(2.0, 2.0, 2.0), 0.45, true);
+        assert!(res.carved_voxels > 0);
+        let deltas = world.export_deltas();
+        assert!(!deltas.is_empty(), "Kazilan vokseller delta olarak kaydedilmeli");
+
+        // Yeni bir dunyaya deltalar yuklenip chunk sonradan akistan geldiginde ayni oyuk olusmali
+        let mut fresh = EditableMicroWorld::new(42);
+        let dirty_now = fresh.import_deltas(deltas.clone());
+        assert!(dirty_now.is_empty(), "Chunk henuz yuklenmedigi icin hemen kirli olmamali");
+        let applied = fresh.insert_streamed_lod0((0, 0, 0), make_solid());
+        assert!(applied, "Akistan gelen chunk'a bekleyen deltalar uygulanmali");
+        assert!(fresh.is_edited_lod0((0, 0, 0)));
+        assert_eq!(fresh.get_voxel(16, 16, 16), material::AIR);
+        assert_eq!(fresh.export_deltas(), deltas);
     }
 }
