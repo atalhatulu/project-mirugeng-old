@@ -130,16 +130,41 @@ float sample_csm_flora(vec3 rel_pos, vec3 normal, vec3 light_dir, float dist) {
 void main() {
     vec3 base_col = v_color;
     bool is_atomic_tree_f = (v_uv_kind.z > 5.5 && v_uv_kind.z < 6.5);
-    if (is_atomic_tree_f && abs(scene.planet_seed_params.z - 1.0) < 0.25) {
-        // V (LOD Hata Ayıklama) modu: dokunulmamış ağaçlar da voxel_mesh.frag ile birebir aynı 12.5 cm voksel ızgarasını gösterir!
+    if (is_atomic_tree_f) {
         vec3 ln = normalize(v_local_norm);
-        vec3 dbg_cell = floor(v_local_vox.xyz - ln * 0.25);
-        float dbg_rnd = fract(sin(dot(dbg_cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 2.0 - 1.0;
+        vec3 vox_cell = floor(v_local_vox.xyz - ln * 0.25);
         vec3 frac_d = fract(v_local_vox.xyz);
         vec3 ed = min(frac_d, 1.0 - frac_d);
         float min_ed = (abs(ln.y) > 0.5) ? min(ed.x, ed.z) : ((abs(ln.x) > 0.5) ? min(ed.y, ed.z) : min(ed.x, ed.y));
-        float grid_line = mix(0.62, 1.0, smoothstep(0.0, 0.08, min_ed));
-        base_col = clamp(base_col * (0.92 + 0.16 * dbg_rnd) * grid_line, 0.0, 1.0);
+        if (abs(scene.planet_seed_params.z - 1.0) < 0.25) {
+            // V (LOD Hata Ayıklama) modu: dokunulmamış ağaçlar da voxel_mesh.frag ile birebir aynı 12.5 cm voksel ızgarasını gösterir!
+            float dbg_rnd = fract(sin(dot(vox_cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 2.0 - 1.0;
+            float grid_line = mix(0.62, 1.0, smoothstep(0.0, 0.08, min_ed));
+            base_col = clamp(base_col * (0.92 + 0.16 * dbg_rnd) * grid_line, 0.0, 1.0);
+        } else {
+            // 3B Voksel bazlı deterministik kabuk damarı ve yaprak küpü tonlaması (0 ek üçgen!)
+            float bevel = mix(0.91, 1.0, smoothstep(0.0, 0.10, min_ed));
+            if (v_translucency < 0.20) {
+                // Ağaç kabuğu: dikey uzayan lif/kabuk damarı + voksel başına sıcak/koyu ceviz kırılımı
+                vec3 bark_cell = vec3(vox_cell.x, floor(vox_cell.y * 0.45), vox_cell.z);
+                float h_grain = fract(sin(dot(bark_cell, vec3(127.1, 311.7, 74.7))) * 43758.5453) * 2.0 - 1.0;
+                float h_vox = fract(sin(dot(vox_cell, vec3(269.5, 183.3, 246.1))) * 43758.5453) * 2.0 - 1.0;
+                float bark_val = 1.0 + h_grain * 0.13 + h_vox * 0.06;
+                vec3 bark_hue = mix(vec3(0.94, 0.96, 1.00), vec3(1.05, 0.98, 0.90), h_grain * 0.5 + 0.5);
+                base_col = clamp(base_col * bark_val * bark_hue * bevel, 0.01, 1.0);
+            } else {
+                // Ağaç yaprakları: her 12.5 cm küpe özel sıcak sarı-zeytin <-> derin orman yeşili tonu
+                float h_val = fract(sin(dot(vox_cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 2.0 - 1.0;
+                float h_hue = fract(sin(dot(vox_cell, vec3(93.989, 67.345, 41.231))) * 43758.5453);
+                vec3 leaf_shift = mix(vec3(0.90, 0.96, 1.02), vec3(1.08, 1.04, 0.88), h_hue);
+                base_col = clamp(base_col * (1.0 + h_val * 0.12) * leaf_shift * bevel, 0.01, 1.0);
+            }
+        }
+    } else if (v_uv_kind.z >= 0.5 && v_uv_kind.z < 2.5) {
+        // Çimen, çalı ve çiçek küplerinde hafif voksel başına doğal renk kırılımı
+        vec3 gcell = floor(v_world_pos * 8.0);
+        float gh = fract(sin(dot(gcell, vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 2.0 - 1.0;
+        base_col = clamp(base_col * (1.0 + gh * 0.08), 0.01, 1.0);
     }
     if (v_uv_kind.z >= 9.5) {
         // Uzak chunk ağaç billboard kartı (16×16 piksel-sanatı alpha-tested voksel silüet!)

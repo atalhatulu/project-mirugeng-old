@@ -762,8 +762,9 @@ void main() {
         float facet_e = 0.78 + 0.44 * (do_detail_noise ? vnoise3(v_tex_pos * 4.5) : noise2(v_tex_pos.xz * 4.5));
         vec3 core_tint = is_warm_ember
             ? mix(albedo, vec3(1.0, 0.72, 0.24), 0.48)
-            : (is_cold_ice ? mix(albedo, vec3(0.76, 0.95, 1.0), 0.42) : mix(albedo, vec3(0.95, 0.92, 0.80), 0.36));
-        lit = mix(albedo, core_tint, facet_e * 0.65) * (2.35 + 1.35 * fres_e) * pulse_t;
+            : (is_cold_ice ? mix(albedo, vec3(0.76, 0.95, 1.0), 0.42) : mix(albedo, vec3(1.0, 0.84, 0.48), 0.30));
+        float em_gain = is_warm_ember ? (2.35 + 1.35 * fres_e) : (1.15 + 0.55 * fres_e);
+        lit = mix(albedo, core_tint, facet_e * 0.65) * em_gain * pulse_t;
     } else if (is_water) {
         bool is_waterfall = abs(n.y) < 0.45;
         vec2 wp = v_world_pos.xz;

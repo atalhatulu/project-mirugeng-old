@@ -978,26 +978,26 @@ impl InfiniteChunkStreamer {
                                 let max_world_cy = (4096.0 / span).ceil() as i32;
                                 if lod == 0 {
                                     // Dik dağ/vadi yüzeyleri oyuncu `cy_min..cy_max` penceresine sıkıştırılmaz;
-                                    // aksi halde üst LOD ebeveyni gizlenirken dağ yamacında gökyüzü deliği açılır!
+                                    // `col_min_h - 16.0` sığ mağara girişlerini ve uçurum oyuklarını gökyüzü deliksiz kapatır.
                                     let top = (((col_max_h + 28.0) / span).floor() as i32)
                                         .clamp(min_world_cy, max_world_cy);
-                                    let surf_bot = (((col_min_h - 4.0) / span).floor() as i32)
+                                    let surf_bot = (((col_min_h - 16.0) / span).floor() as i32)
                                         .clamp(min_world_cy, top);
                                     let bot = if !player_underground {
                                         surf_bot
                                     } else {
-                                        cy_min.min(surf_bot).clamp(min_world_cy, top)
+                                        (cy_min - 2).min(surf_bot).clamp(min_world_cy, top)
                                     };
                                     (bot, top, col_min_h)
                                 } else if lod == 1 {
                                     let top = (((col_max_h + 28.0) / span).floor() as i32)
                                         .clamp(min_world_cy, max_world_cy);
-                                    let surf_bot = (((col_min_h - 12.0) / span).floor() as i32)
+                                    let surf_bot = (((col_min_h - 24.0) / span).floor() as i32)
                                         .clamp(min_world_cy, top);
                                     let bot = if !player_underground {
                                         surf_bot
                                     } else {
-                                        cy_min.min(surf_bot).clamp(min_world_cy, top)
+                                        (cy_min - 2).min(surf_bot).clamp(min_world_cy, top)
                                     };
                                     (bot, top, col_min_h)
                                 } else if lod <= 3 {
