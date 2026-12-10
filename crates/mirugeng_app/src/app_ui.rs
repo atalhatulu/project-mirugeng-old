@@ -206,7 +206,6 @@ impl MirugengApp {
             fps_cap: self.fps_cap,
             auto_sun: self.auto_sun,
             sun_phase: phase,
-            show_hud: self.show_hud,
             fly_mode: self.player.fly_mode,
             master_volume: self.audio.master_volume,
             sfx_volume: self.audio.sfx_volume,
@@ -372,25 +371,47 @@ impl MirugengApp {
                 self.last_flora_key = None;
             }
             2 => {
-                self.fog_density_mult =
-                    (self.fog_density_mult + delta as f32 * 0.25).clamp(0.0, 3.0);
-            }
-            3 => {
-                let order = [0u32, 1, 2];
+                let order = [0u32, 1, 2, 3];
                 let pos = order.iter().position(|&m| m == self.cloud_mode).unwrap_or(1) as i32;
                 let step = if delta >= 0 { 1 } else { -1 };
                 self.cloud_mode = order[(pos + step).rem_euclid(order.len() as i32) as usize];
             }
-            4 => self.shadows_enabled = !self.shadows_enabled,
-            5 => {
+            3 => {
+                const LEVELS: [f32; 4] = [0.0, 0.50, 1.00, 1.75];
+                let cur = if self.fog_density_mult <= 0.01 {
+                    0i32
+                } else if self.fog_density_mult < 0.76 {
+                    1
+                } else if self.fog_density_mult < 1.26 {
+                    2
+                } else {
+                    3
+                };
+                self.fog_density_mult = LEVELS[(cur + delta).rem_euclid(4) as usize];
+            }
+            4 => {
+                const LEVELS: [f32; 4] = [0.0, 0.50, 1.00, 1.75];
+                let cur = if self.forest_mist_mult <= 0.01 {
+                    0i32
+                } else if self.forest_mist_mult < 0.76 {
+                    1
+                } else if self.forest_mist_mult < 1.26 {
+                    2
+                } else {
+                    3
+                };
+                self.forest_mist_mult = LEVELS[(cur + delta).rem_euclid(4) as usize];
+            }
+            5 => self.shadows_enabled = !self.shadows_enabled,
+            6 => {
                 self.fps_cap = match self.fps_cap {
                     60 => 120,
                     120 => 0,
                     _ => 60,
                 };
             }
-            6 => self.auto_sun = !self.auto_sun,
-            7 => {
+            7 => self.auto_sun = !self.auto_sun,
+            8 => {
                 let sy = self.sun_direction().y;
                 self.sun_angle = if sy > 0.45 {
                     0.26
@@ -400,8 +421,7 @@ impl MirugengApp {
                     1.15
                 };
             }
-            8 => self.player.fly_mode = !self.player.fly_mode,
-            9 => self.show_hud = !self.show_hud,
+            9 => self.player.fly_mode = !self.player.fly_mode,
             10 => {
                 self.save_current_world();
                 event_loop.exit();

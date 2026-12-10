@@ -30,7 +30,6 @@ pub struct MenuViewState<'a> {
     pub fps_cap: u32,
     pub auto_sun: bool,
     pub sun_phase: &'a str,
-    pub show_hud: bool,
     pub fly_mode: bool,
     pub master_volume: f32,
     pub sfx_volume: f32,
@@ -246,8 +245,9 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
         }
     } else {
         let cld_val = match st.cloud_mode {
-            2 => ("ULTRA", HUD_GREEN),
-            1 => ("MED", HUD_GOLD),
+            3 => ("YUKSEK", HUD_GREEN),
+            2 => ("ORTA", HUD_GOLD),
+            1 => ("DUSUK", HUD_CYAN),
             _ => ("KAPALI", HUD_RED),
         };
         let csm_val = on_off(st.shadows_enabled, HUD_GREEN, HUD_RED);
@@ -265,25 +265,37 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
             2 => ("YUKSEK", HUD_GREEN),
             _ => ("COK YUKSEK", HUD_GREEN),
         };
-        let fog_pct = format!("{}%", (st.fog_density_mult * 100.0).round() as i32);
-        let hud_val = on_off(st.show_hud, HUD_GREEN, HUD_RED);
+        let fog_val = if st.fog_density_mult <= 0.01 {
+            ("KAPALI", HUD_RED)
+        } else if st.fog_density_mult < 0.76 {
+            ("DUSUK", HUD_CYAN)
+        } else if st.fog_density_mult < 1.26 {
+            ("ORTA", HUD_GOLD)
+        } else {
+            ("YUKSEK", HUD_GREEN)
+        };
+        let mist_val = if st.forest_mist_mult <= 0.01 {
+            ("KAPALI", HUD_RED)
+        } else if st.forest_mist_mult < 0.76 {
+            ("DUSUK", HUD_CYAN)
+        } else if st.forest_mist_mult < 1.26 {
+            ("ORTA", HUD_GOLD)
+        } else {
+            ("YUKSEK", HUD_GREEN)
+        };
         let fly_val = on_off(st.fly_mode, HUD_GREEN, HUD_WHITE);
 
         let items: [(&str, Option<(&str, u8)>, u8); 11] = [
             ("DEVAM ET (ESC)", None, HUD_GREEN),
-            ("LOD SEVIYESI", Some(lod_val), HUD_WHITE),
-            (
-                "SIS YOGUNLUGU",
-                Some((&fog_pct, if st.fog_density_mult > 0.01 { HUD_CYAN } else { HUD_RED })),
-                HUD_WHITE,
-            ),
-            ("BULUTLAR", Some(cld_val), HUD_WHITE),
+            ("DETAY / LOD", Some(lod_val), HUD_WHITE),
+            ("BULUT KALITESI", Some(cld_val), HUD_WHITE),
+            ("SIS KALITESI", Some(fog_val), HUD_WHITE),
+            ("ORMAN PUSU", Some(mist_val), HUD_WHITE),
             ("GOLGELER (CSM)", Some(csm_val), HUD_WHITE),
             ("FPS KILIDI", Some(fps_val), HUD_WHITE),
             ("GUN/GECE DONGUSU", Some(auto_val), HUD_WHITE),
             ("ZAMAN / GUNES", Some(sun_val), HUD_WHITE),
             ("UCUS MODU (FLY)", Some(fly_val), HUD_WHITE),
-            ("DEBUG HUD (F3)", Some(hud_val), HUD_WHITE),
             ("OYUNDAN CIK", None, HUD_RED),
         ];
 
@@ -313,8 +325,9 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     };
     let frz_tag = if h.frustum_frozen { " [FRZ]" } else { "" };
     let cld_str = match h.cloud_mode {
-        2 => "ULT",
-        1 => "MED",
+        3 => "HI",
+        2 => "MED",
+        1 => "LOW",
         _ => "OFF",
     };
 
