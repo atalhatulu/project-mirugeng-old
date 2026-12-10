@@ -141,8 +141,8 @@ float sample_cloud_density(vec3 pos, float min_y, float max_y, float time, float
         + (b0 - 0.48) * 0.26
         + (b1 - 0.16)
         + (b2 - 0.06);
-    // Keskin, tok kenar: gaz/sis halesi yerine net pamuklu kümülüs silueti
-    return smoothstep(0.32, 0.44, shape);
+    // Keskin ama dilimlenmeyen kenar: gaz/sis halesi olmadan temiz pamuklu siluet
+    return smoothstep(0.30, 0.46, shape);
 }
 
 // Orta İrtifa 3B Altokümülüs / Örs Katmanı (5,200..6,500 m — zamanla evrilen jet-stream üst tabakası)
@@ -184,9 +184,9 @@ float sample_cloud_shadow_at(vec3 pos, vec3 sun_dir, float time) {
     return mix(1.0, 0.12, cover);
 }
 
-// CSM gölge haritasından tek hızlı donanım PCF örneği (3B ışık süzmeleri / god rays için!)
+// CSM gölge haritasından yumuşak kenarlı donanım PCF örneği (kutu sınırı kesintisi yapmaz!)
 float sample_csm_visibility(vec3 world_pos, float dist) {
-    if (scene.shadow_params.z < 0.5 || dist > scene.shadow_params.y) {
+    if (scene.shadow_params.z < 0.5 || dist >= scene.shadow_params.y) {
         return 1.0;
     }
     int ci = (dist < scene.shadow_params.x * 0.92) ? 0 : 1;
@@ -197,7 +197,12 @@ float sample_csm_visibility(vec3 world_pos, float dist) {
     if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998 || d <= 0.0 || d >= 1.0) {
         return 1.0;
     }
-    return texture(shadow_map, vec4(uv, float(ci), d));
+    float raw_vis = texture(shadow_map, vec4(uv, float(ci), d));
+    float uv_edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+    float d_edge = min(d, 1.0 - d);
+    float box_fade = smoothstep(0.002, 0.14, uv_edge) * smoothstep(0.0, 0.10, d_edge);
+    float dist_fade = 1.0 - smoothstep(scene.shadow_params.y * 0.72, scene.shadow_params.y, dist);
+    return mix(1.0, raw_vis, box_fade * dist_fade);
 }
 
 // Henyey-Greenstein ileri güneş saçılımı
@@ -418,8 +423,8 @@ void main() {
                     float dist_fade = exp(-t * 0.00010);
                     scatter = mix(sky_hor_exact, scatter, dist_fade);
                     float near_fade = smoothstep(4.0, 36.0, t);
-                    float far_fade = 1.0 - smoothstep(18500.0, 25500.0, t);
-                    float step_ext = dens * near_fade * far_fade * dt * 0.013;
+                    float far_fade = (1.0 - smoothstep(14500.0, 22500.0, t)) * smoothstep(0.0, 0.035, max(rd.y, 0.0) + 0.014);
+                    float step_ext = dens * near_fade * far_fade * dt * 0.012;
                     float step_trans = exp(-step_ext);
                     accum_light += transmittance * scatter * (1.0 - step_trans);
                     transmittance *= step_trans;
@@ -427,8 +432,8 @@ void main() {
             }
         } else {
             if (!hit_lo) continue;
-            float march_len = min(t1_lo - t0_lo, 5600.0);
-            int steps = (mode >= 2) ? 38 : 26;
+            float march_len = min(t1_lo - t0_lo, 3200.0);
+            int steps = (mode >= 2) ? 44 : 32;
             float base_dt = march_len / float(steps);
             for (int i = 0; i < steps; ++i) {
                 if (transmittance < 0.02) break;
@@ -469,7 +474,7 @@ void main() {
 
                     float near_fade = smoothstep(3.0, 16.0, t);
                     float far_fade = (1.0 - smoothstep(13500.0, 22500.0, t)) * smoothstep(0.0, 0.035, max(rd.y, 0.0) + 0.014);
-                    float step_ext = dens * near_fade * far_fade * dt * 0.068;
+                    float step_ext = dens * near_fade * far_fade * dt * 0.034;
                     float step_trans = exp(-step_ext);
                     accum_light += transmittance * scatter * (1.0 - step_trans);
                     transmittance *= step_trans;
@@ -521,7 +526,7 @@ void main() {
     } else {
         // Bulut aralıklarından vadiye ve gökyüzüne uzanan hacimsel ışık süzmeleri (God Rays / Crepuscular Rays!)
         float shaft_end = min(t_scene, 2400.0);
-        float sun_cone = smoothstep(0.05, 0.90, cos_th);
+        float sun_cone = smoothstep(0.25, 0.92, cos_th);
         if (shaft_end > 8.0 && light_dir.y > 0.04 && sun_cone > 0.005) {
             int ray_steps = (mode >= 2) ? 10 : 7;
             float r_dt = (shaft_end - 6.0) / float(ray_steps);
@@ -540,10 +545,10 @@ void main() {
                 shaft_accum += vis_terrain * beam_contrast * alt_density * r_dt;
             }
             float shaft_vis = smoothstep(0.04, 0.14, light_dir.y);
-            float shaft_strength = (shaft_accum / 520.0) * shaft_phase * (is_day ? 1.25 : 0.24) * shaft_vis;
-            shaft_strength *= (1.0 - overcast * 0.28);
+            float shaft_strength = (shaft_accum / 520.0) * shaft_phase * (is_day ? 1.15 : 0.08) * shaft_vis;
+            shaft_strength *= (1.0 - overcast * 0.42);
             vec3 shaft_col = is_day ? mix(vec3(1.04, 0.85, 0.54), vec3(1.06, 0.66, 0.34), sunset_t) : vec3(0.42, 0.56, 0.88);
-            god_rays = shaft_col * clamp(shaft_strength, 0.0, 0.72);
+            god_rays = shaft_col * clamp(shaft_strength, 0.0, 0.68);
         }
     }
 
