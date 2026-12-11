@@ -241,7 +241,8 @@ void main() {
     // Karşı yönlü sıcak güneş sekme ışığı (gölge tarafındaki ağaç, canlı ve el/aletler düz karanlık kalmaz!)
     float bounce_f = max(dot(n, normalize(vec3(-light_dir.x, 0.35, -light_dir.z))), 0.0);
     hemi_amb += (is_day ? sun_col : moon_col) * bounce_f * (is_day ? 0.11 : 0.020);
-    hemi_amb *= mix(0.62, 1.0, cld);
+    vec3 cld_tint = mix(vec3(0.84, 0.90, 1.10), vec3(1.0), cld);
+    hemi_amb *= mix(0.62, 1.0, cld) * mix(vec3(1.0), cld_tint, day_t);
 
     bool is_placed_solid = (v_uv_kind.z > 3.5 && v_uv_kind.z < 4.5);
     bool is_placed_emissive = (v_uv_kind.z > 4.5 && v_uv_kind.z < 5.5);

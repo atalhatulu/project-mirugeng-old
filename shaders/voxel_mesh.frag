@@ -708,7 +708,8 @@ void main() {
         ambient += vert_sky_col * steep_cliff * vert_bounce_str;
     }
     // Bulut altındaki ortam ışığını hafif serinletip kısarak bulut gölgesini belirginleştir
-    ambient *= mix(0.62, 1.0, cloud_shadow);
+    vec3 cloud_shadow_tint = mix(vec3(0.84, 0.90, 1.10), vec3(1.0), cloud_shadow);
+    ambient *= mix(0.62, 1.0, cloud_shadow) * mix(vec3(1.0), cloud_shadow_tint, day_t);
     // Yeraltında (mağara/tünel içi) gökyüzü ortam ışığını ve aşırı güneş sızmasını karart
     float cave_dark = smoothstep(2.0, 22.0, scene.planet_seed_params.w);
     ambient *= mix(1.0, mix(0.04, 0.28, shadow), cave_dark);

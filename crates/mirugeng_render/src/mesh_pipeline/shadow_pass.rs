@@ -177,9 +177,18 @@ impl VoxelMeshPipeline {
                             if cnt == 0 {
                                 continue;
                             }
+                            let is_tree = sp >= SPECIES_TREE_BASE && sp < SPECIES_PROP_BASE;
+                            if ci == 1 && !is_tree {
+                                continue;
+                            }
+                            let sp_flora_max = if is_tree {
+                                cascade_flora_max
+                            } else {
+                                35.0f32
+                            };
                             // Bağımsız ağaç gölge optimizasyonu: gölge haritasında yüksek poligonlu LOD 0 yerine
                             // kaba LOD 1/2 gölge silüeti kullanılır (Cascade 0'da uzak LOD 2 atlanır -> ~15x hızlı gölge!)
-                            let rng = if sp >= SPECIES_TREE_BASE && sp < SPECIES_PROP_BASE {
+                            let rng = if is_tree {
                                 let rel = sp - SPECIES_TREE_BASE;
                                 let kind_base = SPECIES_TREE_BASE + (rel / TREE_LOD_COUNT) * TREE_LOD_COUNT;
                                 let lod_idx = rel % TREE_LOD_COUNT;
@@ -199,7 +208,7 @@ impl VoxelMeshPipeline {
                                     rel_anc.x as f32,
                                     rel_anc.y as f32,
                                     rel_anc.z as f32,
-                                    cascade_flora_max,
+                                    sp_flora_max,
                                 ],
                                 cascade_pad: [ci as u32, 0, 0, 0],
                             };

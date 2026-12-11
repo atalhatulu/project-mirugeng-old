@@ -463,7 +463,8 @@ void main() {
         } else {
             if (!hit_lo) continue;
             float march_len = min(t1_lo - t0_lo, 2200.0);
-            int steps = (mode >= 3) ? 44 : ((mode == 2) ? 32 : 22);
+            int max_steps = (mode >= 3) ? 44 : ((mode == 2) ? 32 : 22);
+            int steps = max(10, int(ceil(float(max_steps) * clamp(march_len / 1350.0, 0.42, 1.0))));
             float base_dt = march_len / float(steps);
             bool fine_det = (mode >= 3);
             for (int i = 0; i < steps; ++i) {
