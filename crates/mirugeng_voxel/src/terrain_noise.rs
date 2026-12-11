@@ -788,7 +788,12 @@ pub(crate) fn sample_landscape_full_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
         let rw_z = (fbm2(wx * 0.00022 - 6.8, wz * 0.00022 + 9.5, seed ^ 0x6622, 2) - 0.5) * 680.0;
         let river_f = fbm2((wx + rw_x) * 0.00017, (wz + rw_z) * 0.00017, seed ^ 0x7711, 3);
         let flux_gain = (0.35 + s.river_flux * 1.45).clamp(0.35, 1.35);
-        let river_half_w = (0.014 + s.river_flux * 0.012).clamp(0.012, 0.026);
+        let delta_boost = if is_low_river {
+            smoothstep_f32(72.0, 64.0, h_macro) * smoothstep_f32(0.14, 0.45, s.river_flux) * 0.018
+        } else {
+            0.0
+        };
+        let river_half_w = (0.014 + s.river_flux * 0.012 + delta_boost).clamp(0.012, 0.044);
         let river_carve =
             (1.0 - ((river_f - 0.5).abs() / river_half_w).clamp(0.0, 1.0)).powf(1.85);
 

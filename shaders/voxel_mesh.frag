@@ -529,6 +529,11 @@ void main() {
         } else if (!is_dirt_mat && !is_wood_mat && !is_leaf_mat) {
             mat_spec = 0.06 * detail_near;
         }
+        if (!is_black_sand && !is_sand_mat && !is_snow_mat && !is_ice_mat) {
+            float shore_wet = smoothstep(64.85, 64.05, v_world_pos.y);
+            tex_col *= mix(1.0, 0.78, shore_wet);
+            wet_spec = max(wet_spec, shore_wet * 0.34);
+        }
     }
 
     // Dinamik hava durumu: kar örtüsü ve yağmur ıslaklığı (su altı ve yüksek göl tabanı hariç)
