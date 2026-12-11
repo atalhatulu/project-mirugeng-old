@@ -1270,6 +1270,17 @@ impl InfiniteChunkStreamer {
                 })
                 .collect();
             kept_vec.extend(new_jobs);
+            let fast_flight = agl > 55.0 && !player_underground && zoom_focus.is_none();
+            if fast_flight {
+                kept_vec.retain(|j| {
+                    if j.behind != 0 && j.key.0 <= 2 {
+                        self.pending.remove(&j.key);
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
             guard.jobs = BinaryHeap::from(kept_vec);
             cvar.notify_all();
         }
@@ -1904,6 +1915,35 @@ mod tests {
         assert!(
             fwd_cave > far_surface,
             "Magarada bakis konisindeki magara chunk'i dis yuzey LOD 5'ten once gelmeli"
+        );
+    }
+
+    #[test]
+    fn test_fast_flight_drops_behind_lod0_to_2_jobs() {
+        let seed = 421337u64;
+        let wx = 0.0f32;
+        let wz = 0.0f32;
+        let ground_y = sample_landscape_height_m(wx, wz, seed).max(LANDSCAPE_WATER_Y_M);
+        let pos = Vec3::new(wx, ground_y + 80.0, wz);
+        let fwd = Vec3::Z;
+        let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
+        let _tick = streamer.update(pos, fwd, None, 0);
+
+        let fwd_xz = Vec3::new(fwd.x, 0.0, fwd.z).normalize_or_zero();
+        let behind_lod1_or_2 = streamer.pending.iter().any(|&(lod, cx, _, cz)| {
+            if lod > 2 {
+                return false;
+            }
+            let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod as usize];
+            let dx = (cx as f32 + 0.5) * span - pos.x;
+            let dz = (cz as f32 + 0.5) * span - pos.z;
+            let d2 = dx * dx + dz * dz;
+            let dir_xz = Vec3::new(dx, 0.0, dz).normalize_or_zero();
+            d2 >= span * span * 2.5 && dir_xz.dot(fwd_xz) <= -0.10
+        });
+        assert!(
+            !behind_lod1_or_2,
+            "Yuksek hizli ucus sirasinda bakis arkasindaki LOD 0..2 isleri dusurulmeli"
         );
     }
 }

@@ -297,8 +297,8 @@ struct ColumnCacheRing {
 
 impl ColumnCacheRing {
     fn new() -> Self {
-        let mut slots = Vec::with_capacity(4);
-        for _ in 0..4 {
+        let mut slots = Vec::with_capacity(16);
+        for _ in 0..16 {
             slots.push(CachedColumnMap::empty());
         }
         Self {

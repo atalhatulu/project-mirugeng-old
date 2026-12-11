@@ -672,14 +672,23 @@ impl MirugengApp {
             && eye_f64.y < 1550.0
             && self.flora_rx.is_none()
         {
-            let snap_x = (eye_f64.x / 24.0).floor() as i32;
-            let snap_z = (eye_f64.z / 24.0).floor() as i32;
             let lod_q = self.lod_quality.min(3);
-            let flora_key = (snap_x, snap_z, self.seed, lod_q);
-            if self.last_flora_key != Some(flora_key) {
-                self.last_flora_key = Some(flora_key);
-                let ax = (snap_x as f64 + 0.5) * 24.0;
-                let az = (snap_z as f64 + 0.5) * 24.0;
+            let need_flora_regen = match self.last_flora_key {
+                Some((_, _, prev_seed, prev_lod))
+                    if prev_seed == self.seed && prev_lod == lod_q =>
+                {
+                    let dx = eye_f64.x - self.cached_flora_anchor.x;
+                    let dz = eye_f64.z - self.cached_flora_anchor.z;
+                    dx * dx + dz * dz >= 20.0 * 20.0
+                }
+                _ => true,
+            };
+            if need_flora_regen {
+                let snap_x = (eye_f64.x / 24.0).floor() as i32;
+                let snap_z = (eye_f64.z / 24.0).floor() as i32;
+                self.last_flora_key = Some((snap_x, snap_z, self.seed, lod_q));
+                let ax = eye_f64.x;
+                let az = eye_f64.z;
                 let req_seed = self.seed;
                 let (tx, rx) = std::sync::mpsc::channel();
                 self.flora_rx = Some(rx);

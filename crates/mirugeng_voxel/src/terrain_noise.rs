@@ -1070,35 +1070,58 @@ pub(crate) fn sample_cave_override_with_water(
     if field <= -0.09 || (!allow_sealed_caves && field <= 0.0) {
         return None;
     }
-    let is_grotto = vnoise3(wx * 0.014, wy * 0.020, wz * 0.014, seed ^ 0xC715) > 0.61;
 
     if field > 0.0 {
         // Mağara içi: sarkıtlar, dikitler ve ince kristal uçları
-        let col = vnoise2(wx * 0.42, wz * 0.42, seed ^ 0x57A1);
-        if col > 0.74 && depth > 3.2 {
-            let near_ceil =
-                faded_cave_field(wx, wy + 1.8, wz, surf_h, slope, seed, allow_sealed_caves) <= 0.0;
-            let near_floor =
-                faded_cave_field(wx, wy - 1.8, wz, surf_h, slope, seed, allow_sealed_caves) <= 0.0;
-            if near_ceil || near_floor {
-                let tip_crystal = is_grotto && col > 0.83;
-                return Some(if tip_crystal {
-                    material::CRYSTAL
-                } else {
-                    material::STONE
-                });
+        if field < 0.12 && depth > 3.2 {
+            let col = vnoise2(wx * 0.42, wz * 0.42, seed ^ 0x57A1);
+            if col > 0.74 {
+                let near_ceil =
+                    faded_cave_field(wx, wy + 1.8, wz, surf_h, slope, seed, allow_sealed_caves)
+                        <= 0.0;
+                let near_floor =
+                    faded_cave_field(wx, wy - 1.8, wz, surf_h, slope, seed, allow_sealed_caves)
+                        <= 0.0;
+                if near_ceil || near_floor {
+                    let is_grotto =
+                        vnoise3(wx * 0.014, wy * 0.020, wz * 0.014, seed ^ 0xC715) > 0.61;
+                    let tip_crystal = is_grotto && col > 0.83;
+                    return Some(if tip_crystal {
+                        material::CRYSTAL
+                    } else {
+                        material::STONE
+                    });
+                }
             }
         }
 
-        if is_grotto && depth > 6.0 {
-            let near_wall =
-                faded_cave_field(wx, wy - 1.0, wz, surf_h, slope, seed, allow_sealed_caves) <= 0.0
-                    || faded_cave_field(wx, wy + 1.0, wz, surf_h, slope, seed, allow_sealed_caves)
-                        <= 0.0;
-            if near_wall {
-                let c_noise = vnoise3(wx * 0.72, wy * 0.72, wz * 0.72, seed ^ 0xE317);
-                if c_noise > 0.78 {
-                    return Some(material::CRYSTAL);
+        if field < 0.08 && depth > 6.0 {
+            let c_noise = vnoise3(wx * 0.72, wy * 0.72, wz * 0.72, seed ^ 0xE317);
+            if c_noise > 0.78 {
+                let is_grotto =
+                    vnoise3(wx * 0.014, wy * 0.020, wz * 0.014, seed ^ 0xC715) > 0.61;
+                if is_grotto {
+                    let near_wall = faded_cave_field(
+                        wx,
+                        wy - 1.0,
+                        wz,
+                        surf_h,
+                        slope,
+                        seed,
+                        allow_sealed_caves,
+                    ) <= 0.0
+                        || faded_cave_field(
+                            wx,
+                            wy + 1.0,
+                            wz,
+                            surf_h,
+                            slope,
+                            seed,
+                            allow_sealed_caves,
+                        ) <= 0.0;
+                    if near_wall {
+                        return Some(material::CRYSTAL);
+                    }
                 }
             }
         }
@@ -1106,6 +1129,7 @@ pub(crate) fn sample_cave_override_with_water(
         return Some(material::AIR);
     }
 
+    let is_grotto = vnoise3(wx * 0.014, wy * 0.020, wz * 0.014, seed ^ 0xC715) > 0.61;
     // Mağara kabuğu: kristal grottoların duvar/zeminlerinde bazalt & yosunlu taş dokusu
     if is_grotto && field > -0.09 {
         let wall_tex = vnoise3(wx * 0.16, wy * 0.16, wz * 0.16, seed ^ 0xBA5A);
