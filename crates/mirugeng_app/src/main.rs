@@ -423,7 +423,7 @@ impl MirugengApp {
             saw_raw_motion: false,
             ignore_next_warp: false,
             sun_angle: 0.26,
-            auto_sun: false,
+            auto_sun: true,
             world_time: 0.0,
             start_time: now,
             last_frame_time: now,
