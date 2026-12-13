@@ -282,11 +282,13 @@ impl MirugengApp {
 
         if self.menu_tab == 4 {
             let step = if delta >= 0 { 1 } else { -1 };
+            let mut settings_changed = false;
             match idx {
                 0 => {
                     let order = [0u32, 1, 2, 3];
                     let pos = order.iter().position(|&m| m == self.cloud_mode).unwrap_or(1) as i32;
                     self.cloud_mode = order[(pos + step).rem_euclid(order.len() as i32) as usize];
+                    settings_changed = true;
                 }
                 1 => {
                     self.cloud_min_y =
@@ -320,8 +322,12 @@ impl MirugengApp {
                     self.cloud_max_y = 520.0;
                     self.cloud_coverage = 0.56;
                     self.cirrus_enabled = true;
+                    settings_changed = true;
                 }
                 _ => {}
+            }
+            if settings_changed {
+                self.save_current_settings();
             }
             self.menu_dirty = true;
             return;
@@ -382,21 +388,33 @@ impl MirugengApp {
         }
 
         if self.menu_tab == 3 {
+            let mut settings_changed = false;
             match idx {
-                0 => self.audio.adjust_master(delta as f32 * 0.05),
+                0 => {
+                    self.audio.adjust_master(delta as f32 * 0.05);
+                    settings_changed = true;
+                }
                 1 => {
                     self.audio.adjust_sfx(delta as f32 * 0.05);
                     self.audio.play(crate::audio::SoundId::HitWood);
+                    settings_changed = true;
                 }
-                2 => self.audio.adjust_ambience(delta as f32 * 0.05),
+                2 => {
+                    self.audio.adjust_ambience(delta as f32 * 0.05);
+                    settings_changed = true;
+                }
                 3 => {
                     if self.audio.master_volume <= 0.001 {
                         self.audio.adjust_master(0.80);
                     } else {
                         self.audio.adjust_master(-1.0);
                     }
+                    settings_changed = true;
                 }
-                4 => self.audio.reset_volumes(),
+                4 => {
+                    self.audio.reset_volumes();
+                    settings_changed = true;
+                }
                 5 => {
                     self.menu_open = false;
                     self.set_cursor_lock(true);
@@ -406,6 +424,9 @@ impl MirugengApp {
                     event_loop.exit();
                 }
                 _ => {}
+            }
+            if settings_changed {
+                self.save_current_settings();
             }
             self.menu_dirty = true;
             return;
@@ -420,20 +441,24 @@ impl MirugengApp {
                 self.render_chunks = 512;
                 self.lod_quality = 1;
                 self.streamer.set_render_chunks(512);
+                self.save_current_settings();
             }
             self.menu_dirty = true;
             return;
         }
 
         if self.menu_tab == 2 {
+            let mut settings_changed = false;
             match idx {
                 0 => {
                     self.fog_density_mult =
                         (self.fog_density_mult + delta as f32 * 0.25).clamp(0.0, 4.0);
+                    settings_changed = true;
                 }
                 1 => {
                     self.forest_mist_mult =
                         (self.forest_mist_mult + delta as f32 * 0.25).clamp(0.0, 3.0);
+                    settings_changed = true;
                 }
                 2 => {
                     const STEPS: [usize; 6] = [4, 8, 16, 24, 32, 48];
@@ -473,6 +498,7 @@ impl MirugengApp {
                     self.chunk_drain_per_frame = 16;
                     self.forward_shift_ratio = 0.35;
                     self.streamer.set_forward_shift_ratio(0.35);
+                    settings_changed = true;
                 }
                 8 => {
                     self.menu_open = false;
@@ -484,11 +510,15 @@ impl MirugengApp {
                 }
                 _ => {}
             }
+            if settings_changed {
+                self.save_current_settings();
+            }
             self.menu_dirty = true;
             return;
         }
 
         // Sekme 0: GENEL
+        let mut settings_changed = false;
         match idx {
             0 => {
                 self.menu_open = false;
@@ -505,12 +535,14 @@ impl MirugengApp {
                 };
                 self.streamer.set_render_chunks(self.render_chunks);
                 self.last_flora_key = None;
+                settings_changed = true;
             }
             2 => {
                 let order = [0u32, 1, 2, 3];
                 let pos = order.iter().position(|&m| m == self.cloud_mode).unwrap_or(1) as i32;
                 let step = if delta >= 0 { 1 } else { -1 };
                 self.cloud_mode = order[(pos + step).rem_euclid(order.len() as i32) as usize];
+                settings_changed = true;
             }
             3 => {
                 const LEVELS: [f32; 4] = [0.0, 0.45, 1.35, 3.20];
@@ -524,6 +556,7 @@ impl MirugengApp {
                     3
                 };
                 self.fog_density_mult = LEVELS[(cur + delta).rem_euclid(4) as usize];
+                settings_changed = true;
             }
             4 => {
                 const LEVELS: [f32; 4] = [0.0, 0.50, 1.25, 2.60];
@@ -537,14 +570,19 @@ impl MirugengApp {
                     3
                 };
                 self.forest_mist_mult = LEVELS[(cur + delta).rem_euclid(4) as usize];
+                settings_changed = true;
             }
-            5 => self.shadows_enabled = !self.shadows_enabled,
+            5 => {
+                self.shadows_enabled = !self.shadows_enabled;
+                settings_changed = true;
+            }
             6 => {
                 self.fps_cap = match self.fps_cap {
                     60 => 120,
                     120 => 0,
                     _ => 60,
                 };
+                settings_changed = true;
             }
             7 => self.auto_sun = !self.auto_sun,
             8 => {
@@ -564,7 +602,53 @@ impl MirugengApp {
             }
             _ => {}
         }
+        if settings_changed {
+            self.save_current_settings();
+        }
         self.menu_dirty = true;
+    }
+
+    fn compute_starter_guide_hint(&self) -> Option<&'static str> {
+        use crate::inventory::ItemKind;
+        let inv = &self.inventory;
+        if !inv.survival_mode {
+            return None;
+        }
+        let has_furnace = inv.count_of(ItemKind::Furnace) > 0
+            || inv.objects.iter().any(|o| o.kind == ItemKind::Furnace)
+            || inv.count_of(ItemKind::IronIngot) > 0
+            || inv.count_of(ItemKind::IronAxe) > 0
+            || inv.count_of(ItemKind::IronPickaxe) > 0;
+        if has_furnace {
+            return None;
+        }
+        let has_campfire = inv.count_of(ItemKind::Campfire) > 0
+            || inv.objects.iter().any(|o| o.kind == ItemKind::Campfire)
+            || inv.count_of(ItemKind::CookedMeat) > 0;
+        if has_campfire {
+            return Some("HEDEF [5/5]: TAS KAZ VE FIRIN YAP");
+        }
+        let has_tool = inv.count_of(ItemKind::WoodAxe) > 0
+            || inv.count_of(ItemKind::WoodPickaxe) > 0
+            || inv.count_of(ItemKind::StoneAxe) > 0
+            || inv.count_of(ItemKind::StonePickaxe) > 0
+            || inv.count_of(ItemKind::IronAxe) > 0
+            || inv.count_of(ItemKind::IronPickaxe) > 0;
+        if has_tool {
+            return Some("HEDEF [4/5]: KAMP ATESI YAK");
+        }
+        let has_workbench = inv.count_of(ItemKind::Workbench) > 0
+            || inv.objects.iter().any(|o| o.kind == ItemKind::Workbench);
+        if has_workbench {
+            return Some("HEDEF [3/5]: TAHTA BALTA/KAZMA YAP");
+        }
+        let has_wood = inv.count_of(ItemKind::Log) > 0
+            || inv.count_of(ItemKind::WoodBlock) > 0
+            || inv.count_of(ItemKind::Stick) > 0;
+        if has_wood {
+            return Some("HEDEF [2/5]: E ILE CALISMA MASASI YAP");
+        }
+        Some("HEDEF [1/5]: AGAC KES VE KUTUK TOPLA")
     }
 
     pub(crate) fn refresh_hud(&mut self, extent_w: u32, extent_h: u32) {
@@ -613,6 +697,7 @@ impl MirugengApp {
             weather_label: self.weather.mode.label(),
             biome_label: weather::biome_label(self.weather.active_biome),
             discovery_label,
+            starter_hint: self.compute_starter_guide_hint(),
             cpu_pct: self.sys_mon.cpu_pct,
             gpu_pct: self.sys_mon.gpu_pct,
             ram_mb: self.sys_mon.ram_mb,
@@ -662,6 +747,7 @@ impl MirugengApp {
             weather_label: self.weather.mode.label(),
             biome_label: weather::biome_label(self.weather.active_biome),
             discovery_label: None,
+            starter_hint: None,
             cpu_pct: self.sys_mon.cpu_pct,
             gpu_pct: self.sys_mon.gpu_pct,
             ram_mb: self.sys_mon.ram_mb,

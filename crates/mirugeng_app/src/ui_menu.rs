@@ -83,6 +83,7 @@ pub struct HudViewState<'a> {
     pub weather_label: &'a str,
     pub biome_label: &'a str,
     pub discovery_label: Option<&'a str>,
+    pub starter_hint: Option<&'a str>,
     pub cpu_pct: f32,
     pub gpu_pct: Option<u32>,
     pub ram_mb: f32,
@@ -523,11 +524,6 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
         },
     );
 
-    canvas.fill_rect(6, 106, 500, 14, HUD_BG);
-    canvas.draw_text_at(10, 110, &lod_row0, HUD_CYAN, 1);
-    canvas.fill_rect(6, 122, 500, 14, HUD_BG);
-    canvas.draw_text_at(10, 126, &sys_row, sys_col, 1);
-
     let gpu_row = format!(
         "GPU:{:.1} SH:{:.1} TR:{:.1} FL:{:.1} WT:{:.1} CL:{:.1} PT:{:.1}",
         h.stats.gpu_ms_total,
@@ -538,18 +534,45 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
         h.stats.gpu_ms_clouds,
         h.stats.gpu_ms_post,
     );
-    canvas.fill_rect(6, 140, 500, 14, HUD_BG);
-    canvas.draw_text_at(10, 144, &gpu_row, HUD_GOLD, 1);
 
-    // Alt kontrol ipucu seridi (y = 161..174, sky_hud.frag 512x176 siniri icinde)
-    canvas.fill_rect(6, 161, 500, 13, HUD_BG);
-    canvas.draw_text_at(
-        10,
-        164,
-        "F1:PROFIL F8:HAVA F9:KESIF G:SUZUL T:ZAMAN M:HARITA ESC:MENU",
-        HUD_WHITE,
-        1,
-    );
+    if let Some(hint) = h.starter_hint {
+        canvas.fill_rect(6, 100, 500, 13, HUD_BG);
+        canvas.draw_text_at(10, 103, &lod_row0, HUD_WHITE, 1);
+        canvas.fill_rect(6, 115, 500, 13, HUD_BG);
+        canvas.draw_text_at(10, 118, &sys_row, sys_col, 1);
+        canvas.fill_rect(6, 130, 500, 13, HUD_BG);
+        canvas.draw_text_at(10, 133, &gpu_row, HUD_GOLD, 1);
+        canvas.fill_rect(6, 145, 500, 13, HUD_BG);
+        canvas.draw_text_at(
+            10,
+            148,
+            "F1:PROFIL F8:HAVA F9:KESIF G:SUZUL T:ZAMAN M:HARITA ESC:MENU",
+            HUD_WHITE,
+            1,
+        );
+        // 5-adimli hayatta kalma baslangic rehberi (y = 160..174, sky_hud.frag 512x176 siniri icinde)
+        let box_w = (hint.chars().count() * 6 + 16).min(500);
+        canvas.fill_rect(6, 160, box_w, 14, HUD_BG);
+        canvas.fill_rect(6, 160, 3, 14, HUD_GOLD);
+        canvas.draw_text_at(13, 164, hint, HUD_GOLD, 1);
+    } else {
+        canvas.fill_rect(6, 106, 500, 14, HUD_BG);
+        canvas.draw_text_at(10, 110, &lod_row0, HUD_CYAN, 1);
+        canvas.fill_rect(6, 122, 500, 14, HUD_BG);
+        canvas.draw_text_at(10, 126, &sys_row, sys_col, 1);
+        canvas.fill_rect(6, 140, 500, 14, HUD_BG);
+        canvas.draw_text_at(10, 144, &gpu_row, HUD_GOLD, 1);
+
+        // Alt kontrol ipucu seridi (y = 161..174, sky_hud.frag 512x176 siniri icinde)
+        canvas.fill_rect(6, 161, 500, 13, HUD_BG);
+        canvas.draw_text_at(
+            10,
+            164,
+            "F1:PROFIL F8:HAVA F9:KESIF G:SUZUL T:ZAMAN M:HARITA ESC:MENU",
+            HUD_WHITE,
+            1,
+        );
+    }
 }
 
 /// `F1` tuşuyla açılan canlı GPU zamanlama (ms & %) + sistem bazlı VRAM/RAM (MB) profil paneli.

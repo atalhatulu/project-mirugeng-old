@@ -16,8 +16,8 @@ use crate::spawn::{ensure_safe_spawn_above_world, find_random_planet_spawn, find
 use crate::start_menu::StartScreen;
 use crate::world_gen::build_landscape_parallel_with_progress;
 use crate::world_save::{
-    load_world_voxel_deltas, sanitize_slug, save_world, save_world_voxel_deltas, SavedObject,
-    SavedWorld,
+    load_settings, load_world_voxel_deltas, sanitize_slug, save_settings, save_world,
+    save_world_voxel_deltas, AppSettings, SavedObject, SavedWorld,
 };
 use crate::{MirugengApp, PendingWorldLoad, WorldBuildResult};
 
@@ -64,6 +64,10 @@ impl MirugengApp {
                 v
             },
             world_gen_cfg: mirugeng_voxel::active_world_gen_config(),
+            health: self.inventory.vitals.health,
+            hunger: self.inventory.vitals.hunger,
+            energy: self.inventory.vitals.energy,
+            sun_time: self.sun_angle,
         };
         if let Err(e) = save_world(&save) {
             eprintln!("[Mirugeng] Dunya kayit hatasi: {e}");
@@ -72,6 +76,47 @@ impl MirugengApp {
         if let Err(e) = save_world_voxel_deltas(&self.world_slug, &deltas) {
             eprintln!("[Mirugeng] Voksel delta kayit hatasi: {e}");
         }
+    }
+
+    pub(crate) fn current_settings(&self) -> AppSettings {
+        AppSettings {
+            lod_quality: self.lod_quality,
+            render_chunks: self.render_chunks,
+            cloud_mode: self.cloud_mode,
+            shadows_enabled: self.shadows_enabled,
+            fog_density_mult: self.fog_density_mult,
+            forest_mist_mult: self.forest_mist_mult,
+            fps_cap: self.fps_cap,
+            master_volume: self.audio.master_volume,
+            sfx_volume: self.audio.sfx_volume,
+            ambience_volume: self.audio.ambience_volume,
+        }
+    }
+
+    pub(crate) fn save_current_settings(&self) {
+        if let Err(e) = save_settings(&self.current_settings()) {
+            eprintln!("[Mirugeng] Ayar kayit hatasi: {e}");
+        }
+    }
+
+    /// `saves/settings.cfg` dosyasındaki kalıcı kullanıcı ayarlarını uygular (`main.rs` başlangıcında çağrılır).
+    #[allow(dead_code)]
+    pub(crate) fn apply_saved_settings(&mut self) {
+        let s = load_settings();
+        self.lod_quality = s.lod_quality.min(3);
+        self.render_chunks = s.render_chunks.clamp(64, 2048);
+        self.streamer.set_render_chunks(self.render_chunks);
+        self.cloud_mode = s.cloud_mode.min(3);
+        self.shadows_enabled = s.shadows_enabled;
+        self.fog_density_mult = s.fog_density_mult.clamp(0.0, 4.0);
+        self.forest_mist_mult = s.forest_mist_mult.clamp(0.0, 3.0);
+        self.fps_cap = s.fps_cap;
+        let dm = s.master_volume.clamp(0.0, 1.0) - self.audio.master_volume;
+        let ds = s.sfx_volume.clamp(0.0, 1.0) - self.audio.sfx_volume;
+        let da = s.ambience_volume.clamp(0.0, 1.0) - self.audio.ambience_volume;
+        self.audio.adjust_master(dm);
+        self.audio.adjust_sfx(ds);
+        self.audio.adjust_ambience(da);
     }
 
     pub(crate) fn land_at_selected_spot(&mut self) {
@@ -139,6 +184,10 @@ impl MirugengApp {
         let saved_counts = w.counts;
         let saved_objects = w.objects;
         let saved_trees = w.chopped_trees;
+        let saved_health = w.health;
+        let saved_hunger = w.hunger;
+        let saved_energy = w.energy;
+        let saved_sun_time = w.sun_time;
         self.new_world_cfg = w.world_gen_cfg;
         mirugeng_voxel::set_active_world_gen_config(w.world_gen_cfg);
         self.start_async_world_load(w.seed, true, false);
@@ -147,6 +196,12 @@ impl MirugengApp {
             self.trees.chopped.insert(key);
         }
         self.inventory.survival_mode = saved_survival;
+        self.inventory.vitals.health = saved_health.clamp(0.0, 100.0);
+        self.inventory.vitals.hunger = saved_hunger.clamp(0.0, 100.0);
+        self.inventory.vitals.energy = saved_energy.clamp(0.0, 100.0);
+        if saved_sun_time.is_finite() {
+            self.sun_angle = saved_sun_time;
+        }
         for (i, &kidx) in saved_hotbar.iter().take(9).enumerate() {
             self.inventory.hotbar[i] = if kidx >= 0 {
                 crate::inventory::ItemKind::from_index(kidx as usize)

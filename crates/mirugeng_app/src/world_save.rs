@@ -41,6 +41,10 @@ pub struct SavedWorld {
     pub objects: Vec<SavedObject>,
     pub chopped_trees: Vec<(i32, i32)>,
     pub world_gen_cfg: mirugeng_voxel::WorldGenConfig,
+    pub health: f32,
+    pub hunger: f32,
+    pub energy: f32,
+    pub sun_time: f32,
 }
 
 impl SavedWorld {
@@ -71,6 +75,10 @@ impl SavedWorld {
             self.world_gen_cfg.sea_idx,
             self.world_gen_cfg.biome_idx,
             self.world_gen_cfg.mountain_idx
+        ));
+        out.push_str(&format!(
+            "health={:.2}\nhunger={:.2}\nenergy={:.2}\nsun_time={:.5}\n",
+            self.health, self.hunger, self.energy, self.sun_time
         ));
         if !self.hotbar.is_empty() {
             let hb: Vec<String> = self.hotbar.iter().map(|v| v.to_string()).collect();
@@ -108,6 +116,10 @@ impl SavedWorld {
         let mut objects = Vec::new();
         let mut chopped_trees = Vec::new();
         let mut world_gen_cfg = mirugeng_voxel::WorldGenConfig::default();
+        let mut health = 100.0f32;
+        let mut hunger = 100.0f32;
+        let mut energy = 100.0f32;
+        let mut sun_time = 0.25f32;
 
         for line in raw.lines() {
             let Some((k, v)) = line.split_once('=') else {
@@ -180,6 +192,34 @@ impl SavedWorld {
                         };
                     }
                 }
+                "health" => {
+                    if let Ok(val) = v.parse::<f32>() {
+                        if val.is_finite() {
+                            health = val.clamp(0.0, 100.0);
+                        }
+                    }
+                }
+                "hunger" => {
+                    if let Ok(val) = v.parse::<f32>() {
+                        if val.is_finite() {
+                            hunger = val.clamp(0.0, 100.0);
+                        }
+                    }
+                }
+                "energy" => {
+                    if let Ok(val) = v.parse::<f32>() {
+                        if val.is_finite() {
+                            energy = val.clamp(0.0, 100.0);
+                        }
+                    }
+                }
+                "sun_time" => {
+                    if let Ok(val) = v.parse::<f32>() {
+                        if val.is_finite() {
+                            sun_time = val;
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -201,6 +241,10 @@ impl SavedWorld {
             objects,
             chopped_trees,
             world_gen_cfg,
+            health,
+            hunger,
+            energy,
+            sun_time,
         })
     }
 }
@@ -263,6 +307,153 @@ pub fn list_saved_worlds() -> Vec<SavedWorld> {
 
 pub fn save_world(world: &SavedWorld) -> std::io::Result<()> {
     save_world_in(&saves_dir(), world)
+}
+
+/// Kalıcı kullanıcı ayarları (`saves/settings.cfg`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AppSettings {
+    pub lod_quality: u8,
+    pub render_chunks: u16,
+    pub cloud_mode: u32,
+    pub shadows_enabled: bool,
+    pub fog_density_mult: f32,
+    pub forest_mist_mult: f32,
+    pub fps_cap: u32,
+    pub master_volume: f32,
+    pub sfx_volume: f32,
+    pub ambience_volume: f32,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            lod_quality: 0,
+            render_chunks: 128,
+            cloud_mode: 1,
+            shadows_enabled: true,
+            fog_density_mult: 1.0,
+            forest_mist_mult: 1.0,
+            fps_cap: 60,
+            master_volume: 0.80,
+            sfx_volume: 0.85,
+            ambience_volume: 0.65,
+        }
+    }
+}
+
+impl AppSettings {
+    pub fn serialize(&self) -> String {
+        format!(
+            "lod_quality={}\nrender_chunks={}\ncloud_mode={}\nshadows_enabled={}\nfog_density_mult={:.3}\nforest_mist_mult={:.3}\nfps_cap={}\nmaster_volume={:.3}\nsfx_volume={:.3}\nambience_volume={:.3}\n",
+            self.lod_quality.min(3),
+            self.render_chunks.clamp(64, 2048),
+            self.cloud_mode.min(3),
+            if self.shadows_enabled { 1 } else { 0 },
+            self.fog_density_mult.clamp(0.0, 4.0),
+            self.forest_mist_mult.clamp(0.0, 3.0),
+            self.fps_cap,
+            self.master_volume.clamp(0.0, 1.0),
+            self.sfx_volume.clamp(0.0, 1.0),
+            self.ambience_volume.clamp(0.0, 1.0),
+        )
+    }
+
+    pub fn deserialize(raw: &str) -> Self {
+        let mut s = Self::default();
+        for line in raw.lines() {
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            let v = v.trim();
+            match k.trim() {
+                "lod_quality" => {
+                    if let Ok(val) = v.parse::<u8>() {
+                        s.lod_quality = val.min(3);
+                    }
+                }
+                "render_chunks" => {
+                    if let Ok(val) = v.parse::<u16>() {
+                        s.render_chunks = val.clamp(64, 2048);
+                    }
+                }
+                "cloud_mode" => {
+                    if let Ok(val) = v.parse::<u32>() {
+                        s.cloud_mode = val.min(3);
+                    }
+                }
+                "shadows_enabled" => {
+                    s.shadows_enabled = v == "1" || v.eq_ignore_ascii_case("true");
+                }
+                "fog_density_mult" => {
+                    if let Ok(val) = v.parse::<f32>() {
+                        if val.is_finite() {
+                            s.fog_density_mult = val.clamp(0.0, 4.0);
+                        }
+                    }
+                }
+                "forest_mist_mult" => {
+                    if let Ok(val) = v.parse::<f32>() {
+                        if val.is_finite() {
+                            s.forest_mist_mult = val.clamp(0.0, 3.0);
+                        }
+                    }
+                }
+                "fps_cap" => {
+                    if let Ok(val) = v.parse::<u32>() {
+                        s.fps_cap = val;
+                    }
+                }
+                "master_volume" => {
+                    if let Ok(val) = v.parse::<f32>() {
+                        if val.is_finite() {
+                            s.master_volume = val.clamp(0.0, 1.0);
+                        }
+                    }
+                }
+                "sfx_volume" => {
+                    if let Ok(val) = v.parse::<f32>() {
+                        if val.is_finite() {
+                            s.sfx_volume = val.clamp(0.0, 1.0);
+                        }
+                    }
+                }
+                "ambience_volume" => {
+                    if let Ok(val) = v.parse::<f32>() {
+                        if val.is_finite() {
+                            s.ambience_volume = val.clamp(0.0, 1.0);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        s
+    }
+}
+
+pub fn load_settings_in(dir: &Path) -> AppSettings {
+    let path = dir.join("settings.cfg");
+    match fs::read_to_string(&path) {
+        Ok(raw) => AppSettings::deserialize(&raw),
+        Err(_) => AppSettings::default(),
+    }
+}
+
+pub fn save_settings_in(dir: &Path, settings: &AppSettings) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let path = dir.join("settings.cfg");
+    let tmp_path = dir.join("settings.cfg.tmp");
+    fs::write(&tmp_path, settings.serialize())?;
+    fs::rename(&tmp_path, &path)
+}
+
+#[allow(dead_code)]
+pub fn load_settings() -> AppSettings {
+    load_settings_in(&saves_dir())
+}
+
+pub fn save_settings(settings: &AppSettings) -> std::io::Result<()> {
+    save_settings_in(&saves_dir(), settings)
 }
 
 /// Kazılan mikro-voksel arazi deltalarını Zlib sıkıştırmalı ve atomik (`.tmp` + `rename`)
@@ -399,6 +590,10 @@ mod tests {
                 biome_idx: 1,
                 mountain_idx: 2,
             },
+            health: 78.5,
+            hunger: 64.25,
+            energy: 91.0,
+            sun_time: 1.425,
         };
         let w2 = SavedWorld {
             slug: sanitize_slug("Ikinci Dunya"),
@@ -417,6 +612,10 @@ mod tests {
             objects: Vec::new(),
             chopped_trees: Vec::new(),
             world_gen_cfg: mirugeng_voxel::WorldGenConfig::default(),
+            health: 100.0,
+            hunger: 100.0,
+            energy: 100.0,
+            sun_time: 0.25,
         };
         save_world_in(&dir, &w1).unwrap();
         save_world_in(&dir, &w2).unwrap();
@@ -434,6 +633,71 @@ mod tests {
         assert_eq!(list[1].counts[7], 16);
         assert_eq!(list[1].chopped_trees, vec![(104, -40), (-12, 88)]);
         assert!(list[0].chopped_trees.is_empty());
+        assert!((list[1].health - 78.5).abs() < 0.02);
+        assert!((list[1].hunger - 64.25).abs() < 0.02);
+        assert!((list[1].energy - 91.0).abs() < 0.02);
+        assert!((list[1].sun_time - 1.425).abs() < 0.001);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_legacy_miru_deserialize_defaults_vitals_and_sun_time() {
+        let legacy_raw = "\
+name=Eski Dunya
+seed=424242
+pos_x=12.500
+pos_y=75.000
+pos_z=-18.250
+yaw=0.50000
+pitch=-0.10000
+fly=0
+updated=500
+survival=1
+wgen=0,0,0,0
+";
+        let loaded = SavedWorld::deserialize("eski-dunya".to_string(), legacy_raw)
+            .expect("eski .miru kaydi okunabilmeli");
+        assert_eq!(loaded.name, "Eski Dunya");
+        assert_eq!(loaded.seed, 424242);
+        assert!((loaded.health - 100.0).abs() < f32::EPSILON);
+        assert!((loaded.hunger - 100.0).abs() < f32::EPSILON);
+        assert!((loaded.energy - 100.0).abs() < f32::EPSILON);
+        assert!((loaded.sun_time - 0.25).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn test_app_settings_roundtrip() {
+        let dir = std::env::temp_dir().join("mirugeng_test_settings");
+        let _ = fs::remove_dir_all(&dir);
+
+        // Dosya yokken varsayilan ayarlar donmeli
+        assert_eq!(load_settings_in(&dir), AppSettings::default());
+
+        let custom = AppSettings {
+            lod_quality: 2,
+            render_chunks: 768,
+            cloud_mode: 3,
+            shadows_enabled: false,
+            fog_density_mult: 1.35,
+            forest_mist_mult: 0.50,
+            fps_cap: 120,
+            master_volume: 0.60,
+            sfx_volume: 0.75,
+            ambience_volume: 0.40,
+        };
+        save_settings_in(&dir, &custom).unwrap();
+        let loaded = load_settings_in(&dir);
+        assert_eq!(loaded.lod_quality, 2);
+        assert_eq!(loaded.render_chunks, 768);
+        assert_eq!(loaded.cloud_mode, 3);
+        assert!(!loaded.shadows_enabled);
+        assert!((loaded.fog_density_mult - 1.35).abs() < 0.002);
+        assert!((loaded.forest_mist_mult - 0.50).abs() < 0.002);
+        assert_eq!(loaded.fps_cap, 120);
+        assert!((loaded.master_volume - 0.60).abs() < 0.002);
+        assert!((loaded.sfx_volume - 0.75).abs() < 0.002);
+        assert!((loaded.ambience_volume - 0.40).abs() < 0.002);
 
         let _ = fs::remove_dir_all(&dir);
     }
