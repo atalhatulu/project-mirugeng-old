@@ -9,7 +9,87 @@ use mirugeng_render::MAX_POINT_LIGHTS;
 use super::items::{BuildAxisMode, ItemKind, PlacedObject, BUILD_SCALES};
 use super::state::InventoryState;
 
+pub(crate) const PLAYER_COLLISION_RADIUS: f64 = 0.30;
+pub(crate) const PLAYER_COLLISION_HEIGHT: f64 = 1.95;
+
 impl InventoryState {
+    /// Verilen alt-merkez `block_pos` ve yarı-boyut `block_he` bloğunun oyuncu gövdesi AABB'siyle
+    /// çakışıp çakışmadığını döndürür (oyuncunun kendi içine blok koyup sıkışmasını önler).
+    pub fn overlaps_player_aabb(feet_pos: DVec3, block_pos: DVec3, block_he: Vec3) -> bool {
+        let bmin = DVec3::new(
+            block_pos.x - block_he.x as f64,
+            block_pos.y,
+            block_pos.z - block_he.z as f64,
+        );
+        let bmax = DVec3::new(
+            block_pos.x + block_he.x as f64,
+            block_pos.y + (block_he.y * 2.0) as f64,
+            block_pos.z + block_he.z as f64,
+        );
+        feet_pos.x + PLAYER_COLLISION_RADIUS > bmin.x
+            && feet_pos.x - PLAYER_COLLISION_RADIUS < bmax.x
+            && feet_pos.y + PLAYER_COLLISION_HEIGHT > bmin.y
+            && feet_pos.y < bmax.y
+            && feet_pos.z + PLAYER_COLLISION_RADIUS > bmin.z
+            && feet_pos.z - PLAYER_COLLISION_RADIUS < bmax.z
+    }
+
+    /// Mevcut bir yerleştirilmiş nesnenin çarpılan yüzüne (`norm`) bitişik yeni blok konumunu hesaplar.
+    /// Daha küçük mikro-voksel (`12.5 / 25 / 50 cm`) büyük blok yüzüne konulurken teğet eksenleri
+    /// ışın çarpma noktasına (`hit_point`) göre `step` ızgarasına milimetrik kenetler.
+    pub fn snap_adjacent_to_object(
+        target: &PlacedObject,
+        hit_point: DVec3,
+        norm: Vec3,
+        place_he: Vec3,
+        step: f64,
+        grid_lock: bool,
+    ) -> DVec3 {
+        let (tmin, tmax) = target.aabb();
+        let half = step * 0.5;
+        let fine_on_coarse = grid_lock && step + 1e-4 < target.scale as f64;
+
+        let nx = if norm.x > 0.5 {
+            tmax.x + place_he.x as f64
+        } else if norm.x < -0.5 {
+            tmin.x - place_he.x as f64
+        } else if fine_on_coarse {
+            (hit_point.x / step).floor() * step + half
+        } else {
+            target.pos.x
+        };
+
+        let nz = if norm.z > 0.5 {
+            tmax.z + place_he.z as f64
+        } else if norm.z < -0.5 {
+            tmin.z - place_he.z as f64
+        } else if fine_on_coarse {
+            (hit_point.z / step).floor() * step + half
+        } else {
+            target.pos.z
+        };
+
+        let ny = if norm.y > 0.5 {
+            tmax.y
+        } else if norm.y < -0.5 {
+            tmin.y - (place_he.y * 2.0) as f64
+        } else if fine_on_coarse {
+            (hit_point.y / step).floor() * step
+        } else {
+            target.pos.y
+        };
+
+        if grid_lock {
+            DVec3::new(
+                ((nx - half) / step).round() * step + half,
+                (ny / step).round() * step,
+                ((nz - half) / step).round() * step + half,
+            )
+        } else {
+            DVec3::new(nx, ny, nz)
+        }
+    }
+
     #[inline]
     pub fn build_scale(&self) -> f32 {
         BUILD_SCALES[self.build_scale_idx % BUILD_SCALES.len()]
@@ -486,5 +566,157 @@ impl InventoryState {
                 rot_color: [obj.yaw, rgb[0], rgb[1], rgb[2]],
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+
+    #[test]
+    fn test_snap_adjacent_to_object_all_four_scales_and_micro_on_coarse() {
+        let base_1m = PlacedObject {
+            kind: ItemKind::StoneBlock,
+            pos: DVec3::new(0.5, 64.0, 0.5),
+            yaw: 0.0,
+            scale: 1.0,
+        };
+        // 1. Aynı ölçekli (1.0 m) bloklar tüm 6 yüze tam bitişik yerleşmeli
+        let he_1m = ItemKind::StoneBlock.half_extents();
+        let top = InventoryState::snap_adjacent_to_object(
+            &base_1m,
+            DVec3::new(0.5, 65.0, 0.5),
+            Vec3::Y,
+            he_1m,
+            1.0,
+            true,
+        );
+        assert!((top - DVec3::new(0.5, 65.0, 0.5)).length() < 1e-5);
+
+        let bottom = InventoryState::snap_adjacent_to_object(
+            &base_1m,
+            DVec3::new(0.5, 64.0, 0.5),
+            Vec3::NEG_Y,
+            he_1m,
+            1.0,
+            true,
+        );
+        assert!((bottom - DVec3::new(0.5, 63.0, 0.5)).length() < 1e-5);
+
+        let east = InventoryState::snap_adjacent_to_object(
+            &base_1m,
+            DVec3::new(1.0, 64.5, 0.5),
+            Vec3::X,
+            he_1m,
+            1.0,
+            true,
+        );
+        assert!((east - DVec3::new(1.5, 64.0, 0.5)).length() < 1e-5);
+
+        // 2. 12.5 cm / 25 cm / 50 cm mikro bloklar 1 m bloğun yüzündeki vuruş noktasına kenetlenmeli
+        for scale in [0.50f32, 0.25, 0.125] {
+            let step = scale as f64;
+            let he = ItemKind::WoodBlock.half_extents() * scale;
+            let hit_corner = DVec3::new(0.88, 65.0, 0.12);
+            let snapped = InventoryState::snap_adjacent_to_object(
+                &base_1m,
+                hit_corner,
+                Vec3::Y,
+                he,
+                step,
+                true,
+            );
+            assert!(
+                (snapped.y - 65.0).abs() < 1e-5,
+                "scale={scale} ust yuz y=65.0 olmali, gelen={}",
+                snapped.y
+            );
+            // Kenetlenmiş X/Z hücre merkezleri `step` ızgarasına hizalı ve 1m blok üzerinde olmalı
+            let expected_x = (hit_corner.x / step).floor() * step + step * 0.5;
+            let expected_z = (hit_corner.z / step).floor() * step + step * 0.5;
+            assert!((snapped.x - expected_x).abs() < 1e-5);
+            assert!((snapped.z - expected_z).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn test_overlaps_player_aabb_prevents_self_trapping_only_when_colliding() {
+        let feet = DVec3::new(0.5, 64.0, 0.5);
+        let he_1m = ItemKind::StoneBlock.half_extents();
+        let he_25cm = he_1m * 0.25;
+
+        // Oyuncunun ayak ve gövde hizasındaki bloklar engellenmeli
+        assert!(InventoryState::overlaps_player_aabb(
+            feet,
+            DVec3::new(0.5, 64.0, 0.5),
+            he_1m
+        ));
+        assert!(InventoryState::overlaps_player_aabb(
+            feet,
+            DVec3::new(0.5, 65.0, 0.5),
+            he_1m
+        ));
+        assert!(InventoryState::overlaps_player_aabb(
+            feet,
+            DVec3::new(0.625, 64.5, 0.625),
+            he_25cm
+        ));
+
+        // Oyuncunun hemen yanındaki (1m uzak) veya tam altındaki/üstündeki bloklar engellenmemeli
+        assert!(!InventoryState::overlaps_player_aabb(
+            feet,
+            DVec3::new(1.5, 64.0, 0.5),
+            he_1m
+        ));
+        assert!(!InventoryState::overlaps_player_aabb(
+            feet,
+            DVec3::new(0.5, 63.0, 0.5),
+            he_1m
+        ));
+        assert!(!InventoryState::overlaps_player_aabb(
+            feet,
+            DVec3::new(0.5, 66.0, 0.5),
+            he_1m
+        ));
+    }
+
+    #[test]
+    fn test_scale_consumption_out_of_blocks_and_break_refund_exact() {
+        let mut inv = InventoryState::new();
+        inv.add_item(ItemKind::WoodBlock, 5);
+
+        // 1.0 m blok 4 parça tüketir -> 1 parça kalır
+        let cost_100 = ItemKind::WoodBlock.piece_cost_for_scale(1.0);
+        assert_eq!(cost_100, 4);
+        assert!(inv.consume_item(ItemKind::WoodBlock, cost_100));
+        inv.place(ItemKind::WoodBlock, DVec3::new(0.5, 64.0, 0.5), 0.0, 1.0);
+        assert_eq!(inv.count_of(ItemKind::WoodBlock), 1);
+
+        // 50 cm blok 2 parça ister -> 1 parça yetmediği için reddedilmeli ve stok değişmemeli
+        let cost_50 = ItemKind::WoodBlock.piece_cost_for_scale(0.50);
+        assert_eq!(cost_50, 2);
+        assert!(!inv.consume_item(ItemKind::WoodBlock, cost_50));
+        assert_eq!(inv.count_of(ItemKind::WoodBlock), 1);
+
+        // 12.5 cm blok 1 parça tüketir -> 0 parça kalır ve hotbar slotu temizlenir
+        let cost_125 = ItemKind::WoodBlock.piece_cost_for_scale(0.125);
+        assert_eq!(cost_125, 1);
+        assert!(inv.consume_item(ItemKind::WoodBlock, cost_125));
+        inv.place(
+            ItemKind::WoodBlock,
+            DVec3::new(0.0625, 65.0, 0.0625),
+            0.0,
+            0.125,
+        );
+        assert_eq!(inv.count_of(ItemKind::WoodBlock), 0);
+        assert_eq!(inv.active_item(), None);
+
+        // Yerleştirilen her iki blok kırılınca tam parça sayısı (4 + 1 = 5) geri dönmeli
+        let removed_micro = inv.remove(1).expect("Mikro blok silinmeli");
+        assert_eq!(removed_micro.kind, ItemKind::WoodBlock);
+        assert_eq!(removed_micro.piece_cost(), 1);
+        let removed_full = inv.remove(0).expect("1m blok silinmeli");
+        assert_eq!(removed_full.kind, ItemKind::WoodBlock);
+        assert_eq!(removed_full.piece_cost(), 4);
     }
 }

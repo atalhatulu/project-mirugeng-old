@@ -2,6 +2,13 @@
 
 use crate::MirugengApp;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PlaceBlockReason {
+    NoTarget,
+    BlockedByPlayer,
+    BlockedBySolid,
+}
+
 impl MirugengApp {
     /// Yerleştirilecek bloğun iç hacminin doğal arazi vokselleriyle çakışıp çakışmadığını denetler.
     fn overlaps_terrain_voxels(&self, pos: glam::DVec3, he: glam::Vec3) -> bool {
@@ -98,6 +105,13 @@ impl MirugengApp {
 
     pub(super) fn finish_drag_place(&mut self) {
         let Some(start) = self.inventory.drag_place_start.take() else {
+            if matches!(
+                self.compute_place_target_checked(),
+                Err(PlaceBlockReason::BlockedByPlayer)
+            ) {
+                self.inventory.set_toast("OYUNCU GOVDESI ENGELLIYOR!");
+                self.menu_dirty = true;
+            }
             return;
         };
         let end = self.compute_drag_place_end(start);
@@ -114,26 +128,16 @@ impl MirugengApp {
         };
         let he = item.half_extents() * scale;
         let pf = self.player.feet_pos;
-        let pr = 0.30f64;
         let mut placed_any = false;
+        let mut blocked_by_player = false;
+        let mut out_of_blocks = false;
         let cost = item.piece_cost_for_scale(scale);
         for pos in cells {
             if self.inventory.overlaps_any(pos, he) || self.overlaps_terrain_voxels(pos, he) {
                 continue;
             }
-            let bmin = glam::DVec3::new(pos.x - he.x as f64, pos.y, pos.z - he.z as f64);
-            let bmax = glam::DVec3::new(
-                pos.x + he.x as f64,
-                pos.y + (he.y * 2.0) as f64,
-                pos.z + he.z as f64,
-            );
-            if pf.x + pr > bmin.x
-                && pf.x - pr < bmax.x
-                && pf.y + 1.95 > bmin.y
-                && pf.y < bmax.y
-                && pf.z + pr > bmin.z
-                && pf.z - pr < bmax.z
-            {
+            if crate::inventory::InventoryState::overlaps_player_aabb(pf, pos, he) {
+                blocked_by_player = true;
                 continue;
             }
             if !self.inventory.consume_item(item, cost) {
@@ -142,6 +146,7 @@ impl MirugengApp {
                     item.short_label(),
                     cost
                 ));
+                out_of_blocks = true;
                 self.menu_dirty = true;
                 break;
             }
@@ -152,6 +157,9 @@ impl MirugengApp {
             self.audio.play(crate::audio::SoundId::BlockPlace);
             self.effects
                 .trigger_swing_styled(crate::drops::SwingStyle::PlaceBlock);
+        } else if blocked_by_player && !out_of_blocks {
+            self.inventory.set_toast("OYUNCU GOVDESI ENGELLIYOR!");
+            self.menu_dirty = true;
         }
     }
 
@@ -424,31 +432,59 @@ impl MirugengApp {
 
     /// Aktif hotbar öğesinin nereye koyulacağını hesaplar (sağ tık ve 3B yerleştirme outline önizlemesi paylaşır).
     pub(crate) fn compute_place_target(&self) -> Option<(glam::DVec3, glam::Vec3)> {
+        self.compute_place_target_checked().ok()
+    }
+
+    fn compute_place_target_checked(&self) -> Result<(glam::DVec3, glam::Vec3), PlaceBlockReason> {
         let eye = self.player.eye_position_f64();
         let (fwd, _, _) = self.player.basis();
-        let item = self.inventory.active_item()?;
+        let item = self
+            .inventory
+            .active_item()
+            .ok_or(PlaceBlockReason::NoTarget)?;
         if !item.is_placeable() {
-            return None;
+            return Err(PlaceBlockReason::NoTarget);
         }
         let is_cube = item.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE;
-        let scale = if is_cube { self.inventory.build_scale() } else { 1.0 };
+        let is_grid_block = matches!(
+            item.species_idx(),
+            mirugeng_render::flora::SPECIES_OBJ_CUBE
+                | mirugeng_render::flora::SPECIES_OBJ_WORKBENCH
+                | mirugeng_render::flora::SPECIES_OBJ_FURNACE
+        );
+        let scale = if is_cube {
+            self.inventory.build_scale()
+        } else {
+            1.0
+        };
         let step_d = scale as f64;
         let half_d = step_d * 0.5;
         let he = item.half_extents() * scale;
+        let fwd_d = fwd.normalize_or_zero().as_dvec3();
 
         // 1. Önce yerleştirilmiş mevcut atomik nesnelere çarpma kontrolü
         let obj_hit = self.inventory.raycast_objects(eye, fwd, 24.0);
 
-        // 2. Arazi voksellerine (12.5 cm hassasiyetli adım) ışın taraması
+        // 2. Arazi voksellerine (12.5 cm hassasiyetli adım + 3 ikili aramayla milimetrik yüz tespiti) ışın taraması
         let mut terrain_hit: Option<(f32, glam::DVec3, glam::Vec3)> = None;
         let max_t = obj_hit.map_or(24.0f32, |(_, d, _)| d);
         let ray_step = 0.06f32;
         let mut t = 0.4f32;
-        let mut prev_p = eye + fwd.as_dvec3() * 0.34;
+        let mut prev_p = eye + fwd_d * 0.34;
         while t < max_t {
-            let p = eye + fwd.as_dvec3() * t as f64;
+            let p = eye + fwd_d * t as f64;
             if self.world.is_solid_at_f64(p) {
-                let d = (prev_p - p).as_vec3();
+                let mut air_p = prev_p;
+                let mut solid_p = p;
+                for _ in 0..3 {
+                    let mid = (air_p + solid_p) * 0.5;
+                    if self.world.is_solid_at_f64(mid) {
+                        solid_p = mid;
+                    } else {
+                        air_p = mid;
+                    }
+                }
+                let d = (air_p - solid_p).as_vec3();
                 let n = if d.y.abs() >= d.x.abs() && d.y.abs() >= d.z.abs() {
                     glam::Vec3::new(0.0, d.y.signum(), 0.0)
                 } else if d.x.abs() >= d.z.abs() {
@@ -456,15 +492,15 @@ impl MirugengApp {
                 } else {
                     glam::Vec3::new(0.0, 0.0, d.z.signum())
                 };
-                terrain_hit = Some((t, p, n));
+                terrain_hit = Some((t, air_p, n));
                 break;
             }
             prev_p = p;
             t += ray_step;
         }
 
-        let place_pos = if let Some((_, hit_p, norm)) = terrain_hit {
-            let raw = hit_p + norm.as_dvec3() * 0.02;
+        let place_pos = if let Some((_, air_p, norm)) = terrain_hit {
+            let raw = air_p + norm.as_dvec3() * 0.01;
             let raw_cx = raw.x + (norm.x * he.x) as f64;
             let raw_cz = raw.z + (norm.z * he.z) as f64;
             let (cx, cz) = if is_cube {
@@ -478,15 +514,11 @@ impl MirugengApp {
             };
 
             let bottom_y = if norm.y < -0.5 {
-                if matches!(
-            item.species_idx(),
-            mirugeng_render::flora::SPECIES_OBJ_CUBE
-                | mirugeng_render::flora::SPECIES_OBJ_WORKBENCH
-                | mirugeng_render::flora::SPECIES_OBJ_FURNACE
-        ) {
-                    (raw.y / step_d).floor() * step_d - step_d
+                if is_grid_block {
+                    // Tavan altına boşluk bırakmadan tam bitişik hizalama
+                    (air_p.y / step_d).floor() * step_d
                 } else {
-                    (raw.y / 0.125).floor() * 0.125 - (he.y * 2.0) as f64
+                    (air_p.y / 0.125).floor() * 0.125 - (he.y * 2.0) as f64
                 }
             } else if is_cube {
                 let mut by = (raw.y / step_d).floor() * step_d;
@@ -515,99 +547,76 @@ impl MirugengApp {
                 by
             };
             glam::DVec3::new(cx, bottom_y, cz)
-        } else if let Some((idx, _, norm)) = obj_hit {
+        } else if let Some((idx, hit_dist, norm)) = obj_hit {
             let target = self.inventory.objects[idx];
-            let the = target.half_extents();
-            let nx = target.pos.x + norm.x as f64 * (the.x + he.x) as f64;
-            let nz = target.pos.z + norm.z as f64 * (the.z + he.z) as f64;
-            let ny = if norm.y > 0.5 {
-                target.pos.y + (the.y * 2.0) as f64
-            } else if norm.y < -0.5 {
-                target.pos.y - (he.y * 2.0) as f64
-            } else {
-                target.pos.y
-            };
-            if matches!(
-            item.species_idx(),
-            mirugeng_render::flora::SPECIES_OBJ_CUBE
-                | mirugeng_render::flora::SPECIES_OBJ_WORKBENCH
-                | mirugeng_render::flora::SPECIES_OBJ_FURNACE
-        ) {
-                glam::DVec3::new(
-                    ((nx - half_d) / step_d).round() * step_d + half_d,
-                    (ny / step_d).round() * step_d,
-                    ((nz - half_d) / step_d).round() * step_d + half_d,
-                )
-            } else {
-                glam::DVec3::new(nx, ny, nz)
-            }
+            let hit_point = eye + fwd_d * hit_dist as f64;
+            crate::inventory::InventoryState::snap_adjacent_to_object(
+                &target,
+                hit_point,
+                norm,
+                he,
+                step_d,
+                is_grid_block,
+            )
         } else {
-            return None;
+            return Err(PlaceBlockReason::NoTarget);
         };
 
         // Çakışma koruması: zaten dolu hücreye, arazi içine veya oyuncunun kendi gövdesine blok koyulmaz
         if self.inventory.overlaps_any(place_pos, he) || self.overlaps_terrain_voxels(place_pos, he)
         {
-            return None;
+            return Err(PlaceBlockReason::BlockedBySolid);
         }
-        if matches!(
-            item.species_idx(),
-            mirugeng_render::flora::SPECIES_OBJ_CUBE
-                | mirugeng_render::flora::SPECIES_OBJ_WORKBENCH
-                | mirugeng_render::flora::SPECIES_OBJ_FURNACE
-        ) {
-            let pf = self.player.feet_pos;
-            let pr = 0.30f64;
-            let bmin = glam::DVec3::new(place_pos.x - he.x as f64, place_pos.y, place_pos.z - he.z as f64);
-            let bmax = glam::DVec3::new(
-                place_pos.x + he.x as f64,
-                place_pos.y + (he.y * 2.0) as f64,
-                place_pos.z + he.z as f64,
-            );
-            if pf.x + pr > bmin.x
-                && pf.x - pr < bmax.x
-                && pf.y + 1.95 > bmin.y
-                && pf.y < bmax.y
-                && pf.z + pr > bmin.z
-                && pf.z - pr < bmax.z
-            {
-                return None;
-            }
+        if is_grid_block
+            && crate::inventory::InventoryState::overlaps_player_aabb(
+                self.player.feet_pos,
+                place_pos,
+                he,
+            )
+        {
+            return Err(PlaceBlockReason::BlockedByPlayer);
         }
 
-        Some((place_pos, he))
+        Ok((place_pos, he))
     }
 
     pub(super) fn try_place_active_item(&mut self) {
-        if let Some((place_pos, _)) = self.compute_place_target() {
-            let Some(item) = self.inventory.active_item() else {
-                return;
-            };
-            let scale = if item.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE {
-                self.inventory.build_scale()
-            } else {
-                1.0
-            };
-            let yaw = if item.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE {
-                0.0
-            } else {
-                self.inventory.place_rot_steps as f32 * std::f32::consts::FRAC_PI_2
-            };
-            let cost = item.piece_cost_for_scale(scale);
-            if !self.inventory.consume_item(item, cost) {
-                self.inventory.set_toast(format!(
-                    "YETERSIZ: {} ({} PARCA GEREKLI)",
-                    item.short_label(),
-                    cost
-                ));
+        match self.compute_place_target_checked() {
+            Ok((place_pos, _)) => {
+                let Some(item) = self.inventory.active_item() else {
+                    return;
+                };
+                let scale = if item.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE {
+                    self.inventory.build_scale()
+                } else {
+                    1.0
+                };
+                let yaw = if item.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE {
+                    0.0
+                } else {
+                    self.inventory.place_rot_steps as f32 * std::f32::consts::FRAC_PI_2
+                };
+                let cost = item.piece_cost_for_scale(scale);
+                if !self.inventory.consume_item(item, cost) {
+                    self.inventory.set_toast(format!(
+                        "YETERSIZ: {} ({} PARCA GEREKLI)",
+                        item.short_label(),
+                        cost
+                    ));
+                    self.menu_dirty = true;
+                    return;
+                }
+                self.inventory.place(item, place_pos, yaw, scale);
+                self.audio.play(crate::audio::SoundId::BlockPlace);
+                self.effects
+                    .trigger_swing_styled(crate::drops::SwingStyle::PlaceBlock);
                 self.menu_dirty = true;
-                return;
             }
-            self.inventory.place(item, place_pos, yaw, scale);
-            self.audio.play(crate::audio::SoundId::BlockPlace);
-            self.effects
-                .trigger_swing_styled(crate::drops::SwingStyle::PlaceBlock);
-            self.menu_dirty = true;
+            Err(PlaceBlockReason::BlockedByPlayer) => {
+                self.inventory.set_toast("OYUNCU GOVDESI ENGELLIYOR!");
+                self.menu_dirty = true;
+            }
+            Err(PlaceBlockReason::NoTarget | PlaceBlockReason::BlockedBySolid) => {}
         }
     }
 }

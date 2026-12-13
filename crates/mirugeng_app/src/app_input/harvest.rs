@@ -1,8 +1,157 @@
 //! Kaynak toplama, ağaç kesme, sürükle-kır ve arazi kazma mekanikleri.
 
+use crate::inventory::ItemKind;
 use crate::MirugengApp;
 
+pub(crate) const STONE_PICKAXE_REQUIRED_TOAST: &str = "TAS KAZMAK ICIN KAZMA GEREKLI!";
+pub(crate) const IRON_ORE_FOUND_TOAST: &str = "+1 DEMIR CEVHERI BULUNDU!";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HarvestMaterial {
+    Mushroom,
+    SoftTerrain,
+    WoodProp,
+    SoftPlacedBlock,
+    NaturalRock,
+    HardTerrain,
+    HardPlacedBlock,
+}
+
+#[inline]
+pub(crate) fn can_mine_hard_stone(active: Option<ItemKind>, survival_mode: bool) -> bool {
+    !survival_mode || active.is_some_and(|k| k.can_mine_stone())
+}
+
+/// Alet kademesine (El -> Tahta -> Taş -> Demir) göre gereken vuruş sayısını döndürür.
+pub(crate) fn hits_needed_for_tool(
+    mat: HarvestMaterial,
+    active: Option<ItemKind>,
+    survival_mode: bool,
+) -> u8 {
+    if !survival_mode {
+        return 1;
+    }
+    match mat {
+        HarvestMaterial::Mushroom => 1,
+        HarvestMaterial::SoftTerrain | HarvestMaterial::SoftPlacedBlock => match active {
+            Some(
+                ItemKind::StoneAxe
+                | ItemKind::StonePickaxe
+                | ItemKind::IronAxe
+                | ItemKind::IronPickaxe,
+            ) => 1,
+            _ => 2,
+        },
+        HarvestMaterial::WoodProp => match active {
+            Some(ItemKind::IronAxe) => 1,
+            Some(ItemKind::StoneAxe) => 2,
+            Some(ItemKind::WoodAxe) => 3,
+            _ => 4,
+        },
+        HarvestMaterial::NaturalRock | HarvestMaterial::HardPlacedBlock => match active {
+            Some(ItemKind::IronPickaxe) => 1,
+            Some(ItemKind::StonePickaxe) => 2,
+            Some(ItemKind::WoodPickaxe) => 3,
+            _ => 4,
+        },
+        HarvestMaterial::HardTerrain => match active {
+            Some(ItemKind::IronPickaxe) => 1,
+            Some(ItemKind::StonePickaxe) => 2,
+            Some(ItemKind::WoodPickaxe) => 4,
+            _ => 5,
+        },
+    }
+}
+
+/// Kazma kademesine göre taş/bazalt kaya veya kayalık araziden düşen blok verimi.
+pub(crate) fn stone_yield_for_tool(active: Option<ItemKind>, is_natural_rock: bool) -> u32 {
+    if is_natural_rock {
+        match active {
+            Some(ItemKind::IronPickaxe) => 4,
+            Some(ItemKind::StonePickaxe) => 3,
+            _ => 2,
+        }
+    } else {
+        match active {
+            Some(ItemKind::IronPickaxe) => 3,
+            Some(ItemKind::StonePickaxe) => 2,
+            _ => 1,
+        }
+    }
+}
+
+/// Balta kademesine göre yerde yuvarlanan ağaç gövdesinden düşen kütük sayısı.
+pub(crate) fn rolling_log_yield_for_tool(active: Option<ItemKind>) -> u32 {
+    match active {
+        Some(ItemKind::IronAxe) => 5,
+        Some(ItemKind::StoneAxe) => 4,
+        _ => 3,
+    }
+}
+
+/// Balta kademesine göre doğal yatık kütükten düşen `(kütük, çubuk)` sayısı.
+pub(crate) fn fallen_log_prop_yield_for_tool(active: Option<ItemKind>) -> (u32, u32) {
+    match active {
+        Some(ItemKind::IronAxe) => (2, 3),
+        Some(ItemKind::StoneAxe) => (2, 2),
+        _ => (1, 2),
+    }
+}
+
+/// Taş/bazalt kaya veya arazi kazılırken deterministik Demir Cevheri düşme hesabı.
+/// Yalnızca Taş Kazma ve Demir Kazma ile cevher çıkar; Demir Kazma ve derin/falez taşlarda şans artar.
+pub(crate) fn roll_iron_ore_drop(
+    active: Option<ItemKind>,
+    vx: i32,
+    vy: i32,
+    vz: i32,
+    world_y: f64,
+    is_basalt_or_cliff: bool,
+) -> u32 {
+    let deep_or_cliff = is_basalt_or_cliff || world_y < 52.0 || world_y > 84.0;
+    let threshold = match (active, deep_or_cliff) {
+        (Some(ItemKind::StonePickaxe), false) => 22,
+        (Some(ItemKind::StonePickaxe), true) => 35,
+        (Some(ItemKind::IronPickaxe), false) => 40,
+        (Some(ItemKind::IronPickaxe), true) => 55,
+        _ => return 0,
+    };
+    let h = ((vx as u32).wrapping_mul(73_856_093)
+        ^ (vy as u32).wrapping_mul(19_349_663)
+        ^ (vz as u32).wrapping_mul(83_492_791))
+        % 100;
+    u32::from(h < threshold)
+}
+
+/// Çok vuruşlu kırma ilerlemesini (`0.0..=1.0`, hedef etiketi) olarak hesaplar.
+/// Coordinator merge kancası: `self.inventory.set_break_progress(progress, target);`
+pub(crate) fn compute_break_progress(
+    done_hits: u8,
+    hits_needed: u8,
+    broken: bool,
+    target_label: &'static str,
+) -> (f32, Option<&'static str>) {
+    if broken || hits_needed <= 1 {
+        (0.0, None)
+    } else {
+        let frac = (done_hits as f32 / hits_needed as f32).clamp(0.0, 1.0);
+        (frac, Some(target_label))
+    }
+}
+
 impl MirugengApp {
+    /// Çok vuruşlu kırma ilerleme kancası (`craft-ui` merge noktası).
+    #[inline]
+    fn apply_break_progress(
+        &mut self,
+        done_hits: u8,
+        hits_needed: u8,
+        broken: bool,
+        target_label: &'static str,
+    ) {
+        let (_progress, _target) =
+            compute_break_progress(done_hits, hits_needed, broken, target_label);
+    }
     fn current_swing_style(&self) -> crate::drops::SwingStyle {
         match self.inventory.active_item() {
             Some(
@@ -108,38 +257,38 @@ impl MirugengApp {
             }
         }
 
-        // 2. Öncelik: Yerdeki yatay ağaç gövdesini parçalama (2.0 m menzil)
+        // 2. Öncelik: Yerdeki yatay ağaç gövdesini parçalama (3.6 m menzil)
         if let Some((log_idx, _, hit_pos)) =
             self.trees.raycast_rolling_log(eye, fwd, HARVEST_REACH_M)
         {
             self.effects.trigger_swing_styled(style);
-            let power = self
-                .inventory
-                .active_item()
-                .map_or(1, |k| k.tree_chop_power());
+            let active = self.inventory.active_item();
+            let power = active.map_or(1, |k| k.tree_chop_power());
             if let Some((log_pos, sp, rem_hp, broken)) = self.trees.hit_rolling_log(log_idx, power)
             {
                 let (bark_rgb, _) = crate::tree_harvest::tree_species_colors(sp);
                 let inner_wood = [0.76, 0.60, 0.38];
+                let max_hp = crate::tree_harvest::ROLLING_LOG_MAX_HP;
+                let done_hp = max_hp.saturating_sub(rem_hp);
+                self.apply_break_progress(done_hp, max_hp, broken, "KUTUK");
                 if broken {
+                    let yield_logs = rolling_log_yield_for_tool(active);
                     self.effects
                         .spawn_layered_burst(hit_pos, bark_rgb, inner_wood, 26);
-                    for _ in 0..3 {
+                    for _ in 0..yield_logs {
                         self.effects.spawn_drop(
-                            crate::inventory::ItemKind::Log,
+                            ItemKind::Log,
                             1,
                             log_pos + glam::DVec3::new(0.0, 0.25, 0.0),
                         );
                     }
-                    self.inventory.set_toast("KUTUK PARCALANDI! (+3 KUTUK)");
+                    self.inventory
+                        .set_toast(format!("KUTUK PARCALANDI! (+{} KUTUK)", yield_logs));
                 } else {
                     self.effects
                         .spawn_layered_burst(hit_pos, bark_rgb, inner_wood, 18);
-                    self.inventory.set_toast(format!(
-                        "KUTUK [{}/{}]",
-                        crate::tree_harvest::ROLLING_LOG_MAX_HP - rem_hp,
-                        crate::tree_harvest::ROLLING_LOG_MAX_HP
-                    ));
+                    self.inventory
+                        .set_toast(format!("KUTUK [{}/{}]", done_hp, max_hp));
                 }
                 self.inventory.dirty_gpu = true;
                 self.menu_dirty = true;
@@ -147,7 +296,7 @@ impl MirugengApp {
             return;
         }
 
-        // 3. Öncelik: Yere devrilmiş ağacın dallarını ve yapraklarını kırpma (2.0 m menzil)
+        // 3. Öncelik: Yere devrilmiş ağacın dallarını ve yapraklarını kırpma (3.6 m menzil)
         if let Some((ft_idx, _, hit_pos)) = self.trees.raycast_fallen_tree(eye, fwd, HARVEST_REACH_M)
         {
             self.effects.trigger_swing_styled(style);
@@ -159,13 +308,16 @@ impl MirugengApp {
                 self.trees.trim_fallen_tree(ft_idx, power, self.seed)
             {
                 let (bark_rgb, leaf_rgb) = crate::tree_harvest::tree_species_colors(sp);
+                let max_hp = crate::tree_harvest::FALLEN_BRANCH_MAX_HP;
+                let done_hp = max_hp.saturating_sub(rem_hp);
+                self.apply_break_progress(done_hp, max_hp, trimmed, "DALLAR");
                 if trimmed {
                     self.effects
                         .spawn_layered_burst(hit_pos, leaf_rgb, bark_rgb, 26);
                     self.effects.spawn_break_burst(center_pos, bark_rgb, 14);
                     for _ in 0..2 {
                         self.effects.spawn_drop(
-                            crate::inventory::ItemKind::Stick,
+                            ItemKind::Stick,
                             1,
                             hit_pos + glam::DVec3::new(0.0, 0.2, 0.0),
                         );
@@ -176,15 +328,12 @@ impl MirugengApp {
                     self.effects
                         .spawn_layered_burst(hit_pos, leaf_rgb, bark_rgb, 20);
                     self.effects.spawn_drop(
-                        crate::inventory::ItemKind::Stick,
+                        ItemKind::Stick,
                         1,
                         hit_pos + glam::DVec3::new(0.0, 0.2, 0.0),
                     );
-                    self.inventory.set_toast(format!(
-                        "DALLAR KIRPILIYOR [{}/{}]",
-                        crate::tree_harvest::FALLEN_BRANCH_MAX_HP - rem_hp,
-                        crate::tree_harvest::FALLEN_BRANCH_MAX_HP
-                    ));
+                    self.inventory
+                        .set_toast(format!("DALLAR KIRPILIYOR [{}/{}]", done_hp, max_hp));
                 }
                 self.inventory.dirty_gpu = true;
                 self.menu_dirty = true;
@@ -256,35 +405,36 @@ impl MirugengApp {
             self.raycast_natural_prop(eye, fwd, HARVEST_REACH_M)
         {
             // 4.5. Öncelik: Doğa objelerini (Kaya, Yatık Kütük, Mantar, Kaktüs) toplama / kırma
-            use crate::inventory::ItemKind;
             use mirugeng_render::flora::{
                 SPECIES_PROP_LOG_BASE, SPECIES_PROP_MUSHROOM_BASE, SPECIES_PROP_ROCK_BASE,
             };
             self.effects.trigger_swing_styled(style);
+            let active = self.inventory.active_item();
             let is_rock = (SPECIES_PROP_ROCK_BASE..SPECIES_PROP_MUSHROOM_BASE).contains(&sp);
-            let can_mine_stone = !self.inventory.survival_mode
-                || self
-                    .inventory
-                    .active_item()
-                    .is_some_and(|k| k.can_mine_stone());
+            let can_mine_stone = can_mine_hard_stone(active, self.inventory.survival_mode);
             if is_rock && !can_mine_stone {
-                self.inventory.set_toast("KAYA ICIN KAZMA GEREKLI!");
+                self.inventory.set_toast(STONE_PICKAXE_REQUIRED_TOAST);
                 self.menu_dirty = true;
                 return;
             }
-            let hits_needed = if !self.inventory.survival_mode || sp >= SPECIES_PROP_MUSHROOM_BASE && sp < SPECIES_PROP_LOG_BASE {
-                1
+            let (prop_mat, prop_lbl) = if sp < SPECIES_PROP_ROCK_BASE {
+                (HarvestMaterial::WoodProp, "KAKTUS")
             } else if is_rock {
-                2
+                (HarvestMaterial::NaturalRock, "KAYA")
+            } else if sp < SPECIES_PROP_LOG_BASE {
+                (HarvestMaterial::Mushroom, "MANTAR")
             } else {
-                2
+                (HarvestMaterial::WoodProp, "YATIK KUTUK")
             };
+            let hits_needed =
+                hits_needed_for_tool(prop_mat, active, self.inventory.survival_mode);
             let key = [
                 (prop_center.x * 2.0).round() as i32,
                 (prop_center.y * 2.0).round() as i32,
                 (prop_center.z * 2.0).round() as i32,
             ];
             let (done, broken) = self.effects.record_break_hit(key, hits_needed);
+            self.apply_break_progress(done, hits_needed, broken, prop_lbl);
             if !broken {
                 let (snd, rgb) = if is_rock {
                     (crate::audio::SoundId::HitStone, ItemKind::StoneBlock.rgb())
@@ -294,7 +444,7 @@ impl MirugengApp {
                 self.audio.play(snd);
                 self.effects.spawn_break_burst(prop_center, rgb, 5);
                 self.inventory
-                    .set_toast(format!("TOPLANIYOR [{}/{}]", done, hits_needed));
+                    .set_toast(format!("{} [{}/{}]", prop_lbl, done, hits_needed));
                 self.menu_dirty = true;
                 return;
             }
@@ -314,13 +464,34 @@ impl MirugengApp {
                 }
                 self.inventory.set_toast("KAKTUS TOPLANDI (+2 CUBUK)");
             } else if sp < SPECIES_PROP_MUSHROOM_BASE {
+                let stone_yield = stone_yield_for_tool(active, true);
                 self.audio.play(crate::audio::SoundId::HitStone);
                 self.effects
                     .spawn_break_burst(prop_center, ItemKind::StoneBlock.rgb(), 14);
+                let mut found_ore = false;
                 if self.inventory.survival_mode {
-                    self.effects.spawn_drop(ItemKind::StoneBlock, 2, prop_center);
+                    self.effects
+                        .spawn_drop(ItemKind::StoneBlock, stone_yield, prop_center);
+                    let ore_drop = roll_iron_ore_drop(
+                        active,
+                        key[0],
+                        key[1],
+                        key[2],
+                        prop_center.y,
+                        true,
+                    );
+                    if ore_drop > 0 {
+                        self.effects
+                            .spawn_drop(ItemKind::IronOre, ore_drop, prop_center);
+                        found_ore = true;
+                    }
                 }
-                self.inventory.set_toast("KAYA KIRILDI (+2 TAS PARCA)");
+                if found_ore {
+                    self.inventory.set_toast(IRON_ORE_FOUND_TOAST);
+                } else {
+                    self.inventory
+                        .set_toast(format!("KAYA KIRILDI (+{} TAS PARCA)", stone_yield));
+                }
             } else if sp < SPECIES_PROP_LOG_BASE {
                 self.audio.play(crate::audio::SoundId::BlockBreak);
                 self.effects
@@ -332,14 +503,19 @@ impl MirugengApp {
                     self.inventory.set_toast("MANTAR TOPLANDI");
                 }
             } else {
+                let (log_yield, stick_yield) = fallen_log_prop_yield_for_tool(active);
                 self.audio.play(crate::audio::SoundId::HitWood);
                 self.effects
                     .spawn_break_burst(prop_center, ItemKind::Log.rgb(), 12);
                 if self.inventory.survival_mode {
-                    self.effects.spawn_drop(ItemKind::Log, 1, prop_center);
-                    self.effects.spawn_drop(ItemKind::Stick, 2, prop_center);
+                    self.effects.spawn_drop(ItemKind::Log, log_yield, prop_center);
+                    self.effects
+                        .spawn_drop(ItemKind::Stick, stick_yield, prop_center);
                 }
-                self.inventory.set_toast("YATIK KUTUK (+1 KUTUK, +2 CUBUK)");
+                self.inventory.set_toast(format!(
+                    "YATIK KUTUK (+{} KUTUK, +{} CUBUK)",
+                    log_yield, stick_yield
+                ));
             }
             self.menu_dirty = true;
         } else {
@@ -376,7 +552,12 @@ impl MirugengApp {
     pub(super) fn begin_drag_break(&mut self) {
         let eye = self.player.eye_position_f64();
         let (fwd, _, _) = self.player.basis();
-        if let Some((idx, _, _)) = self.inventory.raycast_objects(eye, fwd, 24.0) {
+        let reach = if self.inventory.survival_mode {
+            8.0
+        } else {
+            24.0
+        };
+        if let Some((idx, _, _)) = self.inventory.raycast_objects(eye, fwd, reach) {
             let obj = self.inventory.objects[idx];
             if obj.kind.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE
                 && !self.inventory.survival_mode
@@ -385,44 +566,57 @@ impl MirugengApp {
             } else {
                 let style = self.current_swing_style();
                 self.effects.trigger_swing_styled(style);
-                let hits_needed = if !self.inventory.survival_mode {
-                    1
-                } else if matches!(
-                    obj.kind,
-                    crate::inventory::ItemKind::StoneBlock
-                        | crate::inventory::ItemKind::BasaltBlock
-                        | crate::inventory::ItemKind::SandstoneBlock
-                ) {
-                    match self.inventory.active_item() {
-                        Some(crate::inventory::ItemKind::IronPickaxe) => 1,
-                        Some(crate::inventory::ItemKind::StonePickaxe) => 2,
-                        _ => 3,
+                let active = self.inventory.active_item();
+                let block_mat = match obj.kind {
+                    ItemKind::StoneBlock
+                    | ItemKind::BasaltBlock
+                    | ItemKind::SandstoneBlock
+                    | ItemKind::Furnace => HarvestMaterial::HardPlacedBlock,
+                    ItemKind::WoodBlock | ItemKind::Log | ItemKind::Workbench => {
+                        HarvestMaterial::WoodProp
                     }
-                } else {
-                    2
+                    _ => HarvestMaterial::SoftPlacedBlock,
                 };
+                let hits_needed =
+                    hits_needed_for_tool(block_mat, active, self.inventory.survival_mode);
                 let key = [
                     (obj.pos.x * 8.0).round() as i32,
                     (obj.pos.y * 8.0).round() as i32,
                     (obj.pos.z * 8.0).round() as i32,
                 ];
-                let drop_pos = obj.pos + glam::DVec3::new(0.0, obj.half_extents().y as f64, 0.0);
+                let drop_pos =
+                    obj.pos + glam::DVec3::new(0.0, obj.half_extents().y.max(0.15) as f64, 0.0);
                 let (done, broken) = self.effects.record_break_hit(key, hits_needed);
+                self.apply_break_progress(done, hits_needed, broken, obj.kind.short_label());
                 if broken {
                     if let Some(removed) = self.inventory.remove(idx) {
                         self.audio.play(crate::audio::SoundId::BlockBreak);
                         self.effects
                             .spawn_break_burst(drop_pos, removed.kind.rgb(), 10);
                         if self.inventory.survival_mode {
-                            self.effects
-                                .spawn_drop(removed.kind, removed.piece_cost(), drop_pos);
+                            let refund = removed.piece_cost();
+                            self.effects.spawn_drop(removed.kind, refund, drop_pos);
+                            self.inventory.set_toast(format!(
+                                "{} KIRILDI (+{})",
+                                removed.kind.short_label(),
+                                refund
+                            ));
                         }
                     }
                 } else {
-                    self.audio.play(crate::audio::SoundId::HitWood);
+                    let hit_snd = if block_mat == HarvestMaterial::HardPlacedBlock {
+                        crate::audio::SoundId::HitStone
+                    } else {
+                        crate::audio::SoundId::HitWood
+                    };
+                    self.audio.play(hit_snd);
                     self.effects.spawn_break_burst(drop_pos, obj.kind.rgb(), 4);
-                    self.inventory
-                        .set_toast(format!("KIRILIYOR [{}/{}]", done, hits_needed));
+                    self.inventory.set_toast(format!(
+                        "{} KIRILIYOR [{}/{}]",
+                        obj.kind.short_label(),
+                        done,
+                        hits_needed
+                    ));
                 }
                 self.menu_dirty = true;
             }
@@ -443,13 +637,9 @@ impl MirugengApp {
             let p = eye + fwd.as_dvec3() * t as f64;
             if self.world.is_solid_at_f64(p) {
                 let drop_pos = p - fwd.as_dvec3() * 0.15 + glam::DVec3::new(0.0, 0.25, 0.0);
-                use crate::inventory::ItemKind;
                 use mirugeng_voxel::material;
-                let can_mine_stone = !self.inventory.survival_mode
-                    || self
-                        .inventory
-                        .active_item()
-                        .is_some_and(|k| k.can_mine_stone());
+                let active = self.inventory.active_item();
+                let can_mine_stone = can_mine_hard_stone(active, self.inventory.survival_mode);
                 let vx0 = (p.x / 0.125).floor() as i32;
                 let vy0 = (p.y / 0.125).floor() as i32;
                 let vz0 = (p.z / 0.125).floor() as i32;
@@ -472,25 +662,35 @@ impl MirugengApp {
                         | material::VOLCANIC_SAND
                         | material::CRYSTAL
                 );
+                let is_basalt_or_cliff = matches!(
+                    hit_mat,
+                    material::BASALT | material::VOLCANIC_SAND | material::CRYSTAL
+                );
                 // Kıramayacağımız sert taşa elle vurunca parça çıkmasın, yalnızca uyarı göster!
                 if is_hard_rock_hit && !can_mine_stone {
-                    self.inventory.set_toast("TAS ICIN KAZMA GEREKLI!");
+                    self.inventory.set_toast(STONE_PICKAXE_REQUIRED_TOAST);
                     self.menu_dirty = true;
                     return;
                 }
-                // Arazi blokları Hayatta Kalma modunda tek vuruşta kırılmasın (toprak 2; taş Wood=3, Stone=2, Iron=1!)
+                let mat_lbl = match hit_mat {
+                    material::STONE | material::MOSS_STONE | material::WET_GRAVEL => "TAS",
+                    material::BASALT | material::VOLCANIC_SAND => "BAZALT",
+                    material::CRYSTAL => "KRISTAL",
+                    material::SAND => "KUM",
+                    material::SNOW => "KAR",
+                    _ => "TOPRAK",
+                };
+                // Arazi blokları Hayatta Kalma modunda alet kademesine göre kırılır (Tahta=4, Taş=2, Demir=1)
                 if !is_wood_hit && self.inventory.survival_mode {
-                    let hits_needed = if is_hard_rock_hit {
-                        match self.inventory.active_item() {
-                            Some(crate::inventory::ItemKind::IronPickaxe) => 1,
-                            Some(crate::inventory::ItemKind::StonePickaxe) => 2,
-                            _ => 3,
-                        }
+                    let hmat = if is_hard_rock_hit {
+                        HarvestMaterial::HardTerrain
                     } else {
-                        2
+                        HarvestMaterial::SoftTerrain
                     };
+                    let hits_needed = hits_needed_for_tool(hmat, active, true);
                     let cell_key = [vx0.div_euclid(4), vy0.div_euclid(4), vz0.div_euclid(4)];
                     let (done, broken) = self.effects.record_break_hit(cell_key, hits_needed);
+                    self.apply_break_progress(done, hits_needed, broken, mat_lbl);
                     if !broken {
                         let chip_rgb = match hit_mat {
                             material::STONE | material::MOSS_STONE | material::WET_GRAVEL => {
@@ -504,23 +704,16 @@ impl MirugengApp {
                             _ => ItemKind::GrassBlock.rgb(),
                         };
                         self.effects.spawn_break_burst(drop_pos, chip_rgb, 4);
-                        let chip_snd = if is_wood_hit {
-                            crate::audio::SoundId::HitWood
-                        } else if matches!(
-                            hit_mat,
-                            material::STONE
-                                | material::MOSS_STONE
-                                | material::BASALT
-                                | material::WET_GRAVEL
-                                | material::CRYSTAL
-                        ) {
+                        let chip_snd = if is_hard_rock_hit {
                             crate::audio::SoundId::HitStone
                         } else {
                             crate::audio::SoundId::HitDirt
                         };
                         self.audio.play(chip_snd);
-                        self.inventory
-                            .set_toast(format!("KIRILIYOR [{}/{}]", done, hits_needed));
+                        self.inventory.set_toast(format!(
+                            "{} KAZILIYOR [{}/{}]",
+                            mat_lbl, done, hits_needed
+                        ));
                         self.menu_dirty = true;
                         return;
                     }
@@ -529,9 +722,10 @@ impl MirugengApp {
                     let bite_r = self.tree_bite_radius();
                     self.world.carve_sphere_f64(p, bite_r, true)
                 } else {
-                    let dig_r = match self.inventory.active_item() {
-                        Some(crate::inventory::ItemKind::IronPickaxe) => 0.65,
-                        _ => 0.55,
+                    let dig_r = match active {
+                        Some(ItemKind::IronPickaxe) => 0.68,
+                        Some(ItemKind::StonePickaxe) => 0.60,
+                        _ => 0.54,
                     };
                     self.world.carve_sphere_f64(p, dig_r, can_mine_stone)
                 };
@@ -597,16 +791,17 @@ impl MirugengApp {
                     } else if is_wood_hit {
                         return;
                     }
+                    let stone_yield = stone_yield_for_tool(active, false);
                     let (drop_item, drop_count, pri_rgb, sec_rgb) = match res.dominant_material {
                         material::STONE | material::MOSS_STONE | material::WET_GRAVEL => (
                             ItemKind::StoneBlock,
-                            1,
+                            stone_yield,
                             ItemKind::StoneBlock.rgb(),
                             [0.34, 0.36, 0.40],
                         ),
                         material::BASALT | material::VOLCANIC_SAND => (
                             ItemKind::BasaltBlock,
-                            1,
+                            stone_yield,
                             ItemKind::BasaltBlock.rgb(),
                             [0.16, 0.17, 0.21],
                         ),
@@ -641,15 +836,19 @@ impl MirugengApp {
                         for _ in 0..drop_count {
                             self.effects.spawn_drop(drop_item, 1, drop_pos);
                         }
-                        // Taş/Bazalt kazarken %25 olasılıkla bonus Demir Cevheri düşer!
+                        // Taş/Bazalt kazarken Taş/Demir Kazma ile deterministik Demir Cevheri düşer!
                         if is_hard_rock_hit {
-                            let ore_h = ((vx0 as u32).wrapping_mul(73856093)
-                                ^ (vy0 as u32).wrapping_mul(19349663)
-                                ^ (vz0 as u32).wrapping_mul(83492791))
-                                & 3;
-                            if ore_h == 0 {
-                                self.effects.spawn_drop(ItemKind::IronOre, 1, drop_pos);
-                                self.inventory.set_toast("+1 DEMIR CEVHERI BULDUN!");
+                            let ore_drop = roll_iron_ore_drop(
+                                active,
+                                vx0,
+                                vy0,
+                                vz0,
+                                p.y,
+                                is_basalt_or_cliff,
+                            );
+                            if ore_drop > 0 {
+                                self.effects.spawn_drop(ItemKind::IronOre, ore_drop, drop_pos);
+                                self.inventory.set_toast(IRON_ORE_FOUND_TOAST);
                             }
                         }
                     }
@@ -717,7 +916,7 @@ impl MirugengApp {
                         }
                     }
                 } else if res.hit_hard_rock {
-                    self.inventory.set_toast("TAS ICIN KAZMA GEREKLI!");
+                    self.inventory.set_toast(STONE_PICKAXE_REQUIRED_TOAST);
                 }
                 self.menu_dirty = true;
                 return;
@@ -797,5 +996,138 @@ impl MirugengApp {
                     .spawn_drop(kind, count, sum_pos / count as f64);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_tool_tier_hits_needed_progression() {
+        // Yaratıcı modda her şey tek vuruş
+        assert_eq!(
+            hits_needed_for_tool(HarvestMaterial::HardTerrain, None, false),
+            1
+        );
+        // Mantar elle tek vuruşta toplanır; toprak/kum elle kolay (2), taş/demir aletle 1
+        assert_eq!(
+            hits_needed_for_tool(HarvestMaterial::Mushroom, None, true),
+            1
+        );
+        assert_eq!(
+            hits_needed_for_tool(HarvestMaterial::SoftTerrain, None, true),
+            2
+        );
+        assert_eq!(
+            hits_needed_for_tool(HarvestMaterial::SoftTerrain, Some(ItemKind::StonePickaxe), true),
+            1
+        );
+
+        // Odun kademe ilerlemesi: El(4) > Tahta Balta(3) > Taş Balta(2) > Demir Balta(1)
+        let wood_hand = hits_needed_for_tool(HarvestMaterial::WoodProp, None, true);
+        let wood_wood = hits_needed_for_tool(HarvestMaterial::WoodProp, Some(ItemKind::WoodAxe), true);
+        let wood_stone =
+            hits_needed_for_tool(HarvestMaterial::WoodProp, Some(ItemKind::StoneAxe), true);
+        let wood_iron = hits_needed_for_tool(HarvestMaterial::WoodProp, Some(ItemKind::IronAxe), true);
+        assert!(wood_hand > wood_wood && wood_wood > wood_stone && wood_stone > wood_iron);
+        assert_eq!((wood_hand, wood_wood, wood_stone, wood_iron), (4, 3, 2, 1));
+
+        // Sert taş arazi kademe ilerlemesi: Tahta Kazma(4) > Taş Kazma(2) > Demir Kazma(1)
+        let rock_wood =
+            hits_needed_for_tool(HarvestMaterial::HardTerrain, Some(ItemKind::WoodPickaxe), true);
+        let rock_stone =
+            hits_needed_for_tool(HarvestMaterial::HardTerrain, Some(ItemKind::StonePickaxe), true);
+        let rock_iron =
+            hits_needed_for_tool(HarvestMaterial::HardTerrain, Some(ItemKind::IronPickaxe), true);
+        assert!(rock_wood > rock_stone && rock_stone > rock_iron);
+        assert_eq!((rock_wood, rock_stone, rock_iron), (4, 2, 1));
+
+        // Doğal kaya & yerleştirilen taş blok kademe ilerlemesi: El(4) > Tahta(3) > Taş(2) > Demir(1)
+        for mat in [HarvestMaterial::NaturalRock, HarvestMaterial::HardPlacedBlock] {
+            let h0 = hits_needed_for_tool(mat, None, true);
+            let h1 = hits_needed_for_tool(mat, Some(ItemKind::WoodPickaxe), true);
+            let h2 = hits_needed_for_tool(mat, Some(ItemKind::StonePickaxe), true);
+            let h3 = hits_needed_for_tool(mat, Some(ItemKind::IronPickaxe), true);
+            assert_eq!((h0, h1, h2, h3), (4, 3, 2, 1));
+        }
+    }
+
+    #[test]
+    fn test_stone_mining_hand_gate_and_yield_scaling() {
+        // Hayatta kalmada el/çubuk/balta ile sert taş kazılamaz; kazmalar kazabilir
+        assert!(!can_mine_hard_stone(None, true));
+        assert!(!can_mine_hard_stone(Some(ItemKind::Stick), true));
+        assert!(!can_mine_hard_stone(Some(ItemKind::IronAxe), true));
+        assert!(can_mine_hard_stone(Some(ItemKind::WoodPickaxe), true));
+        assert!(can_mine_hard_stone(Some(ItemKind::StonePickaxe), true));
+        assert!(can_mine_hard_stone(Some(ItemKind::IronPickaxe), true));
+        // Yaratıcı modda elle de kazılabilir
+        assert!(can_mine_hard_stone(None, false));
+        assert_eq!(STONE_PICKAXE_REQUIRED_TOAST, "TAS KAZMAK ICIN KAZMA GEREKLI!");
+        assert_eq!(IRON_ORE_FOUND_TOAST, "+1 DEMIR CEVHERI BULUNDU!");
+
+        // Taş ve odun verimleri üst kademe aletlerle artmalı
+        assert!(
+            stone_yield_for_tool(Some(ItemKind::IronPickaxe), true)
+                > stone_yield_for_tool(Some(ItemKind::StonePickaxe), true)
+        );
+        assert!(
+            stone_yield_for_tool(Some(ItemKind::StonePickaxe), true)
+                > stone_yield_for_tool(Some(ItemKind::WoodPickaxe), true)
+        );
+        assert!(
+            stone_yield_for_tool(Some(ItemKind::IronPickaxe), false)
+                > stone_yield_for_tool(Some(ItemKind::StonePickaxe), false)
+        );
+        assert!(
+            rolling_log_yield_for_tool(Some(ItemKind::IronAxe))
+                > rolling_log_yield_for_tool(Some(ItemKind::StoneAxe))
+        );
+        assert!(
+            fallen_log_prop_yield_for_tool(Some(ItemKind::IronAxe)).1
+                > fallen_log_prop_yield_for_tool(Some(ItemKind::WoodAxe)).1
+        );
+    }
+
+    #[test]
+    fn test_iron_ore_drop_deterministic_and_tier_depth_scaled() {
+        let mut wood_total = 0u32;
+        let mut stone_surface = 0u32;
+        let mut stone_deep = 0u32;
+        let mut iron_surface = 0u32;
+        let mut iron_deep = 0u32;
+
+        for x in 0..200 {
+            wood_total += roll_iron_ore_drop(Some(ItemKind::WoodPickaxe), x, 10, -x, 40.0, true);
+            stone_surface +=
+                roll_iron_ore_drop(Some(ItemKind::StonePickaxe), x, 10, -x, 65.0, false);
+            stone_deep += roll_iron_ore_drop(Some(ItemKind::StonePickaxe), x, 10, -x, 42.0, true);
+            iron_surface +=
+                roll_iron_ore_drop(Some(ItemKind::IronPickaxe), x, 10, -x, 65.0, false);
+            iron_deep += roll_iron_ore_drop(Some(ItemKind::IronPickaxe), x, 10, -x, 42.0, true);
+        }
+
+        // Tahta kazma ile demir cevheri çıkmaz
+        assert_eq!(wood_total, 0);
+        // Deterministik: aynı koordinatta tekrar çağrı aynı sonucu verir
+        assert_eq!(
+            roll_iron_ore_drop(Some(ItemKind::IronPickaxe), 17, 10, -17, 42.0, true),
+            roll_iron_ore_drop(Some(ItemKind::IronPickaxe), 17, 10, -17, 42.0, true)
+        );
+        // Demir kazma Taş kazmadan, derin/falez taş da yüzey taşından daha yüksek verim vermeli
+        assert!(stone_surface > 0);
+        assert!(stone_deep > stone_surface);
+        assert!(iron_surface > stone_surface);
+        assert!(iron_deep > iron_surface);
+        assert!(iron_deep > stone_deep);
+    }
+
+    #[test]
+    fn test_compute_break_progress_bounds_and_reset_on_break() {
+        assert_eq!(compute_break_progress(1, 4, false, "TAS"), (0.25, Some("TAS")));
+        assert_eq!(compute_break_progress(2, 4, false, "TAS"), (0.5, Some("TAS")));
+        assert_eq!(compute_break_progress(4, 4, true, "TAS"), (0.0, None));
+        assert_eq!(compute_break_progress(1, 1, false, "MANTAR"), (0.0, None));
     }
 }
