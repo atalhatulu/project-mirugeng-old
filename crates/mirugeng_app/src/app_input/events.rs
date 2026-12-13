@@ -173,7 +173,13 @@ impl MirugengApp {
                         }
                     };
                     if dy != 0 {
-                        if self.inventory.drag_place_start.is_some() {
+                        if self.inventory.open && self.inventory.survival_mode {
+                            if dy > 0 {
+                                self.inventory.prev_recipe_page();
+                            } else {
+                                self.inventory.next_recipe_page();
+                            }
+                        } else if self.inventory.drag_place_start.is_some() {
                             self.inventory.drag_extra_y =
                                 (self.inventory.drag_extra_y + dy).clamp(-12, 12);
                         } else {

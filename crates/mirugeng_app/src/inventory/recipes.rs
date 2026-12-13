@@ -11,6 +11,19 @@ pub struct CraftingRecipe {
     pub requires_workbench: bool,
 }
 
+impl CraftingRecipe {
+    /// Eksik olan ilk malzemeyi `(esya, mevcut, gerekli)` olarak döndürür.
+    pub fn missing_ingredient(&self, counts: &[u32]) -> Option<(ItemKind, u32, u32)> {
+        for &(item, need) in self.inputs {
+            let have = counts.get(item.index()).copied().unwrap_or(0);
+            if have < need {
+                return Some((item, have, need));
+            }
+        }
+        None
+    }
+}
+
 pub const CRAFTING_RECIPES: [CraftingRecipe; 16] = [
     CraftingRecipe {
         output: ItemKind::WoodBlock,

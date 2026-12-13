@@ -47,6 +47,8 @@ impl MirugengApp {
                                         self.menu_dirty = true;
                                     }
                                     crate::inventory::InventoryHit::TrayCraft(_)
+                                    | crate::inventory::InventoryHit::RecipePrevPage
+                                    | crate::inventory::InventoryHit::RecipeNextPage
                                     | crate::inventory::InventoryHit::BagArea
                                     | crate::inventory::InventoryHit::TrayArea => {}
                                 }
@@ -112,7 +114,7 @@ impl MirugengApp {
                                 }
                             }
                         }
-                        // 1b. Yere konmuş Çalışma Masası veya Taş Fırın'a sağ tık etkileşimi!
+                        // 1b. Yere konmuş Çalışma Masası, Taş Fırın veya Kamp Ateşi sağ tık etkileşimi!
                         if let Some((o_idx, _, _)) =
                             self.inventory.raycast_objects(eye, fwd, 4.0)
                         {
@@ -134,11 +136,11 @@ impl MirugengApp {
                                     let smelted = match held {
                                         crate::inventory::ItemKind::IronOre => Some((
                                             crate::inventory::ItemKind::IronIngot,
-                                            "ERITILDI: DEMIR KULCE!",
+                                            "FIRIN: DEMIR KULCE ERITILDI!",
                                         )),
                                         crate::inventory::ItemKind::RawMeat => Some((
                                             crate::inventory::ItemKind::CookedMeat,
-                                            "PISIRILDI: PISMIS ET!",
+                                            "FIRIN: PISMIS ET HAZIR!",
                                         )),
                                         _ => None,
                                     };
@@ -160,27 +162,32 @@ impl MirugengApp {
                                             self.menu_dirty = true;
                                             return;
                                         }
+                                    } else {
+                                        self.audio.play(crate::audio::SoundId::UiClick);
+                                        self.inventory.set_toast(format!(
+                                            "FIRIN: {} ERITILEMEZ (DEMIR CEVHERI / CIG ET TUT)",
+                                            held.short_label()
+                                        ));
+                                        self.menu_dirty = true;
+                                        return;
                                     }
                                 }
+                                self.audio.play(crate::audio::SoundId::UiClick);
                                 self.inventory.set_toast(
-                                    "FIRIN: DEMIR CEVHERI / CIG ET TUTUP SAG TIKLA!",
+                                    "FIRIN: DEMIR CEVHERI VEYA CIG ET TUTUP SAG TIKLA!",
                                 );
                                 self.menu_dirty = true;
                                 return;
                             }
-                        }
-                        if let Some(item) = self.inventory.active_item() {
-                            // 2. Kamp ateşinde Çiğ Et pişirme (sağ tıkla ateşe tut -> Pişmiş Et!)
-                            if item == crate::inventory::ItemKind::RawMeat {
-                                if let Some((o_idx, _, _)) =
-                                    self.inventory.raycast_objects(eye, fwd, 4.0)
-                                {
-                                    if self.inventory.objects[o_idx].kind
-                                        == crate::inventory::ItemKind::Campfire
-                                    {
-                                        let fire_pos = self.inventory.objects[o_idx].pos
-                                            + glam::DVec3::new(0.0, 0.55, 0.0);
-                                        if self.inventory.consume_item(item, 1) {
+                            if obj_kind == crate::inventory::ItemKind::Campfire {
+                                let fire_pos = self.inventory.objects[o_idx].pos
+                                    + glam::DVec3::new(0.0, 0.55, 0.0);
+                                match self.inventory.active_item() {
+                                    Some(crate::inventory::ItemKind::RawMeat) => {
+                                        if self.inventory.consume_item(
+                                            crate::inventory::ItemKind::RawMeat,
+                                            1,
+                                        ) {
                                             self.effects.trigger_swing_styled(
                                                 crate::drops::SwingStyle::PlaceBlock,
                                             );
@@ -198,14 +205,41 @@ impl MirugengApp {
                                             self.audio
                                                 .play(crate::audio::SoundId::CraftSuccess);
                                             self.inventory
-                                                .set_toast("PISIRILDI: PISMIS ET!");
+                                                .set_toast("KAMP ATESI: PISMIS ET HAZIR!");
                                             self.menu_dirty = true;
                                             return;
                                         }
                                     }
+                                    Some(crate::inventory::ItemKind::IronOre) => {
+                                        self.audio.play(crate::audio::SoundId::UiClick);
+                                        self.inventory.set_toast(
+                                            "KAMP ATESI YETERSIZ! DEMIR ICIN TAS FIRIN GEREKLI",
+                                        );
+                                        self.menu_dirty = true;
+                                        return;
+                                    }
+                                    Some(held) => {
+                                        self.audio.play(crate::audio::SoundId::UiClick);
+                                        self.inventory.set_toast(format!(
+                                            "KAMP ATESI: {} PISIRILEMEZ (CIG ET TUT)",
+                                            held.short_label()
+                                        ));
+                                        self.menu_dirty = true;
+                                        return;
+                                    }
+                                    None => {
+                                        self.audio.play(crate::audio::SoundId::UiClick);
+                                        self.inventory.set_toast(
+                                            "KAMP ATESI: CIG ET TUTUP SAG TIKLA!",
+                                        );
+                                        self.menu_dirty = true;
+                                        return;
+                                    }
                                 }
                             }
-                            // 3. Yiyecek yeme (Çiğ Et / Pişmiş Et -> Açlık + Can yenile!)
+                        }
+                        if let Some(item) = self.inventory.active_item() {
+                            // 2. Yiyecek yeme (Çiğ Et / Pişmiş Et -> Açlık + Can yenile!)
                             if let Some((h_gain, hp_gain)) = item.food_value() {
                                 if self.inventory.vitals.hunger >= 99.5
                                     && self.inventory.vitals.health >= 99.5
@@ -292,11 +326,18 @@ impl MirugengApp {
                                 ext.height,
                             );
                             if let Some(h) = hit {
-                                self.inventory.begin_ui_drag(h);
-                                if matches!(h, crate::inventory::InventoryHit::TrayCraft(_)) {
-                                    self.audio.play(crate::audio::SoundId::CraftSuccess);
-                                } else {
-                                    self.audio.play(crate::audio::SoundId::UiClick);
+                                match h {
+                                    crate::inventory::InventoryHit::TrayCraft(row_idx) => {
+                                        if self.inventory.click_recipe_row(row_idx) {
+                                            self.audio.play(crate::audio::SoundId::CraftSuccess);
+                                        } else {
+                                            self.audio.play(crate::audio::SoundId::UiClick);
+                                        }
+                                    }
+                                    _ => {
+                                        self.inventory.begin_ui_drag(h);
+                                        self.audio.play(crate::audio::SoundId::UiClick);
+                                    }
                                 }
                                 self.menu_dirty = true;
                             }

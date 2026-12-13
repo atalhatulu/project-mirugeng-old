@@ -39,8 +39,34 @@ pub fn draw_hotbar_strip(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
     let x0 = (HUD_WIDTH - total_w) / 2;
     let y0 = HUD_HEIGHT - 50; // 430..472 (slotlar)
 
-    if let Some(toast) = inv.active_toast() {
-        let tw = (toast.len() * 6 + 16).clamp(120, 320);
+    if inv.break_progress > 0.01 {
+        let pct = (inv.break_progress.clamp(0.0, 1.0) * 100.0).round() as u32;
+        let bw = 240usize;
+        let bx = (HUD_WIDTH - bw) / 2;
+        let by = 381usize;
+        let bh = 15usize;
+        canvas.fill_rect(bx, by, bw, bh, HUD_BG);
+        let inner_w = bw.saturating_sub(4);
+        let fill_w = ((inner_w as f32) * inv.break_progress.clamp(0.0, 1.0)).round() as usize;
+        if fill_w > 0 {
+            let fill_col = if inv.break_progress >= 0.75 {
+                HUD_GREEN
+            } else if inv.break_progress >= 0.35 {
+                HUD_GOLD
+            } else {
+                HUD_CYAN
+            };
+            canvas.fill_rect(bx + 2, by + 2, fill_w, bh.saturating_sub(4), fill_col);
+        }
+        canvas.draw_rect_border(bx, by, bw, bh, 1, HUD_GOLD);
+        let label = if let Some(target) = inv.break_target_label.as_deref() {
+            format!("{} {}%", target, pct)
+        } else {
+            format!("KIRILIYOR {}%", pct)
+        };
+        canvas.draw_text_at(bx + 6, by + 4, &label, HUD_WHITE, 1);
+    } else if let Some(toast) = inv.active_toast() {
+        let tw = (toast.len() * 6 + 16).clamp(120, 380);
         let tx = (HUD_WIDTH - tw) / 2;
         canvas.fill_rect(tx, 381, tw, 15, HUD_BG);
         canvas.draw_rect_border(tx, 381, tw, 15, 1, HUD_CYAN);
@@ -237,6 +263,12 @@ const TRAY_RECIPE_W: usize = 258;
 const TRAY_RECIPE_H: usize = 24;
 const TRAY_RECIPE_GAP_Y: usize = 2;
 pub const MAX_TRAY_RECIPE_ROWS: usize = 6;
+
+const RECIPE_PREV_X: usize = 426;
+const RECIPE_NEXT_X: usize = 478;
+const RECIPE_NAV_Y: usize = 213;
+const RECIPE_NAV_W: usize = 18;
+const RECIPE_NAV_H: usize = 13;
 
 fn draw_section_box(
     canvas: &mut DebugHudCanvas,
@@ -482,66 +514,124 @@ pub fn draw_inventory_overlay(canvas: &mut DebugHudCanvas, inv: &InventoryState)
     }
     canvas.draw_text_at(18, 376, "SURUKLE/TIKLA: CANTAYA IADE", HUD_MUTED, 1);
 
-    // 3. Orta Bölüm Sağ: URETILEBILENLER
+    // 3. Orta Bölüm Sağ: TARIF KITABI (Sayfalı, tüm 16 tarif görünür)
+    let total_pages = InventoryState::recipe_page_count();
+    let cur_page = inv.recipe_page.min(total_pages.saturating_sub(1));
+    let recipe_title = if inv.using_workbench {
+        "TARIF KITABI [MASA]"
+    } else {
+        "TARIF KITABI"
+    };
     draw_section_box(
         canvas,
         RECIPE_BOX_X,
         RECIPE_BOX_Y,
         RECIPE_BOX_W,
         RECIPE_BOX_H,
-        "URETILEBILENLER",
-        HUD_CYAN,
+        recipe_title,
+        if inv.using_workbench { HUD_GREEN } else { HUD_CYAN },
         HUD_BORDER,
     );
 
+    // Sayfa geçiş butonları (< 1/3 >)
+    let can_prev = cur_page > 0;
+    let can_next = cur_page + 1 < total_pages;
+    canvas.fill_rect(
+        RECIPE_PREV_X,
+        RECIPE_NAV_Y,
+        RECIPE_NAV_W,
+        RECIPE_NAV_H,
+        if can_prev { HUD_BTN_HOVER } else { HUD_BG },
+    );
+    canvas.draw_rect_border(
+        RECIPE_PREV_X,
+        RECIPE_NAV_Y,
+        RECIPE_NAV_W,
+        RECIPE_NAV_H,
+        1,
+        if can_prev { HUD_CYAN } else { HUD_BORDER },
+    );
+    canvas.draw_text_at(
+        RECIPE_PREV_X + 6,
+        RECIPE_NAV_Y + 3,
+        "<",
+        if can_prev { HUD_WHITE } else { HUD_MUTED },
+        1,
+    );
+
+    let page_lbl = format!("{}/{}", cur_page + 1, total_pages);
+    canvas.draw_text_at(RECIPE_PREV_X + RECIPE_NAV_W + 7, RECIPE_NAV_Y + 3, &page_lbl, HUD_GOLD, 1);
+
+    canvas.fill_rect(
+        RECIPE_NEXT_X,
+        RECIPE_NAV_Y,
+        RECIPE_NAV_W,
+        RECIPE_NAV_H,
+        if can_next { HUD_BTN_HOVER } else { HUD_BG },
+    );
+    canvas.draw_rect_border(
+        RECIPE_NEXT_X,
+        RECIPE_NAV_Y,
+        RECIPE_NAV_W,
+        RECIPE_NAV_H,
+        1,
+        if can_next { HUD_CYAN } else { HUD_BORDER },
+    );
+    canvas.draw_text_at(
+        RECIPE_NEXT_X + 6,
+        RECIPE_NAV_Y + 3,
+        ">",
+        if can_next { HUD_WHITE } else { HUD_MUTED },
+        1,
+    );
+
     let matching = inv.matching_tray_recipes();
-    let tray_empty = inv.craft_tray.iter().all(|s| s.is_none());
-    if matching.is_empty() {
-        if tray_empty {
-            canvas.draw_text_at(
-                TRAY_RECIPE_X + 8,
-                TRAY_RECIPE_Y + 48,
-                "CANTADAN ESYA SURUKLE -> TEZGAH",
-                HUD_MUTED,
-                1,
-            );
+    let visible = inv.visible_recipe_range();
+    for (row_idx, recipe_idx) in visible.enumerate() {
+        let recipe = CRAFTING_RECIPES[recipe_idx];
+        let x = TRAY_RECIPE_X;
+        let y = TRAY_RECIPE_Y + row_idx * (TRAY_RECIPE_H + TRAY_RECIPE_GAP_Y);
+        let hovered = inv.hovered_recipe == Some(row_idx);
+        let needs_wb = inv.survival_mode && recipe.requires_workbench && !inv.using_workbench;
+        let craftable = inv.can_craft(recipe_idx) || matching.contains(&recipe_idx);
+
+        let (bg, border, title_col, summary_col) = if craftable {
+            (
+                if hovered { HUD_BTN_HOVER } else { HUD_HEADER },
+                if hovered { HUD_GOLD } else { HUD_GREEN },
+                HUD_WHITE,
+                HUD_GOLD,
+            )
         } else {
-            canvas.draw_text_at(
-                TRAY_RECIPE_X + 8,
-                TRAY_RECIPE_Y + 40,
-                "UYGUN TARIF BULUNAMADI",
+            (
+                if hovered { HUD_HEADER } else { HUD_BG },
+                if hovered { HUD_MUTED } else { HUD_BORDER },
                 HUD_MUTED,
-                1,
-            );
-            canvas.draw_text_at(
-                TRAY_RECIPE_X + 8,
-                TRAY_RECIPE_Y + 58,
-                "FARKLI MALZEME EKLE VEYA IADE ET",
                 HUD_MUTED,
-                1,
-            );
+            )
+        };
+
+        canvas.fill_rect(x, y, TRAY_RECIPE_W, TRAY_RECIPE_H, bg);
+        if craftable {
+            canvas.fill_rect(x + 1, y + 1, 2, TRAY_RECIPE_H.saturating_sub(2), HUD_GREEN);
         }
-    } else {
-        for (row_idx, &recipe_idx) in matching.iter().take(MAX_TRAY_RECIPE_ROWS).enumerate() {
-            let recipe = CRAFTING_RECIPES[recipe_idx];
-            let x = TRAY_RECIPE_X;
-            let y = TRAY_RECIPE_Y + row_idx * (TRAY_RECIPE_H + TRAY_RECIPE_GAP_Y);
-            let hovered = inv.hovered_recipe == Some(row_idx);
-            let bg = if hovered { HUD_BTN_HOVER } else { HUD_HEADER };
-            let border = if hovered { HUD_GOLD } else { HUD_CYAN };
-            canvas.fill_rect(x, y, TRAY_RECIPE_W, TRAY_RECIPE_H, bg);
-            canvas.draw_rect_border(
-                x,
-                y,
-                TRAY_RECIPE_W,
-                TRAY_RECIPE_H,
-                if hovered { 2 } else { 1 },
-                border,
-            );
-            draw_item_icon(canvas, x + 4, y + 6, recipe.output);
-            let title = format!("{} X{}", recipe.output.label(), recipe.output_qty);
-            canvas.draw_text_at(x + 21, y + 4, &title, HUD_WHITE, 1);
-            canvas.draw_text_at(x + 21, y + 15, recipe.summary, HUD_GOLD, 1);
+        canvas.draw_rect_border(
+            x,
+            y,
+            TRAY_RECIPE_W,
+            TRAY_RECIPE_H,
+            if hovered { 2 } else { 1 },
+            border,
+        );
+        draw_item_icon(canvas, x + 5, y + 5, recipe.output);
+        let title = format!("{} X{}", recipe.output.label(), recipe.output_qty);
+        canvas.draw_text_at(x + 22, y + 4, &title, title_col, 1);
+        canvas.draw_text_at(x + 22, y + 15, recipe.summary, summary_col, 1);
+
+        if needs_wb {
+            canvas.draw_text_at(x + TRAY_RECIPE_W - 40, y + 4, "[MASA]", HUD_GOLD, 1);
+        } else if craftable {
+            canvas.draw_text_at(x + TRAY_RECIPE_W - 40, y + 4, "[URET]", HUD_GREEN, 1);
         }
     }
 
@@ -557,6 +647,8 @@ pub enum InventoryHit {
     TraySlot(usize),
     TrayArea,
     TrayCraft(usize),
+    RecipePrevPage,
+    RecipeNextPage,
     CatalogItem(ItemKind),
     HotbarSlot(usize),
 }
@@ -611,7 +703,23 @@ pub fn inventory_hit_test(
             }
         }
 
-        // 3. Dinamik üretilebilenler listesi (sağ kolon, en fazla MAX_TRAY_RECIPE_ROWS satır)
+        // 3a. Tarif kitabı sayfa geçiş butonları (< / >)
+        if lx >= RECIPE_PREV_X as i32
+            && lx < (RECIPE_PREV_X + RECIPE_NAV_W) as i32
+            && ly >= RECIPE_NAV_Y as i32
+            && ly < (RECIPE_NAV_Y + RECIPE_NAV_H) as i32
+        {
+            return Some(InventoryHit::RecipePrevPage);
+        }
+        if lx >= RECIPE_NEXT_X as i32
+            && lx < (RECIPE_NEXT_X + RECIPE_NAV_W) as i32
+            && ly >= RECIPE_NAV_Y as i32
+            && ly < (RECIPE_NAV_Y + RECIPE_NAV_H) as i32
+        {
+            return Some(InventoryHit::RecipeNextPage);
+        }
+
+        // 3b. Tarif kitabı / üretilebilenler listesi (sağ kolon, en fazla MAX_TRAY_RECIPE_ROWS satır)
         for row_idx in 0..MAX_TRAY_RECIPE_ROWS {
             let x = TRAY_RECIPE_X as i32;
             let y =

@@ -24,6 +24,9 @@ pub struct InventoryState {
     pub hovered_item: Option<usize>,
     pub hovered_tray: Option<usize>,
     pub hovered_recipe: Option<usize>,
+    pub recipe_page: usize,
+    pub break_progress: f32,
+    pub break_target_label: Option<String>,
     pub dragging: Option<(DragSource, ItemKind, u32)>,
     pub drag_cursor_hud: Option<(usize, usize)>,
     pub survival_mode: bool,
@@ -62,6 +65,9 @@ impl InventoryState {
             hovered_item: None,
             hovered_tray: None,
             hovered_recipe: None,
+            recipe_page: 0,
+            break_progress: 0.0,
+            break_target_label: None,
             dragging: None,
             drag_cursor_hud: None,
             survival_mode: true,
@@ -83,6 +89,53 @@ impl InventoryState {
 
     pub fn set_toast(&mut self, msg: impl Into<String>) {
         self.toast = Some((msg.into(), std::time::Instant::now()));
+    }
+
+    #[allow(dead_code)]
+    pub fn set_break_progress(&mut self, progress: f32, label: Option<&str>) {
+        let clamped = progress.clamp(0.0, 1.0);
+        self.break_progress = clamped;
+        self.break_target_label = if clamped > 0.0 {
+            label.map(|s| s.to_string())
+        } else {
+            None
+        };
+    }
+
+    pub fn recipe_page_count() -> usize {
+        CRAFTING_RECIPES
+            .len()
+            .div_ceil(super::hud::MAX_TRAY_RECIPE_ROWS)
+            .max(1)
+    }
+
+    pub fn prev_recipe_page(&mut self) {
+        self.recipe_page = self.recipe_page.saturating_sub(1);
+    }
+
+    pub fn next_recipe_page(&mut self) {
+        let max_page = Self::recipe_page_count().saturating_sub(1);
+        self.recipe_page = (self.recipe_page + 1).min(max_page);
+    }
+
+    pub fn visible_recipe_range(&self) -> std::ops::Range<usize> {
+        let per_page = super::hud::MAX_TRAY_RECIPE_ROWS;
+        let page = self
+            .recipe_page
+            .min(Self::recipe_page_count().saturating_sub(1));
+        let start = page * per_page;
+        let end = (start + per_page).min(CRAFTING_RECIPES.len());
+        start..end
+    }
+
+    pub fn recipe_index_for_row(&self, row_idx: usize) -> Option<usize> {
+        let range = self.visible_recipe_range();
+        let idx = range.start + row_idx;
+        if idx < range.end {
+            Some(idx)
+        } else {
+            None
+        }
     }
 
     pub fn active_toast(&self) -> Option<&str> {
@@ -150,7 +203,6 @@ impl InventoryState {
         }
     }
 
-    #[cfg(test)]
     pub fn can_craft(&self, recipe_idx: usize) -> bool {
         let Some(r) = CRAFTING_RECIPES.get(recipe_idx) else {
             return false;
@@ -158,12 +210,14 @@ impl InventoryState {
         if !self.survival_mode {
             return true;
         }
+        if r.requires_workbench && !self.using_workbench {
+            return false;
+        }
         r.inputs
             .iter()
             .all(|&(item, qty)| self.count_of(item) >= qty)
     }
 
-    #[cfg(test)]
     pub fn craft(&mut self, recipe_idx: usize) -> bool {
         let Some(r) = CRAFTING_RECIPES.get(recipe_idx).copied() else {
             return false;
@@ -172,11 +226,16 @@ impl InventoryState {
             self.set_toast("CALISMA MASASI GEREKLI!");
             return false;
         }
-        if !self.can_craft(recipe_idx) {
-            self.set_toast("YETERSIZ MALZEME");
-            return false;
-        }
         if self.survival_mode {
+            if let Some((missing, have, need)) = r.missing_ingredient(&self.counts) {
+                self.set_toast(format!(
+                    "EKSIK: {} ({}/{})",
+                    missing.label(),
+                    have,
+                    need
+                ));
+                return false;
+            }
             for &(item, qty) in r.inputs {
                 let idx = item.index();
                 self.counts[idx] = self.counts[idx].saturating_sub(qty);
@@ -196,6 +255,19 @@ impl InventoryState {
             r.output_qty
         ));
         true
+    }
+
+    /// Tarif kitabındaki görünür `row_idx` satırına tıklandığında üretimi dener.
+    /// Tezgahta eşleşen tarif varsa tezgahtan, yoksa doğrudan çantadan üretir.
+    pub fn click_recipe_row(&mut self, row_idx: usize) -> bool {
+        let Some(recipe_idx) = self.recipe_index_for_row(row_idx) else {
+            return false;
+        };
+        if self.matching_tray_recipes().contains(&recipe_idx) {
+            self.craft_from_tray(recipe_idx)
+        } else {
+            self.craft(recipe_idx)
+        }
     }
 
     /// Hayatta kalma çantasında şu an sahip olunan (`count > 0`) eşyaları sıralı döndürür.
@@ -357,6 +429,7 @@ impl InventoryState {
     }
 
     /// `matching_tray_recipes()` listesindeki `row_idx` satırına karşılık gelen tarifi tezgahtan üretir.
+    #[allow(dead_code)]
     pub fn craft_from_tray_row(&mut self, row_idx: usize) -> bool {
         let matches = self.matching_tray_recipes();
         let Some(&recipe_idx) = matches.get(row_idx) else {
@@ -386,6 +459,9 @@ impl InventoryState {
         self.hovered_item = None;
         self.hovered_tray = None;
         self.hovered_recipe = None;
+        self.recipe_page = 0;
+        self.break_progress = 0.0;
+        self.break_target_label = None;
         self.dragging = None;
         self.drag_cursor_hud = None;
         self.survival_mode = true;
@@ -439,7 +515,13 @@ impl InventoryState {
                 self.dragging = Some((DragSource::Catalog, item, 1));
             }
             InventoryHit::TrayCraft(row_idx) => {
-                self.craft_from_tray_row(row_idx);
+                self.click_recipe_row(row_idx);
+            }
+            InventoryHit::RecipePrevPage => {
+                self.prev_recipe_page();
+            }
+            InventoryHit::RecipeNextPage => {
+                self.next_recipe_page();
             }
             InventoryHit::BagArea | InventoryHit::TrayArea => {}
         }

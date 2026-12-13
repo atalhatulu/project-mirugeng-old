@@ -370,3 +370,138 @@ fn test_ui_drag_and_drop_bag_tray_hotbar() {
     draw_inventory_overlay(&mut canvas, &inv);
     assert!(canvas.as_bytes().iter().any(|&p| p >= HUD_ICON_WOOD));
 }
+
+#[test]
+fn test_recipe_book_direct_craft_workbench_gating_and_missing_materials() {
+    let mut inv = InventoryState::new();
+    // 1. Malzeme yokken doğrudan tarif tıklama -> eksik malzeme toasty ile reddedilmeli
+    assert!(!inv.can_craft(0)); // 1 KUTUK -> 4 AHSAP
+    assert!(!inv.click_recipe_row(0));
+    let toast = inv.active_toast().expect("Eksik malzeme toasty olmali");
+    assert!(
+        toast.contains("EKSIK:") && toast.contains("KUTUK"),
+        "Beklenmeyen toast: {toast}"
+    );
+
+    // 2. Kütük ekleyip tepsi boşken doğrudan Tarif Kitabından Ahşap üret
+    inv.add_item(ItemKind::Log, 2);
+    assert!(inv.craft_tray.iter().all(|s| s.is_none()));
+    assert!(inv.can_craft(0));
+    assert!(inv.click_recipe_row(0));
+    assert_eq!(inv.count_of(ItemKind::Log), 1);
+    assert_eq!(inv.count_of(ItemKind::WoodBlock), 4);
+    assert!(inv
+        .active_toast()
+        .is_some_and(|t| t.contains("URETILDI:") && t.contains("AHSAP")));
+
+    // 3. Çalışma Masası kilidi: WoodAxe (tarif 2: 3 AHSAP + 2 CUBUK, requires_workbench = true)
+    inv.add_item(ItemKind::Stick, 2);
+    assert!(!inv.using_workbench);
+    assert!(
+        !inv.can_craft(2),
+        "Calisma masasi kapaliyken can_craft(2) false donmeli"
+    );
+    assert!(!inv.click_recipe_row(2));
+    assert_eq!(inv.active_toast(), Some("CALISMA MASASI GEREKLI!"));
+    assert_eq!(inv.count_of(ItemKind::WoodAxe), 0);
+
+    // Çalışma masası açılınca aynı tarif üretilebilmeli
+    inv.using_workbench = true;
+    assert!(inv.can_craft(2));
+    assert!(inv.click_recipe_row(2));
+    assert_eq!(inv.count_of(ItemKind::WoodAxe), 1);
+    assert_eq!(inv.count_of(ItemKind::WoodBlock), 1);
+    assert_eq!(inv.count_of(ItemKind::Stick), 0);
+}
+
+#[test]
+fn test_recipe_book_paging_hit_test_and_overlay_render() {
+    let mut inv = InventoryState::new();
+    assert_eq!(InventoryState::recipe_page_count(), 3);
+    assert_eq!(inv.recipe_page, 0);
+    assert_eq!(inv.visible_recipe_range(), 0..6);
+
+    // Sayfa 0'da prev sınırda kalmalı
+    inv.prev_recipe_page();
+    assert_eq!(inv.recipe_page, 0);
+
+    // Hit-test ile '>' ve '<' butonlarını doğrula
+    assert_eq!(
+        inventory_hit_test(485.0, 219.0, HUD_WIDTH as u32, HUD_HEIGHT as u32, true),
+        Some(InventoryHit::RecipeNextPage)
+    );
+    assert_eq!(
+        inventory_hit_test(434.0, 219.0, HUD_WIDTH as u32, HUD_HEIGHT as u32, true),
+        Some(InventoryHit::RecipePrevPage)
+    );
+
+    inv.begin_ui_drag(InventoryHit::RecipeNextPage);
+    assert_eq!(inv.recipe_page, 1);
+    assert_eq!(inv.visible_recipe_range(), 6..12);
+
+    inv.begin_ui_drag(InventoryHit::RecipeNextPage);
+    assert_eq!(inv.recipe_page, 2);
+    assert_eq!(inv.visible_recipe_range(), 12..16);
+
+    // Son sayfada next sınırda kalmalı
+    inv.next_recipe_page();
+    assert_eq!(inv.recipe_page, 2);
+    assert_eq!(inv.recipe_index_for_row(0), Some(12)); // Workbench
+    assert_eq!(inv.recipe_index_for_row(3), Some(15)); // IronPickaxe
+    assert_eq!(inv.recipe_index_for_row(4), None);
+
+    // Sayfa 2, satır 0 (Çalışma Masası: 4 AHSAP -> 1 MASA) doğrudan üretim testi
+    inv.add_item(ItemKind::WoodBlock, 4);
+    assert!(inv.click_recipe_row(0));
+    assert_eq!(inv.count_of(ItemKind::Workbench), 1);
+    assert_eq!(inv.count_of(ItemKind::WoodBlock), 0);
+
+    // Tepsi boşken bile overlay tüm görünür tarifleri ve yeşil vurguyu çizmeli
+    inv.begin_ui_drag(InventoryHit::RecipePrevPage);
+    assert_eq!(inv.recipe_page, 1);
+    inv.begin_ui_drag(InventoryHit::RecipePrevPage);
+    assert_eq!(inv.recipe_page, 0);
+    inv.add_item(ItemKind::Log, 1);
+
+    let mut canvas = DebugHudCanvas::new();
+    draw_inventory_overlay(&mut canvas, &inv);
+    assert!(
+        canvas.as_bytes().iter().any(|&p| p == mirugeng_render::HUD_GREEN),
+        "Uretilebilir tarif satiri yesil vurgu icermeli"
+    );
+}
+
+#[test]
+fn test_break_progress_state_and_hotbar_bar_render() {
+    let mut inv = InventoryState::new();
+    assert_eq!(inv.break_progress, 0.0);
+    assert_eq!(inv.break_target_label, None);
+
+    inv.set_break_progress(0.62, Some("TAS BLOK"));
+    assert!((inv.break_progress - 0.62).abs() < 1e-6);
+    assert_eq!(inv.break_target_label.as_deref(), Some("TAS BLOK"));
+
+    // Hotbar şeridi üstünde (satır 381..396) kırılma barı çizilmeli
+    let mut canvas = DebugHudCanvas::new();
+    draw_hotbar_strip(&mut canvas, &inv);
+    let bar_slice = &canvas.as_bytes()[381 * HUD_WIDTH..396 * HUD_WIDTH];
+    assert!(
+        bar_slice.iter().any(|&p| p == mirugeng_render::HUD_GOLD),
+        "Kirilma ilerleme cubugu 381..396 satirlarinda cizilmeli"
+    );
+
+    // Sınır aşımı [0.0, 1.0] aralığına sıkıştırılmalı; 0.0 etiketi temizlemeli
+    inv.set_break_progress(1.8, Some("AGAC"));
+    assert_eq!(inv.break_progress, 1.0);
+    inv.set_break_progress(0.0, Some("AGAC"));
+    assert_eq!(inv.break_progress, 0.0);
+    assert_eq!(inv.break_target_label, None);
+
+    // Yeni dünya sıfırlaması break_progress ve recipe_page'i temizlemeli
+    inv.set_break_progress(0.4, Some("KAYA"));
+    inv.next_recipe_page();
+    inv.reset_for_new_world();
+    assert_eq!(inv.break_progress, 0.0);
+    assert_eq!(inv.break_target_label, None);
+    assert_eq!(inv.recipe_page, 0);
+}
