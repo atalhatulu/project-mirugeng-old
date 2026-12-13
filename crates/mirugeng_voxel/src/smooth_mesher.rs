@@ -1,4 +1,4 @@
-//! Pürüzsüz (smooth) sürekli yükseklik ağı mesher'ı (`LOD 3..9` varsayılan, `MIRUGENG_SMOOTH=0` ile kapatılabilir).
+//! Pürüzsüz (smooth) sürekli yükseklik ağı mesher'ı (varsayılan kapalı, `MIRUGENG_SMOOTH=1` ile açılır).
 
 use std::sync::OnceLock;
 
@@ -16,9 +16,10 @@ static SMOOTH_MIN_LOD: OnceLock<u8> = OnceLock::new();
 #[inline]
 fn smooth_min_lod() -> u8 {
     *SMOOTH_MIN_LOD.get_or_init(|| match std::env::var("MIRUGENG_SMOOTH").as_deref() {
-        Ok("0") | Ok("false") | Ok("off") => u8::MAX,
-        Ok("1") | Ok("2") => 2,
-        _ => 3,
+        Ok("1") | Ok("true") | Ok("on") => 0,
+        Ok("2") => 2,
+        Ok("3") => 3,
+        _ => u8::MAX,
     })
 }
 
