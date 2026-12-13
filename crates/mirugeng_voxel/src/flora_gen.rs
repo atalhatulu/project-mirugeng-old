@@ -136,10 +136,10 @@ pub fn generate_flora_around_quality(
     let q = lod_quality.min(3);
     let (rad_cells, bird_rad, tree_rad, tree_max_r, tree_lod0_r, tree_lod1_r, prop_rad, prop_max_r) =
         match q {
-            0 => (36i32, 6i32, 24i32, 280.0f32, 14.0f32, 65.0f32, 15i32, 150.0f32),
-            1 => (52, 8, 36, 410.0, 20.0, 95.0, 21, 205.0),
-            2 => (68, 9, 48, 560.0, 24.0, 115.0, 26, 240.0),
-            _ => (86, 11, 60, 680.0, 38.0, 165.0, 32, 305.0),
+            0 => (36i32, 6i32, 24i32, 280.0f32, 32.0f32, 95.0f32, 15i32, 150.0f32),
+            1 => (52, 8, 36, 410.0, 42.0, 125.0, 21, 205.0),
+            2 => (68, 9, 48, 560.0, 52.0, 155.0, 26, 240.0),
+            _ => (86, 11, 60, 680.0, 64.0, 190.0, 32, 305.0),
         };
     let mut lists: [Vec<FloraInstanceRaw>; FLORA_SPECIES_COUNT] = std::array::from_fn(|sp| match sp {
         SPECIES_GRASS => Vec::with_capacity(16384),
