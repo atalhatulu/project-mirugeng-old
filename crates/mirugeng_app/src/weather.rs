@@ -63,6 +63,8 @@ pub struct WeatherSystem {
     pub fog_tint: Vec3,
     auto_clock: f32,
     storm_flash_cooldown: f32,
+    thunder_delay: f32,
+    thunder_triggered: bool,
 }
 
 impl Default for WeatherSystem {
@@ -80,6 +82,8 @@ impl Default for WeatherSystem {
             fog_tint: Vec3::ONE,
             auto_clock: 0.0,
             storm_flash_cooldown: 4.5,
+            thunder_delay: -1.0,
+            thunder_triggered: false,
         }
     }
 }
@@ -88,6 +92,12 @@ impl WeatherSystem {
     pub fn cycle_mode(&mut self) -> WeatherMode {
         self.mode = self.mode.next();
         self.mode
+    }
+
+    pub fn take_thunder_trigger(&mut self) -> bool {
+        let v = self.thunder_triggered;
+        self.thunder_triggered = false;
+        v
     }
 
     /// Her karede aktif biyomu belirler; yağmur, kar, ıslaklık, kar örtüsü ve rüzgarı günceller.
@@ -106,16 +116,21 @@ impl WeatherSystem {
         let (abs_lat, temp, moisture, _) = sample_planet_climate(world_x, world_z, world_y, seed);
         let biome = classify_biome(abs_lat, temp, moisture);
         self.active_biome = biome;
-        let is_cold = matches!(biome, BiomeId::Tundra | BiomeId::Taiga) || temp < 0.34;
+        let is_cold = matches!(biome, BiomeId::Tundra | BiomeId::Taiga)
+            || temp < 0.28
+            || (world_y > 220.0 && temp < 0.38);
 
-        let (target_rain, target_snow, target_wind, storm_active) = match self.mode {
+        let (mut target_rain, mut target_snow, target_wind, storm_active) = match self.mode {
             WeatherMode::Clear => (0.0, 0.0, Vec2::new(1.4, 0.5), false),
-            WeatherMode::Rain => (0.78, 0.0, Vec2::new(3.8, 1.6), false),
-            WeatherMode::Storm => (1.0, 0.0, Vec2::new(8.5, 3.6), true),
-            WeatherMode::Snow => (0.0, 0.90, Vec2::new(2.2, 1.1), false),
+            WeatherMode::Rain => (0.82, 0.0, Vec2::new(4.2, 1.8), false),
+            WeatherMode::Storm => (1.0, 0.0, Vec2::new(9.2, 3.8), true),
+            WeatherMode::Snow => (0.0, 0.92, Vec2::new(3.0, 1.5), false),
             WeatherMode::AutoBiome => {
-                // Açılışta (auto_clock = 0) temiz hava fazından başlayıp doğal açık-yağışlı döngüye girer.
-                let cycle = (self.auto_clock * 0.035 - std::f32::consts::FRAC_PI_2).sin() * 0.5 + 0.5;
+                // Çok-frekanslı organik hava dalgası: uzun güneşli dönemler + doğal çisenti/sağanak/kar geçişleri
+                let raw_c = 0.58 * (self.auto_clock * 0.022 - std::f32::consts::FRAC_PI_2).sin()
+                    + 0.28 * (self.auto_clock * 0.057 + 1.1).sin()
+                    + 0.14 * (self.auto_clock * 0.113 + 2.4).sin();
+                let cycle = (raw_c * 0.5 + 0.5).clamp(0.0, 1.0);
                 match biome {
                     BiomeId::Tundra => {
                         let s = ((cycle - 0.36) * 1.48).clamp(0.0, 0.92);
@@ -169,11 +184,19 @@ impl WeatherSystem {
             }
         };
 
+        // Otomatik modda soğuk yüksek dağ zirvelerinde yağmur otomatik kara dönüşür!
+        if self.mode == WeatherMode::AutoBiome && is_cold && target_rain > 0.01 {
+            target_snow = target_snow.max(target_rain);
+            target_rain = 0.0;
+        }
+
         let blend = (dt * 0.85).min(1.0);
         self.rain_intensity += (target_rain - self.rain_intensity) * blend;
         self.snow_intensity += (target_snow - self.snow_intensity) * blend;
 
-        let gust = (self.precip_time * 0.65).sin() * 0.25 + 1.0;
+        let gust = (self.precip_time * 0.65).sin() * 0.25
+            + (self.precip_time * 1.75).cos() * 0.12
+            + 1.0;
         self.wind = self.wind.lerp(target_wind * gust, (dt * 1.2).min(1.0));
 
         // Islaklık: yağmurda artar, çöl/kanyon/volkanda hızlı, bataklıkta yavaş kurur
@@ -224,13 +247,20 @@ impl WeatherSystem {
         };
         self.fog_tint = self.fog_tint.lerp(target_tint, (dt * 1.5).min(1.0));
 
-        // Fırtına şimşek parlaması
+        // Fırtına şimşek parlaması + gerçekçi ses gecikmeli gök gürültüsü tetiklemesi
         self.lightning_flash = (self.lightning_flash - dt * 4.2).max(0.0);
+        if self.thunder_delay >= 0.0 {
+            self.thunder_delay -= dt;
+            if self.thunder_delay < 0.0 {
+                self.thunder_triggered = true;
+            }
+        }
         if storm_active && self.rain_intensity > 0.65 {
             self.storm_flash_cooldown -= dt;
             if self.storm_flash_cooldown <= 0.0 {
                 self.lightning_flash = 1.0;
-                let h = ((self.precip_time * 17.31).sin().abs() * 6.0) + 3.5;
+                self.thunder_delay = 0.28 + ((self.precip_time * 11.7).sin().abs() * 0.75);
+                let h = ((self.precip_time * 17.31).sin().abs() * 6.5) + 4.0;
                 self.storm_flash_cooldown = h;
             }
         }

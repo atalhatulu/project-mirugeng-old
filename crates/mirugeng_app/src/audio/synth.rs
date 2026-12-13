@@ -371,6 +371,29 @@ fn synthesize_sound(id: SoundId, sr: u32) -> Vec<f32> {
                 })
                 .collect()
         }
+        SoundId::Thunder => {
+            let n = (2.15 * sr_f) as usize;
+            let mut lp1 = 0.0f32;
+            let mut lp2 = 0.0f32;
+            (0..n)
+                .map(|i| {
+                    let t = i as f32 / sr_f;
+                    let w = synth_noise(&mut rng);
+                    lp1 += (w - lp1) * 0.065;
+                    lp2 += (lp1 - lp2) * 0.035;
+                    let crack = w * (-t * 14.0).exp() * 0.42;
+                    let roll_mod = 0.65
+                        + 0.35 * (TAU * 2.3 * t + 0.6).sin()
+                        + 0.20 * (TAU * 5.1 * t).cos();
+                    let rumble = lp2 * 3.2 * (t / 0.08).min(1.0) * (-t * 1.35).exp() * roll_mod;
+                    let sub = (TAU * (46.0 - t * 10.0).max(26.0) * t).sin()
+                        * (t / 0.06).min(1.0)
+                        * (-t * 1.9).exp()
+                        * 0.35;
+                    ((crack + rumble + sub) * 0.78).clamp(-0.98, 0.98)
+                })
+                .collect()
+        }
     };
 
     // Son 3 ms'de klik önleyici yumuşak kapanış

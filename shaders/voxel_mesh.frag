@@ -587,24 +587,29 @@ void main() {
         float dyn_wet = scene.weather_params.z * (1.0 - snow_mask) * open_sky;
         if (dyn_wet > 0.01) {
             float puddle = smoothstep(0.45, 0.82, n.y) * smoothstep(0.42, 0.72, n_macro);
-            float wet_mat_scale = (is_grass_mat || is_leaf_mat) ? 0.12 : ((is_dirt_mat || is_wood_mat) ? 0.25 : 0.72);
+            float wet_mat_scale = (is_grass_mat || is_leaf_mat) ? 0.16 : ((is_dirt_mat || is_wood_mat) ? 0.34 : 0.85);
             float wet_luma = dot(tex_col, vec3(0.299, 0.587, 0.114));
-            float wet_dark_guard = mix(0.28, 1.0, smoothstep(0.18, 0.44, wet_luma)) * mix(0.24, 1.0, smoothstep(0.15, 0.55, abs(n.y)));
-            tex_col *= mix(1.0, 0.84, dyn_wet * (0.45 + 0.35 * puddle) * wet_dark_guard);
-            wet_spec = max(wet_spec, dyn_wet * wet_mat_scale * (0.30 + 0.45 * puddle));
-            bump_x = mix(bump_x, 0.0, puddle * dyn_wet * 0.65);
-            bump_z = mix(bump_z, 0.0, puddle * dyn_wet * 0.65);
+            float wet_dark_guard = mix(0.30, 1.0, smoothstep(0.18, 0.44, wet_luma)) * mix(0.26, 1.0, smoothstep(0.15, 0.55, abs(n.y)));
+            tex_col *= mix(1.0, 0.80, dyn_wet * (0.45 + 0.40 * puddle) * wet_dark_guard);
+            wet_spec = max(wet_spec, dyn_wet * wet_mat_scale * (0.35 + 0.55 * puddle));
+            bump_x = mix(bump_x, 0.0, puddle * dyn_wet * 0.75);
+            bump_z = mix(bump_z, 0.0, puddle * dyn_wet * 0.75);
             float rain_i = scene.weather_params.x;
-            if (rain_i > 0.05 && dist < 35.0 && puddle > 0.15) {
-                float r_fade = (1.0 - smoothstep(14.0, 35.0, dist)) * puddle * rain_i;
-                vec2 rc = floor(v_world_pos.xz * 2.2);
-                vec2 rp = fract(v_world_pos.xz * 2.2) - 0.5;
-                float r_ph = fract(time * 1.65 + fract(sin(dot(rc, vec2(12.9898, 78.233))) * 43758.5453));
-                float r_d = length(rp);
-                float ring = sin((r_d - r_ph * 0.48) * 44.0) * exp(-abs(r_d - r_ph * 0.48) * 14.0) * (1.0 - r_ph);
-                vec2 r_dir = rp / max(r_d, 0.001);
-                bump_x += r_dir.x * ring * r_fade * 0.16;
-                bump_z += r_dir.y * ring * r_fade * 0.16;
+            if (rain_i > 0.05 && dist < 42.0 && puddle > 0.12) {
+                float r_fade = (1.0 - smoothstep(16.0, 42.0, dist)) * puddle * rain_i;
+                for (int ri = 0; ri < 2; ri++) {
+                    float sc = (ri == 0) ? 2.1 : 3.4;
+                    vec2 rpos = v_world_pos.xz * sc + vec2(float(ri) * 7.3, float(ri) * 11.9);
+                    vec2 rc = floor(rpos);
+                    vec2 rp = fract(rpos) - 0.5;
+                    float rnd = fract(sin(dot(rc, vec2(12.9898, 78.233))) * 43758.5453);
+                    float r_ph = fract(time * (1.55 + rnd * 0.65) + rnd * 6.28);
+                    float r_d = length(rp);
+                    float ring = sin((r_d - r_ph * 0.48) * 44.0) * exp(-abs(r_d - r_ph * 0.48) * 14.0) * (1.0 - r_ph);
+                    vec2 r_dir = rp / max(r_d, 0.001);
+                    bump_x += r_dir.x * ring * r_fade * 0.14;
+                    bump_z += r_dir.y * ring * r_fade * 0.14;
+                }
             }
         }
     }
@@ -1131,7 +1136,7 @@ void main() {
 
     // Sabah / akşam + alçak vadi tabanlarına yerleşen canlı adaptif pus katmanı
     float twilight_mist = smoothstep(-0.14, 0.06, sun_dir.y) * (1.0 - smoothstep(0.16, 0.48, sun_dir.y));
-    float mist_boost = 1.0 + twilight_mist * 0.45 + scene.weather_params.x * 0.45;
+    float mist_boost = 1.0 + twilight_mist * 0.45 + scene.weather_params.x * 0.68 + scene.weather_params.y * 0.78;
     const float MIST_H_FALLOFF = 0.0160;
     float mist_b_dy = MIST_H_FALLOFF * dy;
     float mist_integral = (abs(mist_b_dy) > 0.001)

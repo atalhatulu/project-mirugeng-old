@@ -70,9 +70,12 @@ void main() {
         return;
     }
 
+    bool far_layer = (kind <= 1u) && ((id & 1u) == 1u);
     vec3 box = (kind == 0u)
-        ? vec3(32.0, 22.0, 32.0)
-        : ((kind == 1u) ? vec3(34.0, 20.0, 34.0) : vec3(26.0, 14.0, 26.0));
+        ? (far_layer ? vec3(48.0, 28.0, 48.0) : vec3(24.0, 18.0, 24.0))
+        : ((kind == 1u)
+            ? (far_layer ? vec3(48.0, 26.0, 48.0) : vec3(24.0, 18.0, 24.0))
+            : vec3(26.0, 14.0, 26.0));
     float t = scene.wind_params.z;
     vec2 wind = scene.wind_params.xy;
 
@@ -81,17 +84,21 @@ void main() {
     bool is_leaf = false;
 
     if (kind == 0u) {
-        // Yağmur: hızlı düşüş + rüzgar eğimi
-        vel = vec3(wind.x * 0.65, -24.0 - r3 * 6.0, wind.y * 0.65);
+        // Yağmur: hızlı düşüş + rüzgarla eğilen ince yağmur çizgisi (2 derinlik katmanı)
+        float fall_spd = (far_layer ? 26.0 : 28.0) + r3 * 7.0;
+        vel = vec3(wind.x * 0.82, -fall_spd, wind.y * 0.82);
         v_kind = 0u;
-        v_tint = vec4(0.0);
+        v_tint = vec4(far_layer ? 0.65 : 1.0, r4, 0.0, 0.0);
     } else if (kind == 1u) {
-        // Kar: yavaş süzülüş + sinüzoidal salınım
-        float sway_x = sin(t * (1.2 + r3 * 0.8) + r0 * 12.0) * 0.75;
-        float sway_z = cos(t * (1.0 + r2 * 0.7) + r1 * 12.0) * 0.75;
-        vel = vec3(wind.x * 0.45 + sway_x, -2.1 - r3 * 1.1, wind.y * 0.45 + sway_z);
+        // Kar: çift-frekanslı 3B rüzgar girdabı + yumuşak süzülüş
+        float sway_x = sin(t * (1.1 + r3 * 0.8) + r0 * 14.0) * 0.85
+                     + cos(t * (2.3 + r4 * 0.6) + r2 * 9.0) * 0.35;
+        float sway_z = cos(t * (0.95 + r2 * 0.7) + r1 * 14.0) * 0.85
+                     + sin(t * (2.1 + r0 * 0.6) + r3 * 9.0) * 0.35;
+        float fall_s = (far_layer ? 1.85 : 1.55) + r3 * 0.95;
+        vel = vec3(wind.x * 0.58 + sway_x, -fall_s, wind.y * 0.58 + sway_z);
         v_kind = 1u;
-        v_tint = vec4(0.0);
+        v_tint = vec4(far_layer ? 0.75 : 1.0, r4, 0.0, t * (0.8 + r3 * 1.2) + r0 * 6.28);
     } else {
         // Ortam parçacıkları: rüzgarla süzülen polen, toz, buz zerresi ve düşen yapraklar
         is_leaf = (r4 < pc.origin_scale.y * 0.42);
@@ -151,11 +158,11 @@ void main() {
     if (kind == 0u) {
         float vel_len = length(vel);
         up_axis = (vel_len > 0.0001) ? (-vel / vel_len) : vec3(0.0, 1.0, 0.0);
-        half_w = 0.011;
-        half_h = 0.28 + r3 * 0.16;
+        half_w = far_layer ? (0.0072 + r4 * 0.0025) : (0.0040 + r4 * 0.0018);
+        half_h = far_layer ? (0.52 + r3 * 0.28) : (0.32 + r3 * 0.20);
     } else if (kind == 1u) {
         up_axis = normalize(cross(view_dir, right_axis));
-        float sz = 0.038 + r3 * 0.032;
+        float sz = far_layer ? (0.036 + r3 * 0.030) : (0.020 + r3 * 0.022);
         half_w = sz;
         half_h = sz;
     } else if (is_leaf) {
@@ -178,9 +185,10 @@ void main() {
 
     vec3 v_rel = rel_pos + right_axis * (q.x * half_w) + up_axis * (q.y * half_h);
     float dist = length(rel_pos);
-    float max_fade_d = (kind == 2u) ? 13.0 : 17.0;
-    float start_fade_d = (kind == 2u) ? 8.0 : 10.0;
-    float dist_fade = (1.0 - smoothstep(start_fade_d, max_fade_d, dist)) * smoothstep(0.65, 1.5, dist);
+    float max_fade_d = (kind == 2u) ? 13.0 : (far_layer ? 25.0 : 13.5);
+    float start_fade_d = (kind == 2u) ? 8.0 : (far_layer ? 15.0 : 7.5);
+    float near_cut = far_layer ? smoothstep(5.5, 9.5, dist) : smoothstep(1.15, 2.4, dist);
+    float dist_fade = (1.0 - smoothstep(start_fade_d, max_fade_d, dist)) * near_cut;
     v_alpha = dist_fade * clamp(intensity, 0.0, 1.0) * alt_fade;
 
     gl_Position = scene.view_proj * vec4(v_rel, 1.0);

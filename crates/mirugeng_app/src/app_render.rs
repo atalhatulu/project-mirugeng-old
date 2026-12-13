@@ -161,6 +161,9 @@ impl MirugengApp {
                 eye.y,
                 underwater,
             );
+            if self.weather.take_thunder_trigger() && !underwater {
+                self.audio.play(crate::audio::SoundId::Thunder);
+            }
             let cur_in_water = self.player.is_in_water();
             if cur_in_water && !self.prev_in_water {
                 self.audio.play(crate::audio::SoundId::SplashEnter);

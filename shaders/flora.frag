@@ -410,7 +410,7 @@ void main() {
     // Adaptif orman & vadi sisi + Rayleigh/Mie güneş in-scattering (voxel_mesh.frag ile %100 uyumlu!)
     float time = scene.cam_pos_time.w;
     float twilight_mist = smoothstep(-0.14, 0.06, sun_dir.y) * (1.0 - smoothstep(0.16, 0.48, sun_dir.y));
-    float mist_boost = 1.0 + twilight_mist * 0.45 + scene.weather_params.x * 0.45;
+    float mist_boost = 1.0 + twilight_mist * 0.45 + scene.weather_params.x * 0.68 + scene.weather_params.y * 0.78;
     vec2 mist_drift = vec2(time * 0.022, -time * 0.014);
     float mist_wisp = 0.70
         + 0.36 * noise2(v_world_pos.xz * 0.0085 + mist_drift)

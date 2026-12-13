@@ -52,10 +52,11 @@ pub enum SoundId {
     SplashExit = 18,
     UiClick = 19,
     UiOpen = 20,
+    Thunder = 21,
 }
 
 impl SoundId {
-    pub const COUNT: usize = 21;
+    pub const COUNT: usize = 22;
 
     pub const ALL: [SoundId; Self::COUNT] = [
         SoundId::FootstepGrass,
@@ -79,6 +80,7 @@ impl SoundId {
         SoundId::SplashExit,
         SoundId::UiClick,
         SoundId::UiOpen,
+        SoundId::Thunder,
     ];
 
     fn bus(self) -> AudioBus {
@@ -111,6 +113,7 @@ impl SoundId {
             SoundId::SplashExit => "splash_exit",
             SoundId::UiClick => "ui_click",
             SoundId::UiOpen => "ui_open",
+            SoundId::Thunder => "thunder",
         }
     }
 

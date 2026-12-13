@@ -32,26 +32,33 @@ void main() {
     float lightning = scene.wind_params.w;
 
     if (v_kind == 0u) {
-        // Yağmur çizgisi (lineer HDR, aşırı parlamasın)
+        // İnce, zarif, yarı-saydam yağmur damlası çizgisi (kaba beyaz çubuk yerine doğal su izi!)
         float edge_x = 1.0 - abs(v_uv.x * 2.0 - 1.0);
         float edge_y = sin(v_uv.y * 3.14159265);
-        float a = pow(edge_x, 1.6) * edge_y * v_alpha * 0.42;
+        float layer_mul = v_tint.x;
+        float a = pow(edge_x, 2.2) * pow(edge_y, 1.35) * v_alpha * (0.24 * layer_mul);
         if (a <= 0.004) {
             discard;
         }
-        vec3 col = mix(vec3(0.025, 0.042, 0.080), vec3(0.42, 0.54, 0.68), day_t);
-        col += vec3(0.45, 0.62, 0.95) * lightning * 0.75;
+        vec3 col = mix(vec3(0.03, 0.05, 0.09), vec3(0.46, 0.58, 0.70), day_t);
+        col = mix(col, vec3(0.68, 0.56, 0.48), sunset_t * 0.40);
+        col += vec3(0.55, 0.72, 1.0) * lightning * 0.85;
         out_color = vec4(col, a);
     } else if (v_kind == 1u) {
-        // Kar tanesi (lineer HDR)
+        // Hafif 6-köşeli kristal dokulu, yumuşak haleli kar tanesi
         vec2 d = v_uv * 2.0 - 1.0;
         float r2 = dot(d, d);
         if (r2 > 1.0) {
             discard;
         }
-        float soft = pow(1.0 - r2, 1.8);
-        float a = soft * v_alpha * 0.80;
-        vec3 col = mix(vec3(0.055, 0.078, 0.145), vec3(0.84, 0.89, 0.96), day_t);
+        float r = sqrt(r2);
+        float ang = atan(d.y, d.x) + v_tint.w;
+        float crystal = 0.78 + 0.22 * cos(6.0 * ang);
+        float soft = pow(clamp(1.0 - r / crystal, 0.0, 1.0), 1.55);
+        float core = exp(-r2 * 6.0) * 0.35;
+        float a = clamp(soft + core, 0.0, 1.0) * v_alpha * (0.76 * v_tint.x);
+        vec3 col = mix(vec3(0.07, 0.10, 0.18), vec3(0.86, 0.92, 0.99), day_t);
+        col = mix(col, vec3(0.95, 0.78, 0.68), sunset_t * 0.30);
         col += vec3(0.45, 0.62, 0.95) * lightning * 0.45;
         out_color = vec4(col, a);
     } else if (v_kind == 2u) {

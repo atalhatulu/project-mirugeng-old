@@ -494,7 +494,7 @@ impl VoxelMeshPipeline {
                         0,
                         bytemuck::bytes_of(&rain_push),
                     );
-                    ctx.device.cmd_draw(cmd, 6, 4096, 0, 0);
+                    ctx.device.cmd_draw(cmd, 6, 6144, 0, 0);
                 }
                 if has_snow {
                     let snow_push = MeshPushConstants {
@@ -508,7 +508,7 @@ impl VoxelMeshPipeline {
                         0,
                         bytemuck::bytes_of(&snow_push),
                     );
-                    ctx.device.cmd_draw(cmd, 6, 3072, 0, 0);
+                    ctx.device.cmd_draw(cmd, 6, 4096, 0, 0);
                 }
                 if has_ambient {
                     let ambient_push = MeshPushConstants {
