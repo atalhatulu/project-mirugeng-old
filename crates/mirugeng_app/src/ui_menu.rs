@@ -51,6 +51,11 @@ pub struct MenuViewState<'a> {
     pub sfx_volume: f32,
     pub ambience_volume: f32,
     pub hovered_idx: Option<usize>,
+    pub fps: f32,
+    pub cpu_pct: f32,
+    pub gpu_pct: Option<u32>,
+    pub ram_mb: f32,
+    pub vram_mb: f32,
 }
 
 pub struct HudViewState<'a> {
@@ -78,6 +83,10 @@ pub struct HudViewState<'a> {
     pub weather_label: &'a str,
     pub biome_label: &'a str,
     pub discovery_label: Option<&'a str>,
+    pub cpu_pct: f32,
+    pub gpu_pct: Option<u32>,
+    pub ram_mb: f32,
+    pub hw_vram_mb: Option<f32>,
 }
 
 pub fn menu_hit_test(px: f32, py: f32, ext_w: u32, ext_h: u32) -> Option<usize> {
@@ -119,15 +128,15 @@ fn format_lod_range_label(lod: usize, r: i32) -> String {
 }
 
 pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
-    let subtitle = match st.tab {
-        1 => "LOD 0..9 SINIRLARI (SOL:+  SAG:-)",
-        2 => "SIS, CHUNK VE DUNYA (SOL:+  SAG:-)",
-        3 => "SES VE ORTAM MIKSERI (SOL:+  SAG:-)",
-        4 => "BULUT VE ATMOSFER AYARLARI (SOL:+  SAG:-)",
-        5 => "SISTEM VE VARLIK DEBUG (SOL:+  SAG:-)",
-        _ => "OYUN VE GORUNTU SECENEKLERI",
-    };
-    canvas.draw_panel_frame("MIRUGENG AYARLAR", Some(subtitle));
+    let gpu_s = st
+        .gpu_pct
+        .map(|g| format!("{g}%"))
+        .unwrap_or_else(|| "N/A".to_string());
+    let sys_sub = format!(
+        "FPS:{:.0} | CPU:{:.0}% | GPU:{} | RAM:{:.0}MB | VRAM:{:.0}MB",
+        st.fps, st.cpu_pct, gpu_s, st.ram_mb, st.vram_mb
+    );
+    canvas.draw_panel_frame("MIRUGENG AYARLAR", Some(&sys_sub));
 
     // 6 Üst Sekme: GENEL | LOD | SIS/CHK | SES | BULUT | DEBUG
     let tabs = [
@@ -475,21 +484,29 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     };
     let lv = &h.stats.lod_voxels;
     let lod_row0 = format!(
-        "KUP L0:{} L1:{} L2:{} L3:{} L4:{}",
+        "KUP L0:{} L1:{} L2:{} L3:{}",
         fmt_cubes(lv[0]),
         fmt_cubes(lv[1]),
         fmt_cubes(lv[2]),
         fmt_cubes(lv[3]),
-        fmt_cubes(lv[4]),
     );
-    let lod_row1 = format!(
-        "    L5:{} L6:{} L7:{} L8:{} L9:{}",
-        fmt_cubes(lv[5]),
-        fmt_cubes(lv[6]),
-        fmt_cubes(lv[7]),
-        fmt_cubes(lv[8]),
-        fmt_cubes(lv[9]),
+    let gpu_pct_str = h
+        .gpu_pct
+        .map(|g| format!("{g}%"))
+        .unwrap_or_else(|| "N/A".to_string());
+    let vram_disp = h.hw_vram_mb.unwrap_or(h.stats.vram_total_mb);
+    let sys_row = format!(
+        "SYS CPU:{:.0}% GPU:{} RAM:{:.0}MB VRAM:{:.0}MB",
+        h.cpu_pct, gpu_pct_str, h.ram_mb, vram_disp
     );
+    let max_load = h.cpu_pct.max(h.gpu_pct.unwrap_or(0) as f32);
+    let sys_col = if max_load >= 85.0 {
+        HUD_RED
+    } else if max_load >= 65.0 {
+        HUD_GOLD
+    } else {
+        HUD_GREEN
+    };
 
     canvas.clear();
     canvas.draw_line(0, &l0, HUD_GOLD);
@@ -509,7 +526,7 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     canvas.fill_rect(6, 106, 500, 14, HUD_BG);
     canvas.draw_text_at(10, 110, &lod_row0, HUD_CYAN, 1);
     canvas.fill_rect(6, 122, 500, 14, HUD_BG);
-    canvas.draw_text_at(10, 126, &lod_row1, HUD_CYAN, 1);
+    canvas.draw_text_at(10, 126, &sys_row, sys_col, 1);
 
     let gpu_row = format!(
         "GPU:{:.1} SH:{:.1} TR:{:.1} FL:{:.1} WT:{:.1} CL:{:.1} PT:{:.1}",
@@ -536,13 +553,16 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
 }
 
 /// `F1` tuşuyla açılan canlı GPU zamanlama (ms & %) + sistem bazlı VRAM/RAM (MB) profil paneli.
-pub fn draw_profiler_overlay(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>, ram_mb: f32) {
+pub fn draw_profiler_overlay(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     canvas.clear();
     let gpu_tot = h.stats.gpu_ms_total.max(0.05);
-    let gpu_max_fps = (1000.0 / gpu_tot).min(9999.0);
+    let gpu_pct_s = h
+        .gpu_pct
+        .map(|g| format!("{g}%"))
+        .unwrap_or_else(|| "N/A".to_string());
     let sub = format!(
-        "FPS:{:.0} | GPU KAPASITE:{:.0} FPS | KARE:{:.1}MS | F1:KAPAT",
-        h.fps, gpu_max_fps, h.frame_ms
+        "FPS:{:.0} | CPU:{:.0}% | GPU:{} | RAM:{:.0}MB | F1:KAPAT",
+        h.fps, h.cpu_pct, gpu_pct_s, h.ram_mb
     );
     canvas.draw_panel_frame("CANLI PERFORMANS & BELLEK PROFILI (F1)", Some(&sub));
 
@@ -583,16 +603,18 @@ pub fn draw_profiler_overlay(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>, 
     // 2. Sistem Bazli VRAM & CPU RAM (MB)
     canvas.fill_rect(14, 222, 484, 174, HUD_BG);
     canvas.draw_rect_border(14, 222, 484, 174, 1, HUD_BORDER);
-    canvas.draw_text_at(
-        22,
-        228,
-        &format!(
+    let mem_hdr = if let Some(hw) = h.hw_vram_mb {
+        format!(
+            "BELLEK (VRAM:{:.0}MB HW:{:.0}MB | RAM:{:.0}MB)",
+            h.stats.vram_total_mb, hw, h.ram_mb
+        )
+    } else {
+        format!(
             "BELLEK DAGILIMI (VRAM: {:.1} MB | CPU RAM: {:.0} MB)",
-            h.stats.vram_total_mb, ram_mb
-        ),
-        HUD_CYAN,
-        1,
-    );
+            h.stats.vram_total_mb, h.ram_mb
+        )
+    };
+    canvas.draw_text_at(22, 228, &mem_hdr, HUD_CYAN, 1);
     let terrain_lbl = format!(
         "{:.1} / {:.0} MB",
         h.stats.vram_terrain_used_mb, h.stats.vram_terrain_alloc_mb
@@ -604,7 +626,7 @@ pub fn draw_profiler_overlay(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>, 
         ("HDR + DEPTH + SU KIRILMA", format!("{:.1} MB", h.stats.vram_hdr_water_mb), HUD_CYAN),
         ("BULUT + BLOOM + POST + HIZ", format!("{:.1} MB", h.stats.vram_cloud_post_mb), HUD_WHITE),
         ("DOKU + ATLAS + STAGING", format!("{:.1} MB", h.stats.vram_textures_mb), HUD_WHITE),
-        ("ISLEM CPU RAM (RSS)", format!("{:.1} MB", ram_mb), HUD_GOLD),
+        ("ISLEM CPU RAM (RSS)", format!("{:.1} MB", h.ram_mb), HUD_GOLD),
     ];
     for (i, (label, val, col)) in mem_rows.iter().enumerate() {
         let y = 248 + i * 20;

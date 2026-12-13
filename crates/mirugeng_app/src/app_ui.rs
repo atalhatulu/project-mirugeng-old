@@ -190,6 +190,7 @@ impl MirugengApp {
         }
     }
     pub(crate) fn refresh_menu(&mut self) {
+        self.sys_mon.poll();
         let phase = self.sun_phase_label();
         let view_mode_label = if self.random_face_colors {
             "BLOK RENK (C)"
@@ -232,6 +233,11 @@ impl MirugengApp {
             sfx_volume: self.audio.sfx_volume,
             ambience_volume: self.audio.ambience_volume,
             hovered_idx: self.hovered_menu_idx,
+            fps: self.current_fps,
+            cpu_pct: self.sys_mon.cpu_pct,
+            gpu_pct: self.sys_mon.gpu_pct,
+            ram_mb: self.sys_mon.ram_mb,
+            vram_mb: self.sys_mon.hw_vram_mb.unwrap_or(self.last_stats.vram_total_mb),
         };
         draw_pause_menu(&mut self.hud_canvas, &view);
         if let Some(state) = self.render.as_mut() {
@@ -581,6 +587,7 @@ impl MirugengApp {
             .as_ref()
             .filter(|(_, t)| t.elapsed().as_secs_f32() < 4.5)
             .map(|(lbl, _)| lbl.as_str());
+        self.sys_mon.poll();
         let view = HudViewState {
             seed: self.seed,
             fps: self.current_fps,
@@ -606,6 +613,10 @@ impl MirugengApp {
             weather_label: self.weather.mode.label(),
             biome_label: weather::biome_label(self.weather.active_biome),
             discovery_label,
+            cpu_pct: self.sys_mon.cpu_pct,
+            gpu_pct: self.sys_mon.gpu_pct,
+            ram_mb: self.sys_mon.ram_mb,
+            hw_vram_mb: self.sys_mon.hw_vram_mb,
         };
         draw_debug_hud(&mut self.hud_canvas, &view);
         if let Some((ref label, accent)) = self.look_label {
@@ -624,6 +635,7 @@ impl MirugengApp {
     }
 
     pub(crate) fn refresh_profiler(&mut self, extent_w: u32, extent_h: u32) {
+        self.sys_mon.poll();
         let mode_label = if self.player.fly_mode { "FLY" } else { "WALK" };
         let view = HudViewState {
             seed: self.seed,
@@ -650,9 +662,12 @@ impl MirugengApp {
             weather_label: self.weather.mode.label(),
             biome_label: weather::biome_label(self.weather.active_biome),
             discovery_label: None,
+            cpu_pct: self.sys_mon.cpu_pct,
+            gpu_pct: self.sys_mon.gpu_pct,
+            ram_mb: self.sys_mon.ram_mb,
+            hw_vram_mb: self.sys_mon.hw_vram_mb,
         };
-        let ram_mb = read_process_ram_mb();
-        crate::ui_menu::draw_profiler_overlay(&mut self.hud_canvas, &view, ram_mb);
+        crate::ui_menu::draw_profiler_overlay(&mut self.hud_canvas, &view);
         if let Some(state) = self.render.as_mut() {
             state.pipeline.update_hud(self.hud_canvas.as_bytes());
         }
@@ -680,6 +695,100 @@ impl MirugengApp {
         }
         self.map_dirty = false;
     }
+}
+
+/// Linux `/proc` + `/sys/class/drm` üzerinden düşük maliyetli (0.5 sn aralıklı) CPU%, GPU%, RAM ve VRAM ölçer.
+pub(crate) struct SystemMonitor {
+    pub cpu_pct: f32,
+    pub gpu_pct: Option<u32>,
+    pub ram_mb: f32,
+    pub hw_vram_mb: Option<f32>,
+    prev_cpu_total: u64,
+    prev_cpu_idle: u64,
+    gpu_busy_path: Option<std::path::PathBuf>,
+    vram_used_path: Option<std::path::PathBuf>,
+    last_poll: std::time::Instant,
+    initialized: bool,
+}
+
+impl SystemMonitor {
+    pub(crate) fn new() -> Self {
+        let mut gpu_busy_path = None;
+        let mut vram_used_path = None;
+        for card in 0..8 {
+            let base = format!("/sys/class/drm/card{card}/device");
+            let busy = std::path::PathBuf::from(format!("{base}/gpu_busy_percent"));
+            if gpu_busy_path.is_none() && busy.exists() {
+                gpu_busy_path = Some(busy);
+            }
+            let vram = std::path::PathBuf::from(format!("{base}/mem_info_vram_used"));
+            if vram_used_path.is_none() && vram.exists() {
+                vram_used_path = Some(vram);
+            }
+        }
+        let (prev_cpu_total, prev_cpu_idle) = read_cpu_jiffies().unwrap_or((0, 0));
+        Self {
+            cpu_pct: 0.0,
+            gpu_pct: None,
+            ram_mb: read_process_ram_mb(),
+            hw_vram_mb: None,
+            prev_cpu_total,
+            prev_cpu_idle,
+            gpu_busy_path,
+            vram_used_path,
+            last_poll: std::time::Instant::now(),
+            initialized: false,
+        }
+    }
+
+    pub(crate) fn poll(&mut self) {
+        if self.initialized && self.last_poll.elapsed().as_secs_f32() < 0.45 {
+            return;
+        }
+        self.last_poll = std::time::Instant::now();
+        self.initialized = true;
+        self.ram_mb = read_process_ram_mb();
+        if let Some((total, idle)) = read_cpu_jiffies() {
+            let dt = total.saturating_sub(self.prev_cpu_total);
+            let di = idle.saturating_sub(self.prev_cpu_idle);
+            if dt > 0 {
+                let busy = dt.saturating_sub(di) as f32;
+                self.cpu_pct = ((busy / dt as f32) * 100.0).clamp(0.0, 100.0);
+            }
+            self.prev_cpu_total = total;
+            self.prev_cpu_idle = idle;
+        }
+        if let Some(ref p) = self.gpu_busy_path {
+            if let Ok(s) = std::fs::read_to_string(p) {
+                if let Ok(v) = s.trim().parse::<u32>() {
+                    self.gpu_pct = Some(v.min(100));
+                }
+            }
+        }
+        if let Some(ref p) = self.vram_used_path {
+            if let Ok(s) = std::fs::read_to_string(p) {
+                if let Ok(bytes) = s.trim().parse::<u64>() {
+                    self.hw_vram_mb = Some(bytes as f32 / (1024.0 * 1024.0));
+                }
+            }
+        }
+    }
+}
+
+fn read_cpu_jiffies() -> Option<(u64, u64)> {
+    let text = std::fs::read_to_string("/proc/stat").ok()?;
+    let first = text.lines().next()?;
+    let mut parts = first.split_whitespace();
+    if parts.next()? != "cpu" {
+        return None;
+    }
+    let vals: Vec<u64> = parts.filter_map(|s| s.parse::<u64>().ok()).collect();
+    if vals.len() < 4 {
+        return None;
+    }
+    let idle = vals[3].saturating_add(*vals.get(4).unwrap_or(&0));
+    let total: u64 = vals.iter().copied().sum();
+    Some((total, idle))
 }
 
 /// Linux `/proc/self/statm` üzerinden aktif işlemin gerçek fiziksel bellek (RSS, MB) kullanımını okur.
