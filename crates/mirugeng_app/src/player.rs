@@ -3,9 +3,7 @@
 use std::collections::HashSet;
 
 use glam::{DVec3, Mat4, Vec3};
-use mirugeng_voxel::{
-    sample_landscape_height_m, EditableMicroWorld, LANDSCAPE_WATER_Y_M, MICRO_VOXEL_M,
-};
+use mirugeng_voxel::{LANDSCAPE_WATER_Y_M, MICRO_VOXEL_M};
 use winit::keyboard::KeyCode;
 
 const PLAYER_HEIGHT: f32 = 1.95;
@@ -111,7 +109,7 @@ impl PlayerController {
     }
 
     #[inline]
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn water_splash_intensity(&self) -> f32 {
         (self.water_splash_timer / 0.45).clamp(0.0, 1.0)
     }
@@ -260,18 +258,6 @@ impl PlayerController {
         }
     }
 
-    #[allow(dead_code)]
-    pub fn update(&mut self, dt: f32, keys: &HashSet<KeyCode>, world: &EditableMicroWorld) {
-        let seed = world.seed();
-        self.update_with_terrain_queries_f64(
-            dt,
-            keys,
-            |p| world.is_solid_at_f64(p),
-            |p| world.is_water_at(p),
-            |x, z| sample_landscape_height_m(x, z, seed),
-        );
-    }
-
     #[cfg(test)]
     pub fn update_with_queries<F: Fn(Vec3) -> bool, W: Fn(Vec3) -> bool>(
         &mut self,
@@ -289,7 +275,7 @@ impl PlayerController {
         );
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn update_with_terrain_queries<
         F: Fn(Vec3) -> bool,
         W: Fn(Vec3) -> bool,

@@ -630,7 +630,7 @@ pub fn generate_landscape_chunk_ex(
     });
 
     // Yakın LOD 0..3 ağaçları GPU-instanced flora'dan çizilir; uzak LOD 4..6 (2..8 m) ormanları araziye pişirilir!
-    let distant_terrain_trees = voxel_m >= 1.95 && voxel_m <= 8.5;
+    let distant_terrain_trees = (1.95..=8.5).contains(&voxel_m);
     let sky_margin = if ENABLE_FLORA_AND_TREES && (ENABLE_TERRAIN_TREES || distant_terrain_trees) {
         22.0
     } else if ENABLE_FLORA_AND_TREES && voxel_m <= 0.30 {
@@ -948,8 +948,6 @@ pub fn generate_landscape_chunk_ex(
                             }
                         } else if biome_c == BiomeId::Desert || biome_c == BiomeId::Badlands {
                             material::RED_SANDSTONE
-                        } else if biome_c == BiomeId::Volcanic {
-                            material::BASALT
                         } else {
                             material::DIRT
                         };
@@ -1435,7 +1433,7 @@ mod tests {
             compute_column_map(&mut right, 11, -4, vox_m, seed);
             for lz in 0..PADDED_SIZE {
                 let l_inner = left.heights[32 + lz * PADDED_SIZE];
-                let r_pad = right.heights[0 + lz * PADDED_SIZE];
+                let r_pad = right.heights[lz * PADDED_SIZE];
                 assert!(
                     (l_inner - r_pad).abs() < 1e-4,
                     "vox_m={vox_m} lz={lz} sinir (32 vs 0) uyusmali: {l_inner} vs {r_pad}"
@@ -1569,7 +1567,7 @@ mod tests {
             compute_column_map(&mut south, 7, -2, vox_m, seed);
             for lx in 0..PADDED_SIZE {
                 let s_l33 = left.slopes[lx + 33 * PADDED_SIZE];
-                let s_s1 = south.slopes[lx + 1 * PADDED_SIZE];
+                let s_s1 = south.slopes[lx + PADDED_SIZE];
                 assert!(
                     (s_l33 - s_s1).abs() < 1e-4,
                     "vox_m={vox_m} lx={lx} Z kenar egimi (33 vs 1) esit olmali: {s_l33} vs {s_s1}"

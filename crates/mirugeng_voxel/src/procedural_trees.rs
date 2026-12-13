@@ -826,7 +826,7 @@ pub fn build_tree_skeleton(kind: ProcTreeKind, tree_seed: u64, voxel_m: f32) -> 
                                     + side_w * ((rng_f32(&mut rng) - 0.5) * 0.75)
                                     + tw_dir * (rng_f32(&mut rng) * 0.25);
                                 let drop_len = 1.8 + rng_f32(&mut rng) * 2.4;
-                                let strand_seed = 700 + (bi as i32) * 31 + (tw_i as i32) * 11 + st * 19;
+                                let strand_seed = 700 + (bi as i32) * 31 + tw_i * 11 + st * 19;
                                 willow_strands.push((anchor, drop_len, strand_seed));
                             }
                         }
@@ -845,7 +845,7 @@ pub fn build_tree_skeleton(kind: ProcTreeKind, tree_seed: u64, voxel_m: f32) -> 
                                 0.14,
                             );
                             if rng_f32(&mut rng) > 0.62 {
-                                let vine_seed = 900 + (bi as i32) * 29 + (tw_i as i32) * 17;
+                                let vine_seed = 900 + (bi as i32) * 29 + tw_i * 17;
                                 willow_strands.push((
                                     tw_tip + Vec3::Y * 0.1,
                                     1.8 + rng_f32(&mut rng) * 2.4,

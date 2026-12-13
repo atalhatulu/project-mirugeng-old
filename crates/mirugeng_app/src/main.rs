@@ -524,7 +524,7 @@ impl ApplicationHandler for MirugengApp {
         )
         .expect("VoxelMeshPipeline olusturulamadi");
         let atlas = get_or_build_atlas(self.seed);
-        pipeline.update_planet_atlas(&atlas.to_gpu_rgba32f());
+        pipeline.update_planet_atlas(atlas.to_gpu_rgba32f());
         // Bağımsız 7 tür × 3 atomik voksel LOD ağaç mesh atlasını (20/40/80 cm) tek seferde GPU'ya yükle
         let baked_trees = mirugeng_voxel::procedural_trees::bake_procedural_tree_lod_meshes();
         let tree_verts: Vec<mirugeng_render::flora::FloraVertex> = baked_trees

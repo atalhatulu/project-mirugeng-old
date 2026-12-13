@@ -1149,7 +1149,7 @@ impl InfiniteChunkStreamer {
                 if let Some(zc) = zoom_centers {
                     let prev_zc = self.last_zoom_centers;
                     for lod in 0..3 {
-                        if quality_changed || underground_changed || prev_zc.map_or(true, |p| p[lod] != zc[lod]) {
+                        if quality_changed || underground_changed || prev_zc.is_none_or(|p| p[lod] != zc[lod]) {
                             enqueue_box(lod, zc[lod], quality.min(1), false);
                         }
                     }

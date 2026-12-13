@@ -633,7 +633,7 @@ impl PlanetAtlas {
             let v = (y as f32 + 0.5) / ATLAS_H as f32;
             let lat_deg = ((0.5 - v) * 180.0).abs();
             // 0-30° Alize (Doğu->Batı: dir=-1), 30-60° Batı rüzgarları (Batı->Doğu: dir=+1), 60-90° Kutup (Doğu->Batı: dir=-1)
-            let wind_dir: i32 = if lat_deg < 30.0 || lat_deg > 60.0 {
+            let wind_dir: i32 = if !(30.0..=60.0).contains(&lat_deg) {
                 -1
             } else {
                 1
@@ -691,13 +691,13 @@ impl PlanetAtlas {
         let spawn_ax = ((spawn_u * ATLAS_W as f32) as usize).min(ATLAS_W - 1);
         let spawn_ay = ((spawn_v * ATLAS_H as f32) as usize).min(ATLAS_H - 1);
         let cur_h = base_elev_m[spawn_ay * ATLAS_W + spawn_ax];
-        if cur_h < 82.0 || cur_h > 360.0 {
+        if !(82.0..=360.0).contains(&cur_h) {
             let mut best_x = spawn_ax;
             let mut best_score = f32::NEG_INFINITY;
             for x in 0..ATLAS_W {
                 let idx = spawn_ay * ATLAS_W + x;
                 let h = base_elev_m[idx];
-                if h >= 85.0 && h <= 240.0 {
+                if (85.0..=240.0).contains(&h) {
                     // Ilıman/yeşil ova ve yakınında dağ manzarası olan en doğal nokta!
                     let m = moisture[idx];
                     let t = temp_base[idx];

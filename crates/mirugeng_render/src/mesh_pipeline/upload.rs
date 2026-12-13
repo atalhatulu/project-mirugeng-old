@@ -131,7 +131,7 @@ impl VoxelMeshPipeline {
             if take == 0 {
                 return;
             }
-            let (pad_xz, pad_y_top) = if (sp >= SPECIES_TREE_BASE && sp < SPECIES_PROP_BASE)
+            let (pad_xz, pad_y_top) = if (SPECIES_TREE_BASE..SPECIES_PROP_BASE).contains(&sp)
                 || matches!(
                     sp,
                     SPECIES_PINE
@@ -141,7 +141,7 @@ impl VoxelMeshPipeline {
                         | SPECIES_DISTANT_PINE
                 ) {
                 (14.0f32, 34.0f32)
-            } else if sp >= SPECIES_PROP_BASE && sp < SPECIES_OBJ_BASE {
+            } else if (SPECIES_PROP_BASE..SPECIES_OBJ_BASE).contains(&sp) {
                 (3.0f32, 6.0f32)
             } else if sp == SPECIES_BIRD {
                 (12.0f32, 6.0f32)
@@ -244,7 +244,6 @@ impl VoxelMeshPipeline {
     }
 
     /// Geriye dönük tam güncelleme yardımcısı (statik + dinamik birlikte).
-    #[allow(dead_code)]
     pub fn update_flora_instances(
         &mut self,
         anchor: DVec3,

@@ -177,7 +177,7 @@ impl VoxelMeshPipeline {
                             if cnt == 0 || !self.debug_cfg.species_visible(sp) {
                                 continue;
                             }
-                            let is_tree = sp >= SPECIES_TREE_BASE && sp < SPECIES_PROP_BASE;
+                            let is_tree = (SPECIES_TREE_BASE..SPECIES_PROP_BASE).contains(&sp);
                             if ci == 1 && !is_tree {
                                 continue;
                             }

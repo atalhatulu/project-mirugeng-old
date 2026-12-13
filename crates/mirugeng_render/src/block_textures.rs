@@ -201,7 +201,7 @@ fn gen_stone(base: [u8; 3], dark: [u8; 3], light: [u8; 3], moss: bool, seed: u32
             let strata = hash2d(x / 3, y, seed + 19);
             // Yatay taş katmanı kırılmaları
             let crack = ((y == 4 || y == 11) && hash2d(x, y, seed + 41) > 0.25)
-                || ((y == 7) && (x >= 5 && x <= 11));
+                || ((y == 7) && (5..=11).contains(&x));
             let mut px = if crack {
                 mix_rgb(base, dark, 0.65)
             } else if strata > 0.74 || r0 > 0.84 {
@@ -467,7 +467,7 @@ fn gen_crystal() -> Vec<u8> {
     for y in 0i32..16 {
         for x in 0i32..16 {
             let r = hash2d(x, y, 1511);
-            let facet = ((x + y) % 5 == 0) || ((x as i32 - y as i32).abs() == 5);
+            let facet = ((x + y) % 5 == 0) || ((x - y).abs() == 5);
             let px = if facet {
                 rgb_u8(210.0, 248.0, 255.0)
             } else {
@@ -802,7 +802,7 @@ mod tests {
             assert_eq!(mips[1].len(), (8 * 8 * 4) as usize);
             assert_eq!(mips[2].len(), (4 * 4 * 4) as usize);
             assert_eq!(mips[3].len(), (2 * 2 * 4) as usize);
-            assert_eq!(mips[4].len(), (1 * 1 * 4) as usize);
+            assert_eq!(mips[4].len(), 4 as usize);
         }
 
         // Çimen üst, çimen yan, taş, meşe kabuğu ve yaprakların düz tek renk olmadığını doğrula

@@ -247,7 +247,7 @@ impl MirugengApp {
                                     self.seed = new_seed;
                                     let atlas = get_or_build_atlas(new_seed);
                                     if let Some(state) = self.render.as_mut() {
-                                        state.pipeline.update_planet_atlas(&atlas.to_gpu_rgba32f());
+                                        state.pipeline.update_planet_atlas(atlas.to_gpu_rgba32f());
                                     }
                                     self.pending_world_rebuild = true;
                                     self.genesis_active = true;

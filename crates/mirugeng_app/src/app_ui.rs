@@ -85,7 +85,7 @@ impl MirugengApp {
         self.seed = seed;
         let atlas = get_or_build_atlas(seed);
         if let Some(state) = self.render.as_mut() {
-            state.pipeline.update_planet_atlas(&atlas.to_gpu_rgba32f());
+            state.pipeline.update_planet_atlas(atlas.to_gpu_rgba32f());
         }
         let (scenic_feet, _) = find_scenic_spawn(seed);
         self.landing_target_xz = (scenic_feet.x, scenic_feet.z);
@@ -603,8 +603,6 @@ impl MirugengApp {
             wireframe: self.wireframe,
             cursor_locked: self.cursor_locked,
             greedy_ratio: self.greedy_ratio,
-            total_naive_quads: self.total_naive_quads,
-            total_greedy_quads: self.total_greedy_quads,
             vram_mb: self.vram_mb,
             weather_label: self.weather.mode.label(),
             biome_label: weather::biome_label(self.weather.active_biome),

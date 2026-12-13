@@ -224,9 +224,9 @@ impl VoxelMeshPipeline {
                     }
                     let is_vm = sp >= SPECIES_VM_BASE;
                     let is_creature_extra = sp >= SPECIES_CREATURE_BASE && !is_vm;
-                    let is_obj = sp >= SPECIES_OBJ_BASE && sp < SPECIES_CREATURE_BASE;
-                    let is_prop = sp >= SPECIES_PROP_BASE && sp < SPECIES_OBJ_BASE;
-                    let is_tree = sp >= SPECIES_TREE_BASE && sp < SPECIES_PROP_BASE;
+                    let is_obj = (SPECIES_OBJ_BASE..SPECIES_CREATURE_BASE).contains(&sp);
+                    let is_prop = (SPECIES_PROP_BASE..SPECIES_OBJ_BASE).contains(&sp);
+                    let is_tree = (SPECIES_TREE_BASE..SPECIES_PROP_BASE).contains(&sp);
                     let fade_dist = if is_obj {
                         1200.0
                     } else if is_vm {

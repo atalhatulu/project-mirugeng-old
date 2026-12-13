@@ -91,7 +91,7 @@ pub fn start_menu_hit_test(
                     return Some(i);
                 }
             }
-            if ly >= 406 && ly < 444 {
+            if (406..444).contains(&ly) {
                 return Some(6);
             }
             None

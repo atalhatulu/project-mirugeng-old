@@ -395,12 +395,9 @@ pub fn greedy_mesh_chunk_with_merge(
                     cols_x[y][z] |= 1u64 << x;
                     cols_y[x][z] |= 1u64 << y;
                     cols_z[x][y] |= 1u64 << z;
-                    if x >= 1
-                        && x <= GREEDY_CHUNK_SIZE
-                        && y >= 1
-                        && y <= GREEDY_CHUNK_SIZE
-                        && z >= 1
-                        && z <= GREEDY_CHUNK_SIZE
+                    if (1..=GREEDY_CHUNK_SIZE).contains(&x)
+                        && (1..=GREEDY_CHUNK_SIZE).contains(&y)
+                        && (1..=GREEDY_CHUNK_SIZE).contains(&z)
                     {
                         naive_solid_voxels += 1;
                     }
@@ -1243,7 +1240,7 @@ mod tests {
             let [r, g, b, _] = material_color_rgba(material::STONE, y_m, 0);
             let avg = (r as u32 + g as u32 + b as u32) / 3;
             assert!(
-                avg >= 115 && avg <= 165,
+                (115..=165).contains(&avg),
                 "STONE band {band} orta-acik okunabilir tonda olmali: [{r}, {g}, {b}]"
             );
             lumas.push(avg);

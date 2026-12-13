@@ -93,7 +93,7 @@ impl RenderDebugConfig {
             SPECIES_OAK, SPECIES_OBJ_BASE, SPECIES_PINE, SPECIES_PROP_BASE, SPECIES_RABBIT,
             SPECIES_TREE_BASE, SPECIES_TULIP_CLUSTER, SPECIES_VM_BASE,
         };
-        if sp >= SPECIES_VM_BASE || (sp >= SPECIES_OBJ_BASE && sp < SPECIES_CREATURE_BASE) {
+        if sp >= SPECIES_VM_BASE || (SPECIES_OBJ_BASE..SPECIES_CREATURE_BASE).contains(&sp) {
             return true;
         }
         if (SPECIES_TREE_BASE..SPECIES_PROP_BASE).contains(&sp)

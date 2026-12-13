@@ -17,10 +17,8 @@ const MAX_VOICES: usize = 24;
 const MASTER_HEADROOM: f32 = 0.78;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum AudioBus {
     Sfx,
-    Ambience,
     Ui,
 }
 
@@ -374,7 +372,6 @@ impl MixerState {
                 let sample = s0 + (s1 - s0) * frac;
                 let bus_g = match v.bus {
                     AudioBus::Sfx => sfx_g,
-                    AudioBus::Ambience => amb_g * duck_mult,
                     AudioBus::Ui => ui_g,
                 };
                 sum_l += sample * v.gain_l * bus_g;
@@ -489,7 +486,6 @@ impl AudioSystem {
     }
 
     /// Testler ve ses aygıtı olmayan ortamlar için sessiz örnek.
-    #[allow(dead_code)]
     pub fn disabled() -> Self {
         let sr = 44_100;
         Self {

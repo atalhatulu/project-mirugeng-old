@@ -367,12 +367,10 @@ impl CreatureSystem {
                 let step_z = (c.yaw.cos() * speed * dt) as f64;
                 let mut nx = c.pos.x + step_x;
                 let mut nz = c.pos.z + step_z;
-                if diorama {
-                    if nx.abs() > 27.5 || nz.abs() > 27.5 {
-                        c.target_yaw += std::f32::consts::PI * 0.85;
-                        nx = nx.clamp(-27.5, 27.5);
-                        nz = nz.clamp(-27.5, 27.5);
-                    }
+                if diorama && (nx.abs() > 27.5 || nz.abs() > 27.5) {
+                    c.target_yaw += std::f32::consts::PI * 0.85;
+                    nx = nx.clamp(-27.5, 27.5);
+                    nz = nz.clamp(-27.5, 27.5);
                 }
                 let next_h = sample_landscape_height_m(nx as f32, nz as f32, seed) as f64;
                 let valid_surface = if c.kind.is_aquatic() {
@@ -477,7 +475,7 @@ impl CreatureSystem {
             let t = (-b - disc.sqrt()).max(0.0);
             if t <= max_d && (-b + disc.sqrt()) >= 0.0 {
                 let dist = t as f32;
-                if best.map_or(true, |(_, bd, _)| dist < bd) {
+                if best.is_none_or(|(_, bd, _)| dist < bd) {
                     best = Some((idx, dist, origin + d * t));
                 }
             }

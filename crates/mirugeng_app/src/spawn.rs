@@ -112,7 +112,7 @@ pub fn find_scenic_spawn(seed: u64) -> (Vec3, Vec3) {
             let cx = gx as f32 * 16.0;
             let cz = gz as f32 * 16.0;
             let h = sample_landscape_height_m(cx, cz, seed);
-            if h < LANDSCAPE_WATER_Y_M + 3.0 || h > LANDSCAPE_WATER_Y_M + 32.0 {
+            if !(LANDSCAPE_WATER_Y_M + 3.0..=LANDSCAPE_WATER_Y_M + 32.0).contains(&h) {
                 continue;
             }
 
@@ -216,7 +216,7 @@ pub fn find_random_planet_spawn(seed: u64) -> Vec3 {
         let wx = ang.cos() * dist;
         let wz = ang.sin() * dist;
         let h = sample_landscape_height_m(wx, wz, seed);
-        if h >= LANDSCAPE_WATER_Y_M + 2.5 && h <= 320.0 {
+        if (LANDSCAPE_WATER_Y_M + 2.5..=320.0).contains(&h) {
             return Vec3::new(wx, h + 1.5, wz);
         }
     }

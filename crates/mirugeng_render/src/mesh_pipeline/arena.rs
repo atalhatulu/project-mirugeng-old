@@ -142,7 +142,6 @@ impl FreeListArena {
         }
     }
 
-    #[allow(dead_code)]
     pub(super) fn used_elements(&self) -> u32 {
         self.used
     }

@@ -389,7 +389,7 @@ impl WorldEffects {
             let t = (-b - disc.sqrt()).max(0.0);
             if t <= max_d && (-b + disc.sqrt()) >= 0.0 {
                 let dist = t as f32;
-                if best.map_or(true, |(_, bd, _)| dist < bd) {
+                if best.is_none_or(|(_, bd, _)| dist < bd) {
                     best = Some((idx, dist, drop.pos));
                 }
             }

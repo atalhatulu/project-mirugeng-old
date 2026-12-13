@@ -534,7 +534,7 @@ pub fn stamp_biome_prop(
                         }
                     }
                     BiomeProp::Campfire => {
-                        if dy <= 0.24 && r_xz >= 0.56 && r_xz <= 0.88 {
+                        if dy <= 0.24 && (0.56..=0.88).contains(&r_xz) {
                             // Taş çember (hafif aralıklı)
                             let ang = rz.atan2(rx);
                             if (ang * 5.0).sin() > -0.65 {
@@ -629,7 +629,7 @@ pub fn stamp_biome_prop(
                         let arch_dy = dy - 2.35;
                         let arch_r = (rx * rx + arch_dy * arch_dy).sqrt();
                         let in_arch =
-                            dy >= 2.20 && arch_r >= 1.32 && arch_r <= 2.15 && rz.abs() <= 0.48;
+                            dy >= 2.20 && (1.32..=2.15).contains(&arch_r) && rz.abs() <= 0.48;
                         let in_altar = dy > 0.36 && dy <= 0.92 && rx.abs() <= 0.38 && rz.abs() <= 0.38;
                         let in_crystal = dy > 0.92
                             && dy <= 1.48
@@ -656,14 +656,12 @@ pub fn stamp_biome_prop(
                             || rx.abs() >= 1.12
                             || rz.abs() >= 1.12;
                         let plank_gap = on_joist || ((rx * 3.8).sin() * (rz * 2.4).cos()) > -0.58;
-                        let in_deck = dy >= 2.15
-                            && dy <= 2.42
+                        let in_deck = (2.15..=2.42).contains(&dy)
                             && rx.abs() <= 1.55
                             && rz.abs() <= 1.55
                             && plank_gap;
                         // Korkuluklar doğrudan döşeme üstüne (dy = 2.42..2.86) ve köşe direklerine bağlanır
-                        let in_rail = dy >= 2.42
-                            && dy <= 2.86
+                        let in_rail = (2.42..=2.86).contains(&dy)
                             && ((rx.abs() >= 1.25 && rx.abs() <= 1.48 && rz.abs() <= 1.35)
                                 || (rz.abs() >= 1.25 && rz.abs() <= 1.48 && rx.abs() <= 1.35));
                         let brazier_r = (rx * rx + rz * rz).sqrt();
@@ -690,7 +688,7 @@ pub fn stamp_biome_prop(
                         let stem_r = 0.46 - (dy / 3.5).clamp(0.0, 1.0) * 0.14;
                         if dy <= 3.35 && sr <= stem_r {
                             material::BIRCH_WOOD
-                        } else if dy >= 2.68 && dy <= 4.55 {
+                        } else if (2.68..=4.55).contains(&dy) {
                             let cx = rx - 0.20;
                             let cr = (cx * cx + rz * rz).sqrt();
                             let ny = ((dy - 2.75) / 1.75).clamp(0.0, 1.0);
@@ -728,7 +726,7 @@ pub fn stamp_biome_prop(
                             }
                         } else if dy <= 3.95 && tr <= 0.26 {
                             material::WOOD
-                        } else if dy >= 3.35 && dy <= 4.65 {
+                        } else if (3.35..=4.65).contains(&dy) {
                             let fx = rx - 1.05;
                             let fz = rz;
                             let fr = (fx * fx + fz * fz).sqrt();
