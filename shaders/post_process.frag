@@ -27,25 +27,34 @@ float luma_srgb(vec3 c) {
     return dot(c, vec3(0.299, 0.587, 0.114));
 }
 
-// Stilize sinematik renk derecelendirme: soğuk safir gölgeler + sıcak altın ışıklar + dengeli doygunluk
-vec3 apply_stylized_grade(vec3 tm) {
-    float luma = dot(tm, vec3(0.2126, 0.7152, 0.0722));
+// Stilize sinematik renk derecelendirme (perceptual/sRGB uzayında):
+// soğuk safir gölgeler + sıcak altın ışıklar + dengeli doygunluk + gece korumalı S-eğrisi
+vec3 apply_stylized_grade(vec3 srgb) {
+    float day_t = pc.sun_screen.w;
+    float luma = dot(srgb, vec3(0.2126, 0.7152, 0.0722));
     // Aşırı doygun ham RGB (neon yeşil/turuncu) uçlarını yumuşatan akıllı canlılık (vibrance)
-    float max_c = max(tm.r, max(tm.g, tm.b));
-    float min_c = min(tm.r, min(tm.g, tm.b));
+    float max_c = max(srgb.r, max(srgb.g, srgb.b));
+    float min_c = min(srgb.r, min(srgb.g, srgb.b));
     float sat = max_c - min_c;
     float sat_scale = mix(1.06, 0.86, smoothstep(0.30, 0.75, sat));
-    vec3 c = mix(vec3(luma), tm, sat_scale);
+    vec3 c = max(mix(vec3(luma), srgb, sat_scale), vec3(0.0));
 
-    // Gölge / parlak alan ayrımı (split-toning): gölgelere serin gökyüzü, parlaklara sıcak altın saat
-    float sh_w = (1.0 - smoothstep(0.02, 0.36, luma)) * pc.sun_screen.w;
-    float hi_w = smoothstep(0.44, 0.95, luma) * pc.sun_screen.w;
-    c *= mix(vec3(1.0), vec3(0.93, 0.97, 1.06), sh_w * 0.42);
-    c *= mix(vec3(1.0), vec3(1.09, 1.01, 0.90), hi_w * 0.48);
+    // Gölge / parlak alan ayrımı (split-toning, perceptual sRGB eşikleriyle):
+    // gölgelere serin gökyüzü, parlaklara sıcak altın saat
+    float sh_w = (1.0 - smoothstep(0.04, 0.40, luma)) * day_t;
+    float hi_w = smoothstep(0.55, 0.95, luma) * day_t;
+    c *= mix(vec3(1.0), vec3(0.95, 0.98, 1.04), sh_w * 0.42);
+    c *= mix(vec3(1.0), vec3(1.06, 1.01, 0.94), hi_w * 0.46);
 
-    // Hafif filmik S-eğrisi kontrastı
-    vec3 s_curve = c * c * (3.0 - 2.0 * c);
-    return clamp(mix(c, s_curve, 0.16), 0.0, 1.0);
+    // Hafif filmik S-eğrisi kontrastı (gece gölge ezilmesini önlemek için day_t ile sönümlenir)
+    vec3 cc = clamp(c, 0.0, 1.0);
+    vec3 s_curve = cc * cc * (3.0 - 2.0 * cc);
+    float s_amt = mix(0.04, 0.16, day_t);
+    return clamp(mix(cc, s_curve, s_amt), 0.0, 1.0);
+}
+
+float ign_dither(vec2 frag_coord) {
+    return fract(52.9829189 * fract(dot(frag_coord, vec2(0.06711056, 0.00583715))));
 }
 
 // Su üstünde ağaç dallarından süzülen 12-adımlı ekran-uzayı radyal güneş ışınları (Volumetric God Rays)
@@ -60,14 +69,16 @@ vec3 above_water_god_rays(vec2 uv) {
         return vec3(0.0);
     }
     vec2 delta = (sun_uv - uv) * (0.72 / 12.0);
-    vec2 cur = uv;
+    float jitter = ign_dither(gl_FragCoord.xy);
+    vec2 cur = uv + delta * jitter;
     float decay = 1.0;
     vec3 shafts = vec3(0.0);
     for (int i = 0; i < 12; ++i) {
-        cur = clamp(cur + delta, vec2(0.002), vec2(0.998));
-        vec3 s = max(texture(aux_tex, cur).rgb, vec3(0.0));
+        vec2 sc = clamp(cur, vec2(0.002), vec2(0.998));
+        vec3 s = max(texture(aux_tex, sc).rgb, vec3(0.0));
         shafts += s * decay;
         decay *= 0.88;
+        cur += delta;
     }
     float radial = exp(-sd * 1.9) * smoothstep(1.35, 0.05, sd);
     float halo = exp(-sd * 3.0) * 0.12 + exp(-sd * 9.0) * 0.09;
@@ -78,8 +89,8 @@ vec3 above_water_god_rays(vec2 uv) {
 vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
     vec3 hdr = max(texture(src_tex, uv).rgb, vec3(0.0)) * exposure + bloom_and_rays;
     vec3 tm = aces_tonemap(hdr);
-    vec3 graded = apply_stylized_grade(tm);
-    return pow(graded, vec3(1.0 / 2.2));
+    vec3 srgb = pow(max(tm, vec3(0.0)), vec3(1.0 / 2.2));
+    return apply_stylized_grade(srgb);
 }
 
 float uw_hash21(vec2 p) {
@@ -181,8 +192,9 @@ vec3 sample_ldr_uw(vec2 uv, vec3 bloom_val, float exposure, vec3 uw_tint, vec3 u
         raw_hdr = vec3(mix(raw_hdr.r, r_ch, 0.55), raw_hdr.g, mix(raw_hdr.b, b_ch, 0.55));
     }
     vec3 hdr = (raw_hdr * exposure + bloom_val) * uw_tint + uw_add;
-    vec3 tm = apply_stylized_grade(aces_tonemap(hdr));
-    return pow(tm, vec3(1.0 / 2.2));
+    vec3 tm = aces_tonemap(hdr);
+    vec3 srgb = pow(max(tm, vec3(0.0)), vec3(1.0 / 2.2));
+    return apply_stylized_grade(srgb);
 }
 
 void main() {
@@ -203,7 +215,7 @@ void main() {
         // 1/4 çözünürlüklü Bloom ön-filtreleme (4 bilinear örnek = 16 piksel kutu + yumuşak eşik)
         float exposure = pc.params.y;
         float thresh = pc.params.w;
-        const float knee = 0.28;
+        const float knee = 0.20;
 
         vec3 c0 = min(max(texture(src_tex, v_uv + vec2(-1.0, -1.0) * ts).rgb, vec3(0.0)), vec3(14.0));
         vec3 c1 = min(max(texture(src_tex, v_uv + vec2( 1.0, -1.0) * ts).rgb, vec3(0.0)), vec3(14.0));
@@ -246,7 +258,9 @@ void main() {
     float uw_time = pc.underwater.z;
 
     vec2 base_uv = (uw_sub > 0.001) ? uw_refract_uv(v_uv, uw_depth, uw_time, uw_sub) : v_uv;
-    vec3 bloom_val = max(texture(aux_tex, base_uv).rgb, vec3(0.0)) * bloom_str;
+    vec3 bloom_val = (bloom_str > 0.0001)
+        ? max(texture(aux_tex, base_uv).rgb, vec3(0.0)) * bloom_str
+        : vec3(0.0);
     vec3 god_rays = (uw_sub > 0.001) ? vec3(0.0) : above_water_god_rays(base_uv);
     vec3 bloom_and_rays = bloom_val + god_rays;
 
@@ -275,19 +289,22 @@ void main() {
         uw_vig_col = mix(vec3(0.008, 0.045, 0.052), vec3(0.025, 0.165, 0.160), day_t * (1.0 - depth_frac * 0.55));
     }
 
-    vec3 rgbM = (uw_sub > 0.001)
-        ? sample_ldr_uw(base_uv, bloom_val, exposure, uw_tint, uw_add, 0.0)
-        : sample_ldr(base_uv, bloom_and_rays, exposure);
-
     vec2 dv = v_uv - vec2(0.5);
     float vig = 1.0 - dot(dv, dv) * pc.texel_fxaa.w;
 
     if (pc.texel_fxaa.z < 0.5) {
-        vec3 c_out = rgbM * vig;
+        vec3 rgb0 = (uw_sub > 0.001)
+            ? sample_ldr_uw(base_uv, bloom_val, exposure, uw_tint, uw_add, uw_sub)
+            : sample_ldr(base_uv, bloom_and_rays, exposure);
+        vec3 c_out = rgb0 * vig;
         if (uw_vig_mix > 0.001) c_out = mix(c_out, uw_vig_col, uw_vig_mix);
         out_color = vec4(c_out, 1.0);
         return;
     }
+
+    vec3 rgbM = (uw_sub > 0.001)
+        ? sample_ldr_uw(base_uv, bloom_val, exposure, uw_tint, uw_add, 0.0)
+        : sample_ldr(base_uv, bloom_and_rays, exposure);
 
     vec3 rgbN = (uw_sub > 0.001)
         ? sample_ldr_uw(base_uv + vec2(0.0, -ts.y), bloom_val, exposure, uw_tint, uw_add, 0.0)
@@ -313,8 +330,11 @@ void main() {
     float lumaRange = lumaMax - lumaMin;
 
     // Düz gökyüzü/arazi alanlarında erken çıkış (0 ekstra doku okuması)
-    if (lumaRange < max(0.0312, lumaMax * 0.125)) {
-        vec3 c_out = rgbM * vig;
+    if (lumaRange < max(0.052, lumaMax * 0.125)) {
+        vec3 c_base = (uw_sub > 0.001)
+            ? sample_ldr_uw(base_uv, bloom_val, exposure, uw_tint, uw_add, uw_sub)
+            : rgbM;
+        vec3 c_out = c_base * vig;
         if (uw_vig_mix > 0.001) c_out = mix(c_out, uw_vig_col, uw_vig_mix);
         out_color = vec4(c_out, 1.0);
         return;
@@ -369,7 +389,7 @@ void main() {
 
     float subpixC = clamp(abs((subpixA * (1.0 / 12.0)) - lumaM) * subpixRcpRange, 0.0, 1.0);
     float subpixD = ((-2.0 * subpixC) + 3.0) * (subpixC * subpixC);
-    float subpixBlend = subpixD * subpixD * 0.68;
+    float subpixBlend = subpixD * subpixD * 0.46;
 
     vec2 posB = base_uv;
     if (!horzSpan) posB.x += lengthSign * 0.5;

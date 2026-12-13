@@ -81,6 +81,14 @@ void main() {
         );
         normal = normalize(vec3(nx, ny, nz));
         ao = mix(0.84, 1.0, clamp(ny, 0.0, 1.0));
+        vec3 an = abs(normal);
+        if (an.y >= an.x && an.y >= an.z) {
+            face_n_id = (normal.y >= 0.0) ? 2u : 3u;
+        } else if (an.x >= an.z) {
+            face_n_id = (normal.x >= 0.0) ? 0u : 1u;
+        } else {
+            face_n_id = (normal.z >= 0.0) ? 4u : 5u;
+        }
     } else {
         float lx = float(in_packed0 & 0x3Fu);
         float ly = float((in_packed0 >> 6u) & 0x3Fu);

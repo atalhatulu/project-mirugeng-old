@@ -364,7 +364,7 @@ impl PostProcessResources {
             let day_t = ((sun_y + 0.10) / 0.34).clamp(0.0, 1.0);
             let sunset_t = ((sun_y + 0.16) / 0.24).clamp(0.0, 1.0)
                 * (1.0 - ((sun_y - 0.14) / 0.32).clamp(0.0, 1.0));
-            let mut exp_t = 1.38 * (1.0 - day_t) + 0.88 * day_t + sunset_t * 0.16 + overcast * 0.10 * day_t;
+            let mut exp_t = 1.56 * (1.0 - day_t) + 0.88 * day_t + sunset_t * 0.16 + overcast * 0.10 * day_t;
 
             let space_t = smoothstep01((cam_y - 8000.0) / 47000.0);
             exp_t = exp_t * (1.0 - space_t) + 0.96 * space_t;
@@ -373,7 +373,10 @@ impl PostProcessResources {
                 let cave_s = smoothstep01((cam_depth - 1.5) / 18.0);
                 exp_t = exp_t * (1.0 - cave_s) + 1.85 * cave_s;
             } else if cam_depth < -0.5 {
-                exp_t = exp_t.max(1.12);
+                let sub_s = smoothstep01((-cam_depth - 0.5) / 1.2);
+                let deep_s = smoothstep01((-cam_depth - 1.0).max(0.0) / 24.0);
+                let uw_floor = 1.12 + 0.26 * deep_s;
+                exp_t += (uw_floor - exp_t).max(0.0) * sub_s;
             }
             exp_t
         };
@@ -434,181 +437,228 @@ impl PostProcessResources {
             1.0 / b_ext.height.max(1) as f32,
         ];
         let bloom_str = if wireframe { 0.0 } else { 0.22 };
+        let day_t = sun_screen[3].clamp(0.0, 1.0);
+        let bloom_thresh = 1.00 + 0.26 * day_t;
         let fxaa_on = if wireframe { 0.0 } else { 1.0 };
         let vig_str = if wireframe { 0.0 } else { 0.14 };
 
         unsafe {
-            // 2.0 HDR color_target -> SHADER_READ_ONLY, bloom_a -> COLOR_ATTACHMENT
-            let b0 = [
-                vk::ImageMemoryBarrier2::default()
-                    .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-                    .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
-                    .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
-                    .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
-                    .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                    .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-                    .image(hdr_image)
-                    .subresource_range(color_sub),
-                vk::ImageMemoryBarrier2::default()
-                    .src_stage_mask(
-                        vk::PipelineStageFlags2::FRAGMENT_SHADER
-                            | vk::PipelineStageFlags2::TRANSFER
-                            | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
-                    )
-                    .src_access_mask(vk::AccessFlags2::empty())
-                    .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-                    .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
-                    .old_layout(vk::ImageLayout::UNDEFINED)
-                    .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                    .image(self.bloom_a.image)
-                    .subresource_range(color_sub),
-            ];
-            ctx.device.cmd_pipeline_barrier2(
-                cmd,
-                &vk::DependencyInfo::default().image_memory_barriers(&b0),
-            );
+            if wireframe {
+                // Wireframe modunda 3 Bloom geçişini tamamen atla; yalnızca final geçiş barrier'ını kur.
+                let b_wire = [
+                    vk::ImageMemoryBarrier2::default()
+                        .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                        .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                        .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                        .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
+                        .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                        .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                        .image(hdr_image)
+                        .subresource_range(color_sub),
+                    vk::ImageMemoryBarrier2::default()
+                        .src_stage_mask(
+                            vk::PipelineStageFlags2::FRAGMENT_SHADER
+                                | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                        )
+                        .src_access_mask(vk::AccessFlags2::empty())
+                        .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                        .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
+                        .old_layout(vk::ImageLayout::UNDEFINED)
+                        .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                        .image(self.bloom_a.image)
+                        .subresource_range(color_sub),
+                    vk::ImageMemoryBarrier2::default()
+                        .src_stage_mask(
+                            vk::PipelineStageFlags2::FRAGMENT_SHADER
+                                | vk::PipelineStageFlags2::TRANSFER
+                                | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                        )
+                        .src_access_mask(vk::AccessFlags2::empty())
+                        .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                        .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                        .old_layout(vk::ImageLayout::UNDEFINED)
+                        .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                        .image(self.post_target.image)
+                        .subresource_range(color_sub),
+                ];
+                ctx.device.cmd_pipeline_barrier2(
+                    cmd,
+                    &vk::DependencyInfo::default().image_memory_barriers(&b_wire),
+                );
+            } else {
+                // 2.0 HDR color_target -> SHADER_READ_ONLY, bloom_a -> COLOR_ATTACHMENT
+                let b0 = [
+                    vk::ImageMemoryBarrier2::default()
+                        .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                        .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                        .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                        .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
+                        .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                        .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                        .image(hdr_image)
+                        .subresource_range(color_sub),
+                    vk::ImageMemoryBarrier2::default()
+                        .src_stage_mask(
+                            vk::PipelineStageFlags2::FRAGMENT_SHADER
+                                | vk::PipelineStageFlags2::TRANSFER
+                                | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                        )
+                        .src_access_mask(vk::AccessFlags2::empty())
+                        .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                        .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                        .old_layout(vk::ImageLayout::UNDEFINED)
+                        .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                        .image(self.bloom_a.image)
+                        .subresource_range(color_sub),
+                ];
+                ctx.device.cmd_pipeline_barrier2(
+                    cmd,
+                    &vk::DependencyInfo::default().image_memory_barriers(&b0),
+                );
 
-            // 2.1 Mod 0: Bloom Downsample + Parlaklık Eşiği (>1.05) -> bloom_a
-            self.draw_fullscreen_pass(
-                ctx,
-                cmd,
-                self.bloom_a.view,
-                b_ext,
-                bloom_vp,
-                bloom_sc,
-                self.bloom_pipeline,
-                self.sets[0],
-                &PostPushConstants {
-                    params: [0.0, exposure, bloom_str, 1.05],
-                    texel_fxaa: [inv_full[0], inv_full[1], 0.0, 0.0],
-                    underwater: [0.0; 4],
-                    sun_screen: [0.0; 4],
-                },
-            );
+                // 2.1 Mod 0: Bloom Downsample + Dinamik Parlaklık Eşiği (gece 1.00 -> gündüz 1.26) -> bloom_a
+                self.draw_fullscreen_pass(
+                    ctx,
+                    cmd,
+                    self.bloom_a.view,
+                    b_ext,
+                    bloom_vp,
+                    bloom_sc,
+                    self.bloom_pipeline,
+                    self.sets[0],
+                    &PostPushConstants {
+                        params: [0.0, exposure, bloom_str, bloom_thresh],
+                        texel_fxaa: [inv_full[0], inv_full[1], 0.0, 0.0],
+                        underwater: [0.0; 4],
+                        sun_screen: [0.0; 4],
+                    },
+                );
 
-            // 2.2 bloom_a -> SHADER_READ_ONLY, bloom_b -> COLOR_ATTACHMENT
-            let b1 = [
-                vk::ImageMemoryBarrier2::default()
-                    .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-                    .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
-                    .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
-                    .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
-                    .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                    .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-                    .image(self.bloom_a.image)
-                    .subresource_range(color_sub),
-                vk::ImageMemoryBarrier2::default()
-                    .src_stage_mask(
-                        vk::PipelineStageFlags2::FRAGMENT_SHADER
-                            | vk::PipelineStageFlags2::TRANSFER
-                            | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
-                    )
-                    .src_access_mask(vk::AccessFlags2::empty())
-                    .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-                    .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
-                    .old_layout(vk::ImageLayout::UNDEFINED)
-                    .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                    .image(self.bloom_b.image)
-                    .subresource_range(color_sub),
-            ];
-            ctx.device.cmd_pipeline_barrier2(
-                cmd,
-                &vk::DependencyInfo::default().image_memory_barriers(&b1),
-            );
+                // 2.2 bloom_a -> SHADER_READ_ONLY, bloom_b -> COLOR_ATTACHMENT
+                let b1 = [
+                    vk::ImageMemoryBarrier2::default()
+                        .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                        .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                        .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                        .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
+                        .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                        .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                        .image(self.bloom_a.image)
+                        .subresource_range(color_sub),
+                    vk::ImageMemoryBarrier2::default()
+                        .src_stage_mask(
+                            vk::PipelineStageFlags2::FRAGMENT_SHADER
+                                | vk::PipelineStageFlags2::TRANSFER
+                                | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                        )
+                        .src_access_mask(vk::AccessFlags2::empty())
+                        .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                        .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                        .old_layout(vk::ImageLayout::UNDEFINED)
+                        .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                        .image(self.bloom_b.image)
+                        .subresource_range(color_sub),
+                ];
+                ctx.device.cmd_pipeline_barrier2(
+                    cmd,
+                    &vk::DependencyInfo::default().image_memory_barriers(&b1),
+                );
 
-            // Mod 1: Yatay Gauss Blur -> bloom_b
-            self.draw_fullscreen_pass(
-                ctx,
-                cmd,
-                self.bloom_b.view,
-                b_ext,
-                bloom_vp,
-                bloom_sc,
-                self.bloom_pipeline,
-                self.sets[1],
-                &PostPushConstants {
-                    params: [1.0, exposure, bloom_str, 1.05],
-                    texel_fxaa: [inv_bloom[0], inv_bloom[1], 0.0, 0.0],
-                    underwater: [0.0; 4],
-                    sun_screen: [0.0; 4],
-                },
-            );
+                // Mod 1: Yatay Gauss Blur -> bloom_b
+                self.draw_fullscreen_pass(
+                    ctx,
+                    cmd,
+                    self.bloom_b.view,
+                    b_ext,
+                    bloom_vp,
+                    bloom_sc,
+                    self.bloom_pipeline,
+                    self.sets[1],
+                    &PostPushConstants {
+                        params: [1.0, exposure, bloom_str, bloom_thresh],
+                        texel_fxaa: [inv_bloom[0], inv_bloom[1], 0.0, 0.0],
+                        underwater: [0.0; 4],
+                        sun_screen: [0.0; 4],
+                    },
+                );
 
-            // 2.3 bloom_b -> SHADER_READ_ONLY, bloom_a -> COLOR_ATTACHMENT
-            let b2 = [
-                vk::ImageMemoryBarrier2::default()
-                    .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-                    .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
-                    .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
-                    .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
-                    .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                    .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-                    .image(self.bloom_b.image)
-                    .subresource_range(color_sub),
-                vk::ImageMemoryBarrier2::default()
-                    .src_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
-                    .src_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
-                    .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-                    .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
-                    .old_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-                    .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                    .image(self.bloom_a.image)
-                    .subresource_range(color_sub),
-            ];
-            ctx.device.cmd_pipeline_barrier2(
-                cmd,
-                &vk::DependencyInfo::default().image_memory_barriers(&b2),
-            );
+                // 2.3 bloom_b -> SHADER_READ_ONLY, bloom_a -> COLOR_ATTACHMENT
+                let b2 = [
+                    vk::ImageMemoryBarrier2::default()
+                        .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                        .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                        .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                        .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
+                        .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                        .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                        .image(self.bloom_b.image)
+                        .subresource_range(color_sub),
+                    vk::ImageMemoryBarrier2::default()
+                        .src_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                        .src_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
+                        .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                        .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                        .old_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                        .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                        .image(self.bloom_a.image)
+                        .subresource_range(color_sub),
+                ];
+                ctx.device.cmd_pipeline_barrier2(
+                    cmd,
+                    &vk::DependencyInfo::default().image_memory_barriers(&b2),
+                );
 
-            // Mod 2: Dikey Gauss Blur -> bloom_a
-            self.draw_fullscreen_pass(
-                ctx,
-                cmd,
-                self.bloom_a.view,
-                b_ext,
-                bloom_vp,
-                bloom_sc,
-                self.bloom_pipeline,
-                self.sets[2],
-                &PostPushConstants {
-                    params: [2.0, exposure, bloom_str, 1.05],
-                    texel_fxaa: [inv_bloom[0], inv_bloom[1], 0.0, 0.0],
-                    underwater: [0.0; 4],
-                    sun_screen: [0.0; 4],
-                },
-            );
+                // Mod 2: Dikey Gauss Blur -> bloom_a
+                self.draw_fullscreen_pass(
+                    ctx,
+                    cmd,
+                    self.bloom_a.view,
+                    b_ext,
+                    bloom_vp,
+                    bloom_sc,
+                    self.bloom_pipeline,
+                    self.sets[2],
+                    &PostPushConstants {
+                        params: [2.0, exposure, bloom_str, bloom_thresh],
+                        texel_fxaa: [inv_bloom[0], inv_bloom[1], 0.0, 0.0],
+                        underwater: [0.0; 4],
+                        sun_screen: [0.0; 4],
+                    },
+                );
 
-            // 2.4 bloom_a -> SHADER_READ_ONLY, post_target -> COLOR_ATTACHMENT
-            let b3 = [
-                vk::ImageMemoryBarrier2::default()
-                    .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-                    .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
-                    .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
-                    .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
-                    .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                    .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-                    .image(self.bloom_a.image)
-                    .subresource_range(color_sub),
-                vk::ImageMemoryBarrier2::default()
-                    .src_stage_mask(
-                        vk::PipelineStageFlags2::FRAGMENT_SHADER
-                            | vk::PipelineStageFlags2::TRANSFER
-                            | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
-                    )
-                    .src_access_mask(vk::AccessFlags2::empty())
-                    .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-                    .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
-                    .old_layout(vk::ImageLayout::UNDEFINED)
-                    .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                    .image(self.post_target.image)
-                    .subresource_range(color_sub),
-            ];
-            ctx.device.cmd_pipeline_barrier2(
-                cmd,
-                &vk::DependencyInfo::default().image_memory_barriers(&b3),
-            );
+                // 2.4 bloom_a -> SHADER_READ_ONLY, post_target -> COLOR_ATTACHMENT
+                let b3 = [
+                    vk::ImageMemoryBarrier2::default()
+                        .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                        .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                        .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                        .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
+                        .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                        .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                        .image(self.bloom_a.image)
+                        .subresource_range(color_sub),
+                    vk::ImageMemoryBarrier2::default()
+                        .src_stage_mask(
+                            vk::PipelineStageFlags2::FRAGMENT_SHADER
+                                | vk::PipelineStageFlags2::TRANSFER
+                                | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                        )
+                        .src_access_mask(vk::AccessFlags2::empty())
+                        .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                        .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                        .old_layout(vk::ImageLayout::UNDEFINED)
+                        .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                        .image(self.post_target.image)
+                        .subresource_range(color_sub),
+                ];
+                ctx.device.cmd_pipeline_barrier2(
+                    cmd,
+                    &vk::DependencyInfo::default().image_memory_barriers(&b3),
+                );
+            }
 
-            // Mod 3: ACES Tonemap + Gamma 2.2 + Bloom + FXAA -> LDR post_target
+            // Mod 3: ACES Tonemap + Gamma 2.2 + Stylized Grade + Bloom + FXAA -> LDR post_target
+            let final_sun_screen = if wireframe { [0.0; 4] } else { sun_screen };
             self.draw_fullscreen_pass(
                 ctx,
                 cmd,
@@ -619,10 +669,10 @@ impl PostProcessResources {
                 self.final_pipeline,
                 self.sets[3],
                 &PostPushConstants {
-                    params: [3.0, exposure, bloom_str, 1.05],
+                    params: [3.0, exposure, bloom_str, bloom_thresh],
                     texel_fxaa: [inv_full[0], inv_full[1], fxaa_on, vig_str],
                     underwater,
-                    sun_screen,
+                    sun_screen: final_sun_screen,
                 },
             );
         }
