@@ -1023,30 +1023,22 @@ void main() {
             // Kırılmış su altı görüntüsü ile su gövdesinin fiziksel Beer-Lambert birleşimi
             vec3 refr_lit = underwater_bg * beer_t + water_body * (1.0 - beer_t);
 
-            // Kıyı/kaya dantelli köpüğü (gerçek derinlik şeritli dalga köpüğü!) + nehir beyaz suyu + whitecaps
-            float edge_foam = 1.0 - smoothstep(0.02, 0.26, vert_depth + (coast_n - 0.5) * 0.10);
-            float wave_band = sin(vert_depth * 6.8 - time * 2.5 + coast_n * 4.2) * 0.5 + 0.5;
-            float foam_noise = noise2(wp * 3.8 - w_drift * 0.35);
-            float foam_lace = noise2(wp * 11.5 - w_drift * 0.65);
-            float band_foam = smoothstep(0.42, 0.82, wave_band * 0.65 + foam_noise * 0.35 + foam_lace * 0.22 - 0.12)
-                            * depth_shore * (1.0 - smoothstep(0.85, 1.45, vert_depth));
-            float shore_foam = clamp(max(edge_foam * (0.68 + 0.32 * foam_lace), band_foam * 0.88), 0.0, 1.0);
-            float river_edge_foam = smoothstep(0.24, 0.74, shore * 1.25 + (noise2(vec2(f_uv.x * 2.2 - time * 4.4, f_uv.y * 5.5)) - 0.35) * 0.55) * river_t * smoothstep(0.06, 0.35, shore);
-            float wind_gust = smoothstep(4.2, 8.8, wind_spd);
+            // Yalnızca yağmur damlası ve sert fırtına rüzgarı tepelerinde çok hafif köpük (kıyı beyaz çerçevesi yok!)
+            float wind_gust = smoothstep(5.5, 10.5, wind_spd);
             float crest = smoothstep(
-                0.68,
-                0.90,
+                0.72,
+                0.92,
                 noise2(wp * 0.85 - w_drift * 0.75) * 0.6 + noise2(wp * 2.4 - w_drift * 1.1) * 0.4
             );
-            float whitecap = crest * wind_gust * (1.0 - smoothstep(120.0, 320.0, dist)) * 0.62;
-            float foam_mask = clamp(max(shore_foam, river_edge_foam * 0.92) + ripple_foam + whitecap, 0.0, 1.0);
-            vec3 foam_col = mix(vec3(0.14, 0.20, 0.28), vec3(0.98, 0.99, 1.00), day_t) * (0.58 + 0.42 * shadow);
+            float whitecap = crest * wind_gust * (1.0 - smoothstep(120.0, 320.0, dist)) * 0.42;
+            float foam_mask = clamp(ripple_foam * 0.55 + whitecap, 0.0, 1.0);
+            vec3 foam_col = mix(vec3(0.14, 0.20, 0.28), vec3(0.96, 0.98, 1.00), day_t) * (0.58 + 0.42 * shadow);
 
             // Kıyının tam ucunda yumuşak Fresnel sönümü -> kumla su arasında sert kenar yok!
-            float edge_fade = smoothstep(0.0, 0.14, vert_depth);
-            vec3 surf_lit = mix(refr_lit, refl_col, clamp(fresnel * 0.86 * edge_fade, 0.0, 0.90));
-            surf_lit += light_col * (spec_sparkle * 3.0 + spec_tight * 1.55 + spec_broad) * edge_fade;
-            surf_lit = mix(surf_lit, foam_col, foam_mask * 0.86);
+            float edge_fade = smoothstep(0.0, 0.22, vert_depth);
+            vec3 surf_lit = mix(refr_lit, refl_col, clamp(fresnel * 0.84 * edge_fade, 0.0, 0.88));
+            surf_lit += light_col * (spec_sparkle * 2.8 + spec_tight * 1.45 + spec_broad) * edge_fade;
+            surf_lit = mix(surf_lit, foam_col, foam_mask * 0.65);
 
             // Kırılmış arka plan zaten `refr_lit` içinde birleştirildiği için su üstünden tam opak (`1.0`) yazılır!
             float surf_alpha = 1.0;

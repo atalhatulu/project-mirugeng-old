@@ -672,85 +672,6 @@ std::thread_local! {
     static TL_LAKE_CELL: std::cell::RefCell<LakeCacheRing> = const {
         std::cell::RefCell::new(LakeCacheRing::empty())
     };
-    static TL_POND_CELL: std::cell::RefCell<LakeCacheRing> = const {
-        std::cell::RefCell::new(LakeCacheRing::empty())
-    };
-}
-
-/// Alçak-orta karalarda (65.5..210 m) sık ve doğal ova/orman göletleri (`160 m` hücre, `12..28 m` yarıçap).
-#[inline]
-fn sample_inland_pond_at(wx: f32, wz: f32, seed: u64) -> Option<(f32, f32, f32)> {
-    const POND_CELL_M: f32 = 160.0;
-    let gx = (wx / POND_CELL_M).floor() as i32;
-    let gz = (wz / POND_CELL_M).floor() as i32;
-    let wgen_pack = active_world_gen_config().pack();
-
-    let cell_info = TL_POND_CELL.with(|cell| {
-        let mut ring = cell.borrow_mut();
-        if let Some(slot) = ring
-            .slots
-            .iter()
-            .find(|c| c.seed == seed && c.wgen_pack == wgen_pack && c.gx == gx && c.gz == gz)
-        {
-            return slot.info;
-        }
-        let computed = (|| {
-            if hash2_seed(gx, gz, seed ^ 0x504F_4E44) < 0.42 {
-                return None;
-            }
-            let cx =
-                (gx as f32 + 0.24 + hash2_seed(gx, gz, seed ^ 0x504F_0001) * 0.52) * POND_CELL_M;
-            let cz =
-                (gz as f32 + 0.24 + hash2_seed(gx, gz, seed ^ 0x504F_0002) * 0.52) * POND_CELL_M;
-            let radius = 12.0 + hash2_seed(gx, gz, seed ^ 0x504F_0003) * 16.0;
-            let s_c = sample_planet_atlas_fast(cx, cz, seed);
-            if s_c.moisture <= 0.14 {
-                return None;
-            }
-            let rim_d = radius * 1.15;
-            let h_c = sample_unmodified_terrain_m(cx, cz, seed, false).0;
-            let h_n = sample_unmodified_terrain_m(cx, cz + rim_d, seed, false).0;
-            let h_s = sample_unmodified_terrain_m(cx, cz - rim_d, seed, false).0;
-            let h_e = sample_unmodified_terrain_m(cx + rim_d, cz, seed, false).0;
-            let h_w = sample_unmodified_terrain_m(cx - rim_d, cz, seed, false).0;
-            let rim_min = h_n.min(h_s).min(h_e).min(h_w);
-            let rim_max = h_n.max(h_s).max(h_e).max(h_w);
-            if !(65.5..=210.0).contains(&rim_min) || (rim_max - rim_min) > 10.5 {
-                return None;
-            }
-            if h_c > rim_min + 4.5 {
-                return None;
-            }
-            let pond_y = ((rim_min - 0.9).clamp(64.5, 206.0) * 2.0).floor() * 0.5;
-            let pond_depth = 2.4 + hash2_seed(gx, gz, seed ^ 0x504F_0005) * 3.0;
-            Some((cx, cz, radius, pond_y, pond_depth))
-        })();
-        let idx = ring.next_evict;
-        ring.next_evict = (idx + 1) % ring.slots.len();
-        ring.slots[idx] = CachedLakeCell {
-            seed,
-            wgen_pack,
-            gx,
-            gz,
-            info: computed,
-        };
-        computed
-    });
-
-    let (cx, cz, radius, pond_y, pond_depth) = cell_info?;
-    let dx = wx - cx;
-    let dz = wz - cz;
-    let d2 = dx * dx + dz * dz;
-    let max_r = radius * 1.48;
-    if d2 > max_r * max_r {
-        return None;
-    }
-    let shore_n = (fbm2(wx * 0.055, wz * 0.055, seed ^ 0x504F_0004, 2) - 0.5) * 0.28;
-    let r_norm = d2.sqrt() / radius + shore_n;
-    if r_norm >= 1.34 {
-        return None;
-    }
-    Some((pond_y, r_norm, pond_depth))
 }
 
 #[inline]
@@ -816,7 +737,8 @@ fn sample_mountain_lake_at(wx: f32, wz: f32, seed: u64) -> Option<(f32, f32, f32
                 return None;
             }
             let lake_y = ((rim_min - 1.5).clamp(72.0, 240.0) * 2.0).floor() * 0.5;
-            let lake_depth = 4.5 + hash2_seed(gx, gz, seed ^ 0x4C41_0005) * 6.5;
+            // Prosedürel maksimum derinlik: 3.5 m (sığ vadi gölü) .. 16.5 m (derin krater/buzul gölü)
+            let lake_depth = 3.5 + hash2_seed(gx, gz, seed ^ 0x4C41_0005).powf(1.35) * 13.0;
             Some((cx, cz, radius, lake_y, lake_depth))
         })();
         let idx = ring.next_evict;
@@ -835,17 +757,29 @@ fn sample_mountain_lake_at(wx: f32, wz: f32, seed: u64) -> Option<(f32, f32, f32
     let dx = wx - cx;
     let dz = wz - cz;
     let d2 = dx * dx + dz * dz;
-    let max_r = radius * 1.52;
+    let max_r = radius * 2.05;
     if d2 > max_r * max_r {
         return None;
     }
 
-    let shore_n = (fbm2(wx * 0.032, wz * 0.032, seed ^ 0x4C41_0004, 2) - 0.5) * 0.30;
-    let r_norm = d2.sqrt() / radius + shore_n;
+    // Daire yerine uzatılmış + güçlü domain-warped organik doğal göl formu (koylar, burunlar, kıvrımlı kıyı!)
+    let rot = hash2_seed(gx, gz, seed ^ 0x4C41_0006) * std::f32::consts::TAU;
+    let (sr, cr) = rot.sin_cos();
+    let aspect = 1.25 + hash2_seed(gx, gz, seed ^ 0x4C41_0007) * 0.85;
+    let lx = dx * cr - dz * sr;
+    let lz = (dx * sr + dz * cr) * aspect;
+    let warp_amp = radius * 0.52;
+    let wpx = (fbm2(wx * 0.014 + 3.1, wz * 0.014 - 7.4, seed ^ 0x4C41_0008, 3) - 0.5) * warp_amp;
+    let wpz = (fbm2(wx * 0.014 - 5.2, wz * 0.014 + 4.9, seed ^ 0x4C41_0009, 3) - 0.5) * warp_amp;
+    let warped_r = ((lx + wpx) * (lx + wpx) + (lz + wpz) * (lz + wpz)).sqrt() / radius;
+    let cove_n = (fbm2(wx * 0.036, wz * 0.036, seed ^ 0x4C41_0004, 2) - 0.5) * 0.36;
+    let r_norm = warped_r + cove_n;
     if r_norm >= 1.36 {
         return None;
     }
-    Some((lake_y, r_norm, lake_depth))
+    // Göl tabanında prosedürel derinlik varyasyonu (sığ kumsallar + derin çukurlar + taşlık sırtlar)
+    let bed_var = 0.55 + fbm2(wx * 0.022, wz * 0.022, seed ^ 0x4C41_000A, 3) * 0.75;
+    Some((lake_y, r_norm, (lake_depth * bed_var).clamp(1.8, 18.5)))
 }
 
 /// Arazi yüksekliği (m), nehir kanalı faktörü (`0.0..1.0`) ve yerel su seviyesi (`64..240 m`) döndürür.
@@ -868,18 +802,27 @@ pub(crate) fn sample_landscape_full_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
         && erosion > 0.42;
 
     if is_low_river || is_high_valley {
-        let rw_x = (fbm2(wx * 0.00028 + 11.4, wz * 0.00028 - 4.2, seed ^ 0x6611, 2) - 0.5) * 520.0;
-        let rw_z = (fbm2(wx * 0.00028 - 6.8, wz * 0.00028 + 9.5, seed ^ 0x6622, 2) - 0.5) * 520.0;
-        let river_f = fbm2((wx + rw_x) * 0.00025, (wz + rw_z) * 0.00025, seed ^ 0x7711, 3);
-        let flux_gain = (0.68 + s.river_flux * 1.35).clamp(0.68, 1.45);
+        let rw_x = (fbm2(wx * 0.00032 + 11.4, wz * 0.00032 - 4.2, seed ^ 0x6611, 2) - 0.5) * 440.0;
+        let rw_z = (fbm2(wx * 0.00032 - 6.8, wz * 0.00032 + 9.5, seed ^ 0x6622, 2) - 0.5) * 440.0;
+        let river_f = fbm2((wx + rw_x) * 0.00028, (wz + rw_z) * 0.00028, seed ^ 0x7711, 3);
+        let flux_gain = (0.72 + s.river_flux * 1.30).clamp(0.72, 1.48);
+        // Nehir boyunca bazı düz ovalarda genişleyerek doğal nehir gölü / menderes cebi oluşturur
+        let lake_swell = if is_low_river {
+            smoothstep_f32(0.58, 0.84, fbm2(wx * 0.0013 + 7.1, wz * 0.0013 - 2.9, seed ^ 0x7744, 2))
+                * smoothstep_f32(84.0, 68.0, h_macro)
+                * 0.028
+        } else {
+            0.0
+        };
         let delta_boost = if is_low_river {
             smoothstep_f32(74.0, 64.0, h_macro) * smoothstep_f32(0.10, 0.40, s.river_flux) * 0.020
         } else {
             0.0
         };
-        let river_half_w = (0.018 + s.river_flux * 0.014 + delta_boost).clamp(0.015, 0.048);
+        let river_half_w =
+            (0.018 + s.river_flux * 0.015 + delta_boost + lake_swell).clamp(0.015, 0.068);
         let river_carve =
-            (1.0 - ((river_f - 0.5).abs() / river_half_w).clamp(0.0, 1.0)).powf(1.85);
+            (1.0 - ((river_f - 0.5).abs() / river_half_w).clamp(0.0, 1.0)).powf(1.55);
 
         let mut valley_w = 0.0f32;
         if is_high_valley && h_macro >= 76.0 && river_carve > 0.02 {
@@ -891,14 +834,21 @@ pub(crate) fn sample_landscape_full_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
                 * smoothstep_f32(248.0, 232.0, h_macro);
             let pre_w = erosion_w * flux_w * uplift_w * moist_w * alt_w;
             if pre_w > 0.01 {
-                // Dik yamaçları asla 8 m basamaklara bölmemek için 2-yönlü ileri fark ile yerel eğimi denetle
+                // Dik yamaçları asla 8 m basamaklara bölmemek için 4-yönlü yerel eğimi denetle (yalnızca pre_w > 0.01 nadir kanallarda)
                 const SLOPE_D: f32 = 10.0;
                 let hm_n = sample_unmodified_terrain_m(wx, wz + SLOPE_D, seed, false).1;
+                let hm_s = sample_unmodified_terrain_m(wx, wz - SLOPE_D, seed, false).1;
                 let hm_e = sample_unmodified_terrain_m(wx + SLOPE_D, wz, seed, false).1;
-                let grad_x = (hm_e - h_macro) / SLOPE_D;
-                let grad_z = (hm_n - h_macro) / SLOPE_D;
+                let hm_w = sample_unmodified_terrain_m(wx - SLOPE_D, wz, seed, false).1;
+                let grad_x = (hm_e - hm_w) / (2.0 * SLOPE_D);
+                let grad_z = (hm_n - hm_s) / (2.0 * SLOPE_D);
                 let grad_slope = (grad_x * grad_x + grad_z * grad_z).sqrt();
-                let card_slope = ((hm_n - h_macro).abs().max((hm_e - h_macro).abs())) / SLOPE_D;
+                let card_slope = (hm_n - h_macro)
+                    .abs()
+                    .max((hm_s - h_macro).abs())
+                    .max((hm_e - h_macro).abs())
+                    .max((hm_w - h_macro).abs())
+                    / SLOPE_D;
                 let local_slope = grad_slope.max(card_slope);
                 if local_slope < 0.22 {
                     let slope_w = smoothstep_f32(0.22, 0.09, local_slope);
@@ -956,7 +906,10 @@ pub(crate) fn sample_landscape_full_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
             let water_reach = smoothstep_f32(96.0, 74.0, h);
             let eff_carve = (river_carve * valley_allow * flux_gain * low_w).clamp(0.0, 1.0);
             if eff_carve > 0.001 {
-                let water_bed = 57.5 + (rolling - 0.5) * 2.4;
+                // Prosedürel değişken nehir/göl derinliği: sığ geçişler (1.8 m) -> derin menderes/göl çukurları (12.5 m)
+                let depth_n = fbm2(wx * 0.0065 - 3.3, wz * 0.0065 + 5.1, seed ^ 0x7788, 3);
+                let proc_depth = 1.8 + depth_n * 8.2 + (lake_swell / 0.028) * 3.5 + (rolling - 0.5) * 1.8;
+                let water_bed = (LANDSCAPE_WATER_Y_M - proc_depth).clamp(48.0, LANDSCAPE_WATER_Y_M - 1.4);
                 let gentle_valley = (h - 4.5).max(water_bed);
                 let target_bed = gentle_valley * (1.0 - water_reach) + water_bed * water_reach;
                 h = h * (1.0 - eff_carve) + target_bed * eff_carve;
@@ -965,23 +918,21 @@ pub(crate) fn sample_landscape_full_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
         }
     }
 
-    // 5. Yüksek dağ çanağı gölleri (72..240 m) ve ova/orman göletleri (65..210 m)
-    if let Some((lake_y, r_norm, lake_depth)) =
-        sample_mountain_lake_at(wx, wz, seed).or_else(|| sample_inland_pond_at(wx, wz, seed))
-    {
+    // 5. Organik yüksek dağ & vadi gölleri (72..240 m, yumuşak doğal kıyı eğimli + prosedürel derinlikli)
+    if let Some((lake_y, r_norm, lake_depth)) = sample_mountain_lake_at(wx, wz, seed) {
         if r_norm < 1.12 {
             local_water_y = local_water_y.max(lake_y);
         }
-        if r_norm < 1.02 {
-            let bowl = smoothstep_f32(1.02, 0.22, r_norm);
+        if r_norm < 1.08 {
+            let bowl = smoothstep_f32(1.06, 0.18, r_norm);
             let target_bed = lake_y - lake_depth * bowl;
-            let carve_t = smoothstep_f32(1.00, 0.72, r_norm);
+            let carve_t = smoothstep_f32(1.08, 0.58, r_norm);
             h = h * (1.0 - carve_t) + target_bed * carve_t;
         }
         let rim_guard =
-            smoothstep_f32(0.95, 1.08, r_norm) * (1.0 - smoothstep_f32(1.18, 1.36, r_norm));
+            smoothstep_f32(0.96, 1.10, r_norm) * (1.0 - smoothstep_f32(1.18, 1.36, r_norm));
         if rim_guard > 0.001 {
-            h = h.max(lake_y + 1.25 * rim_guard);
+            h = h.max(lake_y + 1.15 * rim_guard);
         }
     }
 

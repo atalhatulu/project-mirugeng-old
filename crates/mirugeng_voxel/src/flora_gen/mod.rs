@@ -179,40 +179,71 @@ pub fn generate_flora_around_quality(
                 let rx = (wx - anchor_x) as f32;
                 let rz = (wz - anchor_z) as f32;
 
-                // Su altı ekosistemi: deniz yosunu (`SPECIES_KELP`), mercan (`SPECIES_CORAL`) ve balık (`SPECIES_FISH`)
+                // Su altı ekosistemi: kümeli kelp ormanları, mercan resif kolonileri, su altı kayaları ve balık sürüleri
                 if surf_h < local_water_y - 0.7 {
                     let ground_y = exact_voxel_top_12_5cm(surf_h);
+                    let water_depth = local_water_y - ground_y;
                     let sea_roll = rand_u64(&mut h_rng);
                     let yaw_sea = rand_u64(&mut h_rng) * std::f32::consts::TAU;
                     let (abs_lat_w, temp_w, moist_w, _) =
                         sample_planet_climate(wx_f, wz_f, surf_h, seed);
-                    if surf_h < local_water_y - 1.2 && sea_roll < 0.22 && temp_w > 0.20 {
-                        let k_scale = (0.65 + rand_u64(&mut h_rng) * 0.85)
-                            .min((local_water_y - ground_y - 0.25) / 1.45);
-                        if k_scale > 0.35 {
-                            let kv = 0.85 + rand_u64(&mut h_rng) * 0.30;
-                            lists[SPECIES_KELP].push(FloraInstanceRaw {
-                                pos_scale: [rx, ground_y, rz, k_scale],
-                                rot_color: [yaw_sea, 0.20 * kv, 0.68 * kv, 0.34 * kv],
+                    // Kümeli su altı habitat gürültüsü (kelp ormanı / mercan resifi / açık kumluk)
+                    let habitat_wave = ((wx_f * 0.055).sin() * (wz_f * 0.055).cos()
+                        + (wx_f * 0.11 - wz_f * 0.09).sin() * 0.5)
+                        * 0.5
+                        + 0.5;
+
+                    if water_depth > 1.2 && temp_w > 0.18 && sea_roll < (0.18 + habitat_wave * 0.26) {
+                        // Kelp ormanı kümesi (1..3 sap yan yana)
+                        let clump = if habitat_wave > 0.62 { 2 + (rand_u64(&mut h_rng) * 2.0) as usize } else { 1 };
+                        for ki in 0..clump {
+                            let kox = if ki == 0 { 0.0 } else { (rand_u64(&mut h_rng) - 0.5) * 1.1 };
+                            let koz = if ki == 0 { 0.0 } else { (rand_u64(&mut h_rng) - 0.5) * 1.1 };
+                            let k_scale = (0.70 + rand_u64(&mut h_rng) * 1.35)
+                                .min((water_depth - 0.30) / 1.45);
+                            if k_scale > 0.35 {
+                                let kv = 0.82 + rand_u64(&mut h_rng) * 0.36;
+                                lists[SPECIES_KELP].push(FloraInstanceRaw {
+                                    pos_scale: [rx + kox, ground_y, rz + koz, k_scale],
+                                    rot_color: [yaw_sea + ki as f32 * 1.7, 0.16 * kv, 0.66 * kv, 0.36 * kv],
+                                });
+                            }
+                        }
+                    } else if water_depth > 0.8
+                        && water_depth < 12.5
+                        && temp_w > 0.32
+                        && sea_roll > (0.82 - habitat_wave * 0.14)
+                    {
+                        // Mercan resif kolonisi (okyanus ve ılıman/sıcak sularda 1..3'lü canlı mercan öbekleri)
+                        let colony = if is_ocean && habitat_wave > 0.55 { 2 } else { 1 };
+                        for ci in 0..colony {
+                            let cox = if ci == 0 { 0.0 } else { (rand_u64(&mut h_rng) - 0.5) * 1.0 };
+                            let coz = if ci == 0 { 0.0 } else { (rand_u64(&mut h_rng) - 0.5) * 1.0 };
+                            let cr = rand_u64(&mut h_rng);
+                            let c_col = if cr < 0.28 {
+                                [0.98, 0.44, 0.48] // Mercan pembesi
+                            } else if cr < 0.56 {
+                                [0.98, 0.66, 0.24] // Turuncu mercan
+                            } else if cr < 0.80 {
+                                [0.76, 0.46, 0.96] // Mor mercan
+                            } else {
+                                [0.94, 0.86, 0.32] // Altın resif mercanı
+                            };
+                            let c_scale = 0.68 + rand_u64(&mut h_rng) * 0.78;
+                            lists[SPECIES_CORAL].push(FloraInstanceRaw {
+                                pos_scale: [rx + cox, ground_y, rz + coz, c_scale],
+                                rot_color: [yaw_sea + ci as f32 * 2.1, c_col[0], c_col[1], c_col[2]],
                             });
                         }
-                    } else if is_ocean
-                        && surf_h > local_water_y - 8.5
-                        && sea_roll > 0.86
-                        && temp_w > 0.36
-                    {
-                        let cr = rand_u64(&mut h_rng);
-                        let c_col = if cr < 0.34 {
-                            [0.98, 0.46, 0.44]
-                        } else if cr < 0.68 {
-                            [0.98, 0.66, 0.26]
-                        } else {
-                            [0.74, 0.48, 0.94]
-                        };
-                        let c_scale = 0.75 + rand_u64(&mut h_rng) * 0.65;
-                        lists[SPECIES_CORAL].push(FloraInstanceRaw {
-                            pos_scale: [rx, ground_y, rz, c_scale],
-                            rot_color: [yaw_sea, c_col[0], c_col[1], c_col[2]],
+                    } else if water_depth > 1.3 && sea_roll > 0.44 && sea_roll < 0.51 {
+                        // Su altı yosunlu taş ve resif kayaları (yeni 12.5 cm mikro-voksel kayalar!)
+                        let rock_vi = ((rand_u64(&mut h_rng) * PROP_ROCK_VARIANTS as f32) as usize)
+                            .min(PROP_ROCK_VARIANTS - 1);
+                        let r_scale = 0.65 + rand_u64(&mut h_rng) * 0.95;
+                        let shade = 0.75 + rand_u64(&mut h_rng) * 0.25;
+                        lists[SPECIES_PROP_ROCK_BASE + rock_vi].push(FloraInstanceRaw {
+                            pos_scale: [rx, ground_y - 0.05, rz, r_scale],
+                            rot_color: [yaw_sea, 0.42 * shade, 0.52 * shade, 0.48 * shade],
                         });
                     }
 
@@ -248,14 +279,14 @@ pub fn generate_flora_around_quality(
                         }
                     }
 
-                    if ENABLE_LIVING_CREATURES && surf_h < local_water_y - 1.5 {
+                    if ENABLE_LIVING_CREATURES && surf_h < local_water_y - 1.3 {
                         let fish_prob = rand_u64(&mut h_rng);
-                        if fish_prob < 0.045 && (rx * rx + rz * rz) < 95.0 * 95.0 {
+                        if fish_prob < 0.085 && (rx * rx + rz * rz) < 95.0 * 95.0 {
                             let depth_span = (local_water_y - 0.5 - (surf_h + 0.5)).max(0.4);
-                            let school_cnt = 1 + (rand_u64(&mut h_rng) * 3.0) as usize;
+                            let school_cnt = 3 + (rand_u64(&mut h_rng) * 4.0) as usize;
                             for fi in 0..school_cnt {
-                                let fox = (rand_u64(&mut h_rng) - 0.5) * 1.6;
-                                let foz = (rand_u64(&mut h_rng) - 0.5) * 1.6;
+                                let fox = (rand_u64(&mut h_rng) - 0.5) * 2.2;
+                                let foz = (rand_u64(&mut h_rng) - 0.5) * 2.2;
                                 let local_bed =
                                     sample_landscape_height_m(wx_f + fox, wz_f + foz, seed);
                                 let min_fy = local_bed + 0.45;
@@ -266,14 +297,16 @@ pub fn generate_flora_around_quality(
                                 let fy = (surf_h + 0.5 + rand_u64(&mut h_rng) * depth_span)
                                     .clamp(min_fy, max_fy);
                                 let f_yaw = rand_u64(&mut h_rng) * std::f32::consts::TAU;
-                                let f_scale = 0.72 + rand_u64(&mut h_rng) * 0.55;
+                                let f_scale = 0.72 + rand_u64(&mut h_rng) * 0.58;
                                 let fc_r = rand_u64(&mut h_rng);
-                                let f_col = if fc_r < 0.38 {
-                                    [0.58, 0.78, 0.96] // Gümüş mavi
-                                } else if fc_r < 0.72 {
-                                    [0.98, 0.56, 0.24] // Mercan turuncusu
+                                let f_col = if fc_r < 0.34 {
+                                    [0.48, 0.84, 0.98] // Tropik turkuaz balık
+                                } else if fc_r < 0.66 {
+                                    [0.98, 0.54, 0.22] // Mercan turuncusu
+                                } else if fc_r < 0.86 {
+                                    [0.98, 0.88, 0.28] // Sarı resif balığı
                                 } else {
-                                    [0.96, 0.84, 0.34] // Altın sazan
+                                    [0.72, 0.86, 0.96] // Gümüş balık
                                 };
                                 let _ = fi;
                                 lists[SPECIES_FISH].push(FloraInstanceRaw {

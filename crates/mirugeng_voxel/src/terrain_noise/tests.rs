@@ -78,7 +78,6 @@
                     if max_card >= 0.25
                         && h_unmod >= 118.0
                         && sample_mountain_lake_at(wx, wz, seed).is_none()
-                        && sample_inland_pond_at(wx, wz, seed).is_none()
                     {
                         checked_steep_slopes += 1;
                         assert_eq!(
@@ -91,9 +90,7 @@
                             "Dik yamac 8 m terasa kesilmemeli: h={h}, expected={expected_h} @ ({wx},{wz})"
                         );
                     }
-                    if wy > LANDSCAPE_WATER_Y_M + 0.5
-                        && sample_mountain_lake_at(wx, wz, seed).is_none()
-                        && sample_inland_pond_at(wx, wz, seed).is_none()
+                    if wy > LANDSCAPE_WATER_Y_M + 0.5 && sample_mountain_lake_at(wx, wz, seed).is_none()
                     {
                         checked_high_stream_water += 1;
                         assert!(

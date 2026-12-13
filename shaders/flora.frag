@@ -172,10 +172,10 @@ void main() {
             }
         }
     } else if (v_uv_kind.z >= 0.5 && v_uv_kind.z < 2.5) {
-        // Çimen, çalı ve çiçek küplerinde hafif voksel başına doğal renk kırılımı
-        vec3 gcell = floor(v_world_pos * 8.0);
+        // Çimen, kaya, çalı ve çiçek voksellerinde yerel uzayda temiz voksel-hizalı renk kırılımı (döndürülen objelerde bozulma yok!)
+        vec3 gcell = floor(v_local_vox.xyz + 0.001);
         float gh = fract(sin(dot(gcell, vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 2.0 - 1.0;
-        base_col = clamp(base_col * (1.0 + gh * 0.08), 0.01, 1.0);
+        base_col = clamp(base_col * (1.0 + gh * 0.06), 0.01, 1.0);
     }
     if (v_uv_kind.z >= 9.5) {
         // Uzak chunk ağaç billboard kartı (16×16 piksel-sanatı alpha-tested voksel silüet!)

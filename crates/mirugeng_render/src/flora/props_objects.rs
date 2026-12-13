@@ -157,43 +157,119 @@ pub(super) fn append_props_and_objects(
         finish_species(ranges, SPECIES_PROP_CACTUS_BASE + vi, vs, is, idxs);
     }
 
-    // 49..53: 4 Prosedürel Biyom Kayası / Taş Kütlesi varyantı
+    // 49..53: 4 Prosedürel 12.5 cm Mikro-Voksel Doğal Kaya varyantı (organik oyulmuş taş blokları, iç yüzler elenmiş)
     for vi in 0..PROP_ROCK_VARIANTS {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
         let mut rnd = prop_rng(0x80C4 + vi as u64 * 131);
-        let c_hi = [0.92, 0.91, 0.89];
-        let c_mid = [0.80, 0.79, 0.77];
-        let c_lo = [0.66, 0.65, 0.64];
-        match vi {
-            0 => {
-                // Kademeli çok yüzlü yuvarlak kaya öbeği
-                add_voxel_box(verts, idxs, base_v, 0.0, 0.0, 0.58, 0.48, -0.10, 0.44, 0.0, 0.0, 0.62, 0.90, c_lo, 1.0);
-                add_voxel_box(verts, idxs, base_v, 0.06, -0.05, 0.42, 0.36, 0.36, 0.72, 0.0, 0.0, 0.78, 0.98, c_mid, 1.0);
-                add_voxel_box(verts, idxs, base_v, -0.12, 0.10, 0.24, 0.22, 0.62, 0.90, 0.0, 0.0, 0.86, 1.0, c_hi, 1.0);
-                add_voxel_box(verts, idxs, base_v, 0.46, 0.24, 0.26, 0.24, -0.08, 0.28, 0.0, 0.0, 0.65, 0.88, c_mid, 1.0);
+        const V: f32 = 0.125;
+        let (rx_v, ry_v, rz_v, flat_top): (f32, f32, f32, bool) = match vi {
+            0 => (4.2, 3.2, 3.6, false), // Yuvarlak doğal kaya
+            1 => (3.8, 3.8, 3.2, false), // Yüksek kırık kaya
+            2 => (4.8, 2.2, 4.0, true),  // Yassı kanyon/kıyı taşı
+            _ => (3.0, 5.2, 3.0, false), // Sivri bazalt/dikili kaya
+        };
+        let gx_min = -(rx_v.ceil() as i32) - 1;
+        let gx_max = (rx_v.ceil() as i32) + 1;
+        let gz_min = -(rz_v.ceil() as i32) - 1;
+        let gz_max = (rz_v.ceil() as i32) + 1;
+        let gy_max = (ry_v.ceil() as i32) + 1;
+
+        let nx = (gx_max - gx_min + 1) as usize;
+        let ny = (gy_max + 2) as usize; // y = -1..=gy_max
+        let nz = (gz_max - gz_min + 1) as usize;
+        let mut grid = vec![false; nx * ny * nz];
+        let gidx = |x: i32, y: i32, z: i32| -> Option<usize> {
+            let ix = x - gx_min;
+            let iy = y + 1;
+            let iz = z - gz_min;
+            if ix < 0 || iy < 0 || iz < 0 || ix as usize >= nx || iy as usize >= ny || iz as usize >= nz {
+                None
+            } else {
+                Some(((iy as usize) * nz + (iz as usize)) * nx + (ix as usize))
             }
-            1 => {
-                // İkiz kırık kaya kümesi
-                add_voxel_box(verts, idxs, base_v, -0.16, 0.0, 0.36, 0.42, -0.10, 0.56, 0.0, 0.0, 0.65, 0.92, c_mid, 1.0);
-                add_voxel_box(verts, idxs, base_v, -0.14, 0.04, 0.22, 0.26, 0.54, 0.86, 0.0, 0.0, 0.84, 1.0, c_hi, 1.0);
-                add_voxel_box(verts, idxs, base_v, 0.30, -0.14, 0.28, 0.28, -0.10, 0.38, 0.0, 0.0, 0.64, 0.88, c_lo, 1.0);
-                add_voxel_box(verts, idxs, base_v, 0.14, 0.32, 0.20, 0.18, -0.08, 0.24, 0.0, 0.0, 0.64, 0.85, c_lo, 1.0);
+        };
+
+        // Organik elipsoid + deterministik 3B taş girinti/çıkıntı oyma
+        let p0 = rnd() * 6.28;
+        let p1 = rnd() * 6.28;
+        let p2 = rnd() * 6.28;
+        for y in -1..=gy_max {
+            for z in gz_min..=gz_max {
+                for x in gx_min..=gx_max {
+                    let xf = x as f32 / rx_v;
+                    let yf = (y.max(0) as f32) / ry_v;
+                    let zf = z as f32 / rz_v;
+                    let mut d = (xf * xf + yf * yf * 1.12 + zf * zf).sqrt();
+                    let n1 = (x as f32 * 0.72 + p0).sin() * (z as f32 * 0.68 + p1).cos() * 0.16;
+                    let n2 = (y as f32 * 0.95 + x as f32 * 0.55 + p2).sin() * 0.12;
+                    d += n1 + n2;
+                    if flat_top && y as f32 > ry_v * 0.68 {
+                        d += 0.35;
+                    }
+                    // İkincil yan kaya omuzu (varyant 0 ve 1)
+                    let side_d = if vi <= 1 {
+                        let sx = (x as f32 - rx_v * 0.65) / (rx_v * 0.55);
+                        let sy = (y.max(0) as f32) / (ry_v * 0.52);
+                        let sz = (z as f32 + rz_v * 0.35) / (rz_v * 0.55);
+                        (sx * sx + sy * sy + sz * sz).sqrt() + n2 * 0.8
+                    } else {
+                        9.0
+                    };
+                    if d <= 0.96 || side_d <= 0.92 {
+                        if let Some(i) = gidx(x, y, z) {
+                            grid[i] = true;
+                        }
+                    }
+                }
             }
-            2 => {
-                // Yassı katmanlı kanyon / çöl taşı levhası
-                add_voxel_box(verts, idxs, base_v, 0.0, 0.0, 0.72, 0.54, -0.10, 0.24, 0.0, 0.0, 0.62, 0.88, c_lo, 1.0);
-                add_voxel_box(verts, idxs, base_v, -0.08, 0.04, 0.50, 0.38, 0.22, 0.44, 0.0, 0.0, 0.76, 0.95, c_mid, 1.0);
-                add_voxel_box(verts, idxs, base_v, -0.16, -0.06, 0.28, 0.22, 0.42, 0.58, 0.0, 0.0, 0.86, 1.0, c_hi, 1.0);
-            }
-            _ => {
-                // Dik sivri bazalt / buzul dikiti / anıt kaya
-                let h_main = 1.15 + rnd() * 0.45;
-                add_voxel_box(verts, idxs, base_v, 0.0, 0.0, 0.40, 0.40, -0.12, 0.42, 0.0, 0.0, 0.60, 0.86, c_lo, 1.0);
-                add_voxel_box(verts, idxs, base_v, 0.0, 0.0, 0.26, 0.26, 0.40, h_main * 0.82, 0.0, 0.0, 0.76, 0.95, c_mid, 1.0);
-                add_voxel_box(verts, idxs, base_v, 0.03, -0.02, 0.14, 0.14, h_main * 0.78, h_main, 0.0, 0.0, 0.88, 1.0, c_hi, 1.0);
-                add_voxel_box(verts, idxs, base_v, -0.34, 0.18, 0.20, 0.20, -0.10, 0.54, 0.0, 0.0, 0.68, 0.92, c_mid, 1.0);
+        }
+
+        let is_solid = |x: i32, y: i32, z: i32| -> bool {
+            gidx(x, y, z).is_some_and(|i| grid[i])
+        };
+
+        for y in -1..=gy_max {
+            for z in gz_min..=gz_max {
+                for x in gx_min..=gx_max {
+                    if !is_solid(x, y, z) {
+                        continue;
+                    }
+                    // Sadece en az bir dış yüzü açık olan vokselleri ekle (sıfır iç gereksiz üçgen)
+                    let exposed = !is_solid(x + 1, y, z)
+                        || !is_solid(x - 1, y, z)
+                        || !is_solid(x, y + 1, z)
+                        || !is_solid(x, y - 1, z)
+                        || !is_solid(x, y, z + 1)
+                        || !is_solid(x, y, z - 1);
+                    if !exposed {
+                        continue;
+                    }
+                    let h_t = ((y + 1) as f32 / (gy_max + 2) as f32).clamp(0.0, 1.0);
+                    let jitter = (((x * 37 ^ y * 17 ^ z * 53) & 15) as f32 / 15.0 - 0.5) * 0.10;
+                    let shade = (0.64 + h_t * 0.28 + jitter).clamp(0.52, 0.96);
+                    let col = [shade, shade * 0.99, shade * 0.97];
+                    let ao_b = (0.58 + h_t * 0.26).clamp(0.55, 0.92);
+                    let ao_t = (0.74 + h_t * 0.26).clamp(0.72, 1.0);
+                    add_voxel_box(
+                        verts,
+                        idxs,
+                        base_v,
+                        x as f32 * V,
+                        z as f32 * V,
+                        V * 0.5,
+                        V * 0.5,
+                        y as f32 * V,
+                        (y + 1) as f32 * V,
+                        0.0,
+                        0.0,
+                        ao_b,
+                        ao_t,
+                        col,
+                        1.0,
+                    );
+                }
             }
         }
         finish_species(ranges, SPECIES_PROP_ROCK_BASE + vi, vs, is, idxs);

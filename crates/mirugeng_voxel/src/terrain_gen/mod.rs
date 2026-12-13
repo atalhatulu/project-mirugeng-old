@@ -281,10 +281,35 @@ pub fn generate_landscape_chunk_ex(
                                 material::WET_GRAVEL
                             }
                         } else if surf_h < local_water_y - 3.5 {
-                            if wy < 44.0 || surf_h < 42.0 || biome_c == BiomeId::Volcanic {
+                            let w_depth = local_water_y - surf_h;
+                            let bed_patch = ((wx * 0.075).sin() * (wz * 0.075).cos()
+                                + rock_moss_patch * 0.85)
+                                * 0.5;
+                            if biome_c == BiomeId::Volcanic {
+                                if depth < 1.2 && bed_patch > 0.10 {
+                                    material::VOLCANIC_SAND
+                                } else {
+                                    material::BASALT
+                                }
+                            } else if depth < 1.5 && w_depth < 11.0 {
+                                // Sığ-orta su altı: açık kumluk + yosunlu resif kayası + ıslak çakıl yamaları
+                                if bed_patch > 0.22 {
+                                    material::SAND
+                                } else if bed_patch < -0.18 {
+                                    material::MOSS_STONE
+                                } else {
+                                    material::WET_GRAVEL
+                                }
+                            } else if depth < 1.3 && w_depth < 20.0 {
+                                if bed_patch > 0.25 {
+                                    material::WET_GRAVEL
+                                } else if bed_patch < -0.25 {
+                                    material::MOSS_STONE
+                                } else {
+                                    material::STONE
+                                }
+                            } else if wy < 42.0 || surf_h < 40.0 {
                                 material::BASALT
-                            } else if surf_h > local_water_y - 5.5 && depth < 1.2 {
-                                material::WET_GRAVEL
                             } else {
                                 material::STONE
                             }
