@@ -585,6 +585,57 @@ impl VoxelMeshPipeline {
             }
         }
 
+        let flora_meta_base = chunk_metas.len() as u32;
+        let mut flora_cmds: Vec<vk::DrawIndexedIndirectCommand> = Vec::new();
+        let mut flora_sp_ranges = [(0u32, 0u32); crate::flora::SPECIES_OBJ_BASE];
+        if !wireframe && cam_pos.y <= 1650.0 {
+            let rel_cam = (self.flora_anchor - cam_pos).as_vec3();
+            for sp in 0..crate::flora::SPECIES_OBJ_BASE {
+                if !self.debug_cfg.species_visible(sp) || self.flora_counts[sp] == 0 {
+                    continue;
+                }
+                let rng = self.flora_ranges[sp];
+                if rng.index_count == 0 {
+                    continue;
+                }
+                let start = flora_cmds.len() as u32;
+                for cell in &self.flora_static_cells[sp] {
+                    if flora_cmds.len() >= MAX_MDI_DRAWS || chunk_metas.len() >= MAX_MDI_DRAWS * 2
+                    {
+                        break;
+                    }
+                    let cmin = [
+                        cell.aabb_min[0] + rel_cam.x,
+                        cell.aabb_min[1] + rel_cam.y,
+                        cell.aabb_min[2] + rel_cam.z,
+                    ];
+                    let cmax = [
+                        cell.aabb_max[0] + rel_cam.x,
+                        cell.aabb_max[1] + rel_cam.y,
+                        cell.aabb_max[2] + rel_cam.z,
+                    ];
+                    let (kmin, kmax) = curved_cull_aabb(cmin, cmax);
+                    chunk_metas.push(GpuChunkMeta {
+                        origin_scale: [0.0; 4],
+                        flags: [0; 4],
+                        aabb_min: [kmin[0], kmin[1], kmin[2], 0.0],
+                        aabb_max: [kmax[0], kmax[1], kmax[2], 0.0],
+                    });
+                    flora_cmds.push(vk::DrawIndexedIndirectCommand {
+                        index_count: rng.index_count,
+                        instance_count: cell.instance_count,
+                        first_index: rng.index_offset,
+                        vertex_offset: rng.vertex_offset,
+                        first_instance: cell.first_instance,
+                    });
+                }
+                let cnt_cmds = flora_cmds.len() as u32 - start;
+                if cnt_cmds > 0 {
+                    flora_sp_ranges[sp] = (start, cnt_cmds);
+                }
+            }
+        }
+
         if !chunk_metas.is_empty() {
             let bytes = bytemuck::cast_slice(&chunk_metas);
             if let Some(a) = self.chunk_meta_ssbos[frame_slot].allocation.as_mut() {
@@ -595,7 +646,13 @@ impl VoxelMeshPipeline {
         }
         let cmd_stride = std::mem::size_of::<vk::DrawIndexedIndirectCommand>() as u64;
         let pass_stride = MAX_MDI_DRAWS as u64 * cmd_stride;
-        let ind_offsets = [0u64, pass_stride, pass_stride * 2, pass_stride * 3];
+        let ind_offsets = [
+            0u64,
+            pass_stride,
+            pass_stride * 2,
+            pass_stride * 3,
+            pass_stride * 4,
+        ];
         if let Some(a) = self.indirect_buffers[frame_slot].allocation.as_mut() {
             if let Some(m) = a.mapped_slice_mut() {
                 let copy_cmds = |dst: &mut [u8], off: u64, list: &[vk::DrawIndexedIndirectCommand]| {
@@ -613,6 +670,7 @@ impl VoxelMeshPipeline {
                 copy_cmds(m, ind_offsets[1], &sh_cmds[1]);
                 copy_cmds(m, ind_offsets[2], &solid_cmds);
                 copy_cmds(m, ind_offsets[3], &water_cmds);
+                copy_cmds(m, ind_offsets[4], &flora_cmds);
             }
         }
         let indirect_buf = self.indirect_buffers[frame_slot].buffer;
@@ -692,6 +750,9 @@ impl VoxelMeshPipeline {
             solid_cmds.len() as u32,
             (ind_offsets[3] / cmd_stride) as u32,
             water_cmds.len() as u32,
+            (ind_offsets[4] / cmd_stride) as u32,
+            flora_cmds.len() as u32,
+            flora_meta_base,
             indirect_buf,
             view_proj,
             wireframe,
@@ -712,6 +773,7 @@ impl VoxelMeshPipeline {
             cmd_stride,
             solid_cmds.len(),
             water_cmds.len(),
+            &flora_sp_ranges,
             ext,
             color_sub,
             depth_sub,
@@ -719,8 +781,6 @@ impl VoxelMeshPipeline {
             cloud_mode,
             menu_open,
             cam_pos,
-            cull_cam_pos,
-            &planes,
             frustum_frozen,
             &mut stats,
         );

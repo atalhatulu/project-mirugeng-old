@@ -369,7 +369,7 @@ fn is_ridge_occluded(
     }
     let eye_y = player_pos.y + 1.6;
     let slope = (chunk_top_y - eye_y) / dist_xz;
-    for &t in &[0.25f32, 0.50, 0.75] {
+    for &t in &[0.15f32, 0.28, 0.40, 0.52, 0.65, 0.78, 0.90] {
         let sx = player_pos.x + dx * t;
         let sz = player_pos.z + dz * t;
         let h_mid = sample_landscape_height_m(sx, sz, seed);
@@ -446,8 +446,7 @@ fn make_stream_job(
         && !is_shield
         && underground == 0
         && {
-            let surf_y = sample_landscape_height_m(wx, wz, seed).max(LANDSCAPE_WATER_Y_M);
-            let chunk_top_y = (wy + span * 0.5 + 8.0).min(surf_y + 32.0);
+            let chunk_top_y = wy + span * 0.5 + 8.0;
             is_ridge_occluded(player_pos, wx, chunk_top_y, wz, seed)
         };
 
@@ -977,9 +976,10 @@ impl InfiniteChunkStreamer {
                         let wz0 = cz as f32 * span;
                         for cx in x_min..=x_max {
                             let wx0 = cx as f32 * span;
-                            let (col_cy_min, col_cy_max, col_surf_min_h) = if smooth {
-                                (cy_min, cy_max, 0.0f32)
-                            } else {
+                            let (col_cy_min, col_cy_max, col_surf_min_h, col_surf_max_h) =
+                                if smooth {
+                                    (cy_min, cy_max, 0.0f32, 0.0f32)
+                                } else {
                                 let (col_min_h, col_max_h) = if lod < 2 {
                                     let mut mn = f32::MAX;
                                     let mut mx = LANDSCAPE_WATER_Y_M;
@@ -1040,7 +1040,7 @@ impl InfiniteChunkStreamer {
                                     } else {
                                         (cy_min - 2).min(surf_bot).clamp(min_world_cy, top)
                                     };
-                                    (bot, top, col_min_h)
+                                    (bot, top, col_min_h, col_max_h)
                                 } else if lod == 1 {
                                     let top = (((col_max_h + 28.0) / span).floor() as i32)
                                         .clamp(min_world_cy, max_world_cy);
@@ -1051,7 +1051,7 @@ impl InfiniteChunkStreamer {
                                     } else {
                                         (cy_min - 2).min(surf_bot).clamp(min_world_cy, top)
                                     };
-                                    (bot, top, col_min_h)
+                                    (bot, top, col_min_h, col_max_h)
                                 } else if lod <= 3 {
                                     let top = (((col_max_h + 32.0) / span).floor() as i32)
                                         .clamp(min_world_cy, max_world_cy);
@@ -1063,7 +1063,7 @@ impl InfiniteChunkStreamer {
                                     } else {
                                         cy_min.min(surf_bot).clamp(min_world_cy, top)
                                     };
-                                    (bot, top, col_min_h)
+                                    (bot, top, col_min_h, col_max_h)
                                 } else if lod <= 8 {
                                     let top = (((col_max_h + span.max(128.0)) / span).floor()
                                         as i32)
@@ -1072,7 +1072,7 @@ impl InfiniteChunkStreamer {
                                     let bot = (((col_min_h - m) / span).floor() as i32)
                                         .max(cy_min)
                                         .min(top);
-                                    (bot, top, col_min_h)
+                                    (bot, top, col_min_h, col_max_h)
                                 } else {
                                     let top = (((col_max_h + 256.0) / span).floor() as i32)
                                         .max(cy_min)
@@ -1081,10 +1081,10 @@ impl InfiniteChunkStreamer {
                                     let bot = (((col_min_h - m) / span).floor() as i32)
                                         .max(cy_min)
                                         .min(top);
-                                    (bot, top, col_min_h)
+                                    (bot, top, col_min_h, col_max_h)
                                 }
                             };
-                            if clear_lod && !player_underground && (1..=4).contains(&lod) {
+                            if clear_lod && !player_underground && (1..=6).contains(&lod) {
                                 let p_span = span * 2.0;
                                 let px0 = cx.div_euclid(2) as f32 * p_span;
                                 let pz0 = cz.div_euclid(2) as f32 * p_span;
@@ -1094,11 +1094,13 @@ impl InfiniteChunkStreamer {
                                 let pdz = (pz0 - player_pos.z)
                                     .max(0.0)
                                     .max(player_pos.z - (pz0 + p_span));
+                                let actual_top_y =
+                                    (col_surf_max_h + 24.0).max(LANDSCAPE_WATER_Y_M + 24.0);
                                 if pdx * pdx + pdz * pdz > 128.0 * 128.0
                                     && is_ridge_occluded(
                                         player_pos,
                                         wx0 + 0.5 * span,
-                                        (col_cy_max + 1) as f32 * span,
+                                        actual_top_y,
                                         wz0 + 0.5 * span,
                                         seed,
                                     )

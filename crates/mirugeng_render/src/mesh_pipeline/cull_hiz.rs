@@ -19,8 +19,9 @@ struct HizBuildPush {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct ChunkCullPush {
-    cmd_params: [u32; 4], // x: solid_off, y: solid_cnt, z: water_off, w: water_cnt
-    hiz_params: [f32; 4], // x: hiz_w, y: hiz_h, z: max_mip, w: use_hiz
+    cmd_params: [u32; 4],   // x: solid_off, y: solid_cnt, z: water_off, w: water_cnt
+    flora_params: [u32; 4], // x: flora_off, y: flora_cnt, z: flora_meta_base, w: 0
+    hiz_params: [f32; 4],   // x: hiz_w, y: hiz_h, z: max_mip, w: use_hiz
     cull_vp: [[f32; 4]; 4],
 }
 
@@ -628,6 +629,9 @@ impl HizCullResources {
         solid_count: u32,
         water_offset_cmds: u32,
         water_count: u32,
+        flora_offset_cmds: u32,
+        flora_count: u32,
+        flora_meta_base: u32,
         indirect_buf: vk::Buffer,
         cull_vp: glam::Mat4,
         wireframe: bool,
@@ -643,7 +647,7 @@ impl HizCullResources {
                 }
             }
         }
-        let total = solid_count + water_count;
+        let total = solid_count + water_count + flora_count;
         if total == 0 {
             return (0, 0);
         }
@@ -700,6 +704,7 @@ impl HizCullResources {
         };
         let push = ChunkCullPush {
             cmd_params: [solid_offset_cmds, solid_count, water_offset_cmds, water_count],
+            flora_params: [flora_offset_cmds, flora_count, flora_meta_base, 0],
             hiz_params: [
                 self.width as f32,
                 self.height as f32,

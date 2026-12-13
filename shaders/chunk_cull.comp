@@ -47,23 +47,33 @@ layout(std430, set = 0, binding = 4) buffer CullStatsBuf {
 } stats;
 
 layout(push_constant) uniform CullPush {
-    uvec4 cmd_params; // x: solid_offset, y: solid_count, z: water_offset, w: water_count
-    vec4 hiz_params;  // x: hiz_w, y: hiz_h, z: max_mip, w: use_hiz (1.0 / 0.0)
+    uvec4 cmd_params;   // x: solid_offset, y: solid_count, z: water_offset, w: water_count
+    uvec4 flora_params; // x: flora_offset, y: flora_count, z: flora_meta_base, w: 0
+    vec4 hiz_params;    // x: hiz_w, y: hiz_h, z: max_mip, w: use_hiz (1.0 / 0.0)
     mat4 cull_vp;
 } pc;
 
 void main() {
     uint gid = gl_GlobalInvocationID.x;
-    uint total = pc.cmd_params.y + pc.cmd_params.w;
+    uint chunk_total = pc.cmd_params.y + pc.cmd_params.w;
+    uint total = chunk_total + pc.flora_params.y;
     if (gid >= total) {
         return;
     }
 
-    uint cmd_idx = (gid < pc.cmd_params.y)
-        ? (pc.cmd_params.x + gid)
-        : (pc.cmd_params.z + (gid - pc.cmd_params.y));
-
-    uint meta_idx = cmds[cmd_idx].firstInstance;
+    bool is_flora = (gid >= chunk_total);
+    uint cmd_idx;
+    uint meta_idx;
+    if (!is_flora) {
+        cmd_idx = (gid < pc.cmd_params.y)
+            ? (pc.cmd_params.x + gid)
+            : (pc.cmd_params.z + (gid - pc.cmd_params.y));
+        meta_idx = cmds[cmd_idx].firstInstance;
+    } else {
+        uint fi = gid - chunk_total;
+        cmd_idx = pc.flora_params.x + fi;
+        meta_idx = pc.flora_params.z + fi;
+    }
     vec3 bmin = chunk_metas[meta_idx].aabb_min.xyz;
     vec3 bmax = chunk_metas[meta_idx].aabb_max.xyz;
 
@@ -134,6 +144,8 @@ void main() {
         }
     }
 
-    cmds[cmd_idx].instanceCount = 1u;
+    if (!is_flora) {
+        cmds[cmd_idx].instanceCount = 1u;
+    }
     atomicAdd(stats.visible_draws, 1u);
 }

@@ -22,7 +22,7 @@ impl VoxelMeshPipeline {
         frame_slot: usize,
         frame_desc_set: vk::DescriptorSet,
         indirect_buf: vk::Buffer,
-        ind_offsets: [u64; 4],
+        ind_offsets: [u64; 5],
         cmd_stride: u64,
         sh_counts: [usize; 2],
         shadow_sub: vk::ImageSubresourceRange,

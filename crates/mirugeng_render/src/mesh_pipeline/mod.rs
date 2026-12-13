@@ -467,7 +467,7 @@ impl VoxelMeshPipeline {
             )?,
         ];
         let ind_bytes =
-            (MAX_MDI_DRAWS * 4 * std::mem::size_of::<vk::DrawIndexedIndirectCommand>()) as u64;
+            (MAX_MDI_DRAWS * 5 * std::mem::size_of::<vk::DrawIndexedIndirectCommand>()) as u64;
         let indirect_buffers = [
             GpuBuf::create(
                 ctx,

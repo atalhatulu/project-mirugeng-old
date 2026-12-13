@@ -2,7 +2,7 @@
 
 use ash::vk;
 use bytemuck;
-use glam::{DVec3, Vec4};
+use glam::DVec3;
 
 use crate::context::VulkanContext;
 use crate::flora::{
@@ -10,7 +10,7 @@ use crate::flora::{
     SPECIES_TREE_BASE, SPECIES_VM_BASE, TREE_LOD_COUNT,
 };
 
-use super::culling::{aabb_in_frustum, curved_cull_aabb, MeshFrameStats};
+use super::culling::MeshFrameStats;
 use super::{MeshPushConstants, VoxelMeshPipeline};
 
 impl VoxelMeshPipeline {
@@ -23,10 +23,11 @@ impl VoxelMeshPipeline {
         swapchain_image: vk::Image,
         frame_desc_set: vk::DescriptorSet,
         indirect_buf: vk::Buffer,
-        ind_offsets: [u64; 4],
+        ind_offsets: [u64; 5],
         cmd_stride: u64,
         solid_count: usize,
         water_count: usize,
+        flora_sp_ranges: &[(u32, u32); SPECIES_OBJ_BASE],
         ext: vk::Extent2D,
         color_sub: vk::ImageSubresourceRange,
         depth_sub: vk::ImageSubresourceRange,
@@ -34,8 +35,6 @@ impl VoxelMeshPipeline {
         cloud_mode: u32,
         menu_open: bool,
         cam_pos: DVec3,
-        cull_cam_pos: DVec3,
-        frustum_planes: &[Vec4; 6],
         frustum_frozen: bool,
         stats: &mut MeshFrameStats,
     ) {
@@ -270,33 +269,15 @@ impl VoxelMeshPipeline {
                         bytemuck::bytes_of(&push),
                     );
                     if sp < SPECIES_OBJ_BASE {
-                        // 64 m uzaysal hücre bazlı Frustum Culling (F7 dondurmayı ve gezegen eğriliğini de destekler!)
-                        let rel_cull = (self.flora_anchor - cull_cam_pos).as_vec3();
-                        for cell in &self.flora_static_cells[sp] {
-                            let cmin = [
-                                cell.aabb_min[0] + rel_cull.x,
-                                cell.aabb_min[1] + rel_cull.y,
-                                cell.aabb_min[2] + rel_cull.z,
-                            ];
-                            let cmax = [
-                                cell.aabb_max[0] + rel_cull.x,
-                                cell.aabb_max[1] + rel_cull.y,
-                                cell.aabb_max[2] + rel_cull.z,
-                            ];
-                            let (kmin, kmax) = curved_cull_aabb(cmin, cmax);
-                            if !aabb_in_frustum(frustum_planes, kmin, kmax) {
-                                continue;
-                            }
-                            ctx.device.cmd_draw_indexed(
+                        let (start_cmd, cmd_cnt) = flora_sp_ranges[sp];
+                        if cmd_cnt > 0 {
+                            ctx.device.cmd_draw_indexed_indirect(
                                 cmd,
-                                rng.index_count,
-                                cell.instance_count,
-                                rng.index_offset,
-                                rng.vertex_offset,
-                                cell.first_instance,
+                                indirect_buf,
+                                ind_offsets[4] + start_cmd as u64 * cmd_stride,
+                                cmd_cnt,
+                                cmd_stride as u32,
                             );
-                            stats.rendered_triangles +=
-                                ((rng.index_count / 3) as u64) * (cell.instance_count as u64);
                         }
                     } else {
                         ctx.device.cmd_draw_indexed(
