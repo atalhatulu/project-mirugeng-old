@@ -885,9 +885,9 @@ pub fn generate_flora_around_quality(
                     2usize
                 };
                 let sp = SPECIES_TREE_BASE + tree_kind_index(kind) * TREE_LOD_COUNT + lod_idx;
-                // 90° katları + 1.0 ölçek + 12.5 cm ızgara hizası: ilk vuruşta 0 şekil değişimi, %100 tam voksel kutuları!
+                // 90° katları + Lay of the Land tarzı geniş orman boy çeşitliliği (genç 0.85x .. anıt ağaç 1.52x)
                 let yaw = ((rand_u64(&mut h_rng) * 4.0) as u32 & 3) as f32 * std::f32::consts::FRAC_PI_2;
-                let scale = 1.0f32;
+                let scale = 0.85 + rand_u64(&mut h_rng) * 0.67;
                 let tint_r = 0.90 + rand_u64(&mut h_rng) * 0.20;
                 let tint_g = 0.90 + rand_u64(&mut h_rng) * 0.20;
                 let tint_b = 0.90 + rand_u64(&mut h_rng) * 0.20;

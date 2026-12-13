@@ -236,25 +236,25 @@ pub fn build_tree_skeleton(kind: ProcTreeKind, tree_seed: u64, voxel_m: f32) -> 
         // Çam & Dev Sekoya: katmanlı konik iğne yapraklı taç
         let is_redwood = kind == ProcTreeKind::Redwood;
         let tiers = if is_redwood {
-            9 + (rng_f32(&mut rng) * 2.0) as usize
+            10 + (rng_f32(&mut rng) * 2.0) as usize
         } else {
-            7 + (rng_f32(&mut rng) * 2.0) as usize
+            8 + (rng_f32(&mut rng) * 2.0) as usize
         };
         let golden = 2.399_963_2f32;
         for ti in 0..tiers {
             let f = ti as f32 / tiers.max(1) as f32;
             let y = if is_redwood {
-                height * (0.38 + f * 0.56)
+                height * (0.42 + f * 0.54)
             } else {
-                height * (0.22 + f * 0.70)
+                height * (0.28 + f * 0.66)
             };
             let wiggle_x = (f * 3.7 + base_yaw).sin() * wiggle_amp * f;
             let wiggle_z = (f * 3.1 + base_yaw).cos() * wiggle_amp * f;
             let start = Vec3::new(eff_lean_x * y + wiggle_x, y, eff_lean_z * y + wiggle_z);
             let tier_reach = if is_redwood {
-                (3.55 * (1.0 - f * 0.75) + (rng_f32(&mut rng) - 0.5) * 0.36).max(0.78)
+                (3.85 * (1.0 - f * 0.76) + (rng_f32(&mut rng) - 0.5) * 0.40).max(0.82)
             } else {
-                (3.3 * (1.0 - f * 0.74) + (rng_f32(&mut rng) - 0.5) * 0.45).max(0.80)
+                (3.65 * (1.0 - f * 0.76) + (rng_f32(&mut rng) - 0.5) * 0.44).max(0.80)
             };
             let spokes = if is_redwood {
                 if f < 0.60 { 5 } else { 4 }
@@ -359,10 +359,11 @@ pub fn build_tree_skeleton(kind: ProcTreeKind, tree_seed: u64, voxel_m: f32) -> 
         for bi in 0..branch_cnt {
             let bf = bi as f32 / branch_cnt.max(1) as f32;
             let start_y = match kind {
-                ProcTreeKind::Jungle => trunk_tip.y * (0.44 + bf * 0.46),
-                ProcTreeKind::Acacia => trunk_tip.y * (0.56 + bf * 0.38),
-                ProcTreeKind::Cherry => trunk_tip.y * (0.48 + bf * 0.48),
-                _ => trunk_tip.y * (0.36 + bf * 0.50),
+                ProcTreeKind::Jungle => trunk_tip.y * (0.56 + bf * 0.38),
+                ProcTreeKind::Acacia => trunk_tip.y * (0.62 + bf * 0.34),
+                ProcTreeKind::Cherry => trunk_tip.y * (0.52 + bf * 0.44),
+                ProcTreeKind::Birch => trunk_tip.y * (0.48 + bf * 0.46),
+                _ => trunk_tip.y * (0.48 + bf * 0.44),
             };
             let f_t = (start_y / (height * trunk_top_frac)).clamp(0.0, 1.0);
             let start = Vec3::new(
@@ -373,20 +374,20 @@ pub fn build_tree_skeleton(kind: ProcTreeKind, tree_seed: u64, voxel_m: f32) -> 
             let ang = base_yaw + bi as f32 * golden + (rng_f32(&mut rng) - 0.5) * 0.44;
             let b_dir = Vec3::new(ang.cos(), 0.0, ang.sin());
             let blen = match kind {
-                ProcTreeKind::Birch => 1.35 + rng_f32(&mut rng) * 0.95,
-                ProcTreeKind::WeepingWillow => 2.35 + rng_f32(&mut rng) * 1.25,
-                ProcTreeKind::Jungle => 2.85 + rng_f32(&mut rng) * 1.55,
-                ProcTreeKind::Acacia => 2.65 + rng_f32(&mut rng) * 1.35,
-                ProcTreeKind::Cherry => 2.35 + rng_f32(&mut rng) * 1.25,
-                _ => 2.25 + rng_f32(&mut rng) * 1.45,
+                ProcTreeKind::Birch => 1.55 + rng_f32(&mut rng) * 1.00,
+                ProcTreeKind::WeepingWillow => 2.65 + rng_f32(&mut rng) * 1.30,
+                ProcTreeKind::Jungle => 3.25 + rng_f32(&mut rng) * 1.55,
+                ProcTreeKind::Acacia => 3.10 + rng_f32(&mut rng) * 1.45,
+                ProcTreeKind::Cherry => 2.65 + rng_f32(&mut rng) * 1.30,
+                _ => 2.65 + rng_f32(&mut rng) * 1.45,
             };
             let up_dy = match kind {
-                ProcTreeKind::Birch => 1.35 + rng_f32(&mut rng) * 0.95,
-                ProcTreeKind::WeepingWillow => 1.05 + rng_f32(&mut rng) * 0.85,
-                ProcTreeKind::Jungle => 1.25 + rng_f32(&mut rng) * 1.15,
-                ProcTreeKind::Acacia => 1.35 + rng_f32(&mut rng) * 0.70,
-                ProcTreeKind::Cherry => 0.75 + rng_f32(&mut rng) * 0.75,
-                _ => 0.85 + rng_f32(&mut rng) * 1.05,
+                ProcTreeKind::Birch => 1.85 + rng_f32(&mut rng) * 1.15,
+                ProcTreeKind::WeepingWillow => 1.35 + rng_f32(&mut rng) * 0.95,
+                ProcTreeKind::Jungle => 1.95 + rng_f32(&mut rng) * 1.45,
+                ProcTreeKind::Acacia => 1.65 + rng_f32(&mut rng) * 0.85,
+                ProcTreeKind::Cherry => 1.15 + rng_f32(&mut rng) * 0.95,
+                _ => 1.35 + rng_f32(&mut rng) * 1.25,
             };
 
             // Seviye 1 (Ana Dal): dirsekli iki segment (start -> elbow -> bough_end)
@@ -491,7 +492,7 @@ pub fn build_tree_skeleton(kind: ProcTreeKind, tree_seed: u64, voxel_m: f32) -> 
                                 let anchor = sec_end.lerp(tw_tip, t_st)
                                     + side_w * ((rng_f32(&mut rng) - 0.5) * 0.75)
                                     + tw_dir * (rng_f32(&mut rng) * 0.25);
-                                let drop_len = 1.8 + rng_f32(&mut rng) * 2.4;
+                                let drop_len = 2.4 + rng_f32(&mut rng) * 2.8;
                                 let strand_seed = 700 + (bi as i32) * 31 + tw_i * 11 + st * 19;
                                 willow_strands.push((anchor, drop_len, strand_seed));
                             }

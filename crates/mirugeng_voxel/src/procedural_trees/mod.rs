@@ -330,16 +330,16 @@ pub(crate) fn sample_tree_dims(
     let lean_z = (rng_f32(&mut rng) - 0.5) * 0.14;
 
     let (trunk_mat, leaf_mat, h_min, h_max, base_r): (u8, u8, f32, f32, f32) = match kind {
-        ProcTreeKind::Oak => (material::WOOD, material::LEAVES, 7.6, 11.4, 0.68),
-        ProcTreeKind::Birch => (material::BIRCH_WOOD, material::BIRCH_LEAVES, 7.4, 11.2, 0.40),
-        ProcTreeKind::AutumnOak => (material::WOOD, material::AUTUMN_LEAVES, 7.4, 11.0, 0.62),
-        ProcTreeKind::WeepingWillow => (material::WOOD, material::LEAVES, 7.6, 11.2, 0.68),
-        ProcTreeKind::Pine => (material::WOOD, material::LEAVES, 9.4, 14.6, 0.56),
-        ProcTreeKind::Jungle => (material::WOOD, material::LEAVES, 9.2, 13.8, 0.82),
-        ProcTreeKind::Acacia => (material::WOOD, material::LEAVES, 6.8, 10.2, 0.52),
-        ProcTreeKind::Palm => (material::WOOD, material::LEAVES, 8.5, 11.5, 0.34),
-        ProcTreeKind::Cherry => (material::WOOD, material::CHERRY_LEAVES, 6.5, 9.5, 0.54),
-        ProcTreeKind::Redwood => (material::WOOD, material::LEAVES, 14.0, 19.5, 1.18),
+        ProcTreeKind::Oak => (material::WOOD, material::LEAVES, 9.2, 12.6, 0.72),
+        ProcTreeKind::Birch => (material::BIRCH_WOOD, material::BIRCH_LEAVES, 9.0, 12.4, 0.42),
+        ProcTreeKind::AutumnOak => (material::WOOD, material::AUTUMN_LEAVES, 8.8, 12.2, 0.68),
+        ProcTreeKind::WeepingWillow => (material::WOOD, material::LEAVES, 8.8, 12.2, 0.72),
+        ProcTreeKind::Pine => (material::WOOD, material::LEAVES, 11.4, 15.8, 0.60),
+        ProcTreeKind::Jungle => (material::WOOD, material::LEAVES, 11.8, 16.4, 0.88),
+        ProcTreeKind::Acacia => (material::WOOD, material::LEAVES, 8.2, 11.4, 0.54),
+        ProcTreeKind::Palm => (material::WOOD, material::LEAVES, 9.4, 12.6, 0.35),
+        ProcTreeKind::Cherry => (material::WOOD, material::CHERRY_LEAVES, 7.8, 10.8, 0.56),
+        ProcTreeKind::Redwood => (material::WOOD, material::LEAVES, 15.5, 20.5, 1.24),
     };
 
     let height = h_min + rng_f32(&mut rng) * (h_max - h_min);
