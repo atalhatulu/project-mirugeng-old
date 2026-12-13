@@ -596,11 +596,9 @@ fn sample_unmodified_terrain_m(
                 .clamp(0.0, 1.0);
         let spur = ((shared_soft_ridged2(px * 0.0020 - 1.9, pz * 0.0020 + 3.4, 3) - 0.25) / 0.52)
             .clamp(0.0, 1.0);
-        // Etek yumuşaması (talus) + zirve sırtlarında hafif jeolojik katmanlaşma
-        let talus = massif.powf(1.32) * 98.0;
-        let peak_raw = ridge.powf(1.38) * 148.0 + spur.powf(1.28) * 34.0;
-        let strata_mod = 1.0 + (peak_raw * 0.14).sin() * 0.045 * smoothstep_f32(0.35, 0.78, ridge);
-        (talus + peak_raw * strata_mod) * s.mountain_uplift * land_mask
+        (massif.powf(1.2) * 105.0 + ridge.powf(1.35) * 145.0 + spur.powf(1.3) * 32.0)
+            * s.mountain_uplift
+            * land_mask
     } else {
         0.0
     };
@@ -620,34 +618,20 @@ fn sample_unmodified_terrain_m(
     };
 
     let rolling = fbm2(wx * 0.0052, wz * 0.0052, seed ^ 0x2222, 3);
-    let plain_smooth = smoothstep_f32(0.42, 0.78, erosion) * (1.0 - smoothstep_f32(0.14, 0.42, s.mountain_uplift));
-    let rolling_amp = 13.5 * (1.12 - erosion * 0.65) * (1.0 - plain_smooth * 0.66);
-    let micro_amp = 1.45 * (1.0 - plain_smooth * 0.72);
+    let plain_smooth = smoothstep_f32(0.45, 0.80, erosion) * (1.0 - smoothstep_f32(0.15, 0.45, s.mountain_uplift));
+    let rolling_amp = 14.0 * (1.15 - erosion * 0.65) * (1.0 - plain_smooth * 0.45);
+    let micro_amp = 1.6 * (1.0 - plain_smooth * 0.55);
     let micro = if with_micro {
         fbm2(wx * 0.036, wz * 0.036, seed ^ 0x3333, 2)
     } else {
         0.5
     };
     let base_macro = base_e + hills + alpine_h + canyon_h;
-    let mut h_macro = if mc_relief < 0.0 && base_macro > LANDSCAPE_WATER_Y_M + 1.5 {
+    let h_macro = if mc_relief < 0.0 && base_macro > LANDSCAPE_WATER_Y_M + 1.5 {
         (base_macro + mc_relief).max(LANDSCAPE_WATER_Y_M + 1.5)
     } else {
         base_macro + mc_relief
     };
-
-    // Kıyı şeridi çeşitliliği: yüksek erozyonda geniş yürünebilir kumsal, düşük erozyonda kıyı falezi
-    if (0.04..=0.45).contains(&land_mask) && s.mountain_uplift < 0.28 {
-        let coast_band = smoothstep_f32(0.04, 0.16, land_mask) * smoothstep_f32(0.45, 0.24, land_mask);
-        let beach_w = smoothstep_f32(0.50, 0.72, erosion) * coast_band;
-        if beach_w > 0.001 {
-            let beach_target = LANDSCAPE_WATER_Y_M + 0.55 + land_mask * 3.8;
-            h_macro = h_macro * (1.0 - beach_w * 0.65) + beach_target * (beach_w * 0.65);
-        }
-        let cliff_w = smoothstep_f32(0.36, 0.18, erosion) * coast_band;
-        if cliff_w > 0.001 && h_macro > LANDSCAPE_WATER_Y_M + 0.5 {
-            h_macro += cliff_w * 9.5;
-        }
-    }
     let h_unmod =
         h_macro + (rolling - 0.5) * rolling_amp * land_mask + (micro - 0.5) * micro_amp * land_mask;
     (h_unmod, h_macro, s, land_mask, rolling, erosion)
