@@ -8,6 +8,7 @@ mod hud;
 mod icons;
 mod items;
 mod recipes;
+mod placement;
 mod state;
 mod vitals;
 
