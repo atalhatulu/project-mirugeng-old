@@ -624,6 +624,42 @@ impl MirugengApp {
         }
     }
 
+    pub(crate) fn refresh_profiler(&mut self, extent_w: u32, extent_h: u32) {
+        let mode_label = if self.player.fly_mode { "FLY" } else { "WALK" };
+        let view = HudViewState {
+            seed: self.seed,
+            fps: self.current_fps,
+            fps_cap: self.fps_cap,
+            frame_ms: self.current_frame_ms,
+            extent_w,
+            extent_h,
+            pos: self.player.feet_position_f32(),
+            mode_label,
+            stats: self.last_stats,
+            stream_loaded: self.stream_loaded,
+            stream_pending: self.stream_pending,
+            stream_vis_loaded: self.stream_vis_loaded,
+            stream_vis_pending: self.stream_vis_pending,
+            stream_unseen_loaded: self.stream_unseen_loaded,
+            stream_unseen_pending: self.stream_unseen_pending,
+            frustum_frozen: self.frozen_cull_vp.is_some(),
+            cloud_mode: self.cloud_mode,
+            shadows_enabled: self.shadows_enabled,
+            wireframe: self.wireframe,
+            cursor_locked: self.cursor_locked,
+            greedy_ratio: self.greedy_ratio,
+            vram_mb: self.last_stats.vram_total_mb,
+            weather_label: self.weather.mode.label(),
+            biome_label: weather::biome_label(self.weather.active_biome),
+            discovery_label: None,
+        };
+        let ram_mb = read_process_ram_mb();
+        crate::ui_menu::draw_profiler_overlay(&mut self.hud_canvas, &view, ram_mb);
+        if let Some(state) = self.render.as_mut() {
+            state.pipeline.update_hud(self.hud_canvas.as_bytes());
+        }
+    }
+
     pub(crate) fn refresh_inventory(&mut self) {
         crate::inventory::draw_inventory_overlay(&mut self.hud_canvas, &self.inventory);
         if let Some(state) = self.render.as_mut() {
@@ -646,4 +682,15 @@ impl MirugengApp {
         }
         self.map_dirty = false;
     }
+}
+
+/// Linux `/proc/self/statm` üzerinden aktif işlemin gerçek fiziksel bellek (RSS, MB) kullanımını okur.
+fn read_process_ram_mb() -> f32 {
+    if let Ok(text) = std::fs::read_to_string("/proc/self/statm") {
+        if let Some(rss_pages) = text.split_whitespace().nth(1).and_then(|s| s.parse::<u64>().ok())
+        {
+            return (rss_pages as f32 * 4096.0) / (1024.0 * 1024.0);
+        }
+    }
+    0.0
 }

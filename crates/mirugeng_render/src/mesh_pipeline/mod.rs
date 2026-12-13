@@ -269,7 +269,7 @@ pub struct VoxelMeshPipeline {
     timestamp_pool: vk::QueryPool,
     timestamp_period_ns: f32,
     timestamp_written: [bool; FRAMES_IN_FLIGHT],
-    last_gpu_ms: [f32; 5],
+    last_gpu_ms: [f32; 8],
     debug_cfg: RenderDebugConfig,
     destroyed: bool,
 }
@@ -934,7 +934,7 @@ impl VoxelMeshPipeline {
                     .create_query_pool(
                         &vk::QueryPoolCreateInfo::default()
                             .query_type(vk::QueryType::TIMESTAMP)
-                            .query_count((6 * FRAMES_IN_FLIGHT) as u32),
+                            .query_count((10 * FRAMES_IN_FLIGHT) as u32),
                         None,
                     )
                     .unwrap_or(vk::QueryPool::null())
@@ -1009,7 +1009,7 @@ impl VoxelMeshPipeline {
             timestamp_pool,
             timestamp_period_ns,
             timestamp_written: [false; FRAMES_IN_FLIGHT],
-            last_gpu_ms: [0.0; 5],
+            last_gpu_ms: [0.0; 8],
             debug_cfg: RenderDebugConfig::default(),
             destroyed: false,
         })

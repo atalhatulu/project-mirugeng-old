@@ -446,11 +446,11 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
         format!("{}K", h.stats.rendered_voxels / 1000)
     };
     let l3 = format!(
-        "TRI:{}K VOX:{} GRD:{:.1}X {:.0}MB",
+        "TRI:{}K VOX:{} GRD:{:.1}X VRAM:{:.0}MB",
         h.stats.rendered_triangles / 1000,
         vox_str,
         h.greedy_ratio,
-        h.vram_mb
+        h.stats.vram_total_mb
     );
     let l4 = if let Some(tp_label) = h.discovery_label {
         format!("KESIF (F9): {}", tp_label)
@@ -513,10 +513,12 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     canvas.draw_text_at(10, 126, &lod_row1, HUD_CYAN, 1);
 
     let gpu_row = format!(
-        "GPU:{:.1}MS  SH:{:.1}  SC:{:.1}  CL:{:.1}  PT:{:.1}",
+        "GPU:{:.1} SH:{:.1} TR:{:.1} FL:{:.1} WT:{:.1} CL:{:.1} PT:{:.1}",
         h.stats.gpu_ms_total,
         h.stats.gpu_ms_shadow,
-        h.stats.gpu_ms_scene,
+        h.stats.gpu_ms_terrain,
+        h.stats.gpu_ms_flora,
+        h.stats.gpu_ms_water,
         h.stats.gpu_ms_clouds,
         h.stats.gpu_ms_post,
     );
@@ -528,10 +530,114 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     canvas.draw_text_at(
         10,
         164,
-        "C:RENK F10:CHUNK F8:HAVA F9:KESIF G:SUZUL Z:ZOOM T:ZAMAN M:HARITA ESC:MENU",
+        "F1:PROFIL F8:HAVA F9:KESIF G:SUZUL T:ZAMAN M:HARITA ESC:MENU",
         HUD_WHITE,
         1,
     );
+}
+
+/// `F1` tuşuyla açılan canlı GPU zamanlama (ms & %) + sistem bazlı VRAM/RAM (MB) profil paneli.
+pub fn draw_profiler_overlay(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>, ram_mb: f32) {
+    canvas.clear();
+    let gpu_tot = h.stats.gpu_ms_total.max(0.05);
+    let gpu_max_fps = (1000.0 / gpu_tot).min(9999.0);
+    let sub = format!(
+        "FPS:{:.0} | GPU KAPASITE:{:.0} FPS | KARE:{:.1}MS | F1:KAPAT",
+        h.fps, gpu_max_fps, h.frame_ms
+    );
+    canvas.draw_panel_frame("CANLI PERFORMANS & BELLEK PROFILI (F1)", Some(&sub));
+
+    // 1. GPU Gecis Zamanlari (ms ve % cubuk grafik)
+    canvas.fill_rect(14, 62, 484, 152, HUD_BG);
+    canvas.draw_rect_border(14, 62, 484, 152, 1, HUD_BORDER);
+    canvas.draw_text_at(
+        22,
+        68,
+        &format!("GPU GECISLERI (TOPLAM: {:.2} MS)", h.stats.gpu_ms_total),
+        HUD_GOLD,
+        1,
+    );
+    let passes: [(&str, f32, u8); 6] = [
+        ("GOLGE (CSM)", h.stats.gpu_ms_shadow, HUD_GOLD),
+        ("ARAZI (VOXEL)", h.stats.gpu_ms_terrain, HUD_GREEN),
+        ("FLORA / AGAC", h.stats.gpu_ms_flora, HUD_CYAN),
+        ("SU + HAVA", h.stats.gpu_ms_water, HUD_CYAN),
+        ("BULUTLAR", h.stats.gpu_ms_clouds, HUD_WHITE),
+        ("POST / FXAA", h.stats.gpu_ms_post, HUD_GOLD),
+    ];
+    for (i, &(name, ms, col)) in passes.iter().enumerate() {
+        let y = 86 + i * 20;
+        let pct = ((ms / gpu_tot) * 100.0).clamp(0.0, 100.0);
+        canvas.draw_text_at(22, y + 3, name, HUD_WHITE, 1);
+        let bar_x = 138usize;
+        let bar_w = 210usize;
+        canvas.fill_rect(bar_x, y + 2, bar_w, 10, mirugeng_render::HUD_HEADER);
+        let fill_w = ((bar_w as f32) * (pct / 100.0)).round() as usize;
+        if fill_w > 0 {
+            canvas.fill_rect(bar_x, y + 2, fill_w.min(bar_w), 10, col);
+        }
+        canvas.draw_rect_border(bar_x, y + 2, bar_w, 10, 1, HUD_BORDER);
+        let val = format!("{:5.2} MS ({:4.1}%)", ms, pct);
+        canvas.draw_text_at(356, y + 3, &val, col, 1);
+    }
+
+    // 2. Sistem Bazli VRAM & CPU RAM (MB)
+    canvas.fill_rect(14, 222, 484, 174, HUD_BG);
+    canvas.draw_rect_border(14, 222, 484, 174, 1, HUD_BORDER);
+    canvas.draw_text_at(
+        22,
+        228,
+        &format!(
+            "BELLEK DAGILIMI (VRAM: {:.1} MB | CPU RAM: {:.0} MB)",
+            h.stats.vram_total_mb, ram_mb
+        ),
+        HUD_CYAN,
+        1,
+    );
+    let terrain_lbl = format!(
+        "{:.1} / {:.0} MB",
+        h.stats.vram_terrain_used_mb, h.stats.vram_terrain_alloc_mb
+    );
+    let mem_rows: [(&str, String, u8); 7] = [
+        ("ARAZI ARENA (KULL/AYR)", terrain_lbl, HUD_GREEN),
+        ("FLORA / AGAC / CANLI", format!("{:.1} MB", h.stats.vram_flora_mb), HUD_CYAN),
+        ("GOLGE HARITASI (CSM)", format!("{:.1} MB", h.stats.vram_shadow_mb), HUD_GOLD),
+        ("HDR + DEPTH + SU KIRILMA", format!("{:.1} MB", h.stats.vram_hdr_water_mb), HUD_CYAN),
+        ("BULUT + BLOOM + POST + HIZ", format!("{:.1} MB", h.stats.vram_cloud_post_mb), HUD_WHITE),
+        ("DOKU + ATLAS + STAGING", format!("{:.1} MB", h.stats.vram_textures_mb), HUD_WHITE),
+        ("ISLEM CPU RAM (RSS)", format!("{:.1} MB", ram_mb), HUD_GOLD),
+    ];
+    for (i, (label, val, col)) in mem_rows.iter().enumerate() {
+        let y = 248 + i * 20;
+        canvas.draw_text_at(22, y + 2, label, HUD_WHITE, 1);
+        canvas.draw_text_at(310, y + 2, val, *col, 1);
+    }
+
+    // 3. Alt Ozet
+    canvas.fill_rect(14, 404, 484, 46, HUD_BG);
+    canvas.draw_rect_border(14, 404, 484, 46, 1, HUD_BORDER);
+    let s1 = format!(
+        "CHUNK:{}  CIZILEN:{}  HIZ-ELENEN:{}  UCGEN:{}K",
+        h.stats.total_chunks,
+        h.stats.rendered_chunks,
+        h.stats.hiz_culled_draws,
+        h.stats.rendered_triangles / 1000
+    );
+    let cld_str = match h.cloud_mode {
+        3 => "YUKSEK",
+        2 => "ORTA",
+        1 => "DUSUK",
+        _ => "KAPALI",
+    };
+    let s2 = format!(
+        "COZUNURLUK:{}X{}  BULUT:{}  GOLGE:{}",
+        h.extent_w,
+        h.extent_h,
+        cld_str,
+        if h.shadows_enabled { "ACIK" } else { "KAPALI" }
+    );
+    canvas.draw_text_at(22, 412, &s1, HUD_WHITE, 1);
+    canvas.draw_text_at(22, 430, &s2, HUD_CYAN, 1);
 }
 
 /// 2B Dünya Haritası (`M` tuşu + Başlangıç 4 Aşamalı Oluşum Sekansı):

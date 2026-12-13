@@ -617,11 +617,11 @@ impl VoxelMeshPipeline {
             }
         }
         let indirect_buf = self.indirect_buffers[frame_slot].buffer;
-        let ts_base = (frame_slot * 6) as u32;
+        let ts_base = (frame_slot * 10) as u32;
         if self.timestamp_pool != vk::QueryPool::null() {
             unsafe {
                 if self.timestamp_written[frame_slot] {
-                    let mut raw = [0u64; 5];
+                    let mut raw = [0u64; 7];
                     if ctx
                         .device
                         .get_query_pool_results(
@@ -634,12 +634,24 @@ impl VoxelMeshPipeline {
                     {
                         let ns_to_ms = (self.timestamp_period_ns as f64) * 1e-6;
                         let sh = raw[1].saturating_sub(raw[0]) as f64 * ns_to_ms;
-                        let sc = raw[2].saturating_sub(raw[1]) as f64 * ns_to_ms;
-                        let cl = raw[3].saturating_sub(raw[2]) as f64 * ns_to_ms;
-                        let pt = raw[4].saturating_sub(raw[3]) as f64 * ns_to_ms;
-                        let tot = raw[4].saturating_sub(raw[0]) as f64 * ns_to_ms;
-                        let cur = [sh as f32, sc as f32, cl as f32, pt as f32, tot as f32];
-                        for i in 0..5 {
+                        let tr = raw[2].saturating_sub(raw[1]) as f64 * ns_to_ms;
+                        let fl = raw[3].saturating_sub(raw[2]) as f64 * ns_to_ms;
+                        let wt = raw[4].saturating_sub(raw[3]) as f64 * ns_to_ms;
+                        let cl = raw[5].saturating_sub(raw[4]) as f64 * ns_to_ms;
+                        let pt = raw[6].saturating_sub(raw[5]) as f64 * ns_to_ms;
+                        let tot = raw[6].saturating_sub(raw[0]) as f64 * ns_to_ms;
+                        let sc = tr + fl + wt;
+                        let cur = [
+                            sh as f32,
+                            tr as f32,
+                            fl as f32,
+                            wt as f32,
+                            cl as f32,
+                            pt as f32,
+                            tot as f32,
+                            sc as f32,
+                        ];
+                        for i in 0..8 {
                             self.last_gpu_ms[i] = if self.last_gpu_ms[i] <= 0.001 {
                                 cur[i]
                             } else {
@@ -649,7 +661,7 @@ impl VoxelMeshPipeline {
                     }
                 }
                 ctx.device
-                    .cmd_reset_query_pool(cmd, self.timestamp_pool, ts_base, 6);
+                    .cmd_reset_query_pool(cmd, self.timestamp_pool, ts_base, 10);
                 ctx.device.cmd_write_timestamp2(
                     cmd,
                     vk::PipelineStageFlags2::TOP_OF_PIPE,
@@ -732,10 +744,45 @@ impl VoxelMeshPipeline {
             self.timestamp_written[frame_slot] = true;
         }
         stats.gpu_ms_shadow = self.last_gpu_ms[0];
-        stats.gpu_ms_scene = self.last_gpu_ms[1];
-        stats.gpu_ms_clouds = self.last_gpu_ms[2];
-        stats.gpu_ms_post = self.last_gpu_ms[3];
-        stats.gpu_ms_total = self.last_gpu_ms[4];
+        stats.gpu_ms_terrain = self.last_gpu_ms[1];
+        stats.gpu_ms_flora = self.last_gpu_ms[2];
+        stats.gpu_ms_water = self.last_gpu_ms[3];
+        stats.gpu_ms_clouds = self.last_gpu_ms[4];
+        stats.gpu_ms_post = self.last_gpu_ms[5];
+        stats.gpu_ms_total = self.last_gpu_ms[6];
+        stats.gpu_ms_scene = self.last_gpu_ms[7];
+
+        // Gerçek sistem bazlı VRAM (MB) dağılımı
+        const MB: f32 = 1024.0 * 1024.0;
+        let px = (ext.width as f32) * (ext.height as f32);
+        let v_stride = self.arena_vb.size / (super::ARENA_VERTEX_CAP as u64).max(1);
+        let terrain_used_bytes: u64 = self.vb_arena.used_elements() as u64 * v_stride
+            + self.ib_arena.used_elements() as u64 * std::mem::size_of::<u32>() as u64;
+        stats.vram_terrain_used_mb = terrain_used_bytes as f32 / MB;
+        stats.vram_terrain_alloc_mb = (self.arena_vb.size + self.arena_ib.size) as f32 / MB;
+        stats.vram_flora_mb = (self.flora_vertex_buffer.size
+            + self.flora_index_buffer.size
+            + self.flora_instance_buffers[0].size * FRAMES_IN_FLIGHT as u64) as f32
+            / MB;
+        stats.vram_shadow_mb =
+            (super::SHADOW_MAP_RES as f32 * super::SHADOW_MAP_RES as f32 * 2.0 * 4.0) / MB;
+        // color_target (RGBA16F=8B) + water_refract_target (RGBA16F=8B) + depth_target (D32F=4B)
+        stats.vram_hdr_water_mb = (px * 20.0) / MB;
+        // cloud_target (1/4 px * 8B) + bloom_a/b (1/16 px * 8B * 2) + post_target (4B) + Hi-Z (~1.33/4 px * 4B)
+        stats.vram_cloud_post_mb = (px * (2.0 + 1.0 + 4.0 + 1.33)) / MB;
+        let block_tex_bytes = (32.0 * 32.0 * 32.0 * 4.0 * 1.33) as u64;
+        let misc_buf_bytes = self.planet_atlas_buffer.size
+            + self.hud_buffer.size
+            + self.staging_buffers[0].size * FRAMES_IN_FLIGHT as u64
+            + self.chunk_meta_ssbos[0].size * FRAMES_IN_FLIGHT as u64
+            + self.indirect_buffers[0].size * FRAMES_IN_FLIGHT as u64;
+        stats.vram_textures_mb = (block_tex_bytes + misc_buf_bytes) as f32 / MB;
+        stats.vram_total_mb = stats.vram_terrain_alloc_mb
+            + stats.vram_flora_mb
+            + stats.vram_shadow_mb
+            + stats.vram_hdr_water_mb
+            + stats.vram_cloud_post_mb
+            + stats.vram_textures_mb;
         stats
     }
 }

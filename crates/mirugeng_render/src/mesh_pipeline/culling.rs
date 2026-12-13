@@ -54,10 +54,21 @@ pub struct MeshFrameStats {
     pub rendered_voxels: u64,
     pub lod_voxels: [u64; 10],
     pub gpu_ms_shadow: f32,
+    pub gpu_ms_terrain: f32,
+    pub gpu_ms_flora: f32,
+    pub gpu_ms_water: f32,
     pub gpu_ms_scene: f32,
     pub gpu_ms_clouds: f32,
     pub gpu_ms_post: f32,
     pub gpu_ms_total: f32,
+    pub vram_terrain_used_mb: f32,
+    pub vram_terrain_alloc_mb: f32,
+    pub vram_flora_mb: f32,
+    pub vram_shadow_mb: f32,
+    pub vram_hdr_water_mb: f32,
+    pub vram_cloud_post_mb: f32,
+    pub vram_textures_mb: f32,
+    pub vram_total_mb: f32,
 }
 
 /// 6 düzlemli görüş kesik-piramidi (Gribb-Hartmann frustum çıkarımı).

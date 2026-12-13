@@ -261,8 +261,11 @@ impl MirugengApp {
             }
         }
 
-        let overlay_open =
-            self.menu_open || self.map_open || self.inventory.open || self.start_screen.is_some();
+        let overlay_open = self.menu_open
+            || self.map_open
+            || self.inventory.open
+            || self.profiler_open
+            || self.start_screen.is_some();
         let look_target = if !overlay_open && !self.console.open {
             self.compute_look_target()
         } else {
@@ -295,6 +298,15 @@ impl MirugengApp {
             if self.menu_dirty || self.hud_timer.elapsed().as_secs_f32() >= 0.20 {
                 self.refresh_menu();
                 self.hud_timer = Instant::now();
+            }
+        } else if self.profiler_open {
+            if self.menu_dirty || self.hud_timer.elapsed().as_secs_f32() >= 0.15 {
+                if let Some(state) = self.render.as_ref() {
+                    let ext = state.ctx.swapchain.extent;
+                    self.refresh_profiler(ext.width, ext.height);
+                    self.menu_dirty = false;
+                    self.hud_timer = Instant::now();
+                }
             }
         } else if self.total_frames == 0
             || self.menu_dirty

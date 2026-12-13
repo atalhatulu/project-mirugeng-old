@@ -183,6 +183,16 @@ impl VoxelMeshPipeline {
                 }
             }
 
+            let ts_base = (frame_slot * 10) as u32;
+            if self.timestamp_pool != vk::QueryPool::null() {
+                ctx.device.cmd_write_timestamp2(
+                    cmd,
+                    vk::PipelineStageFlags2::ALL_GRAPHICS,
+                    self.timestamp_pool,
+                    ts_base + 2,
+                );
+            }
+
             // A.5) GPU-Instanced Mikro-Voksel Çimen, Çiçek & Çakıl (0-50m tam, 50-160m seyreltme)
             if cam_pos.y <= 1650.0 && !wireframe {
                 const BASE_FADE: [f32; SPECIES_TREE_BASE] = [
@@ -318,6 +328,14 @@ impl VoxelMeshPipeline {
 
             // Opak + flora + gökyüzü geçişini bitir; derinliği read-only yap ve su kırılması için sahne rengini kopyala
             ctx.device.cmd_end_rendering(cmd);
+            if self.timestamp_pool != vk::QueryPool::null() {
+                ctx.device.cmd_write_timestamp2(
+                    cmd,
+                    vk::PipelineStageFlags2::ALL_GRAPHICS,
+                    self.timestamp_pool,
+                    ts_base + 3,
+                );
+            }
 
             let pre_water_barriers = [
                 vk::ImageMemoryBarrier2::default()
@@ -552,13 +570,12 @@ impl VoxelMeshPipeline {
             if !frustum_frozen && !wireframe {
                 self.hiz_cull.dispatch_build_hiz(ctx, cmd, frame_slot);
             }
-            let ts_base = (frame_slot * 6) as u32;
             if self.timestamp_pool != vk::QueryPool::null() {
                 ctx.device.cmd_write_timestamp2(
                     cmd,
                     vk::PipelineStageFlags2::ALL_COMMANDS,
                     self.timestamp_pool,
-                    ts_base + 2,
+                    ts_base + 4,
                 );
             }
 
@@ -663,7 +680,7 @@ impl VoxelMeshPipeline {
                     cmd,
                     vk::PipelineStageFlags2::ALL_GRAPHICS,
                     self.timestamp_pool,
-                    ts_base + 3,
+                    ts_base + 5,
                 );
             }
 
@@ -852,7 +869,7 @@ impl VoxelMeshPipeline {
                     cmd,
                     vk::PipelineStageFlags2::BOTTOM_OF_PIPE,
                     self.timestamp_pool,
-                    ts_base + 4,
+                    ts_base + 6,
                 );
             }
         }

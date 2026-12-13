@@ -526,6 +526,10 @@ impl MirugengApp {
                             KeyCode::KeyC => {
                                 self.random_face_colors = !self.random_face_colors
                             }
+                            KeyCode::F1 => {
+                                self.profiler_open = !self.profiler_open;
+                                self.menu_dirty = true;
+                            }
                             KeyCode::F2 => self.wireframe = !self.wireframe,
                             KeyCode::F3 => self.show_hud = !self.show_hud,
                             KeyCode::F4 => self.shadows_enabled = !self.shadows_enabled,
