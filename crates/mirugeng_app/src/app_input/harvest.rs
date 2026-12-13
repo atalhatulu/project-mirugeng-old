@@ -211,7 +211,7 @@ impl MirugengApp {
                 / mirugeng_render::flora::TREE_LOD_COUNT;
             let bite_r = self.tree_bite_radius();
             // Ağacı pişirilmiş kanonik voksel ızgarasından f64 hassasiyetle bas + ilk ısırığı TEK geçişte oy!
-            let (stamped, carved_voxels, stamp_dirty) = self.world.stamp_tree_voxels(
+            let (stamped, _carved_voxels, stamp_dirty) = self.world.stamp_tree_voxels(
                 hit.base_pos,
                 hit.yaw,
                 hit.scale,
@@ -239,17 +239,14 @@ impl MirugengApp {
                     scale: hit.scale,
                     species_idx: hit.species_idx,
                     voxels: stamped,
-                    carved_wood: carved_voxels,
-                    sever_threshold: 1,
                 };
                 self.topple_severed_voxel_tree(tree, sever_y, &floating, fwd_xz);
             } else {
-                let _ = self.trees.register_voxel_tree(
+                self.trees.register_voxel_tree(
                     hit.base_pos,
                     hit.scale,
                     hit.species_idx,
                     stamped,
-                    carved_voxels,
                 );
                 self.inventory
                     .set_toast(format!("YARIK ACILIYOR (KALAN: {})", rem_slice));

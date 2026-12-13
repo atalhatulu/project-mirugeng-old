@@ -46,11 +46,13 @@ void main() {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
     }
-    float fade_start = min(50.0, max_d * 0.75);
-    float density_falloff = 1.0 - smoothstep(fade_start, max_d, dist);
-    if (dist > fade_start && hash_inst(uint(gl_InstanceIndex)) > density_falloff) {
-        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-        return;
+    if (pc.cascade_pad.y == 0u) {
+        float fade_start = min(50.0, max_d * 0.75);
+        float density_falloff = 1.0 - smoothstep(fade_start, max_d, dist);
+        if (dist > fade_start && hash_inst(uint(gl_InstanceIndex)) > density_falloff) {
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            return;
+        }
     }
 
     float yaw = inst_rot_color.x;

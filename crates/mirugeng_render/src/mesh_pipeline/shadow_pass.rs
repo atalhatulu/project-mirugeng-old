@@ -210,7 +210,7 @@ impl VoxelMeshPipeline {
                                     rel_anc.z as f32,
                                     sp_flora_max,
                                 ],
-                                cascade_pad: [ci as u32, 0, 0, 0],
+                                cascade_pad: [ci as u32, u32::from(is_tree), 0, 0],
                             };
                             ctx.device.cmd_push_constants(
                                 cmd,

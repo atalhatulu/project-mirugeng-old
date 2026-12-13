@@ -128,8 +128,6 @@ pub struct ActiveVoxelTree {
     pub scale: f32,
     pub species_idx: usize,
     pub voxels: Vec<(i32, i32, i32)>,
-    pub carved_wood: usize,
-    pub sever_threshold: usize,
 }
 
 #[derive(Default, Debug, Clone)]
@@ -173,34 +171,13 @@ impl TreeHarvestState {
         scale: f32,
         species_idx: usize,
         voxels: Vec<(i32, i32, i32)>,
-        initial_carved: usize,
-    ) -> Option<ActiveVoxelTree> {
-        let kind_idx = species_idx.saturating_sub(SPECIES_TREE_BASE) / TREE_LOD_COUNT;
-        let base_thresh = match kind_idx {
-            1 => 36usize, // Huş (ince gövde)
-            7 => 50,      // Palmiye
-            6 => 52,      // Akasya
-            4 => 64,      // Çam
-            8 => 68,      // Kiraz
-            5 => 110,     // Yağmur ormanı (kalın gövde)
-            9 => 140,     // Dev Sekoya (dev gövde)
-            _ => 80,      // Meşe / Söğüt / Sonbahar
-        };
-        let sever_threshold = ((base_thresh as f32) * scale.clamp(0.75, 1.35)).round() as usize;
-        let tree = ActiveVoxelTree {
+    ) {
+        self.active_voxel_trees.push(ActiveVoxelTree {
             base_pos,
             scale,
             species_idx,
             voxels,
-            carved_wood: initial_carved,
-            sever_threshold: sever_threshold.max(24),
-        };
-        if tree.carved_wood >= tree.sever_threshold {
-            Some(tree)
-        } else {
-            self.active_voxel_trees.push(tree);
-            None
-        }
+        });
     }
 
     /// Kesik noktasına en yakın aktif voksel ağacın indeksini bulur.
@@ -383,7 +360,7 @@ impl TreeHarvestState {
                 let step = log.roll_vel * dt;
                 log.pos.x += (perp.x * step) as f64;
                 log.pos.z += (perp.y * step) as f64;
-                log.roll_angle += step / log.radius.max(0.15);
+                log.roll_angle -= step / log.radius.max(0.15);
             }
             let ground_y = mirugeng_voxel::sample_landscape_height_m(
                 log.pos.x as f32,
@@ -552,7 +529,8 @@ impl TreeHarvestState {
     }
 
     /// Devrilen bütün ağaçları (gerçek tür meshleri!) ve yuvarlanan yatay kütükleri flora listesine ekler.
-    pub fn append_flora_instances(
+    /// Devrilmekte olan ağaçları statik ağaç slotlarına (`SPECIES_TREE_BASE..SPECIES_PROP_BASE`) yazar.
+    pub fn append_falling_tree_instances(
         &self,
         anchor: DVec3,
         lists: &mut [Vec<FloraInstance>; FLORA_SPECIES_COUNT],
@@ -584,7 +562,13 @@ impl TreeHarvestState {
                 ],
             });
         }
+    }
 
+    pub fn append_flora_instances(
+        &self,
+        anchor: DVec3,
+        lists: &mut [Vec<FloraInstance>; FLORA_SPECIES_COUNT],
+    ) {
         for log in &self.rolling_logs {
             let yaw = log.axis_dir.x.atan2(log.axis_dir.y);
             let wobble = (log.shake_t * 28.0).sin() * 0.20 * log.shake_t;
@@ -656,8 +640,8 @@ pub fn raycast_tree_trunk(
                 continue;
             }
 
-            let radius = 0.95 * scale as f64;
-            let height = 6.5 * scale as f64;
+            let radius = 2.15 * scale as f64;
+            let height = 7.5 * scale as f64;
             let y_min = wy;
             let y_max = wy + height;
 

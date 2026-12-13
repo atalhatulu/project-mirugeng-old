@@ -610,7 +610,7 @@ impl MirugengApp {
             effects_was_active || self.effects.has_active_fx() || self.last_vm_state != vm_state;
 
         let chopped_changed = self.trees.chopped.len() != self.last_chopped_count;
-        if chopped_changed {
+        if chopped_changed || trees_dirty {
             self.last_chopped_count = self.trees.chopped.len();
             self.flora_static_dirty = true;
         }
@@ -638,6 +638,8 @@ impl MirugengApp {
                     self.merged_flora_scratch[sp].extend_from_slice(&self.cached_base_flora[sp]);
                 }
             }
+            self.trees
+                .append_falling_tree_instances(anchor, &mut self.merged_flora_scratch);
             state
                 .pipeline
                 .update_static_flora_instances(anchor, &self.merged_flora_scratch);
