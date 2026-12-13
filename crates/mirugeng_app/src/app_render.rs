@@ -709,7 +709,11 @@ impl MirugengApp {
             cloud_max_y: self.cloud_max_y,
             cloud_coverage: self.cloud_coverage,
             hiz_cull_enabled: self.hiz_cull_enabled,
-            flora_enabled: self.flora_enabled,
+            trees_enabled: self.trees_enabled,
+            plants_enabled: self.plants_enabled,
+            props_enabled: self.props_enabled,
+            creatures_enabled: self.creatures_enabled,
+            water_enabled: self.water_enabled,
         });
         self.last_stats = state.pipeline.record_and_blit(
             &state.ctx,

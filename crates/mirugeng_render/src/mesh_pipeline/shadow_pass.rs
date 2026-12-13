@@ -174,7 +174,7 @@ impl VoxelMeshPipeline {
                                 continue;
                             }
                             let cnt = self.flora_counts[sp];
-                            if cnt == 0 {
+                            if cnt == 0 || !self.debug_cfg.species_visible(sp) {
                                 continue;
                             }
                             let is_tree = sp >= SPECIES_TREE_BASE && sp < SPECIES_PROP_BASE;

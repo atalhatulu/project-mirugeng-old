@@ -14,7 +14,8 @@ pub const MENU_TAB_GENEL: usize = 100;
 pub const MENU_TAB_LOD: usize = 101;
 pub const MENU_TAB_SIS_CHUNK: usize = 102;
 pub const MENU_TAB_SES: usize = 103;
-pub const MENU_TAB_DEBUG: usize = 104;
+pub const MENU_TAB_BULUT: usize = 104;
+pub const MENU_TAB_DEBUG: usize = 105;
 
 pub struct MenuViewState<'a> {
     pub tab: u8,
@@ -33,7 +34,11 @@ pub struct MenuViewState<'a> {
     pub shadows_enabled: bool,
     pub hiz_cull_enabled: bool,
     pub frustum_frozen: bool,
-    pub flora_enabled: bool,
+    pub trees_enabled: bool,
+    pub plants_enabled: bool,
+    pub props_enabled: bool,
+    pub creatures_enabled: bool,
+    pub water_enabled: bool,
     pub greedy_meshing_enabled: bool,
     pub view_mode_label: &'a str,
     pub show_chunk_borders: bool,
@@ -87,10 +92,10 @@ pub fn menu_hit_test(px: f32, py: f32, ext_w: u32, ext_h: u32) -> Option<usize> 
     if !(24..488).contains(&lx) {
         return None;
     }
-    // Üst sekme çubuğu (y = 58..82): 5 sekme
+    // Üst sekme çubuğu (y = 58..82): 6 sekme
     if (58..82).contains(&ly) {
-        let tab_w = (488 - 24) / 5;
-        let t = ((lx - 24) / tab_w).clamp(0, 4) as usize;
+        let tab_w = (488 - 24) / 6;
+        let t = ((lx - 24) / tab_w).clamp(0, 5) as usize;
         return Some(MENU_TAB_GENEL + t);
     }
     for i in 0..11usize {
@@ -122,22 +127,24 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
         1 => "LOD 0..9 SINIRLARI (SOL:+  SAG:-)",
         2 => "SIS, CHUNK VE DUNYA (SOL:+  SAG:-)",
         3 => "SES VE ORTAM MIKSERI (SOL:+  SAG:-)",
-        4 => "BULUT VE SISTEM DEBUG (SOL:+  SAG:-)",
+        4 => "BULUT VE ATMOSFER AYARLARI (SOL:+  SAG:-)",
+        5 => "SISTEM VE VARLIK DEBUG (SOL:+  SAG:-)",
         _ => "OYUN VE GORUNTU SECENEKLERI",
     };
     canvas.draw_panel_frame("MIRUGENG AYARLAR", Some(subtitle));
 
-    // 5 Üst Sekme: GENEL | LOD | SIS/CHK | SES | DEBUG
+    // 6 Üst Sekme: GENEL | LOD | SIS/CHK | SES | BULUT | DEBUG
     let tabs = [
         ("GENEL", 0u8),
         ("LOD", 1u8),
         ("SIS/CHK", 2u8),
         ("SES", 3u8),
-        ("DEBUG", 4u8),
+        ("BULUT", 4u8),
+        ("DEBUG", 5u8),
     ];
-    let tab_w = 90usize;
+    let tab_w = 74usize;
     for (ti, &(t_lbl, t_id)) in tabs.iter().enumerate() {
-        let x0 = 24 + ti * (tab_w + 3);
+        let x0 = 24 + ti * (tab_w + 4);
         let active = st.tab == t_id;
         let hovered = st.hovered_idx == Some(MENU_TAB_GENEL + ti);
         let col = if active { HUD_CYAN } else { HUD_WHITE };
@@ -270,23 +277,43 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
         let min_y_str = format!("{} M", st.cloud_min_y.round() as i32);
         let max_y_str = format!("{} M", st.cloud_max_y.round() as i32);
         let cov_str = format!("{}%", (st.cloud_coverage * 100.0).round() as i32);
-        let greedy_val = on_off(st.greedy_meshing_enabled, HUD_GREEN, HUD_RED);
-        let hiz_val = on_off(st.hiz_cull_enabled, HUD_GREEN, HUD_RED);
-        let frz_val = on_off(st.frustum_frozen, HUD_GOLD, HUD_WHITE);
-        let flora_val = on_off(st.flora_enabled, HUD_GREEN, HUD_RED);
-        let chk_val = on_off(st.show_chunk_borders, HUD_CYAN, HUD_WHITE);
-        let rows: [(&str, Option<(&str, u8)>, u8); 11] = [
+        let auto_val = on_off(st.auto_sun, HUD_GREEN, HUD_WHITE);
+        let rows: [(&str, Option<(&str, u8)>, u8); 8] = [
             ("BULUT MODU (F5)", Some(cld_val), HUD_WHITE),
             ("BULUT TABANI (Y)", Some((&min_y_str, HUD_CYAN)), HUD_WHITE),
             ("BULUT TAVANI (Y)", Some((&max_y_str, HUD_CYAN)), HUD_WHITE),
             ("BULUT ORTUSU", Some((&cov_str, HUD_GOLD)), HUD_WHITE),
+            ("HAVA DURUMU (F8)", Some((st.weather_label, HUD_GOLD)), HUD_WHITE),
+            ("GUN/GECE DONGUSU", Some(auto_val), HUD_WHITE),
+            ("ZAMAN / GUNES", Some((st.sun_phase, HUD_GOLD)), HUD_WHITE),
+            ("BULUTLARI SIFIRLA", None, HUD_GOLD),
+        ];
+        for (i, (label, val, col)) in rows.iter().enumerate() {
+            let y0 = 88 + i * 32;
+            canvas.draw_button(24, y0, 464, 28, label, *val, st.hovered_idx == Some(i), *col);
+        }
+    } else if st.tab == 5 {
+        let tree_val = on_off(st.trees_enabled, HUD_GREEN, HUD_RED);
+        let plant_val = on_off(st.plants_enabled, HUD_GREEN, HUD_RED);
+        let prop_val = on_off(st.props_enabled, HUD_GREEN, HUD_RED);
+        let creat_val = on_off(st.creatures_enabled, HUD_GREEN, HUD_RED);
+        let water_val = on_off(st.water_enabled, HUD_GREEN, HUD_RED);
+        let greedy_val = on_off(st.greedy_meshing_enabled, HUD_GREEN, HUD_RED);
+        let hiz_val = on_off(st.hiz_cull_enabled, HUD_GREEN, HUD_RED);
+        let frz_val = on_off(st.frustum_frozen, HUD_GOLD, HUD_WHITE);
+        let chk_val = on_off(st.show_chunk_borders, HUD_CYAN, HUD_WHITE);
+        let rows: [(&str, Option<(&str, u8)>, u8); 11] = [
+            ("AGACLAR", Some(tree_val), HUD_WHITE),
+            ("BITKILER (CIM/CICEK)", Some(plant_val), HUD_WHITE),
+            ("NESNELER (KAYA/MANTAR)", Some(prop_val), HUD_WHITE),
+            ("HAYVANLAR / CANLILAR", Some(creat_val), HUD_WHITE),
+            ("SU YUZEYI", Some(water_val), HUD_WHITE),
             ("GREEDY MESHING", Some(greedy_val), HUD_WHITE),
             ("GPU HI-Z CULLING", Some(hiz_val), HUD_WHITE),
             ("FRUSTUM DONDUR (F7)", Some(frz_val), HUD_WHITE),
-            ("FLORA / AGAC CIZIMI", Some(flora_val), HUD_WHITE),
             ("GORUNUM (V / C)", Some((st.view_mode_label, HUD_GOLD)), HUD_WHITE),
             ("CHUNK SINIRI (F10)", Some(chk_val), HUD_WHITE),
-            ("DEBUG SIFIRLA", None, HUD_GOLD),
+            ("HEPSINI AC / SIFIRLA", None, HUD_GOLD),
         ];
         for (i, (label, val, col)) in rows.iter().enumerate() {
             let y0 = 88 + i * 32;

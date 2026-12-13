@@ -220,12 +220,12 @@ impl VoxelMeshPipeline {
                     if rng.index_count == 0 {
                         continue;
                     }
+                    if !self.debug_cfg.species_visible(sp) {
+                        continue;
+                    }
                     let is_vm = sp >= SPECIES_VM_BASE;
                     let is_creature_extra = sp >= SPECIES_CREATURE_BASE && !is_vm;
                     let is_obj = sp >= SPECIES_OBJ_BASE && sp < SPECIES_CREATURE_BASE;
-                    if !self.debug_cfg.flora_enabled && !is_vm && !is_obj {
-                        continue;
-                    }
                     let is_prop = sp >= SPECIES_PROP_BASE && sp < SPECIES_OBJ_BASE;
                     let is_tree = sp >= SPECIES_TREE_BASE && sp < SPECIES_PROP_BASE;
                     let fade_dist = if is_obj {
@@ -331,7 +331,7 @@ impl VoxelMeshPipeline {
             }
 
             // C) Yansımalı sakin su yüzeyi geçişi — TEK Multi-Draw Indirect çağrısı!
-            if water_count > 0 && !wireframe {
+            if water_count > 0 && !wireframe && self.debug_cfg.water_enabled {
                 ctx.device.cmd_bind_pipeline(
                     cmd,
                     vk::PipelineBindPoint::GRAPHICS,

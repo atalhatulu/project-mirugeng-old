@@ -49,14 +49,18 @@ pub const MAX_FLORA_INSTANCES: usize = 65_536;
 /// Eşzamanlı dinamik nokta ışık (Point Light) kapasitesi (`SceneUBO` içinde kamera-göreli).
 pub const MAX_POINT_LIGHTS: usize = 32;
 
-/// Ayarlar > DEBUG sekmesinden canlı yönetilebilen render/bulut parametreleri.
+/// Ayarlar > BULUT / DEBUG sekmesinden canlı yönetilebilen render/bulut parametreleri.
 #[derive(Clone, Copy, Debug)]
 pub struct RenderDebugConfig {
     pub cloud_min_y: f32,
     pub cloud_max_y: f32,
     pub cloud_coverage: f32,
     pub hiz_cull_enabled: bool,
-    pub flora_enabled: bool,
+    pub trees_enabled: bool,
+    pub plants_enabled: bool,
+    pub props_enabled: bool,
+    pub creatures_enabled: bool,
+    pub water_enabled: bool,
 }
 
 impl Default for RenderDebugConfig {
@@ -66,8 +70,69 @@ impl Default for RenderDebugConfig {
             cloud_max_y: 520.0,
             cloud_coverage: 0.56,
             hiz_cull_enabled: true,
-            flora_enabled: true,
+            trees_enabled: true,
+            plants_enabled: true,
+            props_enabled: true,
+            creatures_enabled: true,
+            water_enabled: true,
         }
+    }
+}
+
+impl RenderDebugConfig {
+    /// Verilen flora/varlık türünün aktif debug anahtarlarına göre çizilip çizilmeyeceğini döndürür.
+    #[inline]
+    pub fn species_visible(&self, sp: usize) -> bool {
+        use crate::flora::{
+            SPECIES_BIRD, SPECIES_BOULDER, SPECIES_BUSH, SPECIES_BUTTERFLY, SPECIES_CACTUS,
+            SPECIES_CORAL, SPECIES_CREATURE_BASE, SPECIES_DEER, SPECIES_DISTANT_PINE,
+            SPECIES_DISTANT_TREE, SPECIES_DUCK, SPECIES_FIREFLY, SPECIES_FISH, SPECIES_FLOWER,
+            SPECIES_FOX, SPECIES_GRASS, SPECIES_JUNGLE, SPECIES_KELP, SPECIES_LILYPAD,
+            SPECIES_OAK, SPECIES_OBJ_BASE, SPECIES_PINE, SPECIES_PROP_BASE, SPECIES_RABBIT,
+            SPECIES_TREE_BASE, SPECIES_TULIP_CLUSTER, SPECIES_VM_BASE,
+        };
+        if sp >= SPECIES_VM_BASE || (sp >= SPECIES_OBJ_BASE && sp < SPECIES_CREATURE_BASE) {
+            return true;
+        }
+        if (SPECIES_TREE_BASE..SPECIES_PROP_BASE).contains(&sp)
+            || matches!(
+                sp,
+                SPECIES_PINE | SPECIES_OAK | SPECIES_JUNGLE | SPECIES_DISTANT_TREE | SPECIES_DISTANT_PINE
+            )
+        {
+            return self.trees_enabled;
+        }
+        if (SPECIES_PROP_BASE..SPECIES_OBJ_BASE).contains(&sp)
+            || matches!(sp, SPECIES_CACTUS | SPECIES_BOULDER)
+        {
+            return self.props_enabled;
+        }
+        if matches!(
+            sp,
+            SPECIES_BIRD
+                | SPECIES_FISH
+                | SPECIES_FIREFLY
+                | SPECIES_BUTTERFLY
+                | SPECIES_RABBIT
+                | SPECIES_FOX
+                | SPECIES_DUCK
+                | SPECIES_DEER
+        ) {
+            return self.creatures_enabled;
+        }
+        if matches!(
+            sp,
+            SPECIES_GRASS
+                | SPECIES_FLOWER
+                | SPECIES_BUSH
+                | SPECIES_KELP
+                | SPECIES_CORAL
+                | SPECIES_LILYPAD
+                | SPECIES_TULIP_CLUSTER
+        ) {
+            return self.plants_enabled;
+        }
+        true
     }
 }
 

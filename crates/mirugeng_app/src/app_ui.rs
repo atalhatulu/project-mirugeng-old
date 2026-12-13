@@ -215,7 +215,11 @@ impl MirugengApp {
             shadows_enabled: self.shadows_enabled,
             hiz_cull_enabled: self.hiz_cull_enabled,
             frustum_frozen: self.frozen_cull_vp.is_some(),
-            flora_enabled: self.flora_enabled,
+            trees_enabled: self.trees_enabled,
+            plants_enabled: self.plants_enabled,
+            props_enabled: self.props_enabled,
+            creatures_enabled: self.creatures_enabled,
+            water_enabled: self.water_enabled,
             greedy_meshing_enabled: mirugeng_voxel::greedy_mesher::greedy_meshing_enabled(),
             view_mode_label,
             show_chunk_borders: self.show_chunk_borders,
@@ -259,8 +263,12 @@ impl MirugengApp {
             self.menu_tab = 3;
             self.menu_dirty = true;
             return;
-        } else if idx == crate::ui_menu::MENU_TAB_DEBUG {
+        } else if idx == crate::ui_menu::MENU_TAB_BULUT {
             self.menu_tab = 4;
+            self.menu_dirty = true;
+            return;
+        } else if idx == crate::ui_menu::MENU_TAB_DEBUG {
+            self.menu_tab = 5;
             self.menu_dirty = true;
             return;
         }
@@ -285,19 +293,51 @@ impl MirugengApp {
                     self.cloud_coverage = (self.cloud_coverage + step as f32 * 0.05).clamp(0.10, 0.95);
                 }
                 4 => {
+                    self.weather.cycle_mode();
+                }
+                5 => self.auto_sun = !self.auto_sun,
+                6 => {
+                    let sy = self.sun_direction().y;
+                    self.sun_angle = if sy > 0.45 {
+                        0.26
+                    } else if sy > 0.05 {
+                        -1.25
+                    } else {
+                        1.15
+                    };
+                }
+                7 => {
+                    self.cloud_mode = 1;
+                    self.cloud_min_y = 335.0;
+                    self.cloud_max_y = 520.0;
+                    self.cloud_coverage = 0.56;
+                }
+                _ => {}
+            }
+            self.menu_dirty = true;
+            return;
+        }
+
+        if self.menu_tab == 5 {
+            match idx {
+                0 => self.trees_enabled = !self.trees_enabled,
+                1 => self.plants_enabled = !self.plants_enabled,
+                2 => self.props_enabled = !self.props_enabled,
+                3 => self.creatures_enabled = !self.creatures_enabled,
+                4 => self.water_enabled = !self.water_enabled,
+                5 => {
                     let next = !mirugeng_voxel::greedy_mesher::greedy_meshing_enabled();
                     mirugeng_voxel::greedy_mesher::set_greedy_meshing_enabled(next);
                     self.reload_world_at_player();
                 }
-                5 => self.hiz_cull_enabled = !self.hiz_cull_enabled,
-                6 => {
+                6 => self.hiz_cull_enabled = !self.hiz_cull_enabled,
+                7 => {
                     if self.frozen_cull_vp.is_some() {
                         self.frozen_cull_vp = None;
                     } else {
                         self.frozen_cull_vp = Some((self.last_vp, self.player.eye_position_f64()));
                     }
                 }
-                7 => self.flora_enabled = !self.flora_enabled,
                 8 => {
                     if self.random_face_colors {
                         self.random_face_colors = false;
@@ -311,12 +351,12 @@ impl MirugengApp {
                 }
                 9 => self.show_chunk_borders = !self.show_chunk_borders,
                 10 => {
-                    self.cloud_mode = 1;
-                    self.cloud_min_y = 335.0;
-                    self.cloud_max_y = 520.0;
-                    self.cloud_coverage = 0.56;
+                    self.trees_enabled = true;
+                    self.plants_enabled = true;
+                    self.props_enabled = true;
+                    self.creatures_enabled = true;
+                    self.water_enabled = true;
                     self.hiz_cull_enabled = true;
-                    self.flora_enabled = true;
                     self.frozen_cull_vp = None;
                     self.debug_lod_colors = false;
                     self.random_face_colors = false;
