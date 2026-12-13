@@ -200,6 +200,8 @@ pub(super) struct FloraSpatialCell {
 
 pub struct VoxelMeshPipeline {
     color_target: RenderTargetImage,
+    water_refract_target: RenderTargetImage,
+    water_refract_sampler: vk::Sampler,
     depth_target: RenderTargetImage,
     depth_sampler: vk::Sampler,
     shadow_map: ShadowMapArray,
@@ -295,6 +297,28 @@ impl VoxelMeshPipeline {
             vk::ImageAspectFlags::COLOR,
             "mesh_color_target",
         )?;
+        let water_refract_target = RenderTargetImage::create(
+            ctx,
+            ext,
+            color_format,
+            vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED,
+            vk::ImageAspectFlags::COLOR,
+            "mesh_water_refract_target",
+        )?;
+        let water_refract_sampler = unsafe {
+            ctx.device
+                .create_sampler(
+                    &vk::SamplerCreateInfo::default()
+                        .mag_filter(vk::Filter::LINEAR)
+                        .min_filter(vk::Filter::LINEAR)
+                        .address_mode_u(vk::SamplerAddressMode::CLAMP_TO_EDGE)
+                        .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE)
+                        .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE)
+                        .compare_enable(false),
+                    None,
+                )
+                .map_err(|e| format!("Water refract sampler hatasi: {e}"))?
+        };
         let depth_target = RenderTargetImage::create(
             ctx,
             ext,
@@ -486,7 +510,7 @@ impl VoxelMeshPipeline {
             )?,
         ];
 
-        // Descriptor Set Layout (0: SceneUBO, 1: HudOverlay SSBO, 2: ShadowMap, 3: DepthTex, 4: PlanetAtlas SSBO, 5: ChunkMeta SSBO, 6: BlockTextures 2DArray)
+        // Descriptor Set Layout (0: SceneUBO, 1: HudOverlay SSBO, 2: ShadowMap, 3: DepthTex, 4: PlanetAtlas SSBO, 5: ChunkMeta SSBO, 6: BlockTextures 2DArray, 7: WaterRefractSceneColor)
         let bindings = [
             vk::DescriptorSetLayoutBinding::default()
                 .binding(0)
@@ -523,6 +547,11 @@ impl VoxelMeshPipeline {
                 .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                 .descriptor_count(1)
                 .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(7)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
         ];
         let dsl_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
         let descriptor_set_layout = unsafe {
@@ -540,7 +569,7 @@ impl VoxelMeshPipeline {
                 .descriptor_count(3 * FRAMES_IN_FLIGHT as u32),
             vk::DescriptorPoolSize::default()
                 .ty(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                .descriptor_count(3 * FRAMES_IN_FLIGHT as u32),
+                .descriptor_count(4 * FRAMES_IN_FLIGHT as u32),
         ];
         let pool_info = vk::DescriptorPoolCreateInfo::default()
             .max_sets(FRAMES_IN_FLIGHT as u32)
@@ -582,6 +611,10 @@ impl VoxelMeshPipeline {
         let block_tex_img_info = vk::DescriptorImageInfo::default()
             .sampler(block_textures.sampler)
             .image_view(block_textures.view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+        let refract_img_info = vk::DescriptorImageInfo::default()
+            .sampler(water_refract_sampler)
+            .image_view(water_refract_target.view)
             .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
         for fi in 0..FRAMES_IN_FLIGHT {
             let ubo_info = vk::DescriptorBufferInfo::default()
@@ -628,6 +661,11 @@ impl VoxelMeshPipeline {
                     .dst_binding(6)
                     .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                     .image_info(std::slice::from_ref(&block_tex_img_info)),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(descriptor_sets[fi])
+                    .dst_binding(7)
+                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                    .image_info(std::slice::from_ref(&refract_img_info)),
             ];
             unsafe {
                 ctx.device.update_descriptor_sets(&writes, &[]);
@@ -907,6 +945,8 @@ impl VoxelMeshPipeline {
 
         Ok(Self {
             color_target,
+            water_refract_target,
+            water_refract_sampler,
             depth_target,
             depth_sampler,
             shadow_map,
@@ -1052,6 +1092,7 @@ impl VoxelMeshPipeline {
             ctx.device.destroy_pipeline(self.cloud_pipeline, None);
             ctx.device.destroy_pipeline(self.hud_pipeline, None);
             ctx.device.destroy_sampler(self.depth_sampler, None);
+            ctx.device.destroy_sampler(self.water_refract_sampler, None);
             ctx.device
                 .destroy_pipeline_layout(self.pipeline_layout, None);
             ctx.device
@@ -1063,6 +1104,7 @@ impl VoxelMeshPipeline {
                 .destroy_descriptor_set_layout(self.descriptor_set_layout, None);
         }
         self.color_target.destroy(ctx);
+        self.water_refract_target.destroy(ctx);
         self.depth_target.destroy(ctx);
         self.post_process.destroy(ctx);
         self.hiz_cull.destroy(ctx);

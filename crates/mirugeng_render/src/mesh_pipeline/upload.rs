@@ -692,6 +692,7 @@ impl VoxelMeshPipeline {
                 .map_err(|e| format!("Mesh resize wait hatasi: {e}"))?;
         }
         self.color_target.destroy(ctx);
+        self.water_refract_target.destroy(ctx);
         self.depth_target.destroy(ctx);
         self.color_target = RenderTargetImage::create(
             ctx,
@@ -703,6 +704,14 @@ impl VoxelMeshPipeline {
                 | vk::ImageUsageFlags::SAMPLED,
             vk::ImageAspectFlags::COLOR,
             "mesh_color_target",
+        )?;
+        self.water_refract_target = RenderTargetImage::create(
+            ctx,
+            target,
+            vk::Format::R16G16B16A16_SFLOAT,
+            vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED,
+            vk::ImageAspectFlags::COLOR,
+            "mesh_water_refract_target",
         )?;
         self.post_process
             .resize(ctx, target, self.color_target.view)?;
@@ -718,15 +727,25 @@ impl VoxelMeshPipeline {
             .sampler(self.depth_sampler)
             .image_view(self.depth_target.view)
             .image_layout(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+        let refract_img_info = vk::DescriptorImageInfo::default()
+            .sampler(self.water_refract_sampler)
+            .image_view(self.water_refract_target.view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
         for fi in 0..FRAMES_IN_FLIGHT {
-            let depth_write = vk::WriteDescriptorSet::default()
-                .dst_set(self.descriptor_sets[fi])
-                .dst_binding(3)
-                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                .image_info(std::slice::from_ref(&depth_img_info));
+            let writes = [
+                vk::WriteDescriptorSet::default()
+                    .dst_set(self.descriptor_sets[fi])
+                    .dst_binding(3)
+                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                    .image_info(std::slice::from_ref(&depth_img_info)),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(self.descriptor_sets[fi])
+                    .dst_binding(7)
+                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                    .image_info(std::slice::from_ref(&refract_img_info)),
+            ];
             unsafe {
-                ctx.device
-                    .update_descriptor_sets(std::slice::from_ref(&depth_write), &[]);
+                ctx.device.update_descriptor_sets(&writes, &[]);
             }
         }
         self.hiz_cull.resize(ctx, target, self.depth_target.view)?;
