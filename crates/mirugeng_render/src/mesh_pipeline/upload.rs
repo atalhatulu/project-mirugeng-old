@@ -713,8 +713,6 @@ impl VoxelMeshPipeline {
             vk::ImageAspectFlags::COLOR,
             "mesh_water_refract_target",
         )?;
-        self.post_process
-            .resize(ctx, target, self.color_target.view)?;
         self.depth_target = RenderTargetImage::create(
             ctx,
             target,
@@ -722,6 +720,13 @@ impl VoxelMeshPipeline {
             vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
             vk::ImageAspectFlags::DEPTH,
             "mesh_depth_target",
+        )?;
+        self.post_process.resize(
+            ctx,
+            target,
+            self.color_target.view,
+            self.depth_target.view,
+            self.depth_sampler,
         )?;
         let depth_img_info = vk::DescriptorImageInfo::default()
             .sampler(self.depth_sampler)

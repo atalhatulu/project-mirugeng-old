@@ -202,15 +202,41 @@ void main() {
     vec2 ts = pc.texel_fxaa.xy;
 
     if (mode == 4) {
-        // Ön-çarpımlı (premultiplied) HDR bulut tamponunu 5-örnekli tent filtresiyle yumuşatarak harmanla
-        // (yarım çözünürlüklü IGN dither tarak/çizgi desenini ortadan kaldırır)
-        vec4 c0 = texture(src_tex, v_uv);
+        // Derinlik-duyarlı (bilateral) 5-örnekli yarım-çözünürlüklü bulut harmanlama:
+        // Ağaç, kuş ve arazi kenarlarına bulutun veya gökyüzüne boşluğun sızmasını (mavimsi halo) engeller.
+        float d0 = texture(aux_tex, v_uv).r;
+        bool sky0 = (d0 >= 0.9999995);
+        // Kamera bulut tabanının altında ve su üstündeyken yakın ağaç/kuş/arazi üzerine yarım-çözünürlük bulut sızmasın
+        if (!sky0 && pc.params.y > 0.5 && d0 < 0.99995) {
+            discard;
+        }
         vec2 off = ts * 0.55;
-        vec4 c1 = texture(src_tex, v_uv + vec2(-off.x, -off.y));
-        vec4 c2 = texture(src_tex, v_uv + vec2( off.x, -off.y));
-        vec4 c3 = texture(src_tex, v_uv + vec2(-off.x,  off.y));
-        vec4 c4 = texture(src_tex, v_uv + vec2( off.x,  off.y));
-        vec4 c = c0 * 0.40 + (c1 + c2 + c3 + c4) * 0.15;
+        vec2 uvs[5] = vec2[5](
+            v_uv,
+            v_uv + vec2(-off.x, -off.y),
+            v_uv + vec2( off.x, -off.y),
+            v_uv + vec2(-off.x,  off.y),
+            v_uv + vec2( off.x,  off.y)
+        );
+        float base_w[5] = float[5](0.40, 0.15, 0.15, 0.15, 0.15);
+        vec4 sum = vec4(0.0);
+        float w_sum = 0.0;
+        for (int i = 0; i < 5; ++i) {
+            vec2 u = clamp(uvs[i], vec2(0.0), vec2(1.0));
+            float di = texture(aux_tex, u).r;
+            bool skyi = (di >= 0.9999995);
+            // Gökyüzü ile ön-plan (ağaç/kuş/arazi) pikselleri asla birbirine karışmasın
+            float wd = (sky0 == skyi) ? (sky0 ? 1.0 : exp(-abs(d0 - di) * 4000.0)) : 0.0;
+            // Gökyüzü pikselinde yarım-çözünürlüklü örnek kuş/ağaç tarafından sıfırlandıysa ağırlığını bastır
+            vec4 ci = texture(src_tex, u);
+            float w = base_w[i] * wd;
+            if (sky0 && ci.a < 0.002) {
+                w *= 0.02;
+            }
+            sum += ci * w;
+            w_sum += w;
+        }
+        vec4 c = (w_sum > 1e-4) ? (sum / w_sum) : vec4(0.0);
         if (c.a < 0.002) {
             discard;
         }

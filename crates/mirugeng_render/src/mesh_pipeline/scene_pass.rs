@@ -667,12 +667,15 @@ impl VoxelMeshPipeline {
                 ctx.device.cmd_draw(cmd, 3, 1, 0, 0);
                 ctx.device.cmd_end_rendering(cmd);
 
+                let below_clouds =
+                    cam_pos.y < (self.debug_cfg.cloud_min_y as f64 - 8.0) && cam_pos.y > 64.5;
                 self.post_process.blend_half_res_clouds(
                     ctx,
                     cmd,
                     self.color_target.view,
                     ext,
                     color_sub,
+                    below_clouds,
                 );
             }
             if self.timestamp_pool != vk::QueryPool::null() {

@@ -892,7 +892,14 @@ impl VoxelMeshPipeline {
             false,
             true,
         )?;
-        let post_process = PostProcessResources::create(ctx, ext, color_target.view, sky_vs)?;
+        let post_process = PostProcessResources::create(
+            ctx,
+            ext,
+            color_target.view,
+            depth_target.view,
+            depth_sampler,
+            sky_vs,
+        )?;
 
         unsafe {
             ctx.device.destroy_shader_module(shadow_vs, None);

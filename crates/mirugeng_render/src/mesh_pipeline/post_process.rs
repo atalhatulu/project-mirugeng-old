@@ -68,6 +68,8 @@ impl PostProcessResources {
         ctx: &VulkanContext,
         ext: vk::Extent2D,
         hdr_color_view: vk::ImageView,
+        depth_view: vk::ImageView,
+        depth_sampler: vk::Sampler,
         sky_vs: vk::ShaderModule,
     ) -> Result<Self, String> {
         let ldr_format = vk::Format::R8G8B8A8_UNORM;
@@ -258,27 +260,59 @@ impl PostProcessResources {
             exposure_initialized: false,
             last_exposure_instant: Instant::now(),
         };
-        this.update_descriptor_sets(ctx, hdr_color_view);
+        this.update_descriptor_sets(ctx, hdr_color_view, depth_view, depth_sampler);
         Ok(this)
     }
 
-    fn update_descriptor_sets(&mut self, ctx: &VulkanContext, hdr_color_view: vk::ImageView) {
+    fn update_descriptor_sets(
+        &mut self,
+        ctx: &VulkanContext,
+        hdr_color_view: vk::ImageView,
+        depth_view: vk::ImageView,
+        depth_sampler: vk::Sampler,
+    ) {
         let pairs = [
-            (hdr_color_view, hdr_color_view),
-            (self.bloom_a.view, hdr_color_view),
-            (self.bloom_b.view, hdr_color_view),
-            (hdr_color_view, self.bloom_a.view),
-            (self.cloud_target.view, hdr_color_view),
+            (
+                hdr_color_view,
+                hdr_color_view,
+                self.linear_sampler,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            ),
+            (
+                self.bloom_a.view,
+                hdr_color_view,
+                self.linear_sampler,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            ),
+            (
+                self.bloom_b.view,
+                hdr_color_view,
+                self.linear_sampler,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            ),
+            (
+                hdr_color_view,
+                self.bloom_a.view,
+                self.linear_sampler,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            ),
+            // sets[4]: Yarım çözünürlüklü bulut + tam çözünürlüklü derinlik (bilateral depth-aware upsample)
+            (
+                self.cloud_target.view,
+                depth_view,
+                depth_sampler,
+                vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+            ),
         ];
-        for (idx, (v0, v1)) in pairs.into_iter().enumerate() {
+        for (idx, (v0, v1, s1, l1)) in pairs.into_iter().enumerate() {
             let info0 = vk::DescriptorImageInfo::default()
                 .sampler(self.linear_sampler)
                 .image_view(v0)
                 .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
             let info1 = vk::DescriptorImageInfo::default()
-                .sampler(self.linear_sampler)
+                .sampler(s1)
                 .image_view(v1)
-                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+                .image_layout(l1);
             let writes = [
                 vk::WriteDescriptorSet::default()
                     .dst_set(self.sets[idx])
@@ -302,6 +336,8 @@ impl PostProcessResources {
         ctx: &VulkanContext,
         ext: vk::Extent2D,
         hdr_color_view: vk::ImageView,
+        depth_view: vk::ImageView,
+        depth_sampler: vk::Sampler,
     ) -> Result<(), String> {
         self.post_target.destroy(ctx);
         self.cloud_target.destroy(ctx);
@@ -343,7 +379,7 @@ impl PostProcessResources {
             vk::ImageAspectFlags::COLOR,
             "mesh_bloom_b",
         )?;
-        self.update_descriptor_sets(ctx, hdr_color_view);
+        self.update_descriptor_sets(ctx, hdr_color_view, depth_view, depth_sampler);
         Ok(())
     }
 
@@ -735,6 +771,7 @@ impl PostProcessResources {
         hdr_view: vk::ImageView,
         full_ext: vk::Extent2D,
         color_sub: vk::ImageSubresourceRange,
+        below_clouds: bool,
     ) {
         let to_read = vk::ImageMemoryBarrier2::default()
             .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
@@ -771,7 +808,7 @@ impl PostProcessResources {
         };
         let c_ext = self.cloud_target.extent;
         let push = PostPushConstants {
-            params: [4.0, 0.0, 0.0, 0.0],
+            params: [4.0, if below_clouds { 1.0 } else { 0.0 }, 0.0, 0.0],
             texel_fxaa: [
                 1.0 / c_ext.width.max(1) as f32,
                 1.0 / c_ext.height.max(1) as f32,
