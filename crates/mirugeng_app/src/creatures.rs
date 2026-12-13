@@ -58,6 +58,30 @@ impl CreatureKind {
         matches!(self, Self::Butterfly)
     }
 
+    pub const fn is_predator(self) -> bool {
+        matches!(self, Self::Fox)
+    }
+
+    pub const fn attack_damage(self) -> f32 {
+        match self {
+            Self::Fox => 12.0,
+            _ => 0.0,
+        }
+    }
+
+    const fn aggro_radius(self, is_night: bool) -> f64 {
+        match self {
+            Self::Fox => {
+                if is_night {
+                    12.5
+                } else {
+                    5.5
+                }
+            }
+            _ => 0.0,
+        }
+    }
+
     const fn base_speed(self) -> f32 {
         match self {
             Self::Butterfly => 1.35,
@@ -119,6 +143,13 @@ impl CreatureKind {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PredatorAttack {
+    pub total_damage: f32,
+    pub attacker_label: Option<&'static str>,
+    pub hit_count: u32,
+}
+
 #[derive(Clone, Debug)]
 pub struct Creature {
     pub kind: CreatureKind,
@@ -130,6 +161,10 @@ pub struct Creature {
     pub state_timer: f32,
     pub moving: bool,
     pub fleeing: bool,
+    pub hostile: bool,
+    pub aggro_timer: f32,
+    pub attack_cooldown: f32,
+    pub stagger_timer: f32,
     pub hop_phase: f32,
     pub fly_alt: f32,
     pub hp: u8,
@@ -296,6 +331,10 @@ impl CreatureSystem {
                 state_timer: timer,
                 moving: kind.is_flying() || self.next_f32() > 0.35,
                 fleeing: false,
+                hostile: false,
+                aggro_timer: 0.0,
+                attack_cooldown: 0.0,
+                stagger_timer: 0.0,
                 hop_phase: self.next_f32() * std::f32::consts::TAU,
                 fly_alt,
                 hp: max_hp,
@@ -336,6 +375,7 @@ impl CreatureSystem {
     }
 
     /// Voksel ve yerleştirilen yapı çarpışmasıyla canlıları günceller.
+    #[allow(dead_code)]
     pub fn update_with_solid<F: Fn(DVec3) -> bool>(
         &mut self,
         dt: f32,
@@ -343,18 +383,33 @@ impl CreatureSystem {
         seed: u64,
         is_solid: F,
     ) -> bool {
+        self.update_with_combat(dt, player_pos, seed, false, false, is_solid)
+            .0
+    }
+
+    /// Voksel çarpışması, gece/kışkırtma yırtıcı yapay zekası ve yakın dövüş hasarıyla canlıları günceller.
+    pub fn update_with_combat<F: Fn(DVec3) -> bool>(
+        &mut self,
+        dt: f32,
+        player_pos: DVec3,
+        seed: u64,
+        is_night: bool,
+        can_attack_player: bool,
+        is_solid: F,
+    ) -> (bool, PredatorAttack) {
         let dt = dt.clamp(0.0, 0.08);
         if dt <= 0.0 {
-            return false;
+            return (false, PredatorAttack::default());
         }
         self.populate_if_needed(player_pos, seed);
         if self.creatures.is_empty() {
-            return false;
+            return (false, PredatorAttack::default());
         }
 
         let diorama = is_water_test_scene(seed);
         let recycle_dist2 = if diorama { 90.0 * 90.0 } else { 72.0 * 72.0 };
         let mut to_respawn: Vec<usize> = Vec::new();
+        let mut attack_report = PredatorAttack::default();
 
         for idx in 0..self.creatures.len() {
             let mut c = self.creatures[idx].clone();
@@ -371,32 +426,79 @@ impl CreatureSystem {
             if c.avoid_timer > 0.0 {
                 c.avoid_timer = (c.avoid_timer - dt).max(0.0);
             }
+            if c.aggro_timer > 0.0 {
+                c.aggro_timer = (c.aggro_timer - dt).max(0.0);
+            }
+            if c.attack_cooldown > 0.0 {
+                c.attack_cooldown = (c.attack_cooldown - dt).max(0.0);
+            }
+            if c.stagger_timer > 0.0 {
+                c.stagger_timer = (c.stagger_timer - dt).max(0.0);
+            }
 
-            let flee_r = c.kind.flee_radius();
-            if dist_p3_sq < flee_r * flee_r && dist_p2 > 0.01 {
-                c.fleeing = true;
-                c.moving = true;
-                // Kıyı/duvar kaçınma manevrası sırasında dönüş açısını ezme (deadlock önleme)
-                if c.avoid_timer <= 0.0 {
-                    c.target_yaw = (dx_p as f32).atan2(dz_p as f32);
-                }
-                c.state_timer = 1.6 + self.next_f32() * 1.4;
-            } else {
-                c.state_timer -= dt;
-                if c.state_timer <= 0.0 {
+            let mut handled_ai = false;
+            if c.kind.is_predator() && can_attack_player {
+                let aggro_r = if c.aggro_timer > 0.0 {
+                    18.0
+                } else {
+                    c.kind.aggro_radius(is_night)
+                };
+                if dist_p2 < aggro_r * aggro_r && dy_p.abs() < 4.5 {
+                    handled_ai = true;
+                    c.hostile = true;
                     c.fleeing = false;
-                    if c.kind.is_flying() {
-                        c.moving = true;
-                        c.target_yaw += (self.next_f32() - 0.5) * 2.4;
-                        c.fly_alt = 0.85 + self.next_f32() * 1.75;
-                        c.state_timer = 1.5 + self.next_f32() * 2.2;
-                    } else if c.moving && self.next_f32() < 0.45 {
-                        c.moving = false;
-                        c.state_timer = 1.6 + self.next_f32() * 3.0;
-                    } else {
-                        c.moving = true;
-                        c.target_yaw += (self.next_f32() - 0.5) * 2.2;
-                        c.state_timer = 2.0 + self.next_f32() * 3.5;
+                    c.moving = c.stagger_timer <= 0.0 && dist_p2 > 1.25 * 1.25;
+                    if c.avoid_timer <= 0.0 && dist_p2 > 0.01 {
+                        c.target_yaw = (-dx_p as f32).atan2(-dz_p as f32);
+                    }
+                    if dist_p2 <= 2.15 * 2.15
+                        && dy_p.abs() < 2.2
+                        && c.attack_cooldown <= 0.0
+                        && c.stagger_timer <= 0.0
+                    {
+                        let dmg = c.kind.attack_damage();
+                        if dmg > 0.0 {
+                            attack_report.total_damage += dmg;
+                            attack_report.attacker_label = Some(c.kind.label_tr());
+                            attack_report.hit_count += 1;
+                            c.attack_cooldown = 1.4;
+                            c.knockback.y = c.knockback.y.max(1.2);
+                        }
+                    }
+                } else {
+                    c.hostile = false;
+                }
+            } else {
+                c.hostile = false;
+            }
+
+            if !handled_ai {
+                let flee_r = c.kind.flee_radius();
+                if !c.kind.is_predator() && dist_p3_sq < flee_r * flee_r && dist_p2 > 0.01 {
+                    c.fleeing = true;
+                    c.moving = true;
+                    // Kıyı/duvar kaçınma manevrası sırasında dönüş açısını ezme (deadlock önleme)
+                    if c.avoid_timer <= 0.0 {
+                        c.target_yaw = (dx_p as f32).atan2(dz_p as f32);
+                    }
+                    c.state_timer = 1.6 + self.next_f32() * 1.4;
+                } else {
+                    c.state_timer -= dt;
+                    if c.state_timer <= 0.0 {
+                        c.fleeing = false;
+                        if c.kind.is_flying() {
+                            c.moving = true;
+                            c.target_yaw += (self.next_f32() - 0.5) * 2.4;
+                            c.fly_alt = 0.85 + self.next_f32() * 1.75;
+                            c.state_timer = 1.5 + self.next_f32() * 2.2;
+                        } else if c.moving && self.next_f32() < 0.45 {
+                            c.moving = false;
+                            c.state_timer = 1.6 + self.next_f32() * 3.0;
+                        } else {
+                            c.moving = true;
+                            c.target_yaw += (self.next_f32() - 0.5) * 2.2;
+                            c.state_timer = 2.0 + self.next_f32() * 3.5;
+                        }
                     }
                 }
             }
@@ -409,12 +511,25 @@ impl CreatureSystem {
             while diff < -std::f32::consts::PI {
                 diff += std::f32::consts::TAU;
             }
-            let turn_rate = if c.fleeing { 7.5 } else { 3.2 };
+            let turn_rate = if c.hostile {
+                8.0
+            } else if c.fleeing {
+                7.5
+            } else {
+                3.2
+            };
             c.yaw += diff * (turn_rate * dt).min(1.0);
 
             let kb_airborne = c.knockback.y.abs() > 0.05;
-            if c.moving {
-                let speed = c.kind.base_speed() * if c.fleeing { 2.05 } else { 1.0 };
+            if c.moving && c.stagger_timer <= 0.0 {
+                let speed = c.kind.base_speed()
+                    * if c.fleeing {
+                        2.05
+                    } else if c.hostile {
+                        if is_night { 1.75 } else { 1.50 }
+                    } else {
+                        1.0
+                    };
                 let step_x = (c.yaw.sin() * speed * dt) as f64;
                 let step_z = (c.yaw.cos() * speed * dt) as f64;
                 let mut nx = c.pos.x + step_x;
@@ -509,12 +624,13 @@ impl CreatureSystem {
         }
 
         self.sync_accum += dt;
-        if self.sync_accum >= (1.0 / 45.0) {
+        let dirty = if self.sync_accum >= (1.0 / 45.0) {
             self.sync_accum = 0.0;
             true
         } else {
             false
-        }
+        };
+        (dirty, attack_report)
     }
 
     /// Oyuncu görüş ışınına denk gelen en yakın canlıyı (`idx, dist, hit_pos`) döndürür.
@@ -582,11 +698,21 @@ impl CreatureSystem {
             } else {
                 Vec2::X
             };
-            c.knockback = Vec3::new(push.x * 5.2, 2.2, push.y * 5.2);
-            c.fleeing = true;
-            c.moving = true;
-            c.target_yaw = push.x.atan2(push.y);
-            c.state_timer = 3.2;
+            c.knockback = Vec3::new(push.x * 5.8, 2.4, push.y * 5.8);
+            c.stagger_timer = 0.35;
+            if c.kind.is_predator() {
+                c.aggro_timer = 14.0;
+                c.hostile = true;
+                c.fleeing = false;
+                c.moving = true;
+                c.target_yaw = (-push.x).atan2(-push.y);
+                c.attack_cooldown = c.attack_cooldown.max(0.55);
+            } else {
+                c.fleeing = true;
+                c.moving = true;
+                c.target_yaw = push.x.atan2(push.y);
+                c.state_timer = 3.2;
+            }
             Some((c.kind, hit_pos, c.hp, c.max_hp, false))
         }
     }
@@ -693,5 +819,55 @@ mod tests {
         assert_eq!(hp2, 0);
         assert!(killed2);
         assert!(sys.creatures.is_empty());
+    }
+
+    #[test]
+    fn test_predator_attack_cooldown_and_provoke_stagger() {
+        let seed = mirugeng_voxel::WATER_TEST_SCENE_SEED;
+        let mut sys = CreatureSystem::new(seed);
+        let player = DVec3::new(0.0, LANDSCAPE_WATER_Y_M as f64 + 2.0, -18.0);
+        sys.update(0.05, player, seed);
+        let mut fox = sys
+            .creatures
+            .iter()
+            .find(|c| c.kind == CreatureKind::Fox)
+            .expect("tilki olmali")
+            .clone();
+        sys.creatures.clear();
+        // Tilkiyi oyuncunun yakın dövüş menziline koy
+        let fox_pos = fox.pos;
+        let near_player = DVec3::new(fox_pos.x + 1.5, fox_pos.y, fox_pos.z);
+        fox.attack_cooldown = 0.0;
+        fox.stagger_timer = 0.0;
+        sys.creatures.push(fox);
+
+        // İlk saldırı hasar vermeli ve bekleme süresi başlatmalı
+        let (_, atk1) = sys.update_with_combat(0.05, near_player, seed, true, true, |_| false);
+        assert!(atk1.total_damage >= 10.0, "tilki saldirmali: {:?}", atk1);
+        assert_eq!(atk1.attacker_label, Some("TILKI"));
+        assert!(sys.creatures[0].hostile);
+
+        // Hemen sonraki karede bekleme süresi yüzünden tekrar vurmamalı
+        let (_, atk2) = sys.update_with_combat(0.05, near_player, seed, true, true, |_| false);
+        assert_eq!(atk2.total_damage, 0.0, "bekleme suresi aktif olmali");
+
+        // 1.45 sn geçince tekrar saldırabilmeli
+        let mut later_damage = 0.0;
+        for _ in 0..30 {
+            let cur_pos = sys.creatures[0].pos;
+            let p = DVec3::new(cur_pos.x + 1.4, cur_pos.y, cur_pos.z);
+            let (_, atk) = sys.update_with_combat(0.05, p, seed, true, true, |_| false);
+            later_damage += atk.total_damage;
+        }
+        assert!(later_damage >= 10.0, "bekleme bitince tekrar saldirmali");
+
+        // Oyuncu vurunca geri tepme + sersemleme + kışkırtma (hostile) tetiklenmeli
+        let (_, _, hp, _, killed) = sys.hit_creature(0, Vec2::X, 1).unwrap();
+        assert!(!killed);
+        assert_eq!(hp, CreatureKind::Fox.max_hp() - 1);
+        assert!(sys.creatures[0].stagger_timer > 0.2);
+        assert!(sys.creatures[0].aggro_timer > 10.0);
+        assert!(sys.creatures[0].hostile);
+        assert!(!sys.creatures[0].fleeing);
     }
 }

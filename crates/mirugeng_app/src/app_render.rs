@@ -61,6 +61,7 @@ impl MirugengApp {
                 let feet_f32 = self.player.feet_position_f32();
                 let deep_water_cushion = self.world.is_water_at(feet_f32)
                     && self.world.is_water_at(feet_f32 + Vec3::new(0.0, 0.75, 0.0));
+                let mut fall_died = false;
                 if !prev_grounded
                     && self.player.grounded
                     && !deep_water_cushion
@@ -68,9 +69,12 @@ impl MirugengApp {
                 {
                     let dmg = self.inventory.vitals.apply_fall_damage(-prev_vel_y);
                     if dmg >= 1.0 {
+                        self.audio
+                            .play_scaled(crate::audio::SoundId::HitSoft, 1.05, 0.0);
                         self.inventory
                             .set_toast(format!("-{} CAN (DUSME)", dmg.round() as i32));
                         self.menu_dirty = true;
+                        fall_died = self.inventory.vitals.health <= 0.01;
                     }
                 }
                 let moving = self.pressed_keys.contains(&KeyCode::KeyW)
@@ -83,22 +87,67 @@ impl MirugengApp {
                 let eye = self.player.eye_position();
                 let underwater = self.world.is_water_at(eye);
                 let near_camp = self.inventory.is_near_campfire(self.player.feet_pos);
-                let died = self.inventory.vitals.update(
+                let near_heat = near_camp
+                    || self.inventory.objects.iter().any(|o| {
+                        o.kind == crate::inventory::ItemKind::Furnace
+                            && o.pos.distance_squared(self.player.feet_pos) <= 36.0
+                    })
+                    || matches!(
+                        self.inventory.active_item(),
+                        Some(
+                            crate::inventory::ItemKind::Torch
+                                | crate::inventory::ItemKind::Lantern
+                        )
+                    );
+                let sun_dir_now = self.sun_direction();
+                let target_temp = compute_ambient_temperature(
+                    self.weather.active_biome,
+                    sun_dir_now.y,
+                    self.weather.rain_intensity,
+                    self.weather.snow_intensity,
+                    eye.y,
+                    underwater,
+                );
+                let vitals_died = self.inventory.vitals.update(
                     dt,
                     sprinting,
                     moving,
                     underwater,
                     near_camp,
                 );
-                if died {
-                    let fx = self.player.feet_pos.x as f32;
-                    let fz = self.player.feet_pos.z as f32;
-                    let safe_y = sample_landscape_height_m(fx, fz, self.seed)
-                        .max(mirugeng_voxel::LANDSCAPE_WATER_Y_M + 1.5);
-                    self.player.feet_pos.y = safe_y as f64 + 1.0;
-                    self.player.vel_y = 0.0;
-                    self.inventory.vitals.restore_all();
-                    self.inventory.set_toast("BAYILDIN - YENIDEN DOGDUN");
+                let climate_died = self
+                    .inventory
+                    .vitals
+                    .update_climate(dt, target_temp, near_heat);
+                if fall_died || vitals_died || climate_died {
+                    let death_msg = if fall_died {
+                        "DUSMEDEN OLDUN - YENIDEN DOGDUN"
+                    } else if climate_died && self.inventory.vitals.temperature < 12.0 {
+                        "DONARAK OLDUN - YENIDEN DOGDUN"
+                    } else if climate_died && self.inventory.vitals.temperature > 90.0 {
+                        "SICAKTAN OLDUN - YENIDEN DOGDUN"
+                    } else {
+                        "OLDUN - YENIDEN DOGDUN"
+                    };
+                    respawn_player_at_safe_ground(
+                        &mut self.player,
+                        &mut self.inventory,
+                        &mut self.menu_dirty,
+                        self.seed,
+                        death_msg,
+                    );
+                } else if self.inventory.vitals.temperature < 12.0
+                    && self.inventory.vitals.climate_toast_cooldown <= 0.0
+                {
+                    self.inventory.set_toast("DONUYORSUN! KAMP ATESI YAK");
+                    self.inventory.vitals.climate_toast_cooldown = 6.0;
+                    self.menu_dirty = true;
+                } else if self.inventory.vitals.temperature > 90.0
+                    && self.inventory.vitals.climate_toast_cooldown <= 0.0
+                {
+                    self.inventory
+                        .set_toast("ASIRI SICAK! GOLGEYE VEYA SUYA GEC");
+                    self.inventory.vitals.climate_toast_cooldown = 6.0;
                     self.menu_dirty = true;
                 }
             }
@@ -611,16 +660,48 @@ impl MirugengApp {
             }
         }
 
-        let creatures_dirty =
+        let (creatures_dirty, predator_attack) =
             if self.start_screen.is_none() && self.creatures_enabled && eye_f64.y < 1550.0 {
                 let world_ref = &self.world;
                 let inv_ref = &self.inventory;
-                self.creatures.update_with_solid(dt, eye_f64, self.seed, |p| {
-                    world_ref.is_solid_at_f64(p) || inv_ref.is_solid_at(p.as_vec3())
-                })
+                let is_night = sun_dir.y < 0.04;
+                let can_attack =
+                    !ui_blocking && self.inventory.survival_mode && !self.player.fly_mode;
+                self.creatures.update_with_combat(
+                    dt,
+                    self.player.feet_pos,
+                    self.seed,
+                    is_night,
+                    can_attack,
+                    |p| world_ref.is_solid_at_f64(p) || inv_ref.is_solid_at(p.as_vec3()),
+                )
             } else {
-                false
+                (false, crate::creatures::PredatorAttack::default())
             };
+        if predator_attack.total_damage > 0.0 {
+            let died = self
+                .inventory
+                .vitals
+                .take_damage(predator_attack.total_damage);
+            self.audio
+                .play_scaled(crate::audio::SoundId::HitSoft, 1.15, 0.0);
+            let attacker = predator_attack.attacker_label.unwrap_or("YABANI HAYVAN");
+            if died {
+                respawn_player_at_safe_ground(
+                    &mut self.player,
+                    &mut self.inventory,
+                    &mut self.menu_dirty,
+                    self.seed,
+                    &format!("{attacker} SALDIRISINDA OLDUN - YENIDEN DOGDUN"),
+                );
+            } else {
+                self.inventory.set_toast(format!(
+                    "{attacker} SALDIRDI! -{} CAN",
+                    predator_attack.total_damage.round() as i32
+                ));
+                self.menu_dirty = true;
+            }
+        }
 
         let was_tree_moving = self.trees.has_active_motion();
         let landed_impacts = if self.start_screen.is_none() {
@@ -841,6 +922,65 @@ impl MirugengApp {
             }
         }
     }
+}
+
+fn compute_ambient_temperature(
+    biome: mirugeng_voxel::biome_gen::BiomeId,
+    sun_y: f32,
+    rain_intensity: f32,
+    snow_intensity: f32,
+    altitude_y: f32,
+    underwater: bool,
+) -> f32 {
+    use mirugeng_voxel::biome_gen::BiomeId;
+    let base = match biome {
+        BiomeId::Tundra => 12.0,
+        BiomeId::Taiga => 26.0,
+        BiomeId::Swamp => 44.0,
+        BiomeId::TemperateForest => 48.0,
+        BiomeId::Plains => 52.0,
+        BiomeId::Jungle => 66.0,
+        BiomeId::Savanna => 72.0,
+        BiomeId::Badlands => 80.0,
+        BiomeId::Desert => 88.0,
+        BiomeId::Volcanic => 95.0,
+    };
+    let night_cool = if sun_y < 0.05 {
+        ((-sun_y + 0.05) / 0.45).clamp(0.0, 1.0) * 18.0
+    } else {
+        0.0
+    };
+    let midday_warm = if sun_y > 0.35 {
+        ((sun_y - 0.35) / 0.65).clamp(0.0, 1.0) * 8.0
+    } else {
+        0.0
+    };
+    let precip_cool = rain_intensity * 10.0 + snow_intensity * 14.0;
+    let alt_cool = if altitude_y > 90.0 {
+        ((altitude_y - 90.0) / 140.0).clamp(0.0, 1.0) * 20.0
+    } else {
+        0.0
+    };
+    let water_cool = if underwater { 14.0 } else { 0.0 };
+    (base + midday_warm - night_cool - precip_cool - alt_cool - water_cool).clamp(0.0, 100.0)
+}
+
+fn respawn_player_at_safe_ground(
+    player: &mut crate::player::PlayerController,
+    inventory: &mut crate::inventory::InventoryState,
+    menu_dirty: &mut bool,
+    seed: u64,
+    death_msg: &str,
+) {
+    let fx = player.feet_pos.x as f32;
+    let fz = player.feet_pos.z as f32;
+    let safe_y = sample_landscape_height_m(fx, fz, seed)
+        .max(mirugeng_voxel::LANDSCAPE_WATER_Y_M + 1.5);
+    player.feet_pos.y = safe_y as f64 + 1.0;
+    player.vel_y = 0.0;
+    inventory.vitals.restore_all();
+    inventory.set_toast(death_msg);
+    *menu_dirty = true;
 }
 
 fn save_rgba_as_ppm(path: &str, width: u32, height: u32, rgba: &[u8]) -> std::io::Result<()> {
