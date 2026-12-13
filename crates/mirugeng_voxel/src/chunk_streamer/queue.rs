@@ -34,10 +34,10 @@ pub const LOD_VOXEL_M: [f32; LOD_COUNT] = [
 #[inline]
 pub const fn lod_preset_radii(quality: u8) -> [i32; LOD_COUNT] {
     match quality {
-        0 => [2, 1, 2, 4, 2, 3, 3, 2, 2, 2],  // KISA (~288 m, maks. 1 m küp)
-        1 => [3, 2, 2, 6, 2, 2, 2, 3, 3, 4],  // ORTA (~416 m, maks. 1 m küp, 60+ FPS)
-        2 => [4, 3, 3, 8, 3, 3, 3, 3, 4, 6],  // YUKSEK (~544 m, maks. 1 m küp)
-        _ => [4, 3, 4, 10, 3, 3, 3, 4, 4, 12], // ULTRA (~672 m, maks. 1 m küp)
+        0 => [2, 1, 2, 3, 2, 3, 3, 2, 2, 2], // KISA (~224 m, maks. 1 m küp)
+        1 => [3, 2, 2, 4, 2, 2, 2, 3, 3, 4], // ORTA (~288 m, maks. 1 m küp, 60+ FPS)
+        2 => [3, 2, 3, 6, 3, 3, 3, 3, 4, 6], // YUKSEK (~416 m, maks. 1 m küp, 60+ FPS)
+        _ => [4, 3, 3, 7, 3, 3, 3, 4, 4, 12], // ULTRA (~480 m, maks. 1 m küp)
     }
 }
 

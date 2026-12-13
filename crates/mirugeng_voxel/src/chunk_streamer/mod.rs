@@ -188,12 +188,11 @@ impl InfiniteChunkStreamer {
             3..=4 => (0, 2, [2, 2, 2, 1, 1, 1, 1, 1, 1, 1]),
             5..=8 => (0, 3, [2, 1, 2, 2, 1, 1, 1, 1, 1, 1]),
             9..=16 => (0, 3, [2, 1, 2, 3, 1, 1, 1, 1, 1, 1]),
-            17..=32 => (0, 3, [2, 1, 2, 4, 1, 1, 1, 1, 1, 1]),
-            33..=64 => (1, 3, [3, 2, 2, 5, 1, 1, 1, 1, 1, 1]),
+            17..=32 => (0, 3, lod_preset_radii(0)),
+            33..=64 => (1, 3, lod_preset_radii(1)),
             65..=128 => (1, 3, lod_preset_radii(1)),
             129..=256 => (2, 3, lod_preset_radii(2)),
-            257..=512 => (3, 3, lod_preset_radii(3)),
-            _ => (3, 3, [4, 3, 4, 12, 3, 3, 3, 4, 4, 12]),
+            _ => (3, 3, lod_preset_radii(3)),
         };
         if self.lod_quality != q || self.lod_radii != preset || self.max_active_lod != max_lod {
             self.lod_quality = q;

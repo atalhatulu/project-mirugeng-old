@@ -138,7 +138,7 @@ impl VoxelMeshPipeline {
                     }
                     // Mikro-voksel çalı/ağaç/kaya CSM gölgesi (C0: 65 m, C1: 95 m; yaratıklar gölge atmaz)
                     if cam_pos.y <= 1650.0 {
-                        let cascade_flora_max = if ci == 0 { 65.0f32 } else { 95.0f32 };
+                        let cascade_flora_max = if ci == 0 { 56.0f32 } else { 80.0f32 };
                         ctx.device.cmd_bind_pipeline(
                             cmd,
                             vk::PipelineBindPoint::GRAPHICS,

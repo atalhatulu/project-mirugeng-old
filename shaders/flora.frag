@@ -136,8 +136,9 @@ float sample_csm_flora(vec3 rel_pos, vec3 normal, vec3 light_dir, float dist) {
 
 void main() {
     vec3 base_col = v_color;
+    float dist_pre = length(v_rel_pos);
     bool is_atomic_tree_f = (v_uv_kind.z > 5.5 && v_uv_kind.z < 6.5);
-    if (is_atomic_tree_f) {
+    if (is_atomic_tree_f && (dist_pre < 58.0 || abs(scene.planet_seed_params.z - 1.0) < 0.25)) {
         vec3 ln = normalize(v_local_norm);
         vec3 vox_cell = floor(v_local_vox.xyz - ln * 0.25);
         vec3 frac_d = fract(v_local_vox.xyz);

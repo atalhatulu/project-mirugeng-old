@@ -516,7 +516,7 @@ impl MirugengApp {
             ],
             shadow_params: [
                 52.0,
-                400.0,
+                210.0,
                 if shadows_enabled { 1.0 } else { 0.0 },
                 1.0 / SHADOW_MAP_RES as f32,
             ],

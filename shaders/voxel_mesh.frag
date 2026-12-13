@@ -253,19 +253,27 @@ float sample_cascade_pcf(int ci, vec3 world_pos, vec3 normal, vec3 light_dir, fl
         return texture(shadow_map, vec4(uv, float(ci), depth));
     }
 
-    // Sabit 3x3 (9-tap) tent ağırlıklı donanım PCF: ekran koordinatlı Bayer dönüşünü kaldırarak
-    // kamera/güneş hareketinde gölge kenar titremesini (shimmer) ortadan kaldırır.
-    float texel = scene.shadow_params.w * ((ci == 0) ? 1.05 : 1.25);
+    // Sabit donanım PCF: Cascade 0'da 3x3 (9-tap) tent, Cascade 1'de 2x2 (4-tap) kutu ->
+    // sıfır kenar titremesi + uzak arazide %55 daha düşük gölge örnekleme maliyeti.
+    float texel = scene.shadow_params.w * ((ci == 0) ? 1.05 : 1.15);
+    if (ci == 1) {
+        vec2 o = vec2(texel * 0.5);
+        float s = texture(shadow_map, vec4(uv + vec2(-o.x, -o.y), 1.0, depth))
+                + texture(shadow_map, vec4(uv + vec2( o.x, -o.y), 1.0, depth))
+                + texture(shadow_map, vec4(uv + vec2(-o.x,  o.y), 1.0, depth))
+                + texture(shadow_map, vec4(uv + vec2( o.x,  o.y), 1.0, depth));
+        return s * 0.25;
+    }
     float sum = 0.0;
-    sum += texture(shadow_map, vec4(uv + vec2(-texel, -texel), float(ci), depth)) * 1.0;
-    sum += texture(shadow_map, vec4(uv + vec2(   0.0, -texel), float(ci), depth)) * 2.0;
-    sum += texture(shadow_map, vec4(uv + vec2( texel, -texel), float(ci), depth)) * 1.0;
-    sum += texture(shadow_map, vec4(uv + vec2(-texel,    0.0), float(ci), depth)) * 2.0;
-    sum += texture(shadow_map, vec4(uv,                        float(ci), depth)) * 4.0;
-    sum += texture(shadow_map, vec4(uv + vec2( texel,    0.0), float(ci), depth)) * 2.0;
-    sum += texture(shadow_map, vec4(uv + vec2(-texel,  texel), float(ci), depth)) * 1.0;
-    sum += texture(shadow_map, vec4(uv + vec2(   0.0,  texel), float(ci), depth)) * 2.0;
-    sum += texture(shadow_map, vec4(uv + vec2( texel,  texel), float(ci), depth)) * 1.0;
+    sum += texture(shadow_map, vec4(uv + vec2(-texel, -texel), 0.0, depth)) * 1.0;
+    sum += texture(shadow_map, vec4(uv + vec2(   0.0, -texel), 0.0, depth)) * 2.0;
+    sum += texture(shadow_map, vec4(uv + vec2( texel, -texel), 0.0, depth)) * 1.0;
+    sum += texture(shadow_map, vec4(uv + vec2(-texel,    0.0), 0.0, depth)) * 2.0;
+    sum += texture(shadow_map, vec4(uv,                        0.0, depth)) * 4.0;
+    sum += texture(shadow_map, vec4(uv + vec2( texel,    0.0), 0.0, depth)) * 2.0;
+    sum += texture(shadow_map, vec4(uv + vec2(-texel,  texel), 0.0, depth)) * 1.0;
+    sum += texture(shadow_map, vec4(uv + vec2(   0.0,  texel), 0.0, depth)) * 2.0;
+    sum += texture(shadow_map, vec4(uv + vec2( texel,  texel), 0.0, depth)) * 1.0;
     return sum * (1.0 / 16.0);
 }
 
