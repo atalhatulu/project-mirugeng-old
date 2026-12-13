@@ -190,12 +190,12 @@ void main() {
     vec2 ts = pc.texel_fxaa.xy;
 
     if (mode == 4) {
-        // Yarım çözünürlüklü ön-çarpımlı bulut tamponunu tam çözünürlüklü HDR sahneye bilinear harmanla
+        // Ön-çarpımlı (premultiplied) HDR bulut tamponunu doğrudan ONE + ONE_MINUS_SRC_ALPHA ile harmanla
         vec4 c = texture(src_tex, v_uv);
         if (c.a < 0.002) {
             discard;
         }
-        out_color = vec4(max(c.rgb / max(c.a, 1e-4), vec3(0.0)), clamp(c.a, 0.0, 0.99));
+        out_color = vec4(max(c.rgb, vec3(0.0)), clamp(c.a, 0.0, 0.99));
         return;
     }
 

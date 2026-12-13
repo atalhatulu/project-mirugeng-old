@@ -62,6 +62,7 @@ pub struct RenderDebugConfig {
     pub props_enabled: bool,
     pub creatures_enabled: bool,
     pub water_enabled: bool,
+    pub suppress_weather_particles: bool,
 }
 
 impl Default for RenderDebugConfig {
@@ -77,6 +78,7 @@ impl Default for RenderDebugConfig {
             props_enabled: true,
             creatures_enabled: true,
             water_enabled: true,
+            suppress_weather_particles: false,
         }
     }
 }
@@ -175,6 +177,8 @@ pub struct MeshSceneUniforms {
     pub point_lights_occ_a: [[f32; 4]; MAX_POINT_LIGHTS],
     /// 6-yönlü duvar/engel mesafeleri (m): `x = -Y`, `y = -Z`, `zw = 0`
     pub point_lights_occ_b: [[f32; 4]; MAX_POINT_LIGHTS],
+    /// `x`: cloud_mode (`0..=3`), `y`: cloud_min_y (m), `z`: cloud_max_y (m), `w`: cloud_coverage (`0.10..0.95`)
+    pub cloud_params: [f32; 4],
 }
 
 #[repr(C)]

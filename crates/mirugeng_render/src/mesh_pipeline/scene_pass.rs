@@ -341,8 +341,8 @@ impl VoxelMeshPipeline {
             }
 
             // D) GPU Yağmur, Kar & Ortam Parçacıkları (depth-test açık, depth-write kapalı, lineer HDR)
-            let has_rain = self.last_weather_params[0] > 0.02;
-            let has_snow = self.last_weather_params[1] > 0.02;
+            let has_rain = !self.debug_cfg.suppress_weather_particles && self.last_weather_params[0] > 0.02;
+            let has_snow = !self.debug_cfg.suppress_weather_particles && self.last_weather_params[1] > 0.02;
             let has_ambient = self.last_ambient_params[0] > 0.02 && cam_pos.y < 680.0;
             if !wireframe && (has_rain || has_snow || has_ambient) {
                 ctx.device.cmd_bind_pipeline(

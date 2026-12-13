@@ -500,21 +500,19 @@ impl MirugengApp {
                 cam_depth,
             ],
             brush_sphere,
-            weather_params: {
-                let mut wp = self.weather.weather_params();
-                if overhead_cover {
-                    // Başının üstünde gerçek katı tavan/mağara/tünel varsa yağmur ve kar yağmasın
-                    wp[0] = 0.0;
-                    wp[1] = 0.0;
-                }
-                wp
-            },
+            weather_params: self.weather.weather_params(),
             wind_params: self.weather.wind_params(),
             point_light_meta,
             point_lights_pos_rad,
             point_lights_col_int,
             point_lights_occ_a,
             point_lights_occ_b,
+            cloud_params: [
+                if self.start_screen.is_some() { 0.0 } else { self.cloud_mode as f32 },
+                self.cloud_min_y,
+                self.cloud_max_y,
+                self.cloud_coverage,
+            ],
         };
         state.pipeline.update_scene(&state.ctx, &ubo);
         state
@@ -715,6 +713,7 @@ impl MirugengApp {
             props_enabled: self.props_enabled,
             creatures_enabled: self.creatures_enabled,
             water_enabled: self.water_enabled,
+            suppress_weather_particles: overhead_cover,
         });
         self.last_stats = state.pipeline.record_and_blit(
             &state.ctx,

@@ -8,7 +8,9 @@ use bytemuck::{Pod, Zeroable};
 use crate::context::VulkanContext;
 
 use super::gpu_resources::RenderTargetImage;
-use super::pipelines::{build_graphics_pipeline, create_shader_module};
+use super::pipelines::{
+    build_graphics_pipeline, build_graphics_pipeline_premul, create_shader_module,
+};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
@@ -208,7 +210,7 @@ impl PostProcessResources {
             false,
             false,
         )?;
-        let cloud_blend_pipeline = build_graphics_pipeline(
+        let cloud_blend_pipeline = build_graphics_pipeline_premul(
             ctx,
             pipeline_layout,
             sky_vs,
@@ -220,7 +222,6 @@ impl PostProcessResources {
             vk::CullModeFlags::NONE,
             false,
             false,
-            true,
         )?;
         let final_pipeline = build_graphics_pipeline(
             ctx,

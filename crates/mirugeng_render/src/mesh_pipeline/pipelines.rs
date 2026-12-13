@@ -137,6 +137,39 @@ pub(super) fn build_graphics_pipeline(
 }
 
 #[allow(clippy::too_many_arguments)]
+pub(super) fn build_graphics_pipeline_premul(
+    ctx: &VulkanContext,
+    layout: vk::PipelineLayout,
+    vs: vk::ShaderModule,
+    fs: vk::ShaderModule,
+    color_format: vk::Format,
+    depth_format: vk::Format,
+    has_vertex_input: bool,
+    polygon_mode: vk::PolygonMode,
+    cull_mode: vk::CullModeFlags,
+    depth_test: bool,
+    depth_write: bool,
+) -> Result<vk::Pipeline, String> {
+    build_graphics_pipeline_impl(
+        ctx,
+        layout,
+        vs,
+        fs,
+        color_format,
+        depth_format,
+        has_vertex_input,
+        polygon_mode,
+        cull_mode,
+        depth_test,
+        depth_write,
+        true,
+        true,
+        true,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn build_graphics_pipeline_ext(
     ctx: &VulkanContext,
     layout: vk::PipelineLayout,
@@ -150,6 +183,43 @@ pub(super) fn build_graphics_pipeline_ext(
     depth_test: bool,
     depth_write: bool,
     alpha_blend: bool,
+    color_write: bool,
+    depth_bias: Option<(f32, f32)>,
+) -> Result<vk::Pipeline, String> {
+    build_graphics_pipeline_impl(
+        ctx,
+        layout,
+        vs,
+        fs,
+        color_format,
+        depth_format,
+        has_vertex_input,
+        polygon_mode,
+        cull_mode,
+        depth_test,
+        depth_write,
+        alpha_blend,
+        false,
+        color_write,
+        depth_bias,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_graphics_pipeline_impl(
+    ctx: &VulkanContext,
+    layout: vk::PipelineLayout,
+    vs: vk::ShaderModule,
+    fs: vk::ShaderModule,
+    color_format: vk::Format,
+    depth_format: vk::Format,
+    has_vertex_input: bool,
+    polygon_mode: vk::PolygonMode,
+    cull_mode: vk::CullModeFlags,
+    depth_test: bool,
+    depth_write: bool,
+    alpha_blend: bool,
+    premultiplied_alpha: bool,
     color_write: bool,
     depth_bias: Option<(f32, f32)>,
 ) -> Result<vk::Pipeline, String> {
@@ -217,10 +287,15 @@ pub(super) fn build_graphics_pipeline_ext(
         vk::ColorComponentFlags::empty()
     };
     let blend_att = if alpha_blend && color_write {
+        let src_color = if premultiplied_alpha {
+            vk::BlendFactor::ONE
+        } else {
+            vk::BlendFactor::SRC_ALPHA
+        };
         vk::PipelineColorBlendAttachmentState::default()
             .color_write_mask(color_mask)
             .blend_enable(true)
-            .src_color_blend_factor(vk::BlendFactor::SRC_ALPHA)
+            .src_color_blend_factor(src_color)
             .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
             .color_blend_op(vk::BlendOp::ADD)
             .src_alpha_blend_factor(vk::BlendFactor::ONE)

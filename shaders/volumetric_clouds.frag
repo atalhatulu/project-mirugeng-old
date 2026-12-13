@@ -92,7 +92,8 @@ float sample_cloud_density(vec3 pos, float min_y, float max_y, float time, float
         return 0.0;
     }
 
-    vec3 wind = vec3(time * 28.0, 0.0, time * 13.0);
+    vec2 wind_vel = vec2(28.0, 13.0) + scene.wind_params.xy * 1.4;
+    vec3 wind = vec3(wind_vel.x * time, 0.0, wind_vel.y * time);
     vec3 pw = pos + wind;
 
     float macro = cloud_macro_2d(pw.xz);
@@ -148,16 +149,17 @@ float sample_cloud_density(vec3 pos, float min_y, float max_y, float time, float
     return smoothstep(0.26, 0.48, shape);
 }
 
-// Hızlı öz-gölge örneği (yalnızca 1x noise3 veya saf 2B makro -> 4x daha hızlı FPS!)
+// Hızlı öz-gölge örneği (hafif 2-oktav 2B makro + isteğe bağlı 1x noise3)
 float sample_cloud_occ(vec3 pos, float min_y, float max_y, float time, float coverage, float overcast, bool use_3d) {
     if (pos.y <= min_y || pos.y >= max_y) {
         return 0.0;
     }
-    vec3 wind = vec3(time * 28.0, 0.0, time * 13.0);
-    vec3 pw = pos + wind;
-    float macro = cloud_macro_2d(pw.xz);
+    vec2 wind_vel = vec2(28.0, 13.0) + scene.wind_params.xy * 1.4;
+    vec3 pw = pos + vec3(wind_vel.x * time, 0.0, wind_vel.y * time);
+    float macro = noise2(pw.xz * 0.00088) * 0.68
+                + noise2(pw.xz * 0.00210 + vec2(17.3, -9.1)) * 0.32;
     float threshold = 1.0 - coverage * 0.90;
-    float island = smoothstep(threshold - 0.02, threshold + 0.14, macro);
+    float island = smoothstep(threshold - 0.03, threshold + 0.15, macro);
     if (island < 0.005) {
         return 0.0;
     }
@@ -199,17 +201,21 @@ float sample_mid_cloud_density(vec3 pos, float min_y, float max_y, float time) {
     return smoothstep(0.18, 0.64, v_mask * island + (b - 0.45) * 0.26) * 0.72;
 }
 
-// Bulut katmanının bir noktaya düşürdüğü hareketli gölge (335..520 m alt katmanla %100 senkron)
-float sample_cloud_shadow_at(vec3 pos, vec3 sun_dir, float time) {
-    float height_fade = smoothstep(560.0, 350.0, pos.y);
+// Bulut katmanının bir noktaya düşürdüğü hareketli gölge (alt katmanla %100 senkron)
+float sample_cloud_shadow_at(vec3 pos, vec3 sun_dir, float time, float min_y, float max_y, float coverage) {
+    float fade_lo = max(min_y + 15.0, 180.0);
+    float fade_hi = max_y + 40.0;
+    float height_fade = smoothstep(fade_hi, fade_lo, pos.y);
     if (height_fade <= 0.001) {
         return 1.0;
     }
-    float t_up = max(415.0 - pos.y, 0.0) / max(sun_dir.y, 0.14);
-    vec2 hit_xz = pos.xz + sun_dir.xz * t_up + vec2(time * 28.0, time * 13.0);
+    float cloud_mid_y = 0.5 * (min_y + max_y);
+    float t_up = max(cloud_mid_y - pos.y, 0.0) / max(sun_dir.y, 0.14);
+    vec2 wind_vel = vec2(28.0, 13.0) + scene.wind_params.xy * 1.4;
+    vec2 hit_xz = pos.xz + sun_dir.xz * t_up + wind_vel * time;
     float macro = cloud_macro_2d(hit_xz);
     float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
-    float th = (1.0 - 0.62 * 0.90) - overcast * 0.22;
+    float th = (1.0 - coverage * 0.90) - overcast * 0.12;
     float cover = smoothstep(th - 0.02, th + 0.15, macro) * height_fade;
     return mix(1.0, 0.12, cover);
 }
@@ -334,7 +340,7 @@ void main() {
     }
     float precip_oc = overcast * atmo_vis;
     if (precip_oc > 0.01) {
-        vec3 storm_sky = mix(vec3(0.016, 0.022, 0.036), vec3(0.22, 0.25, 0.30), day_t);
+        vec3 storm_sky = mix(vec3(0.016, 0.022, 0.036), vec3(0.11, 0.13, 0.17), day_t);
         sky_hor_exact = mix(sky_hor_exact, storm_sky * atmo_vis, precip_oc * 0.64);
     }
     if (lightning > 0.001) {
@@ -342,8 +348,8 @@ void main() {
     }
 
     // 2. Çift 3B Küresel Bulut Kabuğu:
-    //    - Alt Katman: 1,450..3,050 m dev kümülüs / stratokümülüs
-    //    - Orta Katman: 5,200..6,500 m altokümülüs / örs bulutları (5-6 km uçuşta içinden geçilir!)
+    //    - Alt Katman: pc.params.yz (varsayılan 335..520 m) kümülüs / stratokümülüs
+    //    - Orta Katman: 820..1,150 m altokümülüs / örs bulutları
     vec3 accum_light = vec3(0.0);
     float transmittance = 1.0;
 
@@ -435,7 +441,7 @@ void main() {
 
                 vec3 pos_raw = cam_pos + rd * t;
                 vec2 rel_xz = pos_raw.xz - cam_pos.xz;
-                float sph_alt = pos_raw.y + dot(rel_xz, rel_xz) / (2.0 * PLANET_R);
+                float sph_alt = length(vec3(rel_xz.x, PLANET_R + pos_raw.y, rel_xz.y)) - PLANET_R;
                 vec3 pos = vec3(pos_raw.x, sph_alt, pos_raw.z);
                 float dens = sample_mid_cloud_density(pos, MID_MIN_Y, MID_MAX_Y, time);
                 if (dens > 0.004) {
@@ -477,7 +483,7 @@ void main() {
 
                 vec3 pos_raw = cam_pos + rd * t;
                 vec2 rel_xz = pos_raw.xz - cam_pos.xz;
-                float sph_alt = pos_raw.y + dot(rel_xz, rel_xz) / (2.0 * PLANET_R);
+                float sph_alt = length(vec3(rel_xz.x, PLANET_R + pos_raw.y, rel_xz.y)) - PLANET_R;
                 vec3 pos = vec3(pos_raw.x, sph_alt, pos_raw.z);
                 float dens = sample_cloud_density(pos, min_y, max_y, time, coverage, overcast, fine_det);
                 if (dens > 0.004) {
@@ -549,7 +555,7 @@ void main() {
                 // Yüksek kontrastlı ince şeritler (düz sis yerine gerçek süzülen ışık huzmeleri!)
                 float beam_focus = pow(clamp((w_a * w_b) * 0.5 + 0.5, 0.0, 1.0), 4.2);
                 float vis_csm = sample_csm_visibility(rd * ut, ut);
-                float vis_cld = sample_cloud_shadow_at(up, light_dir, time);
+                float vis_cld = sample_cloud_shadow_at(up, light_dir, time, min_y, max_y, coverage);
                 float depth_atten = exp(-depth_below * 0.052);
                 vec3 beam_tint = mix(vec3(0.32, 0.78, 0.80), vec3(0.08, 0.42, 0.72), clamp(depth_below / 28.0, 0.0, 1.0));
                 uw_accum += beam_tint * (0.04 + 1.85 * beam_focus) * vis_csm * vis_cld * depth_atten * u_dt;
@@ -574,7 +580,7 @@ void main() {
                 float vis_terrain = (scene.shadow_params.z > 0.5 && rt < scene.shadow_params.y)
                     ? sample_csm_visibility(rd * rt, rt)
                     : 1.0;
-                float vis_cloud = sample_cloud_shadow_at(rp, light_dir, time);
+                float vis_cloud = sample_cloud_shadow_at(rp, light_dir, time, min_y, max_y, coverage);
                 // Yalnızca bulut boşluklarından geçen güneş ışını sütunu belirgin parlar
                 float beam_contrast = smoothstep(0.22, 0.92, vis_cloud);
                 float alt_density = exp(-max(rp.y - 80.0, 0.0) * 0.00095);
