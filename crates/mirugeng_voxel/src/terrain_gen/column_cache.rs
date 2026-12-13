@@ -158,6 +158,18 @@ pub(super) fn compute_column_map(
             h0 + (h1 - h0) * tz
         };
 
+        let apply_micro_detail = |h_base: f32, lx: usize, lz: usize| -> f32 {
+            if h_base > LANDSCAPE_WATER_Y_M + 0.6 {
+                let wx = base_x + (lx as f32 - 0.5) * voxel_m;
+                let wz = base_z + (lz as f32 - 0.5) * voxel_m;
+                let ripple = (wx * 0.62 + wz * 0.48 + (seed & 0xFF) as f32 * 0.13).sin()
+                    * (wx * 0.37 - wz * 0.71).cos();
+                h_base + ripple * 0.12
+            } else {
+                h_base
+            }
+        };
+
         for lz in 0..PADDED_SIZE {
             let rel_z = (lz as isize - k0) as usize;
             let cz_i = (rel_z / step).min(knots - 3);
@@ -176,7 +188,8 @@ pub(super) fn compute_column_map(
 
                 let h0 = kh[i00] + (kh[i10] - kh[i00]) * tx;
                 let h1 = kh[i01] + (kh[i11] - kh[i01]) * tx;
-                let h = h0 + (h1 - h0) * tz;
+                let h_base = h0 + (h1 - h0) * tz;
+                let h = apply_micro_detail(h_base, lx, lz);
 
                 let r0 = krf[i00] + (krf[i10] - krf[i00]) * tx;
                 let r1 = krf[i01] + (krf[i11] - krf[i01]) * tx;
@@ -206,10 +219,10 @@ pub(super) fn compute_column_map(
                     min_h = h;
                 }
             }
-            extra_hx[lz] = sample_h_at(PADDED_SIZE, lz);
+            extra_hx[lz] = apply_micro_detail(sample_h_at(PADDED_SIZE, lz), PADDED_SIZE, lz);
         }
         for lx in 0..PADDED_SIZE {
-            extra_hz[lx] = sample_h_at(lx, PADDED_SIZE);
+            extra_hz[lx] = apply_micro_detail(sample_h_at(lx, PADDED_SIZE), lx, PADDED_SIZE);
         }
     }
 
@@ -273,6 +286,7 @@ pub(super) fn compute_waterfall_cascade_ys(
 
     for _ in 0..passes {
         let prev = cascade;
+
         for lz in 0..PADDED_SIZE {
             for lx in 0..PADDED_SIZE {
                 let idx = lx + lz * PADDED_SIZE;

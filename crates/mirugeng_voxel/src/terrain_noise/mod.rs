@@ -596,9 +596,11 @@ fn sample_unmodified_terrain_m(
                 .clamp(0.0, 1.0);
         let spur = ((shared_soft_ridged2(px * 0.0020 - 1.9, pz * 0.0020 + 3.4, 3) - 0.25) / 0.52)
             .clamp(0.0, 1.0);
-        (massif.powf(1.2) * 105.0 + ridge.powf(1.35) * 145.0 + spur.powf(1.3) * 32.0)
-            * s.mountain_uplift
-            * land_mask
+        // Etek yumuşaması (talus) + zirve sırtlarında hafif jeolojik katmanlaşma
+        let talus = massif.powf(1.32) * 98.0;
+        let peak_raw = ridge.powf(1.38) * 148.0 + spur.powf(1.28) * 34.0;
+        let strata_mod = 1.0 + (peak_raw * 0.14).sin() * 0.045 * smoothstep_f32(0.35, 0.78, ridge);
+        (talus + peak_raw * strata_mod) * s.mountain_uplift * land_mask
     } else {
         0.0
     };
@@ -618,20 +620,34 @@ fn sample_unmodified_terrain_m(
     };
 
     let rolling = fbm2(wx * 0.0052, wz * 0.0052, seed ^ 0x2222, 3);
-    let plain_smooth = smoothstep_f32(0.45, 0.80, erosion) * (1.0 - smoothstep_f32(0.15, 0.45, s.mountain_uplift));
-    let rolling_amp = 14.0 * (1.15 - erosion * 0.65) * (1.0 - plain_smooth * 0.45);
-    let micro_amp = 1.6 * (1.0 - plain_smooth * 0.55);
+    let plain_smooth = smoothstep_f32(0.42, 0.78, erosion) * (1.0 - smoothstep_f32(0.14, 0.42, s.mountain_uplift));
+    let rolling_amp = 13.5 * (1.12 - erosion * 0.65) * (1.0 - plain_smooth * 0.66);
+    let micro_amp = 1.45 * (1.0 - plain_smooth * 0.72);
     let micro = if with_micro {
         fbm2(wx * 0.036, wz * 0.036, seed ^ 0x3333, 2)
     } else {
         0.5
     };
     let base_macro = base_e + hills + alpine_h + canyon_h;
-    let h_macro = if mc_relief < 0.0 && base_macro > LANDSCAPE_WATER_Y_M + 1.5 {
+    let mut h_macro = if mc_relief < 0.0 && base_macro > LANDSCAPE_WATER_Y_M + 1.5 {
         (base_macro + mc_relief).max(LANDSCAPE_WATER_Y_M + 1.5)
     } else {
         base_macro + mc_relief
     };
+
+    // Kıyı şeridi çeşitliliği: yüksek erozyonda geniş yürünebilir kumsal, düşük erozyonda kıyı falezi
+    if (0.04..=0.45).contains(&land_mask) && s.mountain_uplift < 0.28 {
+        let coast_band = smoothstep_f32(0.04, 0.16, land_mask) * smoothstep_f32(0.45, 0.24, land_mask);
+        let beach_w = smoothstep_f32(0.50, 0.72, erosion) * coast_band;
+        if beach_w > 0.001 {
+            let beach_target = LANDSCAPE_WATER_Y_M + 0.55 + land_mask * 3.8;
+            h_macro = h_macro * (1.0 - beach_w * 0.65) + beach_target * (beach_w * 0.65);
+        }
+        let cliff_w = smoothstep_f32(0.36, 0.18, erosion) * coast_band;
+        if cliff_w > 0.001 && h_macro > LANDSCAPE_WATER_Y_M + 0.5 {
+            h_macro += cliff_w * 9.5;
+        }
+    }
     let h_unmod =
         h_macro + (rolling - 0.5) * rolling_amp * land_mask + (micro - 0.5) * micro_amp * land_mask;
     (h_unmod, h_macro, s, land_mask, rolling, erosion)
@@ -803,32 +819,28 @@ pub(crate) fn sample_landscape_full_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
             (1.0 - ((river_f - 0.5).abs() / river_half_w).clamp(0.0, 1.0)).powf(1.85);
 
         let mut valley_w = 0.0f32;
-        if is_high_valley && h_macro >= 76.0 && river_carve > 0.001 {
-            // Dik yamaçları asla 8 m basamaklara bölmemek ve yüzen su duvarı üretmemek için yerel eğimi denetle
-            const SLOPE_D: f32 = 10.0;
-            let hm_n = sample_unmodified_terrain_m(wx, wz + SLOPE_D, seed, false).1;
-            let hm_s = sample_unmodified_terrain_m(wx, wz - SLOPE_D, seed, false).1;
-            let hm_e = sample_unmodified_terrain_m(wx + SLOPE_D, wz, seed, false).1;
-            let hm_w = sample_unmodified_terrain_m(wx - SLOPE_D, wz, seed, false).1;
-            let grad_x = (hm_e - hm_w) / (2.0 * SLOPE_D);
-            let grad_z = (hm_n - hm_s) / (2.0 * SLOPE_D);
-            let grad_slope = (grad_x * grad_x + grad_z * grad_z).sqrt();
-            let card_slope = (hm_n - h_macro)
-                .abs()
-                .max((hm_s - h_macro).abs())
-                .max((hm_e - h_macro).abs())
-                .max((hm_w - h_macro).abs())
-                / SLOPE_D;
-            let local_slope = grad_slope.max(card_slope);
-            if local_slope < 0.22 {
-                let slope_w = smoothstep_f32(0.22, 0.09, local_slope);
-                let erosion_w = smoothstep_f32(0.42, 0.56, erosion);
-                let flux_w = smoothstep_f32(0.14, 0.24, s.river_flux);
-                let uplift_w = smoothstep_f32(0.58, 0.40, s.mountain_uplift);
-                let moist_w = smoothstep_f32(0.22, 0.32, s.moisture);
-                let alt_w = smoothstep_f32(76.0, 84.0, h_macro)
-                    * smoothstep_f32(248.0, 232.0, h_macro);
-                valley_w = slope_w * erosion_w * flux_w * uplift_w * moist_w * alt_w;
+        if is_high_valley && h_macro >= 76.0 && river_carve > 0.02 {
+            let erosion_w = smoothstep_f32(0.42, 0.56, erosion);
+            let flux_w = smoothstep_f32(0.14, 0.24, s.river_flux);
+            let uplift_w = smoothstep_f32(0.58, 0.40, s.mountain_uplift);
+            let moist_w = smoothstep_f32(0.22, 0.32, s.moisture);
+            let alt_w = smoothstep_f32(76.0, 84.0, h_macro)
+                * smoothstep_f32(248.0, 232.0, h_macro);
+            let pre_w = erosion_w * flux_w * uplift_w * moist_w * alt_w;
+            if pre_w > 0.01 {
+                // Dik yamaçları asla 8 m basamaklara bölmemek için 2-yönlü ileri fark ile yerel eğimi denetle
+                const SLOPE_D: f32 = 10.0;
+                let hm_n = sample_unmodified_terrain_m(wx, wz + SLOPE_D, seed, false).1;
+                let hm_e = sample_unmodified_terrain_m(wx + SLOPE_D, wz, seed, false).1;
+                let grad_x = (hm_e - h_macro) / SLOPE_D;
+                let grad_z = (hm_n - h_macro) / SLOPE_D;
+                let grad_slope = (grad_x * grad_x + grad_z * grad_z).sqrt();
+                let card_slope = ((hm_n - h_macro).abs().max((hm_e - h_macro).abs())) / SLOPE_D;
+                let local_slope = grad_slope.max(card_slope);
+                if local_slope < 0.22 {
+                    let slope_w = smoothstep_f32(0.22, 0.09, local_slope);
+                    valley_w = slope_w * pre_w;
+                }
             }
         }
 
