@@ -58,9 +58,12 @@ impl MirugengApp {
             );
 
             if self.inventory.survival_mode && !self.player.fly_mode {
+                let feet_f32 = self.player.feet_position_f32();
+                let deep_water_cushion = self.world.is_water_at(feet_f32)
+                    && self.world.is_water_at(feet_f32 + Vec3::new(0.0, 0.75, 0.0));
                 if !prev_grounded
                     && self.player.grounded
-                    && !self.world.is_water_at(self.player.feet_position_f32())
+                    && !deep_water_cushion
                     && prev_vel_y < -10.5
                 {
                     let dmg = self.inventory.vitals.apply_fall_damage(-prev_vel_y);

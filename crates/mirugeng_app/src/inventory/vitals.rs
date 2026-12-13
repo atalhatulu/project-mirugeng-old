@@ -78,16 +78,16 @@ impl SurvivalVitals {
         };
         self.hunger = (self.hunger - hunger_drain * dt).max(0.0);
 
-        // Su altı nefes (O2)
+        // Su altı nefes (O2) — ~24 saniye dalış süresi, yüzeyde hızlı toparlanma
         if underwater {
-            self.oxygen = (self.oxygen - 12.5 * dt).max(0.0);
+            self.oxygen = (self.oxygen - 4.2 * dt).max(0.0);
         } else {
             self.oxygen = (self.oxygen + 35.0 * dt).min(100.0);
         }
 
         // Can (HP): boğulma / açlık hasarı veya tokken / kamp ateşi yanında yenilenme
         if underwater && self.oxygen <= 0.01 {
-            self.health = (self.health - 10.0 * dt).max(0.0);
+            self.health = (self.health - 8.0 * dt).max(0.0);
         } else if self.hunger <= 0.01 {
             self.health = (self.health - 2.5 * dt).max(0.0);
         } else if self.hunger >= 70.0 && self.health < 100.0 {

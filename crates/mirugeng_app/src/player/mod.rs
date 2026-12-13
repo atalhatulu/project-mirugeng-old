@@ -98,6 +98,9 @@ impl PlayerController {
             self.glide_mode = false;
             self.vel_y = self.glide_vel.y.clamp(-18.0, 12.0);
         } else {
+            if self.was_in_water {
+                return;
+            }
             self.glide_mode = true;
             self.fly_mode = false;
             self.grounded = false;
@@ -439,7 +442,7 @@ impl PlayerController {
                 swim -= right;
             }
             let sprint = keys.contains(&KeyCode::ShiftLeft) || keys.contains(&KeyCode::ShiftRight);
-            let swim_speed = if sprint { 9.8 } else { 5.6 };
+            let swim_speed = if sprint { 7.4 } else { 4.4 };
             let horiz = Vec3::new(swim.x, 0.0, swim.z);
             let swim_horiz = if horiz.length_squared() > 0.0 {
                 horiz.normalize() * swim_speed
@@ -459,7 +462,7 @@ impl PlayerController {
                     - sample_height(feet_v.x, feet_v.z - GRAD_EPS))
                     / (2.0 * GRAD_EPS);
                 let slope = (dh_dx * dh_dx + dh_dz * dh_dz).sqrt();
-                if slope > 0.02 {
+                if slope > 0.045 {
                     let flow_speed =
                         (slope * 10.0).clamp(0.0, 7.5) * submersion.clamp(0.4, 1.0);
                     flow_horiz =
