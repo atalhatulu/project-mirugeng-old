@@ -1,4 +1,4 @@
-//! 32×32 Kesintisiz Periyodik (Toroidal) Blok Doku Atlası (`sampler2DArray`, 32 katman, 6 mipmap, `R8G8B8A8_SRGB`).
+//! 64×64 Kesintisiz Periyodik (Toroidal) Blok Doku Atlası (`sampler2DArray`, 32 katman, 7 mipmap, `R8G8B8A8_SRGB`).
 //!
 //! Her katman deterministik olarak CPU'da üretilir ve tek seferde VRAM'e yüklenir.
 //! RGB kanalları sRGB renk bilgisini, alfa (`A`) kanalı ise doğrusal yükseklik/kabartma (`height`)
@@ -11,10 +11,10 @@ use gpu_allocator::MemoryLocation;
 
 use crate::context::VulkanContext;
 
-/// Temel doku piksel çözünürlüğü (32×32 texel / makro karo).
-pub const BLOCK_TEX_SIZE: u32 = 32;
-/// Mipmap seviye sayısı: 32, 16, 8, 4, 2, 1.
-pub const BLOCK_TEX_MIPS: u32 = 6;
+/// Temel doku piksel çözünürlüğü (64×64 texel / makro karo).
+pub const BLOCK_TEX_SIZE: u32 = 64;
+/// Mipmap seviye sayısı: 64, 32, 16, 8, 4, 2, 1.
+pub const BLOCK_TEX_MIPS: u32 = 7;
 /// Atlas katman sayısı (`voxel_mesh.frag` `block_tex_layer` eşlemesi ile birebir uyumlu).
 pub const BLOCK_TEX_LAYERS: u32 = 32;
 
@@ -274,12 +274,20 @@ fn gen_grass_side(
     ];
     let dirt = gen_dirt(dirt_base, dirt_pebble, seed + 55);
     let mut out = Vec::with_capacity(TEX_PIXELS * 4);
+    let scale_f = BLOCK_TEX_SIZE as f32 / 32.0;
+    let shadow_rows = (scale_f.round() as i32).max(1);
     for y in 0..TEX_DIM_I32 {
         for x in 0..TEX_DIM_I32 {
-            let h = FRINGE_HEIGHT[x as usize];
+            // 32 sütunluk periyodik saçağı mevcut çözünürlüğe yumuşak (lineer) ölçekle
+            let sx = x as f32 / scale_f;
+            let i0 = (sx.floor() as usize) % FRINGE_HEIGHT.len();
+            let i1 = (i0 + 1) % FRINGE_HEIGHT.len();
+            let frac = sx - sx.floor();
+            let h_f = (FRINGE_HEIGHT[i0] as f32 * (1.0 - frac) + FRINGE_HEIGHT[i1] as f32 * frac) * scale_f;
+            let h = h_f.round() as i32;
             let blade = value_noise_periodic(x as f32 + 0.5, y as f32 + 0.5, 16, 8, seed + 13);
             let micro = hash2d_periodic(x, y, TEX_DIM_I32, TEX_DIM_I32, seed);
-            if y < h - 1 {
+            if y < h - shadow_rows {
                 let px = if blade > 0.66 {
                     tint_rgb_h(grass_top, 1.06 + 0.08 * micro, 0.72 + 0.22 * blade)
                 } else if blade < 0.28 {
@@ -288,17 +296,17 @@ fn gen_grass_side(
                     tint_rgb_h(grass_top, 0.94 + 0.12 * blade, 0.62 + 0.18 * blade)
                 };
                 out.extend_from_slice(&px);
-            } else if y == h - 1 {
+            } else if y < h {
                 // Organik koyu sarkan çim ucu (hafif kabartmalı çıkıntı)
                 let px = mix_rgb_h(grass_dark, grass_top, blade * 0.40, 0.80);
                 out.extend_from_slice(&px);
             } else {
                 let idx = ((y * TEX_DIM_I32 + x) * 4) as usize;
-                if y == h || y == h + 1 {
+                if y < h + shadow_rows * 2 {
                     // Çim saçaklarının hemen altında temas gölgesi ve girinti
                     let d = [dirt[idx], dirt[idx + 1], dirt[idx + 2]];
-                    let shade = if y == h { 0.72 } else { 0.86 };
-                    let h_in = if y == h { 0.24 } else { 0.34 };
+                    let shade = if y < h + shadow_rows { 0.72 } else { 0.86 };
+                    let h_in = if y < h + shadow_rows { 0.24 } else { 0.34 };
                     out.extend_from_slice(&tint_rgb_h(d, shade, h_in));
                 } else {
                     out.extend_from_slice(&dirt[idx..idx + 4]);
@@ -388,13 +396,15 @@ fn gen_red_sandstone() -> Vec<u8> {
         [172, 88, 52],
     ];
     let mut out = Vec::with_capacity(TEX_PIXELS * 4);
+    let band_h = BLOCK_TEX_SIZE as f32 / BANDS.len() as f32;
+    let wave_amp = 3.0 * (BLOCK_TEX_SIZE as f32 / 32.0);
     for y in 0..TEX_DIM_I32 {
         for x in 0..TEX_DIM_I32 {
-            // Toroidal yatay tortul bükülmesi (±1.5 texel, mod 32 sarar)
-            let wave = (fbm_periodic(x, y, 4, 2, 701) - 0.5) * 3.0;
+            // Toroidal yatay tortul bükülmesi (çözünürlükle orantılı)
+            let wave = (fbm_periodic(x, y, 4, 2, 701) - 0.5) * wave_amp;
             let wy = (y as f32 + wave).rem_euclid(BLOCK_TEX_SIZE as f32);
-            let band_idx = ((wy / 4.0).floor() as usize) % BANDS.len();
-            let seam_dist = ((wy % 4.0) - 2.0).abs() / 2.0; // 1.0 bant sınırında
+            let band_idx = ((wy / band_h).floor() as usize) % BANDS.len();
+            let seam_dist = ((wy % band_h) - band_h * 0.5).abs() / (band_h * 0.5); // 1.0 bant sınırında
             let grain = fbm_periodic(x, y, 8, 8, 709);
             let micro = hash2d_periodic(x, y, TEX_DIM_I32, TEX_DIM_I32, 719);
             let is_erosion = seam_dist > 0.86 && grain < 0.62;
@@ -436,18 +446,19 @@ fn gen_wood_bark(base: [u8; 3], dark: [u8; 3], ridge: [u8; 3], seed: u32) -> Vec
 fn gen_wood_rings(bark: [u8; 3], heart: [u8; 3], ring: [u8; 3]) -> Vec<u8> {
     let mut out = Vec::with_capacity(TEX_PIXELS * 4);
     let center = (BLOCK_TEX_SIZE as f32 - 1.0) * 0.5;
+    let scale_f = BLOCK_TEX_SIZE as f32 / 32.0;
     for y in 0..TEX_DIM_I32 {
         for x in 0..TEX_DIM_I32 {
             let dx = x as f32 - center;
             let dy = y as f32 - center;
-            let wobble = (fbm_periodic(x, y, 4, 4, 809) - 0.5) * 1.4;
+            let wobble = (fbm_periodic(x, y, 4, 4, 809) - 0.5) * 1.4 * scale_f;
             let d_sq = dx.abs().max(dy.abs());
             let d_rad = (dx * dx + dy * dy).sqrt() + wobble;
             let grain = hash2d_periodic(x, y, TEX_DIM_I32, TEX_DIM_I32, 811);
-            let px = if d_sq >= center - 1.6 {
+            let px = if d_sq >= center - 1.6 * scale_f {
                 tint_rgb_h(bark, 0.86 + 0.22 * grain, 0.68 + 0.20 * grain)
             } else {
-                let wave = (d_rad * 1.15).sin() * 0.5 + 0.5;
+                let wave = ((d_rad / scale_f) * 1.15).sin() * 0.5 + 0.5;
                 if wave < 0.36 {
                     mix_rgb_h(heart, ring, 0.62, 0.34 + 0.18 * wave)
                 } else {
@@ -554,12 +565,14 @@ fn gen_snow() -> Vec<u8> {
 
 fn gen_ice() -> Vec<u8> {
     let mut out = Vec::with_capacity(TEX_PIXELS * 4);
+    let scale = (TEX_DIM_I32 / 32).max(1);
     for y in 0..TEX_DIM_I32 {
         for x in 0..TEX_DIM_I32 {
-            // Toroidal buzul çatlakları + 32'yi tam bölen (mod 16) diyagonal parlama şeridi
+            // Toroidal buzul çatlakları + çözünürlükle ölçekli diyagonal parlama şeridi
             let (_f1, edge, cell_rnd) = worley_periodic(x, y, 4, 4, 1201);
             let glint_n = fbm_periodic(x, y, 4, 4, 1217);
-            let diag = ((x + y) & 15) == 3 || (((x + y) & 15) == 4 && glint_n > 0.55);
+            let d_band = ((x + y) / scale) & 15;
+            let diag = d_band == 3 || (d_band == 4 && glint_n > 0.55);
             let is_fracture = edge < 0.065;
             let px = if is_fracture {
                 rgba_u8(226.0, 246.0, 255.0, 0.22)
@@ -581,12 +594,14 @@ fn gen_ice() -> Vec<u8> {
 
 fn gen_cactus_side() -> Vec<u8> {
     let mut out = Vec::with_capacity(TEX_PIXELS * 4);
+    let rib_period = BLOCK_TEX_SIZE as f32 / 4.0;
+    let scale = (TEX_DIM_I32 / 32).max(1);
     for y in 0..TEX_DIM_I32 {
         for x in 0..TEX_DIM_I32 {
-            // 32 px boyunca 4 tam sinüs kaburgası (periyot 8 -> dikişsiz)
-            let rib = (((x as f32 + 0.5) / 8.0) * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+            // Karo boyunca 4 tam sinüs kaburgası (dikişsiz)
+            let rib = (((x as f32 + 0.5) / rib_period) * std::f32::consts::TAU).sin() * 0.5 + 0.5;
             let grain = fbm_periodic(x, y, 8, 8, 1301);
-            let spine = ((x & 7) == 2) && ((y & 7) == 3);
+            let spine = ((x / scale) & 7) == 2 && ((y / scale) & 7) == 3 && (x % scale == 0) && (y % scale == 0);
             let px = if spine {
                 rgba_u8(224.0, 226.0, 186.0, 0.98)
             } else if rib < 0.26 {
@@ -605,6 +620,7 @@ fn gen_cactus_side() -> Vec<u8> {
 fn gen_cactus_top() -> Vec<u8> {
     let mut out = Vec::with_capacity(TEX_PIXELS * 4);
     let center = (BLOCK_TEX_SIZE as f32 - 1.0) * 0.5;
+    let scale_f = BLOCK_TEX_SIZE as f32 / 32.0;
     for y in 0..TEX_DIM_I32 {
         for x in 0..TEX_DIM_I32 {
             let dx = x as f32 - center;
@@ -613,9 +629,9 @@ fn gen_cactus_top() -> Vec<u8> {
             let angle = dy.atan2(dx);
             let star = (angle * 8.0).cos() * 0.5 + 0.5;
             let grain = fbm_periodic(x, y, 8, 8, 1327);
-            let px = if d < 4.0 {
+            let px = if d < 4.0 * scale_f {
                 rgba_u8(120.0, 178.0, 88.0, 0.90)
-            } else if d > center - 2.2 {
+            } else if d > center - 2.2 * scale_f {
                 tint_rgb_h([46, 98, 40], 0.92 + 0.12 * grain, 0.30)
             } else {
                 tint_rgb_h([68, 132, 56], 0.86 + 0.20 * star + (grain - 0.5) * 0.08, 0.44 + 0.36 * star)
@@ -757,7 +773,9 @@ impl BlockTextureArray {
         let format = vk::Format::R8G8B8A8_SRGB;
         let layer_mips = build_all_layer_mips();
 
-        let mut staging_bytes: Vec<u8> = Vec::with_capacity(BLOCK_TEX_LAYERS as usize * 5600);
+        let per_layer_bytes = ((BLOCK_TEX_SIZE * BLOCK_TEX_SIZE * 4) as usize * 4) / 3 + 64;
+        let mut staging_bytes: Vec<u8> =
+            Vec::with_capacity(BLOCK_TEX_LAYERS as usize * per_layer_bytes);
         let mut regions: Vec<vk::BufferImageCopy> =
             Vec::with_capacity((BLOCK_TEX_LAYERS * BLOCK_TEX_MIPS) as usize);
 
@@ -926,10 +944,9 @@ impl BlockTextureArray {
                 )
                 .map_err(|e| format!("BlockTexture view hatasi: {e}"))?
         };
-        // NOT: `VulkanContext::new` (`context.rs:220-223`) mantıksal aygıtta `sampler_anisotropy`
-        // özelliğini henüz etkinleştirmiyor. Vulkan spesifikasyonu (VUID-01070) gereği özellik
-        // mantıksal aygıtta açılmadan `anisotropy_enable(true)` geçersizdir; bu yüzden güvenli olarak
-        // `false` bırakılır ve eğik açılardaki bulanıklığı azaltmak için hafif `mip_lod_bias(-0.35)` uygulanır.
+        // Aygıt destekliyorsa gerçek 8× anizotropik filtrelemeyi etkinleştir (eğik açılarda keskinlik);
+        // desteklemiyorsa VUID-01070 güvenliği için kapalı bırakıp hafif mip_lod_bias kullan.
+        let mip_bias = if ctx.sampler_anisotropy_enabled { -0.15 } else { -0.35 };
         let sampler = unsafe {
             ctx.device
                 .create_sampler(
@@ -940,10 +957,11 @@ impl BlockTextureArray {
                         .address_mode_u(vk::SamplerAddressMode::REPEAT)
                         .address_mode_v(vk::SamplerAddressMode::REPEAT)
                         .address_mode_w(vk::SamplerAddressMode::REPEAT)
-                        .mip_lod_bias(-0.35)
+                        .mip_lod_bias(mip_bias)
                         .min_lod(0.0)
                         .max_lod((BLOCK_TEX_MIPS - 1) as f32)
-                        .anisotropy_enable(false),
+                        .anisotropy_enable(ctx.sampler_anisotropy_enabled)
+                        .max_anisotropy(ctx.max_sampler_anisotropy),
                     None,
                 )
                 .map_err(|e| format!("BlockTexture sampler hatasi: {e}"))?
@@ -992,12 +1010,13 @@ mod tests {
         assert_eq!(layers.len(), BLOCK_TEX_LAYERS as usize);
         for (li, mips) in layers.iter().enumerate() {
             assert_eq!(mips.len(), BLOCK_TEX_MIPS as usize, "layer {li} mip sayisi");
-            assert_eq!(mips[0].len(), (32 * 32 * 4) as usize);
-            assert_eq!(mips[1].len(), (16 * 16 * 4) as usize);
-            assert_eq!(mips[2].len(), (8 * 8 * 4) as usize);
-            assert_eq!(mips[3].len(), (4 * 4 * 4) as usize);
-            assert_eq!(mips[4].len(), (2 * 2 * 4) as usize);
-            assert_eq!(mips[5].len(), 4 as usize);
+            assert_eq!(mips[0].len(), (64 * 64 * 4) as usize);
+            assert_eq!(mips[1].len(), (32 * 32 * 4) as usize);
+            assert_eq!(mips[2].len(), (16 * 16 * 4) as usize);
+            assert_eq!(mips[3].len(), (8 * 8 * 4) as usize);
+            assert_eq!(mips[4].len(), (4 * 4 * 4) as usize);
+            assert_eq!(mips[5].len(), (2 * 2 * 4) as usize);
+            assert_eq!(mips[6].len(), 4 as usize);
         }
 
         // Çimen üst, çimen yan, taş, meşe kabuğu, huş, yaprak, kızıl kumtaşı, kristal ve közün
@@ -1017,10 +1036,10 @@ mod tests {
                 "Katman {check_layer} alfa (height) kanalında kabartma çeşitliliği içermeli"
             );
             // Mipmap'te alfa kanalı 255'e sabitlenmemiş olmalı (ortalama korunmalı)
-            let m5_a = layers[check_layer][5][3];
+            let last_a = layers[check_layer][(BLOCK_TEX_MIPS - 1) as usize][3];
             assert!(
-                m5_a > 10 && m5_a < 250,
-                "Katman {check_layer} mip5 ortalama yüksekliği makul aralıkta olmalı (A={m5_a})"
+                last_a > 10 && last_a < 250,
+                "Katman {check_layer} son mip ortalama yüksekliği makul aralıkta olmalı (A={last_a})"
             );
         }
 
@@ -1032,7 +1051,7 @@ mod tests {
             top_g > top_r,
             "Çimen yan yüzü üst kenarı yeşil olmalı (R={top_r}, G={top_g})"
         );
-        let bot_idx = (28 * 32 + 3) * 4;
+        let bot_idx = (((BLOCK_TEX_SIZE - 4) * BLOCK_TEX_SIZE + 3) * 4) as usize;
         let bot_r = grass_side[bot_idx] as i32;
         let bot_g = grass_side[bot_idx + 1] as i32;
         assert!(

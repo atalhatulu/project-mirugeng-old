@@ -140,8 +140,8 @@ impl RenderDebugConfig {
     }
 }
 
-/// Gölge haritası çözünürlüğü (2048x2048 x 2 kademe, donanımsal PCF).
-pub const SHADOW_MAP_RES: u32 = 1024;
+/// Gölge haritası çözünürlüğü (2048×2048 × 2 kademe, donanımsal PCF, 32 MB VRAM).
+pub const SHADOW_MAP_RES: u32 = 2048;
 /// 4 Aşamalı Tektonik Gezegen Atlası GPU SSBO boyutu (`512 × 256 × vec4<f32>` = 2.0 MB).
 pub const PLANET_ATLAS_BYTES: usize = 512 * 256 * 16;
 

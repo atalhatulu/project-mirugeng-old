@@ -770,7 +770,11 @@ impl VoxelMeshPipeline {
         stats.vram_hdr_water_mb = (px * 20.0) / MB;
         // cloud_target (1/4 px * 8B) + bloom_a/b (1/16 px * 8B * 2) + post_target (4B) + Hi-Z (~1.33/4 px * 4B)
         stats.vram_cloud_post_mb = (px * (2.0 + 1.0 + 4.0 + 1.33)) / MB;
-        let block_tex_bytes = (32.0 * 32.0 * 32.0 * 4.0 * 1.33) as u64;
+        let block_tex_bytes = (crate::block_textures::BLOCK_TEX_SIZE as f32
+            * crate::block_textures::BLOCK_TEX_SIZE as f32
+            * crate::block_textures::BLOCK_TEX_LAYERS as f32
+            * 4.0
+            * 1.333) as u64;
         let misc_buf_bytes = self.planet_atlas_buffer.size
             + self.hud_buffer.size
             + self.staging_buffers[0].size * FRAMES_IN_FLIGHT as u64

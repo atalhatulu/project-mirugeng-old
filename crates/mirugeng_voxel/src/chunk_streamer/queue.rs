@@ -33,10 +33,10 @@ pub const LOD_VOXEL_M: [f32; LOD_COUNT] = [
 #[inline]
 pub const fn lod_preset_radii(quality: u8) -> [i32; LOD_COUNT] {
     match quality {
-        0 => [2, 1, 1, 2, 2, 3, 3, 2, 2, 2],  // KISA (~4.1 km, 16m bloklar > 1 km)
-        1 => [3, 2, 2, 2, 2, 2, 2, 3, 3, 4],  // ORTA (~8.2 km)
-        2 => [4, 3, 3, 3, 3, 3, 3, 3, 4, 6],  // YUKSEK (~12.3 km)
-        _ => [5, 3, 3, 3, 3, 3, 3, 4, 4, 12], // ULTRA (~24.6 km)
+        0 => [2, 2, 1, 2, 2, 3, 3, 2, 2, 2],  // KISA (~4.1 km, 12.5/25 cm yakın halka dengeli)
+        1 => [4, 3, 2, 2, 2, 2, 2, 3, 3, 4],  // ORTA (~8.2 km, ~36 m 12.5 cm / ~56 m 25 cm)
+        2 => [5, 4, 3, 3, 3, 3, 3, 3, 4, 6],  // YUKSEK (~12.3 km, ~44 m 12.5 cm / ~72 m 25 cm)
+        _ => [6, 4, 4, 3, 3, 3, 3, 4, 4, 12], // ULTRA (~24.6 km, ~52 m 12.5 cm / ~72 m 25 cm)
     }
 }
 

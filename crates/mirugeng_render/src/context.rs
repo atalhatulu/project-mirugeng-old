@@ -35,6 +35,8 @@ pub struct VulkanContext {
     pub current_frame: usize,
     pub resized: bool,
     pub validation_error_count: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    pub sampler_anisotropy_enabled: bool,
+    pub max_sampler_anisotropy: f32,
     pub allocator:
         std::mem::ManuallyDrop<std::sync::Arc<std::sync::Mutex<gpu_allocator::vulkan::Allocator>>>,
 }
@@ -217,10 +219,21 @@ impl VulkanContext {
             .dynamic_rendering(true)
             .synchronization2(true);
 
+        // Fiziksel aygıtın anizotropik filtreleme desteğini ve sınırını sorgula (VUID-01070 güvenliği)
+        let supported_features = unsafe { instance.get_physical_device_features(physical_device) };
+        let device_props = unsafe { instance.get_physical_device_properties(physical_device) };
+        let sampler_anisotropy_enabled = supported_features.sampler_anisotropy == vk::TRUE;
+        let max_sampler_anisotropy = if sampler_anisotropy_enabled {
+            device_props.limits.max_sampler_anisotropy.clamp(1.0, 8.0)
+        } else {
+            1.0
+        };
+
         let enabled_features = vk::PhysicalDeviceFeatures::default()
             .fill_mode_non_solid(true)
             .multi_draw_indirect(true)
-            .draw_indirect_first_instance(true);
+            .draw_indirect_first_instance(true)
+            .sampler_anisotropy(sampler_anisotropy_enabled);
         let mut physical_device_features2 = vk::PhysicalDeviceFeatures2::default()
             .features(enabled_features)
             .push_next(&mut vulkan_13_features);
@@ -340,6 +353,8 @@ impl VulkanContext {
             current_frame: 0,
             resized: false,
             validation_error_count: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0)),
+            sampler_anisotropy_enabled,
+            max_sampler_anisotropy,
             allocator: std::mem::ManuallyDrop::new(allocator),
         })
     }

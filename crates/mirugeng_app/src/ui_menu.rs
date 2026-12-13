@@ -75,7 +75,6 @@ pub struct HudViewState<'a> {
     pub wireframe: bool,
     pub cursor_locked: bool,
     pub greedy_ratio: f32,
-    pub vram_mb: f32,
     pub weather_label: &'a str,
     pub biome_label: &'a str,
     pub discovery_label: Option<&'a str>,
