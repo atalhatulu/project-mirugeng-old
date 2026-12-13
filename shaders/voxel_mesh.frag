@@ -422,6 +422,19 @@ void main() {
     float steep_cliff = 1.0 - smoothstep(0.18, 0.55, abs(n.y));
 
     vec3 tex_col = v_color;
+    // 16x16 mipmap'li piksel-sanatı blok dokusu: yakında keskin malzeme dokusu, uzakta sıfır harelenme
+    float tex_detail_w = (1.0 - smoothstep(18.0, 56.0, dist)) * (is_smooth ? 0.45 : 1.0);
+    if (!is_water && !is_emissive && tex_detail_w > 0.01) {
+        vec2 block_uv = abs(raw_n.y) > 0.5
+            ? v_tex_pos.xz
+            : (abs(raw_n.x) > 0.5 ? v_tex_pos.zy : v_tex_pos.xy);
+        int tex_layer = block_tex_layer(mat_id, raw_n);
+        vec3 atlas_lin = texture(block_textures, vec3(block_uv, float(tex_layer))).rgb;
+        vec3 atlas_srgb = pow(clamp(atlas_lin, 0.0, 1.0), vec3(1.0 / 2.2));
+        float atlas_luma = dot(atlas_srgb, vec3(0.299, 0.587, 0.114));
+        float micro_mod = 0.78 + 0.46 * atlas_luma;
+        tex_col = mix(tex_col, clamp(tex_col * micro_mod, 0.0, 1.0), tex_detail_w * 0.72);
+    }
     float bump_x = 0.0;
     float bump_z = 0.0;
     float rock_bump_y = 0.0;
@@ -466,13 +479,11 @@ void main() {
         } else if (is_ice_mat) {
             mat_spec = 0.38;
         } else if (is_grass_mat) {
-            // Doğal çayır kırılımı: ham neon yeşili sıcak zeytin/yosun tonuna çeker,
-            // organik kahverengi toprak yamaları ve 12.5 cm voksel-başı ton çeşitliliği ekler.
+            // Doğal çayır kırılımı: biyom rengini koruyarak yumuşak makro çayır tonları ve ince doku ekler.
             vec2 gp = v_world_pos.xz;
-            float macro_g = noise2(gp * 0.09) * 0.60 + noise2(gp * 0.27) * 0.40;
-            float soil_n = noise2(gp * 0.16 + vec2(17.3, -9.1)) * 0.58
-                         + noise2(gp * 0.48 - vec2(4.7, 13.2)) * 0.42;
-            // Chunk-yerel tam voksel hücresi (`v_tex_pos - raw_n * 0.25`): yüz sınırında float kayması/titreme SIFIR!
+            float macro_g = noise2(gp * 0.055) * 0.65 + noise2(gp * 0.18) * 0.35;
+            float soil_n = noise2(gp * 0.12 + vec2(17.3, -9.1)) * 0.62
+                         + noise2(gp * 0.34 - vec2(4.7, 13.2)) * 0.38;
             ivec3 local_vc = ivec3(floor(v_tex_pos - raw_n * 0.25));
             ivec3 chunk_vc = ivec3(
                 int(v_chunk_hash & 0x3FFu),
@@ -480,18 +491,23 @@ void main() {
                 int((v_chunk_hash >> 20u) & 0x3FFu)
             );
             float v_rnd = hash31(local_vc + chunk_vc * 37);
-            // Çimen tonunu doğal zeytin/yosun/sarımsı çayır aralığına çek
-            vec3 meadow_olive = tex_col * vec3(0.92, 0.84, 0.68);
-            vec3 meadow_deep  = tex_col * vec3(0.74, 0.78, 0.58);
-            vec3 meadow_warm  = tex_col * vec3(1.02, 0.90, 0.62);
-            tex_col = mix(meadow_deep, meadow_olive, smoothstep(0.25, 0.75, macro_g));
-            tex_col = mix(tex_col, meadow_warm, smoothstep(0.62, 0.88, macro_g) * 0.45);
-            // Organik toprak / patika yamaları (düz/hafif eğimli zeminde)
-            float dirt_mask = smoothstep(0.60, 0.74, soil_n + (v_rnd - 0.5) * 0.12) * smoothstep(0.55, 0.85, n.y);
-            vec3 forest_soil = mix(vec3(0.32, 0.20, 0.11), vec3(0.46, 0.30, 0.16), v_rnd);
-            tex_col = mix(tex_col, forest_soil, dirt_mask * 0.86);
-            // Her 12.5 cm vokselde hafif doku/parlaklık kırılımı
-            tex_col *= (0.89 + 0.22 * v_rnd);
+            vec3 meadow_deep = tex_col * vec3(0.86, 0.90, 0.76);
+            vec3 meadow_warm = tex_col * vec3(1.04, 0.96, 0.78);
+            tex_col = mix(meadow_deep, tex_col, smoothstep(0.22, 0.72, macro_g));
+            tex_col = mix(tex_col, meadow_warm, smoothstep(0.66, 0.92, macro_g) * 0.34);
+            // Seyrek doğal toprak yamaları (yalnızca yüksek eşikte ve yumuşak geçişle)
+            float dirt_mask = smoothstep(0.72, 0.86, soil_n + (v_rnd - 0.5) * 0.08) * smoothstep(0.55, 0.85, n.y);
+            vec3 forest_soil = mix(vec3(0.32, 0.21, 0.12), vec3(0.42, 0.28, 0.16), v_rnd);
+            tex_col = mix(tex_col, forest_soil, dirt_mask * 0.32);
+            tex_col *= (0.95 + 0.10 * v_rnd);
+        } else if (is_dirt_mat) {
+            float soil_g = noise2(v_world_pos.xz * 0.22 + vec2(5.2, -3.8)) * 0.60
+                         + noise2(v_world_pos.xz * 0.75) * 0.40;
+            tex_col *= (0.90 + 0.18 * soil_g);
+            if (do_detail_noise) {
+                bump_x = (n_fine - 0.5) * 0.14 * detail_near;
+                bump_z = (n_micro - 0.5) * 0.14 * detail_near;
+            }
         } else if (is_rock_mat) {
             // Dik kayalıklarda jeolojik tabakalanma (strata) + dünya-kilitli mineral/tane kontrastı ve hafif kabartma
             float strata_warp = (n_macro - 0.5) * 1.9 + sin(v_world_pos.x * 0.042 + v_world_pos.z * 0.036) * 1.3;

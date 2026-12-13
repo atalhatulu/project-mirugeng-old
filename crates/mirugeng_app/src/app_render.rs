@@ -709,6 +709,7 @@ impl MirugengApp {
             cloud_max_y: self.cloud_max_y,
             cloud_coverage: self.cloud_coverage,
             hiz_cull_enabled: self.hiz_cull_enabled,
+            cirrus_enabled: self.cirrus_enabled,
             trees_enabled: self.trees_enabled,
             plants_enabled: self.plants_enabled,
             props_enabled: self.props_enabled,

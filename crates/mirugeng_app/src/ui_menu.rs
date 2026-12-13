@@ -33,6 +33,7 @@ pub struct MenuViewState<'a> {
     pub cloud_coverage: f32,
     pub shadows_enabled: bool,
     pub hiz_cull_enabled: bool,
+    pub cirrus_enabled: bool,
     pub frustum_frozen: bool,
     pub trees_enabled: bool,
     pub plants_enabled: bool,
@@ -277,12 +278,14 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
         let min_y_str = format!("{} M", st.cloud_min_y.round() as i32);
         let max_y_str = format!("{} M", st.cloud_max_y.round() as i32);
         let cov_str = format!("{}%", (st.cloud_coverage * 100.0).round() as i32);
+        let cir_val = on_off(st.cirrus_enabled, HUD_GREEN, HUD_RED);
         let auto_val = on_off(st.auto_sun, HUD_GREEN, HUD_WHITE);
-        let rows: [(&str, Option<(&str, u8)>, u8); 8] = [
+        let rows: [(&str, Option<(&str, u8)>, u8); 9] = [
             ("BULUT MODU (F5)", Some(cld_val), HUD_WHITE),
             ("BULUT TABANI (Y)", Some((&min_y_str, HUD_CYAN)), HUD_WHITE),
             ("BULUT TAVANI (Y)", Some((&max_y_str, HUD_CYAN)), HUD_WHITE),
             ("BULUT ORTUSU", Some((&cov_str, HUD_GOLD)), HUD_WHITE),
+            ("SIRUS BULUT (9-10KM)", Some(cir_val), HUD_WHITE),
             ("HAVA DURUMU (F8)", Some((st.weather_label, HUD_GOLD)), HUD_WHITE),
             ("GUN/GECE DONGUSU", Some(auto_val), HUD_WHITE),
             ("ZAMAN / GUNES", Some((st.sun_phase, HUD_GOLD)), HUD_WHITE),

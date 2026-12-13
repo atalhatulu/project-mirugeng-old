@@ -214,6 +214,7 @@ impl MirugengApp {
             cloud_coverage: self.cloud_coverage,
             shadows_enabled: self.shadows_enabled,
             hiz_cull_enabled: self.hiz_cull_enabled,
+            cirrus_enabled: self.cirrus_enabled,
             frustum_frozen: self.frozen_cull_vp.is_some(),
             trees_enabled: self.trees_enabled,
             plants_enabled: self.plants_enabled,
@@ -292,11 +293,12 @@ impl MirugengApp {
                 3 => {
                     self.cloud_coverage = (self.cloud_coverage + step as f32 * 0.05).clamp(0.10, 0.95);
                 }
-                4 => {
+                4 => self.cirrus_enabled = !self.cirrus_enabled,
+                5 => {
                     self.weather.cycle_mode();
                 }
-                5 => self.auto_sun = !self.auto_sun,
-                6 => {
+                6 => self.auto_sun = !self.auto_sun,
+                7 => {
                     let sy = self.sun_direction().y;
                     self.sun_angle = if sy > 0.45 {
                         0.26
@@ -306,11 +308,12 @@ impl MirugengApp {
                         1.15
                     };
                 }
-                7 => {
+                8 => {
                     self.cloud_mode = 1;
                     self.cloud_min_y = 335.0;
                     self.cloud_max_y = 520.0;
                     self.cloud_coverage = 0.56;
+                    self.cirrus_enabled = true;
                 }
                 _ => {}
             }

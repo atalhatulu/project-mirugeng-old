@@ -319,7 +319,12 @@ impl VoxelMeshPipeline {
                     vk::PipelineBindPoint::GRAPHICS,
                     self.sky_pipeline,
                 );
-                let sky_push = MeshPushConstants::default();
+                let mut sky_push = MeshPushConstants::default();
+                sky_push.origin_scale[1] = if cloud_mode > 0 && self.debug_cfg.cirrus_enabled {
+                    1.0
+                } else {
+                    0.0
+                };
                 ctx.device.cmd_push_constants(
                     cmd,
                     self.pipeline_layout,

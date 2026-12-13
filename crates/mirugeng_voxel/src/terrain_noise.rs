@@ -615,7 +615,9 @@ fn sample_unmodified_terrain_m(
     };
 
     let rolling = fbm2(wx * 0.0052, wz * 0.0052, seed ^ 0x2222, 3);
-    let rolling_amp = 14.0 * (1.15 - erosion * 0.65);
+    let plain_smooth = smoothstep_f32(0.45, 0.80, erosion) * (1.0 - smoothstep_f32(0.15, 0.45, s.mountain_uplift));
+    let rolling_amp = 14.0 * (1.15 - erosion * 0.65) * (1.0 - plain_smooth * 0.45);
+    let micro_amp = 1.6 * (1.0 - plain_smooth * 0.55);
     let micro = if with_micro {
         fbm2(wx * 0.036, wz * 0.036, seed ^ 0x3333, 2)
     } else {
@@ -628,7 +630,7 @@ fn sample_unmodified_terrain_m(
         base_macro + mc_relief
     };
     let h_unmod =
-        h_macro + (rolling - 0.5) * rolling_amp * land_mask + (micro - 0.5) * 1.6 * land_mask;
+        h_macro + (rolling - 0.5) * rolling_amp * land_mask + (micro - 0.5) * micro_amp * land_mask;
     (h_unmod, h_macro, s, land_mask, rolling, erosion)
 }
 

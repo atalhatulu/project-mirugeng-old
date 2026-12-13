@@ -640,8 +640,8 @@ void main() {
         }
 
         // Yüksek İrtifa Gerçek Troposfer Üstü Sirüs Bulutları: 9.2 km (sirrostratus) & 10.6 km (buz kristali sirüs)!
-        // Çift yönlü: hem yerden yukarı bakarken hem 10+ km irtifada aşağı bakarken görünür, jet-stream hızında akar.
-        if (cam_y < 28000.0) {
+        // Bulut modu kapalıyken veya BULUT sekmesinden sirüs kapatıldığında çizilmez.
+        if (pc.mode_pad.y > 0.5 && cam_y < 28000.0) {
             float hi_vis = 1.0 - smoothstep(14000.0, 28000.0, cam_y);
             float sun_fwd = clamp(dot(rd, sun_dir) * 0.5 + 0.5, 0.0, 1.0);
             vec3 cirrus_mid = mix(vec3(0.90, 0.86, 0.84), vec3(1.0, 0.97, 0.92), sun_fwd);
