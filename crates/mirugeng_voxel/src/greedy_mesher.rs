@@ -7,9 +7,25 @@
 //! - Her köşe yalnızca **8 bayt** (`VoxelVertex`: `packed0: u32`, `color_rgba: u32`) yer kaplar.
 //! - Aynı mesher hem yakın `12.5 cm` micro-voxel, hem orta `50 cm`, hem uzak `2.0 m` dağ LOD'larını üretir!
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use bytemuck::{Pod, Zeroable};
 
 use crate::material;
+
+static GREEDY_MESHING_ENABLED: AtomicBool = AtomicBool::new(true);
+
+/// Runtime Greedy Meshing birleştirme durumunu döndürür (false = yalnızca iç yüz elemesi, 1x1 dörtgenler).
+#[inline]
+pub fn greedy_meshing_enabled() -> bool {
+    GREEDY_MESHING_ENABLED.load(Ordering::Relaxed)
+}
+
+/// Runtime Greedy Meshing birleştirmesini açar/kapatır (Debug sekmesi için).
+#[inline]
+pub fn set_greedy_meshing_enabled(enabled: bool) {
+    GREEDY_MESHING_ENABLED.store(enabled, Ordering::Relaxed);
+}
 
 /// Chunk kenar uzunluğu (voksel).
 pub const GREEDY_CHUNK_SIZE: usize = 32;
@@ -345,6 +361,16 @@ pub fn greedy_mesh_chunk(
     origin_y_m: f32,
     voxel_m: f32,
 ) -> GreedyChunkMesh {
+    greedy_mesh_chunk_with_merge(chunk, origin_y_m, voxel_m, greedy_meshing_enabled())
+}
+
+/// Bir `PaddedChunk` içinden opsiyonel 2B Greedy Meshing birleştirmesi ile üçgen ağı üretir.
+pub fn greedy_mesh_chunk_with_merge(
+    chunk: &PaddedChunk,
+    origin_y_m: f32,
+    voxel_m: f32,
+    merge: bool,
+) -> GreedyChunkMesh {
     let mut out = GreedyChunkMesh::default();
     let mut naive_solid_voxels = 0u32;
 
@@ -574,20 +600,23 @@ pub fn greedy_mesh_chunk(
 
                     // Genişlik (u boyunca) büyüt
                     let mut w = 1;
-                    while u + w < GREEDY_CHUNK_SIZE && mask[(u + w) + v * GREEDY_CHUNK_SIZE] == key
-                    {
-                        w += 1;
-                    }
-
-                    // Yükseklik (v boyunca) büyüt
                     let mut h = 1;
-                    'grow_h: while v + h < GREEDY_CHUNK_SIZE {
-                        for k in 0..w {
-                            if mask[(u + k) + (v + h) * GREEDY_CHUNK_SIZE] != key {
-                                break 'grow_h;
-                            }
+                    if merge {
+                        while u + w < GREEDY_CHUNK_SIZE
+                            && mask[(u + w) + v * GREEDY_CHUNK_SIZE] == key
+                        {
+                            w += 1;
                         }
-                        h += 1;
+
+                        // Yükseklik (v boyunca) büyüt
+                        'grow_h: while v + h < GREEDY_CHUNK_SIZE {
+                            for k in 0..w {
+                                if mask[(u + k) + (v + h) * GREEDY_CHUNK_SIZE] != key {
+                                    break 'grow_h;
+                                }
+                            }
+                            h += 1;
+                        }
                     }
 
                     // Kullanılan hücreleri temizle
@@ -790,19 +819,21 @@ pub fn greedy_mesh_chunk(
                             continue;
                         }
                         let mut w = 1;
-                        while u + w < GREEDY_CHUNK_SIZE
-                            && wmask[(u + w) + v * GREEDY_CHUNK_SIZE] == key
-                        {
-                            w += 1;
-                        }
                         let mut h = 1;
-                        'grow_wh: while v + h < GREEDY_CHUNK_SIZE {
-                            for k in 0..w {
-                                if wmask[(u + k) + (v + h) * GREEDY_CHUNK_SIZE] != key {
-                                    break 'grow_wh;
-                                }
+                        if merge {
+                            while u + w < GREEDY_CHUNK_SIZE
+                                && wmask[(u + w) + v * GREEDY_CHUNK_SIZE] == key
+                            {
+                                w += 1;
                             }
-                            h += 1;
+                            'grow_wh: while v + h < GREEDY_CHUNK_SIZE {
+                                for k in 0..w {
+                                    if wmask[(u + k) + (v + h) * GREEDY_CHUNK_SIZE] != key {
+                                        break 'grow_wh;
+                                    }
+                                }
+                                h += 1;
+                            }
                         }
                         for dv in 0..h {
                             for du in 0..w {
@@ -1347,5 +1378,22 @@ mod tests {
             unsealed_lip_cells, 0,
             "Magara agzi ters cikinti (overhang) LOD sinirinda acik catlak kalmamali (crack={crack_pct:.1}%)"
         );
+    }
+
+    #[test]
+    fn test_greedy_mesher_merge_disabled_emits_unit_quads() {
+        let mut chunk = PaddedChunk::new_empty();
+        for z in 1..=16 {
+            for y in 1..=4 {
+                for x in 1..=16 {
+                    chunk.set(x, y, z, material::STONE);
+                }
+            }
+        }
+        let merged = greedy_mesh_chunk_with_merge(&chunk, 0.0, MICRO_VOXEL_M, true);
+        let unmerged = greedy_mesh_chunk_with_merge(&chunk, 0.0, MICRO_VOXEL_M, false);
+        assert_eq!(merged.greedy_quad_count, 6);
+        assert_eq!(unmerged.greedy_quad_count, unmerged.culled_quad_count);
+        assert!(unmerged.greedy_quad_count > merged.greedy_quad_count * 100);
     }
 }

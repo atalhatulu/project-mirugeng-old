@@ -696,6 +696,7 @@ impl VoxelMeshPipeline {
             view_proj,
             wireframe,
             frustum_frozen,
+            self.debug_cfg.hiz_cull_enabled,
         );
         stats.gpu_visible_draws = gpu_visible_draws;
         stats.hiz_culled_draws = hiz_culled_draws;

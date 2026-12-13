@@ -191,6 +191,13 @@ impl MirugengApp {
     }
     pub(crate) fn refresh_menu(&mut self) {
         let phase = self.sun_phase_label();
+        let view_mode_label = if self.random_face_colors {
+            "BLOK RENK (C)"
+        } else if self.debug_lod_colors {
+            "LOD RENK (V)"
+        } else {
+            "NORMAL"
+        };
         let view = MenuViewState {
             tab: self.menu_tab,
             lod_quality: self.lod_quality,
@@ -202,7 +209,16 @@ impl MirugengApp {
             weather_label: self.weather.mode.label(),
             wireframe: self.wireframe,
             cloud_mode: self.cloud_mode,
+            cloud_min_y: self.cloud_min_y,
+            cloud_max_y: self.cloud_max_y,
+            cloud_coverage: self.cloud_coverage,
             shadows_enabled: self.shadows_enabled,
+            hiz_cull_enabled: self.hiz_cull_enabled,
+            frustum_frozen: self.frozen_cull_vp.is_some(),
+            flora_enabled: self.flora_enabled,
+            greedy_meshing_enabled: mirugeng_voxel::greedy_mesher::greedy_meshing_enabled(),
+            view_mode_label,
+            show_chunk_borders: self.show_chunk_borders,
             fps_cap: self.fps_cap,
             auto_sun: self.auto_sun,
             sun_phase: phase,
@@ -241,6 +257,77 @@ impl MirugengApp {
             return;
         } else if idx == crate::ui_menu::MENU_TAB_SES {
             self.menu_tab = 3;
+            self.menu_dirty = true;
+            return;
+        } else if idx == crate::ui_menu::MENU_TAB_DEBUG {
+            self.menu_tab = 4;
+            self.menu_dirty = true;
+            return;
+        }
+
+        if self.menu_tab == 4 {
+            let step = if delta >= 0 { 1 } else { -1 };
+            match idx {
+                0 => {
+                    let order = [0u32, 1, 2, 3];
+                    let pos = order.iter().position(|&m| m == self.cloud_mode).unwrap_or(1) as i32;
+                    self.cloud_mode = order[(pos + step).rem_euclid(order.len() as i32) as usize];
+                }
+                1 => {
+                    self.cloud_min_y =
+                        (self.cloud_min_y + step as f32 * 25.0).clamp(200.0, self.cloud_max_y - 60.0);
+                }
+                2 => {
+                    self.cloud_max_y =
+                        (self.cloud_max_y + step as f32 * 30.0).clamp(self.cloud_min_y + 60.0, 1100.0);
+                }
+                3 => {
+                    self.cloud_coverage = (self.cloud_coverage + step as f32 * 0.05).clamp(0.10, 0.95);
+                }
+                4 => {
+                    let next = !mirugeng_voxel::greedy_mesher::greedy_meshing_enabled();
+                    mirugeng_voxel::greedy_mesher::set_greedy_meshing_enabled(next);
+                    self.reload_world_at_player();
+                }
+                5 => self.hiz_cull_enabled = !self.hiz_cull_enabled,
+                6 => {
+                    if self.frozen_cull_vp.is_some() {
+                        self.frozen_cull_vp = None;
+                    } else {
+                        self.frozen_cull_vp = Some((self.last_vp, self.player.eye_position_f64()));
+                    }
+                }
+                7 => self.flora_enabled = !self.flora_enabled,
+                8 => {
+                    if self.random_face_colors {
+                        self.random_face_colors = false;
+                        self.debug_lod_colors = false;
+                    } else if self.debug_lod_colors {
+                        self.debug_lod_colors = false;
+                        self.random_face_colors = true;
+                    } else {
+                        self.debug_lod_colors = true;
+                    }
+                }
+                9 => self.show_chunk_borders = !self.show_chunk_borders,
+                10 => {
+                    self.cloud_mode = 1;
+                    self.cloud_min_y = 335.0;
+                    self.cloud_max_y = 520.0;
+                    self.cloud_coverage = 0.56;
+                    self.hiz_cull_enabled = true;
+                    self.flora_enabled = true;
+                    self.frozen_cull_vp = None;
+                    self.debug_lod_colors = false;
+                    self.random_face_colors = false;
+                    self.show_chunk_borders = false;
+                    if !mirugeng_voxel::greedy_mesher::greedy_meshing_enabled() {
+                        mirugeng_voxel::greedy_mesher::set_greedy_meshing_enabled(true);
+                        self.reload_world_at_player();
+                    }
+                }
+                _ => {}
+            }
             self.menu_dirty = true;
             return;
         }

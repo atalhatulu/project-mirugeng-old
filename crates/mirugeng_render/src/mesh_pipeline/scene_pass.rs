@@ -223,6 +223,9 @@ impl VoxelMeshPipeline {
                     let is_vm = sp >= SPECIES_VM_BASE;
                     let is_creature_extra = sp >= SPECIES_CREATURE_BASE && !is_vm;
                     let is_obj = sp >= SPECIES_OBJ_BASE && sp < SPECIES_CREATURE_BASE;
+                    if !self.debug_cfg.flora_enabled && !is_vm && !is_obj {
+                        continue;
+                    }
                     let is_prop = sp >= SPECIES_PROP_BASE && sp < SPECIES_OBJ_BASE;
                     let is_tree = sp >= SPECIES_TREE_BASE && sp < SPECIES_PROP_BASE;
                     let fade_dist = if is_obj {
@@ -524,9 +527,14 @@ impl VoxelMeshPipeline {
                 let overcast = self.last_weather_params[0]
                     .max(self.last_weather_params[1] * 0.85)
                     .clamp(0.0, 1.0);
+                let cov = (self.debug_cfg.cloud_coverage + overcast * 0.16).clamp(0.05, 0.96);
                 let cloud_push = MeshPushConstants {
-                    // Bulut katmanını maksimum dağ sınırına (~424 m) yaklaştır: 335..520 m
-                    origin_scale: [cloud_mode as f32, 335.0, 520.0, 0.56 + overcast * 0.16],
+                    origin_scale: [
+                        cloud_mode as f32,
+                        self.debug_cfg.cloud_min_y,
+                        self.debug_cfg.cloud_max_y,
+                        cov,
+                    ],
                     cascade_pad: [0; 4],
                 };
                 ctx.device.cmd_push_constants(

@@ -49,6 +49,28 @@ pub const MAX_FLORA_INSTANCES: usize = 65_536;
 /// Eşzamanlı dinamik nokta ışık (Point Light) kapasitesi (`SceneUBO` içinde kamera-göreli).
 pub const MAX_POINT_LIGHTS: usize = 32;
 
+/// Ayarlar > DEBUG sekmesinden canlı yönetilebilen render/bulut parametreleri.
+#[derive(Clone, Copy, Debug)]
+pub struct RenderDebugConfig {
+    pub cloud_min_y: f32,
+    pub cloud_max_y: f32,
+    pub cloud_coverage: f32,
+    pub hiz_cull_enabled: bool,
+    pub flora_enabled: bool,
+}
+
+impl Default for RenderDebugConfig {
+    fn default() -> Self {
+        Self {
+            cloud_min_y: 335.0,
+            cloud_max_y: 520.0,
+            cloud_coverage: 0.56,
+            hiz_cull_enabled: true,
+            flora_enabled: true,
+        }
+    }
+}
+
 /// Gölge haritası çözünürlüğü (2048x2048 x 2 kademe, donanımsal PCF).
 pub const SHADOW_MAP_RES: u32 = 1024;
 /// 4 Aşamalı Tektonik Gezegen Atlası GPU SSBO boyutu (`512 × 256 × vec4<f32>` = 2.0 MB).
@@ -178,6 +200,7 @@ pub struct VoxelMeshPipeline {
     timestamp_period_ns: f32,
     timestamp_written: [bool; FRAMES_IN_FLIGHT],
     last_gpu_ms: [f32; 5],
+    debug_cfg: RenderDebugConfig,
     destroyed: bool,
 }
 
@@ -882,8 +905,13 @@ impl VoxelMeshPipeline {
             timestamp_period_ns,
             timestamp_written: [false; FRAMES_IN_FLIGHT],
             last_gpu_ms: [0.0; 5],
+            debug_cfg: RenderDebugConfig::default(),
             destroyed: false,
         })
+    }
+
+    pub fn set_debug_config(&mut self, cfg: RenderDebugConfig) {
+        self.debug_cfg = cfg;
     }
 
 

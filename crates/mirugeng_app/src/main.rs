@@ -106,6 +106,11 @@ pub(crate) struct MirugengApp {
     pub(crate) view_mode: u8,
     pub(crate) shadows_enabled: bool,
     pub(crate) cloud_mode: u32,
+    pub(crate) cloud_min_y: f32,
+    pub(crate) cloud_max_y: f32,
+    pub(crate) cloud_coverage: f32,
+    pub(crate) hiz_cull_enabled: bool,
+    pub(crate) flora_enabled: bool,
     pub(crate) lod_quality: u8,
     pub(crate) render_chunks: u16,
     pub(crate) menu_tab: u8,
@@ -341,6 +346,11 @@ impl MirugengApp {
             view_mode: 0,
             shadows_enabled: true,
             cloud_mode: 1,  // Varsayilan ORTA (yarim cozunurlukte hafif, ESC'den ULTRA/KAPALI)
+            cloud_min_y: 335.0,
+            cloud_max_y: 520.0,
+            cloud_coverage: 0.56,
+            hiz_cull_enabled: true,
+            flora_enabled: true,
             lod_quality: 0, // Varsayilan 128 chunk (~2 km, yuksek FPS + sessiz fan)
             render_chunks: 128,
             menu_tab: 0,

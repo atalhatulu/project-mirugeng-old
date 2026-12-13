@@ -25,6 +25,6 @@ pub use hud::{
     MAP_TEMPERATE, MAP_TROPICAL_REEF, MAP_TUNDRA,
 };
 pub use mesh_pipeline::{
-    ChunkDrawRecord, DynamicChunkUpload, MeshFrameStats, MeshSceneUniforms, VoxelMeshPipeline,
-    MAX_POINT_LIGHTS, SHADOW_MAP_RES,
+    ChunkDrawRecord, DynamicChunkUpload, MeshFrameStats, MeshSceneUniforms, RenderDebugConfig,
+    VoxelMeshPipeline, MAX_POINT_LIGHTS, SHADOW_MAP_RES,
 };

@@ -632,6 +632,7 @@ impl HizCullResources {
         cull_vp: glam::Mat4,
         wireframe: bool,
         frustum_frozen: bool,
+        hiz_cull_enabled: bool,
     ) -> (u32, u32) {
         let mut last_counts = [0u32; 4];
         if let Some(alloc) = self.stats_bufs[frame_slot].allocation.as_mut() {
@@ -692,7 +693,7 @@ impl HizCullResources {
             }
             pyr.layout_initialized = true;
         }
-        let use_hiz = if !pyr.hiz_valid || (wireframe && !frustum_frozen) {
+        let use_hiz = if !hiz_cull_enabled || !pyr.hiz_valid || (wireframe && !frustum_frozen) {
             0.0
         } else {
             1.0

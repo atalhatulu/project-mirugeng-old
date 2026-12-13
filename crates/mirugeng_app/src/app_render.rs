@@ -704,6 +704,13 @@ impl MirugengApp {
 
         let eff_shadows = shadows_enabled && self.start_screen.is_none();
         let eff_clouds = if self.start_screen.is_some() { 0 } else { cloud_mode };
+        state.pipeline.set_debug_config(mirugeng_render::RenderDebugConfig {
+            cloud_min_y: self.cloud_min_y,
+            cloud_max_y: self.cloud_max_y,
+            cloud_coverage: self.cloud_coverage,
+            hiz_cull_enabled: self.hiz_cull_enabled,
+            flora_enabled: self.flora_enabled,
+        });
         self.last_stats = state.pipeline.record_and_blit(
             &state.ctx,
             cmd,
