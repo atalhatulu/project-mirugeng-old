@@ -423,11 +423,11 @@ impl MirugengApp {
             match idx {
                 0 => {
                     self.fog_density_mult =
-                        (self.fog_density_mult + delta as f32 * 0.25).clamp(0.0, 3.0);
+                        (self.fog_density_mult + delta as f32 * 0.25).clamp(0.0, 4.0);
                 }
                 1 => {
                     self.forest_mist_mult =
-                        (self.forest_mist_mult + delta as f32 * 0.25).clamp(0.0, 2.5);
+                        (self.forest_mist_mult + delta as f32 * 0.25).clamp(0.0, 3.0);
                 }
                 2 => {
                     const STEPS: [usize; 6] = [4, 8, 16, 24, 32, 48];
@@ -497,7 +497,7 @@ impl MirugengApp {
                     2 => 768,
                     _ => 1536,
                 };
-                self.streamer.set_lod_quality(next_q);
+                self.streamer.set_render_chunks(self.render_chunks);
                 self.last_flora_key = None;
             }
             2 => {
@@ -507,12 +507,12 @@ impl MirugengApp {
                 self.cloud_mode = order[(pos + step).rem_euclid(order.len() as i32) as usize];
             }
             3 => {
-                const LEVELS: [f32; 4] = [0.0, 0.50, 1.00, 1.75];
+                const LEVELS: [f32; 4] = [0.0, 0.45, 1.35, 3.20];
                 let cur = if self.fog_density_mult <= 0.01 {
                     0i32
-                } else if self.fog_density_mult < 0.76 {
+                } else if self.fog_density_mult < 0.85 {
                     1
-                } else if self.fog_density_mult < 1.26 {
+                } else if self.fog_density_mult < 2.20 {
                     2
                 } else {
                     3
@@ -520,12 +520,12 @@ impl MirugengApp {
                 self.fog_density_mult = LEVELS[(cur + delta).rem_euclid(4) as usize];
             }
             4 => {
-                const LEVELS: [f32; 4] = [0.0, 0.50, 1.00, 1.75];
+                const LEVELS: [f32; 4] = [0.0, 0.50, 1.25, 2.60];
                 let cur = if self.forest_mist_mult <= 0.01 {
                     0i32
-                } else if self.forest_mist_mult < 0.76 {
+                } else if self.forest_mist_mult < 0.85 {
                     1
-                } else if self.forest_mist_mult < 1.26 {
+                } else if self.forest_mist_mult < 1.90 {
                     2
                 } else {
                     3

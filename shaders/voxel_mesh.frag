@@ -1221,48 +1221,58 @@ void main() {
     // 1. Genel yükseklik sisi + sabah/akşam alçak vadilere (64..260 m) çöken nemli vadi sisi katmanı
     // 2. Gökyüzü (`sky_hud.frag`) ile %100 uyumlu Rayleigh + Mie saçılımı & sıcak güneş in-scattering
     // 3. Gölge-duyarlı güneş saçılımı + vadi tabanında toplanan yükseklik sisi (yüksek tepeler net kalır)
-    float fog_dist = max(dist - 95.0, 0.0);
     float base_sigma = scene.fog_color_density.w;
-
-    const float H_FALLOFF = 0.0022;
-    float cam_h = max(cam_pos.y - 64.0, 0.0);
-    float dy = v_world_pos.y - cam_pos.y;
-    float b_dy = H_FALLOFF * dy;
-    float height_integral = (abs(b_dy) > 0.001)
-        ? (1.0 - exp(-b_dy)) / b_dy
-        : 1.0 - 0.5 * b_dy;
-    float valley_optical = fog_dist * (base_sigma * 0.34) * exp(-H_FALLOFF * cam_h) * clamp(height_integral, 0.0, 2.4);
-
-    // Sabah / akşam + alçak vadi tabanlarına yerleşen canlı adaptif pus katmanı (yalnızca >240m)
-    float twilight_mist = smoothstep(-0.14, 0.06, sun_dir.y) * (1.0 - smoothstep(0.16, 0.48, sun_dir.y));
+    float fog_t = 0.0;
+    float valley_optical = 0.0;
     float valley_mist_opt = 0.0;
-    if (dist > 240.0) {
-        float mist_boost = 1.0 + twilight_mist * 0.45 + scene.weather_params.x * 0.68 + scene.weather_params.y * 0.78;
-        const float MIST_H_FALLOFF = 0.0160;
-        float mist_b_dy = MIST_H_FALLOFF * dy;
-        float mist_integral = (abs(mist_b_dy) > 0.001)
-            ? (1.0 - exp(-mist_b_dy)) / mist_b_dy
-            : 1.0 - 0.5 * mist_b_dy;
-        vec2 mist_drift = vec2(time * 0.022, -time * 0.014);
-        float mist_wisp = 0.70
-            + 0.36 * noise2(v_world_pos.xz * 0.0085 + mist_drift)
-            + 0.24 * noise2(v_world_pos.xz * 0.024 - mist_drift * 1.6);
-        float user_fog_scale = clamp(base_sigma / 0.00050, 0.0, 1.35);
-        float ground_haze_sigma = 0.00032 * user_fog_scale * mist_boost * mist_wisp * exp(-max(cam_pos.y - 64.0, 0.0) * 0.005);
-        valley_mist_opt = (dist - 240.0)
-            * ground_haze_sigma
-            * exp(-MIST_H_FALLOFF * cam_h) * clamp(mist_integral, 0.0, 1.50);
-    }
+    float total_optical = 0.0;
+    float hor_end = 24000.0;
+    float low_alt_hor_mask = 0.0;
+    float hor_fade = 0.0;
+    float twilight_mist = smoothstep(-0.14, 0.06, sun_dir.y) * (1.0 - smoothstep(0.16, 0.48, sun_dir.y));
+    if (base_sigma > 0.000005) {
+        // Yoğun siste (YUKSEK) sis daha yakından başlar; DUSUK'te uzak ufukta yumuşak kalır
+        float fog_start = mix(105.0, 38.0, clamp((base_sigma - 0.0003) / 0.0014, 0.0, 1.0));
+        float fog_dist = max(dist - fog_start, 0.0);
 
-    float strato_thin = exp(-max(cam_pos.y - 1400.0, 0.0) / 7500.0);
-    float aerial_optical = max(dist - 240.0, 0.0) * (base_sigma * 0.30) * strato_thin;
-    float total_optical = valley_optical + valley_mist_opt + aerial_optical;
-    float base_hor_end = 2.25 / max(base_sigma, 0.00010);
-    float high_alt_hor = smoothstep(900.0, 2600.0, cam_pos.y);
-    float hor_end = mix(base_hor_end, max(base_hor_end, 24000.0), high_alt_hor);
-    float low_alt_hor_mask = 1.0 - smoothstep(3000.0, 9000.0, cam_pos.y);
-    float hor_fade = smoothstep(hor_end * 0.68, hor_end * 0.95, horiz_d) * low_alt_hor_mask;
-    float fog_t = max(1.0 - exp(-total_optical), hor_fade);
+        const float H_FALLOFF = 0.0022;
+        float cam_h = max(cam_pos.y - 64.0, 0.0);
+        float dy = v_world_pos.y - cam_pos.y;
+        float b_dy = H_FALLOFF * dy;
+        float height_integral = (abs(b_dy) > 0.001)
+            ? (1.0 - exp(-b_dy)) / b_dy
+            : 1.0 - 0.5 * b_dy;
+        valley_optical = fog_dist * (base_sigma * 0.62) * exp(-H_FALLOFF * cam_h) * clamp(height_integral, 0.0, 2.4);
+
+        // Sabah / akşam + alçak vadi tabanlarına yerleşen canlı adaptif pus katmanı
+        if (dist > 140.0) {
+            float mist_boost = 1.0 + twilight_mist * 0.45 + scene.weather_params.x * 0.68 + scene.weather_params.y * 0.78;
+            const float MIST_H_FALLOFF = 0.0160;
+            float mist_b_dy = MIST_H_FALLOFF * dy;
+            float mist_integral = (abs(mist_b_dy) > 0.001)
+                ? (1.0 - exp(-mist_b_dy)) / mist_b_dy
+                : 1.0 - 0.5 * mist_b_dy;
+            vec2 mist_drift = vec2(time * 0.022, -time * 0.014);
+            float mist_wisp = 0.70
+                + 0.36 * noise2(v_world_pos.xz * 0.0085 + mist_drift)
+                + 0.24 * noise2(v_world_pos.xz * 0.024 - mist_drift * 1.6);
+            float user_fog_scale = clamp(base_sigma / 0.00045, 0.0, 4.5);
+            float ground_haze_sigma = 0.00038 * user_fog_scale * mist_boost * mist_wisp * exp(-max(cam_pos.y - 64.0, 0.0) * 0.0045);
+            valley_mist_opt = (dist - 140.0)
+                * ground_haze_sigma
+                * exp(-MIST_H_FALLOFF * cam_h) * clamp(mist_integral, 0.0, 1.50);
+        }
+
+        float strato_thin = exp(-max(cam_pos.y - 1400.0, 0.0) / 7500.0);
+        float aerial_optical = max(dist - 160.0, 0.0) * (base_sigma * 0.55) * strato_thin;
+        total_optical = valley_optical + valley_mist_opt + aerial_optical;
+        float base_hor_end = 2.05 / max(base_sigma, 0.00010);
+        float high_alt_hor = smoothstep(900.0, 2600.0, cam_pos.y);
+        hor_end = mix(base_hor_end, max(base_hor_end, 24000.0), high_alt_hor);
+        low_alt_hor_mask = 1.0 - smoothstep(3000.0, 9000.0, cam_pos.y);
+        hor_fade = smoothstep(hor_end * 0.62, hor_end * 0.94, horiz_d) * low_alt_hor_mask;
+        fog_t = max(1.0 - exp(-total_optical), hor_fade);
+    }
 
     // <95m yakın piksellerde fog_t <= 0.0005 iken pahalı Rayleigh/Mie sky_exact hesabını tamamen atla!
     vec3 fog_col = vec3(0.0);

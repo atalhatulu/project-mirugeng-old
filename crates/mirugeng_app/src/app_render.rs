@@ -411,31 +411,35 @@ impl MirugengApp {
         let mut fog_rgb = base_fog
             .lerp(storm_fog, overcast * 0.65)
             .clamp(Vec3::ZERO, Vec3::ONE);
-        // Adaptive Fog: LOD menzili + biyom + gün doğumu/batımı + hava kapalılığı + irtifa + kullanıcı ayarı
+        // Adaptive Fog: kullanıcı ayarı (KAPALI=0, DUSUK=0.45, ORTA=1.35, YUKSEK=3.20) + orman/vadi pusu + biyom
         let alt_factor = (1.0 - ((eye.y - 120.0) / 700.0).clamp(0.0, 0.65)).clamp(0.35, 1.0);
-        let low_alt_mist = if eye.y < 180.0 {
-            0.45 + 0.55 * self.forest_mist_mult
+        let low_alt_mist = if eye.y < 320.0 {
+            0.25 + 0.75 * self.forest_mist_mult
         } else {
             1.0
         };
         let base_lod_fog = match self.lod_quality {
-            0 => 0.00072, // KISA
-            1 => 0.00046, // ORTA
-            2 => 0.00032, // YUKSEK
-            _ => 0.00022, // ULTRA
+            0 => 0.00088, // DUSUK
+            1 => 0.00056, // ORTA
+            2 => 0.00042, // YUKSEK
+            _ => 0.00032, // COK YUKSEK
         };
         let chunk_fog = if self.render_chunks < 256 {
             let view_m = (self.render_chunks as f32 * 16.0).max(32.0);
-            (2.1 / view_m).clamp(0.00072, 0.045)
+            (2.2 / view_m).clamp(0.00088, 0.045)
         } else {
             base_lod_fog
         };
-        let adaptive_fog_density = chunk_fog
-            * biome_fog_mult
-            * alt_factor
-            * low_alt_mist
-            * self.fog_density_mult
-            * (1.0 + sunset_t * 0.20 + overcast * 0.22);
+        let adaptive_fog_density = if self.fog_density_mult <= 0.001 {
+            0.0
+        } else {
+            chunk_fog
+                * biome_fog_mult
+                * alt_factor
+                * low_alt_mist
+                * self.fog_density_mult
+                * (1.0 + sunset_t * 0.20 + overcast * 0.25)
+        };
 
         let cam_surf_y = sample_landscape_height_m(eye.x, eye.z, self.seed);
         let cam_in_water_exact = self.world.is_water_at(eye);

@@ -342,18 +342,18 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
         };
         let fog_val = if st.fog_density_mult <= 0.01 {
             ("KAPALI", HUD_RED)
-        } else if st.fog_density_mult < 0.76 {
+        } else if st.fog_density_mult < 0.85 {
             ("DUSUK", HUD_CYAN)
-        } else if st.fog_density_mult < 1.26 {
+        } else if st.fog_density_mult < 2.20 {
             ("ORTA", HUD_GOLD)
         } else {
             ("YUKSEK", HUD_GREEN)
         };
         let mist_val = if st.forest_mist_mult <= 0.01 {
             ("KAPALI", HUD_RED)
-        } else if st.forest_mist_mult < 0.76 {
+        } else if st.forest_mist_mult < 0.85 {
             ("DUSUK", HUD_CYAN)
-        } else if st.forest_mist_mult < 1.26 {
+        } else if st.forest_mist_mult < 1.90 {
             ("ORTA", HUD_GOLD)
         } else {
             ("YUKSEK", HUD_GREEN)

@@ -417,10 +417,11 @@ void main() {
         + 0.24 * noise2(v_world_pos.xz * 0.024 - mist_drift * 1.6);
     float h_falloff = exp(-max(v_world_pos.y - 64.0, 0.0) * 0.0160);
     float cam_h_thin = exp(-max(scene.cam_pos_time.y - 64.0, 0.0) * 0.005);
-    float user_fog_scale = clamp(scene.fog_color_density.w / 0.00050, 0.0, 1.35);
-    float near_haze = max(dist - 85.0, 0.0) * 0.00062 * user_fog_scale * h_falloff * cam_h_thin * mist_boost * mist_wisp;
-    float far_haze = max(dist - 95.0, 0.0) * scene.fog_color_density.w * (0.48 + 0.30 * h_falloff * mist_boost);
-    float fog_f = 1.0 - exp(-(near_haze + far_haze));
+    float user_fog_scale = clamp(scene.fog_color_density.w / 0.00045, 0.0, 4.5);
+    float fog_start_f = mix(90.0, 35.0, clamp((scene.fog_color_density.w - 0.0003) / 0.0014, 0.0, 1.0));
+    float near_haze = max(dist - fog_start_f, 0.0) * 0.00068 * user_fog_scale * h_falloff * cam_h_thin * mist_boost * mist_wisp;
+    float far_haze = max(dist - fog_start_f, 0.0) * scene.fog_color_density.w * (0.72 + 0.36 * h_falloff * mist_boost);
+    float fog_f = (scene.fog_color_density.w <= 0.000005) ? 0.0 : (1.0 - exp(-(near_haze + far_haze)));
 
     float sdot_raw = dot(rd, sun_dir);
     const float g_mie = 0.76;
