@@ -681,7 +681,8 @@ void main() {
     float cloud_shadow = (scene.shadow_params.z > 0.5 && (ndotl > 0.001 || is_water))
         ? compute_cloud_shadow(v_world_pos, light_dir, time)
         : 1.0;
-    float shadow = is_underside ? 0.0 : (csm_shadow * cloud_shadow);
+    float cloud_vis = mix(0.32, 1.0, cloud_shadow);
+    float shadow = is_underside ? 0.0 : (csm_shadow * cloud_vis);
 
     // Gunduz sicak altin gunes, gece gercekci karanlik gumus-mavi ay isigi (Purkinje etkisi!)
     vec3 sun_col = mix(vec3(1.00, 0.91, 0.74), vec3(1.00, 0.62, 0.30), sunset_t);
@@ -728,9 +729,9 @@ void main() {
         float vert_bounce_str = mix(0.22, 0.64, overcast) * mix(0.45, 1.0, sky_vis_amb) * rock_boost;
         ambient += vert_sky_col * steep_cliff * vert_bounce_str;
     }
-    // Bulut altındaki ortam ışığını hafif serinletip kısarak bulut gölgesini belirginleştir
-    vec3 cloud_shadow_tint = mix(vec3(0.84, 0.90, 1.10), vec3(1.0), cloud_shadow);
-    ambient *= mix(0.62, 1.0, cloud_shadow) * mix(vec3(1.0), cloud_shadow_tint, day_t);
+    // Bulut altındaki ortam ışığını hafif serinletip yumuşakça kısarak doğal bulut gölgesi ver
+    vec3 cloud_shadow_tint = mix(vec3(0.86, 0.92, 1.08), vec3(1.0), cloud_shadow);
+    ambient *= mix(0.80, 1.0, cloud_shadow) * mix(vec3(1.0), cloud_shadow_tint, day_t);
     // Yeraltında (mağara/tünel içi) gökyüzü ortam ışığını ve aşırı güneş sızmasını karart
     float cave_dark = smoothstep(2.0, 22.0, scene.planet_seed_params.w);
     ambient *= mix(1.0, mix(0.04, 0.28, shadow), cave_dark);
@@ -1097,8 +1098,8 @@ void main() {
         + 0.36 * noise2(v_world_pos.xz * 0.0085 + mist_drift)
         + 0.24 * noise2(v_world_pos.xz * 0.024 - mist_drift * 1.6);
     float user_fog_scale = clamp(base_sigma / 0.00050, 0.0, 1.35);
-    float ground_haze_sigma = 0.00062 * user_fog_scale * mist_boost * mist_wisp * exp(-max(cam_pos.y - 64.0, 0.0) * 0.005);
-    float valley_mist_opt = max(dist - 85.0, 0.0)
+    float ground_haze_sigma = 0.00032 * user_fog_scale * mist_boost * mist_wisp * exp(-max(cam_pos.y - 64.0, 0.0) * 0.005);
+    float valley_mist_opt = max(dist - 240.0, 0.0)
         * ground_haze_sigma
         * exp(-MIST_H_FALLOFF * cam_h) * clamp(mist_integral, 0.0, 1.50);
 
@@ -1144,9 +1145,11 @@ void main() {
     float hor_band_sky = pow(1.0 - up_sky, 5.0) * atmo_vis;
     vec3 mie_band_sky = mix(vec3(0.45, 0.68, 0.96), vec3(1.0, 0.56, 0.26), sunset_t);
     sky_exact += mie_band_sky * hor_band_sky * (0.14 + 0.38 * pow(sdot_sky, 2.2)) * day_t;
-    if (rd_sky.y < 0.0) {
-        vec3 ground_fog = mix(vec3(0.0018, 0.0035, 0.009), vec3(0.18, 0.21, 0.29), day_t * atmo_vis);
-        sky_exact = mix(sky_hor * 0.90, ground_fog, clamp(-rd_sky.y * 2.5, 0.0, 1.0));
+    float planet_r_sky = max(scene.planet_seed_params.x, 1000.0);
+    float hor_dip_sky = -sqrt(2.0 * max(cam_pos.y - 64.0, 0.0) / planet_r_sky);
+    if (rd_sky.y < hor_dip_sky) {
+        vec3 ground_fog = mix(vec3(0.0018, 0.0035, 0.009), vec3(0.24, 0.28, 0.36), day_t * atmo_vis);
+        sky_exact = mix(sky_exact, ground_fog, smoothstep(hor_dip_sky, hor_dip_sky - 0.35, rd_sky.y));
     }
     float precip_overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0) * atmo_vis;
     if (precip_overcast > 0.01) {
@@ -1156,8 +1159,6 @@ void main() {
     if (scene.wind_params.w > 0.001) {
         sky_exact += vec3(0.55, 0.72, 1.0) * scene.wind_params.w * 0.75 * atmo_vis;
     }
-    float planet_r_sky = max(scene.planet_seed_params.x, 1000.0);
-    float hor_dip_sky = -sqrt(2.0 * max(cam_pos.y - 64.0, 0.0) / planet_r_sky);
     float sky_sun_vis = max(smoothstep(-0.08, 0.04, sun_dir.y) * smoothstep(hor_dip_sky - 0.02, hor_dip_sky + 0.02, rd_sky.y), space_t);
     if (sky_sun_vis > 0.001) {
         float halo_att = mix(1.0, 0.20, precip_overcast);

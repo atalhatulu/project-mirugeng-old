@@ -226,7 +226,7 @@ void main() {
     float cld = (scene.shadow_params.z > 0.5)
         ? compute_cloud_shadow(v_world_pos, light_dir, scene.cam_pos_time.w)
         : 1.0;
-    float vis = csm * cld;
+    float vis = csm * mix(0.32, 1.0, cld);
 
     vec3 sun_col = mix(vec3(1.00, 0.91, 0.74), vec3(1.00, 0.62, 0.30), sunset_t);
     vec3 moon_col = vec3(0.30, 0.46, 0.84);
@@ -241,8 +241,8 @@ void main() {
     // Karşı yönlü sıcak güneş sekme ışığı (gölge tarafındaki ağaç, canlı ve el/aletler düz karanlık kalmaz!)
     float bounce_f = max(dot(n, normalize(vec3(-light_dir.x, 0.35, -light_dir.z))), 0.0);
     hemi_amb += (is_day ? sun_col : moon_col) * bounce_f * (is_day ? 0.11 : 0.020);
-    vec3 cld_tint = mix(vec3(0.84, 0.90, 1.10), vec3(1.0), cld);
-    hemi_amb *= mix(0.62, 1.0, cld) * mix(vec3(1.0), cld_tint, day_t);
+    vec3 cld_tint = mix(vec3(0.86, 0.92, 1.08), vec3(1.0), cld);
+    hemi_amb *= mix(0.80, 1.0, cld) * mix(vec3(1.0), cld_tint, day_t);
 
     bool is_placed_solid = (v_uv_kind.z > 3.5 && v_uv_kind.z < 4.5);
     bool is_placed_emissive = (v_uv_kind.z > 4.5 && v_uv_kind.z < 5.5);

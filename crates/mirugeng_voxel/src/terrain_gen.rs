@@ -629,8 +629,9 @@ pub fn generate_landscape_chunk_ex(
         )
     });
 
-    // Ağaçlar artık arazi chunk'larından bağımsız çizildiği için gökyüzü erken-çıkış payı 6 m'ye indirildi
-    let sky_margin = if ENABLE_FLORA_AND_TREES && ENABLE_TERRAIN_TREES && voxel_m <= 8.5 {
+    // Yakın LOD 0..3 ağaçları GPU-instanced flora'dan çizilir; uzak LOD 4..6 (2..8 m) ormanları araziye pişirilir!
+    let distant_terrain_trees = voxel_m >= 1.95 && voxel_m <= 8.5;
+    let sky_margin = if ENABLE_FLORA_AND_TREES && (ENABLE_TERRAIN_TREES || distant_terrain_trees) {
         22.0
     } else if ENABLE_FLORA_AND_TREES && voxel_m <= 0.30 {
         6.0
@@ -970,8 +971,11 @@ pub fn generate_landscape_chunk_ex(
         }
     }
 
-    // 3. VoxelPrefab Dekorasyon & Kaya Kütleleri: ağaçlar devre dışıysa kaba LOD'larda gereksiz taramayı atla!
-    if ENABLE_FLORA_AND_TREES && (flora_on || ENABLE_TERRAIN_TREES || voxel_m <= 1.5) && voxel_m <= 8.5 {
+    // 3. VoxelPrefab Dekorasyon & Uzak LOD 4..6 Orman Ağaçları
+    if ENABLE_FLORA_AND_TREES
+        && (flora_on || ENABLE_TERRAIN_TREES || distant_terrain_trees || voxel_m <= 1.5)
+        && voxel_m <= 8.5
+    {
         #[derive(Clone, Copy)]
         enum VoxelPrefab {
             Pine,
@@ -1079,7 +1083,7 @@ pub fn generate_landscape_chunk_ex(
                         _ => None,
                     };
                     if let Some(pk) = proc_kind {
-                        if ENABLE_TERRAIN_TREES {
+                        if ENABLE_TERRAIN_TREES || distant_terrain_trees {
                             emit_tree(
                                 &mut chunk,
                                 pk,
@@ -1191,7 +1195,7 @@ pub fn generate_landscape_chunk_ex(
                     };
                     let snow_pine = pk == crate::procedural_trees::ProcTreeKind::Pine
                         && (temp_t < 0.26 || ty > 380.0);
-                    if ENABLE_TERRAIN_TREES {
+                    if ENABLE_TERRAIN_TREES || distant_terrain_trees {
                         emit_tree(
                             &mut chunk,
                             pk,
@@ -1243,7 +1247,7 @@ pub fn generate_landscape_chunk_ex(
                     VoxelPrefab::Boulder => 1.2 + hash2_seed(tcx, tcz, seed ^ 0xAAAA) * 1.4,
                     VoxelPrefab::Cactus => 2.8 + hash2_seed(tcx, tcz, seed ^ 0xAAAA) * 1.6,
                     VoxelPrefab::Oak => {
-                        if ENABLE_TERRAIN_TREES {
+                        if ENABLE_TERRAIN_TREES || distant_terrain_trees {
                             emit_tree(
                                 &mut chunk,
                                 crate::procedural_trees::ProcTreeKind::Oak,
@@ -1265,7 +1269,7 @@ pub fn generate_landscape_chunk_ex(
                     }
                     VoxelPrefab::Pine => {
                         let snow_pine = temp_t < 0.26 || ty > 380.0;
-                        if ENABLE_TERRAIN_TREES {
+                        if ENABLE_TERRAIN_TREES || distant_terrain_trees {
                             emit_tree(
                                 &mut chunk,
                                 crate::procedural_trees::ProcTreeKind::Pine,
