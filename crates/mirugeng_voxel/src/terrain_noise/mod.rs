@@ -507,56 +507,56 @@ fn sample_unmodified_terrain_m(
 
     let land_mask = ((base_e - (LANDSCAPE_WATER_Y_M - 2.0)) / 18.0).clamp(0.0, 1.0);
 
-    // 1. Tektonik levha içi: sakin ovalar ve nazik tepeler
+    // 1. Kara içi orta-ölçekli tepeler ve sırtlar (300..900 m ölçek — tektonik sınıra bağlı kalmadan her yerde doğal engebe)
     let hills = if land_mask > 0.001 {
-        let h_broad = ((shared_fbm2(px * 0.00045 + 6.4, pz * 0.00045 - 3.8, 3) - 0.28) / 0.46)
+        let h_broad = ((shared_fbm2(px * 0.0011 + 6.4, pz * 0.0011 - 3.8, 3) - 0.28) / 0.48)
             .clamp(0.0, 1.0);
-        let h_ridge = ((shared_soft_ridged2(px * 0.0012 - 2.2, pz * 0.0012 + 5.1, 3) - 0.28)
-            / 0.50)
+        let h_ridge = ((shared_soft_ridged2(px * 0.0020 - 2.2, pz * 0.0020 + 5.1, 3) - 0.26)
+            / 0.52)
             .clamp(0.0, 1.0);
-        (h_broad * 34.0 + h_ridge.powf(1.4) * 22.0) * land_mask
+        (h_broad * 40.0 + h_ridge.powf(1.35) * 36.0) * land_mask
     } else {
         0.0
     };
 
-    // 1b. MC 1.18+ tarzı yerel Erosion + Peaks & Valleys (PV) kırık spline rölyefi (150..350 m ölçekte vadiler, platolar, sivri sırtlar)
+    // 1b. MC 1.18+ tarzı yerel Erosion + Peaks & Valleys (PV) kırık spline rölyefi (vadiler, tepeler, platolar, sivri dağlar)
     let (mc_relief, erosion) = if land_mask > 0.001 {
-        let inland = smoothstep_f32(0.10, 0.72, land_mask);
-        let erosion = shared_fbm2(px * 0.0019 + 13.7, pz * 0.0019 - 8.3, 3).clamp(0.0, 1.0);
+        let inland = smoothstep_f32(0.08, 0.65, land_mask);
+        let erosion = shared_fbm2(px * 0.0026 + 13.7, pz * 0.0026 - 8.3, 3).clamp(0.0, 1.0);
         // Yumuşak yatay alan bükümü: tepe/plato konturlarının yuvarlak silindir/yumurta gibi görünmesini kırar
         let warp_x = (shared_fbm2(px * 0.0054 + 2.1, pz * 0.0054 - 7.4, 2) - 0.5) * 92.0;
         let warp_z = (shared_fbm2(px * 0.0054 - 6.3, pz * 0.0054 + 3.9, 2) - 0.5) * 92.0;
         let weird =
-            shared_fbm2((px + warp_x) * 0.0035 + 9.3, (pz + warp_z) * 0.0035 - 4.7, 3) * 2.0 - 1.0;
+            shared_fbm2((px + warp_x) * 0.0036 + 9.3, (pz + warp_z) * 0.0036 - 4.7, 3) * 2.0 - 1.0;
         let pv = (1.0 - (3.0 * weird.abs() - 2.0).abs()).clamp(-1.0, 1.0);
         const PLAINS_KNOTS: [(f32, f32); 5] = [
-            (-1.0, -5.0),
+            (-1.0, -6.0),
             (-0.55, -2.0),
-            (0.0, 2.0),
-            (0.55, 8.0),
-            (1.0, 14.0),
+            (0.0, 4.0),
+            (0.55, 13.0),
+            (1.0, 22.0),
         ];
-        // Organik basamaklı/aşınmış yamaç profili (ani 0.12->0.38 silindir sıçraması yerine doğal basamaklar)
+        // Organik basamaklı/aşınmış yamaç profili
         const HILLS_KNOTS: [(f32, f32); 8] = [
-            (-1.0, -10.0),
+            (-1.0, -12.0),
             (-0.55, -3.5),
-            (-0.08, 4.0),
-            (0.20, 18.0),
-            (0.40, 26.0),
-            (0.62, 42.0),
-            (0.82, 50.0),
-            (1.0, 60.0),
+            (-0.08, 6.0),
+            (0.20, 22.0),
+            (0.40, 34.0),
+            (0.62, 52.0),
+            (0.82, 64.0),
+            (1.0, 76.0),
         ];
         const PEAKS_KNOTS: [(f32, f32); 6] = [
-            (-1.0, -12.0),
-            (-0.45, 2.0),
-            (0.05, 34.0),
-            (0.45, 78.0),
-            (0.78, 108.0),
-            (1.0, 132.0),
+            (-1.0, -14.0),
+            (-0.45, 4.0),
+            (0.05, 42.0),
+            (0.45, 92.0),
+            (0.78, 128.0),
+            (1.0, 156.0),
         ];
-        let plains_w = smoothstep_f32(0.56, 0.72, erosion);
-        let peaks_w = 1.0 - smoothstep_f32(0.24, 0.42, erosion);
+        let plains_w = smoothstep_f32(0.64, 0.80, erosion);
+        let peaks_w = 1.0 - smoothstep_f32(0.32, 0.50, erosion);
         let hills_w = (1.0 - plains_w - peaks_w).max(0.0);
         let crag = shared_soft_ridged2(
             (px + warp_x * 0.45) * 0.0072 - 5.4,
@@ -581,23 +581,26 @@ fn sample_unmodified_terrain_m(
         (0.0, 0.5)
     };
 
-    // 2. Tektonik Çarpışma / Dalma-Batma Sıradağları (deniz üstü 0..360 m oynanabilir, tırmanılabilir Alp zirveleri!)
-    let alpine_h = if s.mountain_uplift > 0.01 && land_mask > 0.001 {
-        let mw_x = (shared_fbm2(px * 0.00022 + 1.1, pz * 0.00022 - 2.4, 2) - 0.5) * 1300.0;
-        let mw_z = (shared_fbm2(px * 0.00022 - 3.7, pz * 0.00022 + 4.2, 2) - 0.5) * 1300.0;
-        let massif = ((shared_fbm2((px + mw_x) * 0.00034 + 1.7, (pz + mw_z) * 0.00034 - 2.3, 4)
+    // 2. Sıradağlar: tektonik sınırlarda ekstra büyük, ama levha içinde de düşük erosion bölgelerinde yerel dağ sırtları!
+    let eff_uplift = s
+        .mountain_uplift
+        .max(0.30 * (1.0 - smoothstep_f32(0.30, 0.54, erosion)));
+    let alpine_h = if eff_uplift > 0.01 && land_mask > 0.001 {
+        let mw_x = (shared_fbm2(px * 0.00032 + 1.1, pz * 0.00032 - 2.4, 2) - 0.5) * 950.0;
+        let mw_z = (shared_fbm2(px * 0.00032 - 3.7, pz * 0.00032 + 4.2, 2) - 0.5) * 950.0;
+        let massif = ((shared_fbm2((px + mw_x) * 0.00048 + 1.7, (pz + mw_z) * 0.00048 - 2.3, 4)
             - 0.25)
             / 0.50)
             .clamp(0.0, 1.0);
         let ridge =
-            ((shared_soft_ridged2((px + mw_x) * 0.00078 + 4.1, (pz + mw_z) * 0.00078 - 2.7, 4)
+            ((shared_soft_ridged2((px + mw_x) * 0.00105 + 4.1, (pz + mw_z) * 0.00105 - 2.7, 4)
                 - 0.22)
                 / 0.56)
                 .clamp(0.0, 1.0);
-        let spur = ((shared_soft_ridged2(px * 0.0020 - 1.9, pz * 0.0020 + 3.4, 3) - 0.25) / 0.52)
+        let spur = ((shared_soft_ridged2(px * 0.0024 - 1.9, pz * 0.0024 + 3.4, 3) - 0.25) / 0.52)
             .clamp(0.0, 1.0);
-        (massif.powf(1.2) * 105.0 + ridge.powf(1.35) * 145.0 + spur.powf(1.3) * 32.0)
-            * s.mountain_uplift
+        (massif.powf(1.2) * 105.0 + ridge.powf(1.35) * 145.0 + spur.powf(1.3) * 36.0)
+            * eff_uplift
             * land_mask
     } else {
         0.0
@@ -618,9 +621,9 @@ fn sample_unmodified_terrain_m(
     };
 
     let rolling = fbm2(wx * 0.0052, wz * 0.0052, seed ^ 0x2222, 3);
-    let plain_smooth = smoothstep_f32(0.45, 0.80, erosion) * (1.0 - smoothstep_f32(0.15, 0.45, s.mountain_uplift));
-    let rolling_amp = 14.0 * (1.15 - erosion * 0.65) * (1.0 - plain_smooth * 0.45);
-    let micro_amp = 1.6 * (1.0 - plain_smooth * 0.55);
+    let plain_smooth = smoothstep_f32(0.58, 0.86, erosion) * (1.0 - smoothstep_f32(0.15, 0.45, eff_uplift));
+    let rolling_amp = 18.0 * (1.15 - erosion * 0.55) * (1.0 - plain_smooth * 0.25);
+    let micro_amp = 1.8 * (1.0 - plain_smooth * 0.35);
     let micro = if with_micro {
         fbm2(wx * 0.036, wz * 0.036, seed ^ 0x3333, 2)
     } else {
