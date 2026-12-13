@@ -15,7 +15,6 @@ use crate::greedy_mesher::{
     generate_landscape_chunk_ex, greedy_mesh_chunk, sample_landscape_height_m, smooth_mesh_chunk,
     use_smooth_for_lod, VoxelVertex, GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M,
 };
-use crate::smooth_mesher::smooth_terrain_enabled;
 
 pub use queue::{
     lod_aligned_xz_range, lod_aligned_xz_range_q, lod_aligned_xz_range_r, lod_cy_range,
@@ -249,7 +248,6 @@ impl InfiniteChunkStreamer {
         overhead_cover: bool,
     ) -> StreamTick {
         self.update_tick = self.update_tick.wrapping_add(1);
-        let smooth_mode = smooth_terrain_enabled();
         let quality = if player_pos.y > 1500.0 {
             self.lod_quality.max(2)
         } else {
@@ -502,7 +500,29 @@ impl InfiniteChunkStreamer {
                             let wx0 = cx as f32 * span;
                             let (col_cy_min, col_cy_max, col_surf_min_h, col_surf_max_h) =
                                 if smooth {
-                                    (cy_min, cy_max, 0.0f32, 0.0f32)
+                                    let mx = if (1..=4).contains(&lod) {
+                                        let mut m = LANDSCAPE_WATER_Y_M;
+                                        for &(ox, oz) in &[
+                                            (0.0f32, 0.0f32),
+                                            (1.0, 0.0),
+                                            (0.0, 1.0),
+                                            (1.0, 1.0),
+                                            (0.5, 0.5),
+                                        ] {
+                                            let h = sample_landscape_height_m(
+                                                wx0 + ox * span,
+                                                wz0 + oz * span,
+                                                seed,
+                                            );
+                                            if h > m {
+                                                m = h;
+                                            }
+                                        }
+                                        m
+                                    } else {
+                                        0.0f32
+                                    };
+                                    (cy_min, cy_max, 0.0f32, mx)
                                 } else {
                                 let (col_min_h, col_max_h) = if lod < 2 {
                                     let mut mn = f32::MAX;
@@ -828,7 +848,7 @@ impl InfiniteChunkStreamer {
                     if in_keep_range(&self.col_bounds, res.key) {
                         if self.loaded.insert(res.key) {
                             self.hidden_dirty = true;
-                            if !smooth_mode {
+                            {
                                 let k = res.key;
                                 if k.0 >= 1 && is_parent_covered(&self.loaded, &self.col_bounds, k) {
                                     self.true_covered_parents.insert(k);

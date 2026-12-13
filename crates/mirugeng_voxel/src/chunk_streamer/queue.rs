@@ -104,12 +104,12 @@ pub fn lod_cy_range(lod: usize, ccy: i32) -> (i32, i32) {
             let pmax = pmin + 2;
             (pmin * 2, (pmax + 1) * 2 - 1)
         }
-        4 => (0, 63), // 64 m/chunk -> 0..4,096 m (3,450 m zirveleri kesmez)
-        5 => (0, 31), // 128 m/chunk -> 0..4,096 m (LOD 4 ile tam 2x hizalı)
-        6 => (0, 15), // 256 m/chunk -> 0..4,096 m (LOD 5 ile tam 2x hizalı)
-        7 => (0, 7),  // 512 m/chunk -> 0..4,096 m
-        8 => (0, 3),  // 1,024 m/chunk -> 0..4,096 m
-        _ => (0, 1),  // 2,048 m/chunk -> 0..4,096 m
+        4 => (min_p * 2, 63), // 64 m/chunk -> MIN_WORLD_Y_M..4,096 m
+        5 => (min_p * 2, 31), // 128 m/chunk -> MIN_WORLD_Y_M..4,096 m (LOD 4 ile tam 2x hizalı)
+        6 => (min_p * 2, 15), // 256 m/chunk -> MIN_WORLD_Y_M..4,096 m (LOD 5 ile tam 2x hizalı)
+        7 => (min_p * 2, 7),  // 512 m/chunk -> MIN_WORLD_Y_M..4,096 m
+        8 => (min_p * 2, 3),  // 1,024 m/chunk -> MIN_WORLD_Y_M..4,096 m
+        _ => (min_p * 2, 1),  // 2,048 m/chunk -> MIN_WORLD_Y_M..4,096 m
     }
 }
 

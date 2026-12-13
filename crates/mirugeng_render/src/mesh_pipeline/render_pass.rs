@@ -68,67 +68,13 @@ impl VoxelMeshPipeline {
                 ],
             )
         };
-        // Geçici Bayer Dithering LOD geçiş zamanlayıcısı (~0.32 sn pürüzsüz çapraz geçiş, sıfır kalıcı çift çizim!)
+        // Chunk flash zamanlayıcısı
         let fade_dt = self.last_fade_instant.elapsed().as_secs_f32().min(0.05);
         self.last_fade_instant = Instant::now();
         self.chunk_flash.retain(|_, v| {
             *v -= fade_dt * 1.15;
             *v > 0.0
         });
-        if !self.lod_fade_initialized {
-            for ch in &self.chunks {
-                if !ch.disabled && !covered_parents.contains(&ch.key) {
-                    self.prev_visible_chunks.insert(ch.key);
-                }
-            }
-            for &key in self.dynamic_chunks.keys() {
-                if !covered_parents.contains(&key) {
-                    self.prev_visible_chunks.insert(key);
-                }
-            }
-            self.lod_fade_initialized = true;
-        } else {
-            let step = fade_dt * 3.125; // 1.0 / 0.32 sn
-            self.lod_fades.retain(|_, (fade, fading_out)| {
-                if *fading_out {
-                    *fade -= step;
-                    *fade > 0.0
-                } else {
-                    *fade += step;
-                    *fade < 1.0
-                }
-            });
-            for ch in &self.chunks {
-                if ch.disabled {
-                    continue;
-                }
-                let k = ch.key;
-                let want_vis = !covered_parents.contains(&k);
-                let was_vis = self.prev_visible_chunks.contains(&k);
-                if want_vis && !was_vis {
-                    self.prev_visible_chunks.insert(k);
-                    let start = self.lod_fades.get(&k).map(|&(f, _)| f).unwrap_or(0.02);
-                    self.lod_fades.insert(k, (start, false));
-                } else if !want_vis && was_vis {
-                    self.prev_visible_chunks.remove(&k);
-                    let start = self.lod_fades.get(&k).map(|&(f, _)| f).unwrap_or(0.98);
-                    self.lod_fades.insert(k, (start, true));
-                }
-            }
-            for &k in self.dynamic_chunks.keys() {
-                let want_vis = !covered_parents.contains(&k);
-                let was_vis = self.prev_visible_chunks.contains(&k);
-                if want_vis && !was_vis {
-                    self.prev_visible_chunks.insert(k);
-                    let start = self.lod_fades.get(&k).map(|&(f, _)| f).unwrap_or(0.02);
-                    self.lod_fades.insert(k, (start, false));
-                } else if !want_vis && was_vis {
-                    self.prev_visible_chunks.remove(&k);
-                    let start = self.lod_fades.get(&k).map(|&(f, _)| f).unwrap_or(0.98);
-                    self.lod_fades.insert(k, (start, true));
-                }
-            }
-        }
 
         let frame_slot = ctx.current_frame % FRAMES_IN_FLIGHT;
         // Fence sonrası bu slot GPU tarafından serbest: bekleyen flora instance verisini güvenle yaz
@@ -294,7 +240,6 @@ impl VoxelMeshPipeline {
             );
             not_ready_parents.contains(&p_key)
         };
-        let lod_fade_packed = |_key: (u8, i32, i32, i32)| -> u32 { 0 };
 
         // 0-B. Tüm Geçişler İçin Multi-Draw Indirect (MDI) Komutlarını + ChunkMeta SSBO'yu Tek Seferde Hazırla!
         let planes = extract_frustum_planes(view_proj);
@@ -424,8 +369,7 @@ impl VoxelMeshPipeline {
             }
 
             for ch in &self.chunks {
-                let fade_u32 = lod_fade_packed(ch.key);
-                if ch.disabled || (is_covered(ch.key) && fade_u32 == 0) {
+                if ch.disabled || is_covered(ch.key) {
                     continue;
                 }
                 let (rmin, rmax) = rel_aabb(ch.aabb_min, ch.aabb_max, cull_cam_pos);
@@ -457,7 +401,7 @@ impl VoxelMeshPipeline {
                 let meta_idx = chunk_metas.len() as u32;
                 chunk_metas.push(GpuChunkMeta {
                     origin_scale: [ro[0], ro[1], ro[2], ch.voxel_m],
-                    flags: [fade_u32, flash_u32, 0, chunk_key_hash(ch.key)],
+                    flags: [0, flash_u32, 0, chunk_key_hash(ch.key)],
                     aabb_min: [cmin[0], cmin[1], cmin[2], 0.0],
                     aabb_max: [cmax[0], cmax[1], cmax[2], 0.0],
                 });
@@ -491,8 +435,7 @@ impl VoxelMeshPipeline {
             }
 
             for dch in self.dynamic_chunks.values() {
-                let fade_u32 = lod_fade_packed(dch.key);
-                if is_covered(dch.key) && fade_u32 == 0 {
+                if is_covered(dch.key) {
                     continue;
                 }
                 let (rmin, rmax) = rel_aabb(dch.aabb_min, dch.aabb_max, cull_cam_pos);
@@ -538,7 +481,7 @@ impl VoxelMeshPipeline {
                 let is_phys = if dch.key.1 <= -900_000 { 1u32 } else { 0u32 };
                 chunk_metas.push(GpuChunkMeta {
                     origin_scale: [ro[0], ro[1], ro[2], dch.voxel_m],
-                    flags: [fade_u32, flash_u32, is_phys, chunk_key_hash(dch.key)],
+                    flags: [0, flash_u32, is_phys, chunk_key_hash(dch.key)],
                     aabb_min: [cmin[0], cmin[1], cmin[2], 0.0],
                     aabb_max: [cmax[0], cmax[1], cmax[2], 0.0],
                 });

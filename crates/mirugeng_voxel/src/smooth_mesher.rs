@@ -1,4 +1,4 @@
-//! Pürüzsüz (smooth) sürekli yükseklik ağı mesher'ı (`MIRUGENG_SMOOTH=1`).
+//! Pürüzsüz (smooth) sürekli yükseklik ağı mesher'ı (`LOD 3..9` varsayılan, `MIRUGENG_SMOOTH=0` ile kapatılabilir).
 
 use std::sync::OnceLock;
 
@@ -7,19 +7,30 @@ use crate::greedy_mesher::{
     GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M,
 };
 use crate::material;
-use crate::terrain_noise::{biome_surface_rgba, sample_landscape_height_m};
+use crate::terrain_noise::{
+    biome_surface_rgba, sample_landscape_full_m, sample_landscape_height_m,
+};
 
-static SMOOTH_ENABLED: OnceLock<bool> = OnceLock::new();
+static SMOOTH_MIN_LOD: OnceLock<u8> = OnceLock::new();
 
 #[inline]
-pub fn use_smooth_for_lod(_lod: u8) -> bool {
-    smooth_terrain_enabled()
+fn smooth_min_lod() -> u8 {
+    *SMOOTH_MIN_LOD.get_or_init(|| match std::env::var("MIRUGENG_SMOOTH").as_deref() {
+        Ok("0") | Ok("false") | Ok("off") => u8::MAX,
+        Ok("1") | Ok("2") => 2,
+        _ => 3,
+    })
 }
 
-/// Geriye dönük uyumluluk yardımcısı (`MIRUGENG_SMOOTH=1`).
+#[inline]
+pub fn use_smooth_for_lod(lod: u8) -> bool {
+    lod >= smooth_min_lod()
+}
+
+/// Geriye dönük uyumluluk yardımcısı: en az bir LOD kademesi pürüzsüz ağ kullanıyor mu?
 #[inline]
 pub fn smooth_terrain_enabled() -> bool {
-    *SMOOTH_ENABLED.get_or_init(|| std::env::var("MIRUGENG_SMOOTH").is_ok())
+    smooth_min_lod() < u8::MAX
 }
 
 /// Kare bloklar yerine tam pürüzsüz sürekli yükseklik ağı + yumuşak normalli dağ/vadi/su üretir.
@@ -41,15 +52,22 @@ pub fn smooth_mesh_chunk(
 
     const G: usize = GREEDY_CHUNK_SIZE + 1; // 33x33 köşe ızgarası
     let mut heights = [0.0f32; G * G];
+    let mut water_ys = [LANDSCAPE_WATER_Y_M; G * G];
     let mut min_h = f32::MAX;
+    let mut max_water_y = LANDSCAPE_WATER_Y_M;
     for gz in 0..G {
         let wz = base_z + gz as f32 * voxel_m;
         for gx in 0..G {
             let wx = base_x + gx as f32 * voxel_m;
-            let h = sample_landscape_height_m(wx, wz, seed);
-            heights[gx + gz * G] = h;
+            let (h, _rf, wy_local) = sample_landscape_full_m(wx, wz, seed);
+            let idx = gx + gz * G;
+            heights[idx] = h;
+            water_ys[idx] = wy_local;
             if h < min_h {
                 min_h = h;
+            }
+            if wy_local > max_water_y {
+                max_water_y = wy_local;
             }
         }
     }
@@ -57,7 +75,7 @@ pub fn smooth_mesh_chunk(
     // İnce LOD sınır eteği + LOD-uyarlı dikey adım (`smooth_y_step`)
     let y_step = smooth_y_step(voxel_m);
     let skirt_drop = (voxel_m * 0.85).clamp(0.5, 4.0);
-    let smooth_base_y = (min_h - skirt_drop).floor().max(0.0);
+    let smooth_base_y = (min_h - skirt_drop).floor();
     out.smooth_base_y = smooth_base_y;
 
     out.vertices.reserve(G * G + 4 * G);
@@ -160,25 +178,29 @@ pub fn smooth_mesh_chunk(
     add_skirt(&e_west);
     add_skirt(&e_east);
 
-    // Su yüzeyi: yalnızca gerçekten su altında kalan hücrelere çiz (tepeden gri su üçgeni taşmaz!)
-    if min_h < LANDSCAPE_WATER_Y_M {
-        let mut wrgba = material_color_rgba(material::WATER, LANDSCAPE_WATER_Y_M, 2);
-        wrgba[3] |= crate::greedy_mesher::smooth_mat_code(material::WATER) << 4;
+    // Su yüzeyi: deniz seviyesi ve yüksek vadi gölleri/nehirleri (yalnızca su altında kalan hücrelere çiz)
+    if min_h < max_water_y {
         for gz in 0..GREEDY_CHUNK_SIZE {
             for gx in 0..GREEDY_CHUNK_SIZE {
-                let h00 = heights[gx + gz * G];
-                let h10 = heights[(gx + 1) + gz * G];
-                let h01 = heights[gx + (gz + 1) * G];
-                let h11 = heights[(gx + 1) + (gz + 1) * G];
-                if h00 < LANDSCAPE_WATER_Y_M
-                    || h10 < LANDSCAPE_WATER_Y_M
-                    || h01 < LANDSCAPE_WATER_Y_M
-                    || h11 < LANDSCAPE_WATER_Y_M
-                {
+                let i00 = gx + gz * G;
+                let i10 = (gx + 1) + gz * G;
+                let i01 = gx + (gz + 1) * G;
+                let i11 = (gx + 1) + (gz + 1) * G;
+                let h00 = heights[i00];
+                let h10 = heights[i10];
+                let h01 = heights[i01];
+                let h11 = heights[i11];
+                let cell_wy = water_ys[i00]
+                    .max(water_ys[i10])
+                    .max(water_ys[i01])
+                    .max(water_ys[i11]);
+                if h00 < cell_wy || h10 < cell_wy || h01 < cell_wy || h11 < cell_wy {
+                    let mut wrgba = material_color_rgba(material::WATER, cell_wy, 2);
+                    wrgba[3] |= crate::greedy_mesher::smooth_mat_code(material::WATER) << 4;
                     let base = out.water_vertices.len() as u32;
                     let x0 = gx as u32;
                     let z0 = gz as u32;
-                    let water_local_y = (LANDSCAPE_WATER_Y_M - smooth_base_y).max(0.0);
+                    let water_local_y = (cell_wy - smooth_base_y).max(0.0);
                     out.water_vertices.push(VoxelVertex::pack_smooth(
                         x0,
                         z0,

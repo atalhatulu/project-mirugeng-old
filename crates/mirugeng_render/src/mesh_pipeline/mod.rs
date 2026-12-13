@@ -16,7 +16,7 @@ mod scene_pass;
 mod shadow_pass;
 mod upload;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::Instant;
 
 use ash::vk;
@@ -233,9 +233,6 @@ pub struct VoxelMeshPipeline {
     dynamic_chunks: HashMap<(u8, i32, i32, i32), ArenaDynamicChunk>,
     retired_vb_slices: [Vec<ArenaSlice>; FRAMES_IN_FLIGHT],
     retired_ib_slices: [Vec<ArenaSlice>; FRAMES_IN_FLIGHT],
-    prev_visible_chunks: HashSet<(u8, i32, i32, i32)>,
-    lod_fades: HashMap<(u8, i32, i32, i32), (f32, bool)>,
-    lod_fade_initialized: bool,
     last_fade_instant: Instant,
     chunk_flash: HashMap<(u8, i32, i32, i32), f32>,
     last_cam_y: f32,
@@ -938,9 +935,6 @@ impl VoxelMeshPipeline {
             dynamic_chunks: HashMap::new(),
             retired_vb_slices: std::array::from_fn(|_| Vec::new()),
             retired_ib_slices: std::array::from_fn(|_| Vec::new()),
-            prev_visible_chunks: HashSet::new(),
-            lod_fades: HashMap::new(),
-            lod_fade_initialized: false,
             last_fade_instant: Instant::now(),
             chunk_flash: HashMap::new(),
             last_cam_y: 0.0,

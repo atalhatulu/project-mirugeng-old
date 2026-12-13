@@ -459,8 +459,6 @@ impl VoxelMeshPipeline {
         }
         let slot = ctx.current_frame % FRAMES_IN_FLIGHT;
         for key in keys {
-            self.prev_visible_chunks.remove(key);
-            self.lod_fades.remove(key);
             if let Some(&idx) = self.static_index_by_key.get(key) {
                 let ch = &mut self.chunks[idx];
                 if !ch.disabled {
@@ -540,10 +538,7 @@ impl VoxelMeshPipeline {
             self.retired_vb_slices[fi].clear();
             self.retired_ib_slices[fi].clear();
         }
-        self.prev_visible_chunks.clear();
-        self.lod_fades.clear();
         self.chunk_flash.clear();
-        self.lod_fade_initialized = false;
         self.flora_counts = [0; FLORA_SPECIES_COUNT];
         for c in &mut self.flora_static_cells {
             c.clear();
