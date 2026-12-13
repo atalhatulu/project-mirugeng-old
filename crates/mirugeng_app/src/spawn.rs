@@ -138,8 +138,12 @@ pub fn find_scenic_spawn(seed: u64) -> (Vec3, Vec3) {
             let mut lowest_h = h;
             for &(dx, dz) in &dirs {
                 for &dist in &[24.0f32, 48.0, 72.0] {
-                    let nh = sample_landscape_height_m(cx + dx * dist, cz + dz * dist, seed);
-                    if nh < LANDSCAPE_WATER_Y_M - 0.5 {
+                    let nx = cx + dx * dist;
+                    let nz = cz + dz * dist;
+                    let nh = sample_landscape_height_m(nx, nz, seed);
+                    let nwy =
+                        mirugeng_voxel::terrain_noise::sample_local_water_y_m(nx, nz, seed);
+                    if nh < nwy - 0.5 {
                         let w_score = if dist < 55.0 { 26.0 } else { 18.0 };
                         if w_score > water_bonus {
                             water_bonus = w_score;

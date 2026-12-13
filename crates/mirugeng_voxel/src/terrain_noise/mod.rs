@@ -672,6 +672,85 @@ std::thread_local! {
     static TL_LAKE_CELL: std::cell::RefCell<LakeCacheRing> = const {
         std::cell::RefCell::new(LakeCacheRing::empty())
     };
+    static TL_POND_CELL: std::cell::RefCell<LakeCacheRing> = const {
+        std::cell::RefCell::new(LakeCacheRing::empty())
+    };
+}
+
+/// Alçak-orta karalarda (65.5..210 m) sık ve doğal ova/orman göletleri (`160 m` hücre, `12..28 m` yarıçap).
+#[inline]
+fn sample_inland_pond_at(wx: f32, wz: f32, seed: u64) -> Option<(f32, f32, f32)> {
+    const POND_CELL_M: f32 = 160.0;
+    let gx = (wx / POND_CELL_M).floor() as i32;
+    let gz = (wz / POND_CELL_M).floor() as i32;
+    let wgen_pack = active_world_gen_config().pack();
+
+    let cell_info = TL_POND_CELL.with(|cell| {
+        let mut ring = cell.borrow_mut();
+        if let Some(slot) = ring
+            .slots
+            .iter()
+            .find(|c| c.seed == seed && c.wgen_pack == wgen_pack && c.gx == gx && c.gz == gz)
+        {
+            return slot.info;
+        }
+        let computed = (|| {
+            if hash2_seed(gx, gz, seed ^ 0x504F_4E44) < 0.42 {
+                return None;
+            }
+            let cx =
+                (gx as f32 + 0.24 + hash2_seed(gx, gz, seed ^ 0x504F_0001) * 0.52) * POND_CELL_M;
+            let cz =
+                (gz as f32 + 0.24 + hash2_seed(gx, gz, seed ^ 0x504F_0002) * 0.52) * POND_CELL_M;
+            let radius = 12.0 + hash2_seed(gx, gz, seed ^ 0x504F_0003) * 16.0;
+            let s_c = sample_planet_atlas_fast(cx, cz, seed);
+            if s_c.moisture <= 0.14 {
+                return None;
+            }
+            let rim_d = radius * 1.15;
+            let h_c = sample_unmodified_terrain_m(cx, cz, seed, false).0;
+            let h_n = sample_unmodified_terrain_m(cx, cz + rim_d, seed, false).0;
+            let h_s = sample_unmodified_terrain_m(cx, cz - rim_d, seed, false).0;
+            let h_e = sample_unmodified_terrain_m(cx + rim_d, cz, seed, false).0;
+            let h_w = sample_unmodified_terrain_m(cx - rim_d, cz, seed, false).0;
+            let rim_min = h_n.min(h_s).min(h_e).min(h_w);
+            let rim_max = h_n.max(h_s).max(h_e).max(h_w);
+            if !(65.5..=210.0).contains(&rim_min) || (rim_max - rim_min) > 10.5 {
+                return None;
+            }
+            if h_c > rim_min + 4.5 {
+                return None;
+            }
+            let pond_y = ((rim_min - 0.9).clamp(64.5, 206.0) * 2.0).floor() * 0.5;
+            let pond_depth = 2.4 + hash2_seed(gx, gz, seed ^ 0x504F_0005) * 3.0;
+            Some((cx, cz, radius, pond_y, pond_depth))
+        })();
+        let idx = ring.next_evict;
+        ring.next_evict = (idx + 1) % ring.slots.len();
+        ring.slots[idx] = CachedLakeCell {
+            seed,
+            wgen_pack,
+            gx,
+            gz,
+            info: computed,
+        };
+        computed
+    });
+
+    let (cx, cz, radius, pond_y, pond_depth) = cell_info?;
+    let dx = wx - cx;
+    let dz = wz - cz;
+    let d2 = dx * dx + dz * dz;
+    let max_r = radius * 1.48;
+    if d2 > max_r * max_r {
+        return None;
+    }
+    let shore_n = (fbm2(wx * 0.055, wz * 0.055, seed ^ 0x504F_0004, 2) - 0.5) * 0.28;
+    let r_norm = d2.sqrt() / radius + shore_n;
+    if r_norm >= 1.34 {
+        return None;
+    }
+    Some((pond_y, r_norm, pond_depth))
 }
 
 #[inline]
@@ -691,7 +770,7 @@ fn sample_mountain_lake_at(wx: f32, wz: f32, seed: u64) -> Option<(f32, f32, f32
             return slot.info;
         }
         let computed = (|| {
-            if hash2_seed(gx, gz, seed ^ 0x4C41_4B45) < 0.58 {
+            if hash2_seed(gx, gz, seed ^ 0x4C41_4B45) < 0.44 {
                 return None;
             }
             let cx =
@@ -789,16 +868,16 @@ pub(crate) fn sample_landscape_full_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
         && erosion > 0.42;
 
     if is_low_river || is_high_valley {
-        let rw_x = (fbm2(wx * 0.00022 + 11.4, wz * 0.00022 - 4.2, seed ^ 0x6611, 2) - 0.5) * 680.0;
-        let rw_z = (fbm2(wx * 0.00022 - 6.8, wz * 0.00022 + 9.5, seed ^ 0x6622, 2) - 0.5) * 680.0;
-        let river_f = fbm2((wx + rw_x) * 0.00017, (wz + rw_z) * 0.00017, seed ^ 0x7711, 3);
-        let flux_gain = (0.35 + s.river_flux * 1.45).clamp(0.35, 1.35);
+        let rw_x = (fbm2(wx * 0.00028 + 11.4, wz * 0.00028 - 4.2, seed ^ 0x6611, 2) - 0.5) * 520.0;
+        let rw_z = (fbm2(wx * 0.00028 - 6.8, wz * 0.00028 + 9.5, seed ^ 0x6622, 2) - 0.5) * 520.0;
+        let river_f = fbm2((wx + rw_x) * 0.00025, (wz + rw_z) * 0.00025, seed ^ 0x7711, 3);
+        let flux_gain = (0.68 + s.river_flux * 1.35).clamp(0.68, 1.45);
         let delta_boost = if is_low_river {
-            smoothstep_f32(72.0, 64.0, h_macro) * smoothstep_f32(0.14, 0.45, s.river_flux) * 0.018
+            smoothstep_f32(74.0, 64.0, h_macro) * smoothstep_f32(0.10, 0.40, s.river_flux) * 0.020
         } else {
             0.0
         };
-        let river_half_w = (0.014 + s.river_flux * 0.012 + delta_boost).clamp(0.012, 0.044);
+        let river_half_w = (0.018 + s.river_flux * 0.014 + delta_boost).clamp(0.015, 0.048);
         let river_carve =
             (1.0 - ((river_f - 0.5).abs() / river_half_w).clamp(0.0, 1.0)).powf(1.85);
 
@@ -873,8 +952,8 @@ pub(crate) fn sample_landscape_full_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
         }
         let low_w = 1.0 - valley_w;
         if is_low_river && low_w > 0.001 {
-            let valley_allow = smoothstep_f32(118.0, 72.0, h);
-            let water_reach = smoothstep_f32(92.0, 70.0, h);
+            let valley_allow = smoothstep_f32(118.0, 74.0, h);
+            let water_reach = smoothstep_f32(96.0, 74.0, h);
             let eff_carve = (river_carve * valley_allow * flux_gain * low_w).clamp(0.0, 1.0);
             if eff_carve > 0.001 {
                 let water_bed = 57.5 + (rolling - 0.5) * 2.4;
@@ -886,8 +965,10 @@ pub(crate) fn sample_landscape_full_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
         }
     }
 
-    // 5. Yüksek dağ çanağı gölleri (72..240 m)
-    if let Some((lake_y, r_norm, lake_depth)) = sample_mountain_lake_at(wx, wz, seed) {
+    // 5. Yüksek dağ çanağı gölleri (72..240 m) ve ova/orman göletleri (65..210 m)
+    if let Some((lake_y, r_norm, lake_depth)) =
+        sample_mountain_lake_at(wx, wz, seed).or_else(|| sample_inland_pond_at(wx, wz, seed))
+    {
         if r_norm < 1.12 {
             local_water_y = local_water_y.max(lake_y);
         }
