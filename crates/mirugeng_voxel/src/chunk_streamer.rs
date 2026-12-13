@@ -38,7 +38,7 @@ pub const LOD_VOXEL_M: [f32; LOD_COUNT] = [
 #[inline]
 pub const fn lod_preset_radii(quality: u8) -> [i32; LOD_COUNT] {
     match quality {
-        0 => [2, 1, 1, 2, 2, 2, 2, 2, 2, 2],  // KISA (~4.1 km)
+        0 => [2, 1, 1, 2, 2, 3, 3, 2, 2, 2],  // KISA (~4.1 km, 16m bloklar > 1 km)
         1 => [3, 2, 2, 2, 2, 2, 2, 3, 3, 4],  // ORTA (~8.2 km)
         2 => [4, 3, 3, 3, 3, 3, 3, 3, 4, 6],  // YUKSEK (~12.3 km)
         _ => [5, 3, 3, 3, 3, 3, 3, 4, 4, 12], // ULTRA (~24.6 km)
@@ -1084,7 +1084,7 @@ impl InfiniteChunkStreamer {
                                     (bot, top, col_min_h, col_max_h)
                                 }
                             };
-                            if clear_lod && !player_underground && (1..=6).contains(&lod) {
+                            if clear_lod && !player_underground && (1..=4).contains(&lod) {
                                 let p_span = span * 2.0;
                                 let px0 = cx.div_euclid(2) as f32 * p_span;
                                 let pz0 = cz.div_euclid(2) as f32 * p_span;
