@@ -78,9 +78,23 @@ pub fn draw_hotbar_strip(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
         let bar_y = 398usize;
         let bar_h = 11usize;
         let bar_w = 156usize;
-        let hp_lbl = format!("CAN {}", inv.vitals.health.ceil() as i32);
+        let temp_tag = if inv.vitals.temperature < 15.0 {
+            " [DON!]"
+        } else if inv.vitals.temperature < 26.0 {
+            " [SOGUK]"
+        } else if inv.vitals.temperature > 86.0 {
+            " [YAN!]"
+        } else if inv.vitals.temperature > 76.0 {
+            " [SICAK]"
+        } else {
+            ""
+        };
+        let hp_lbl = format!("CAN {}{}", inv.vitals.health.ceil() as i32, temp_tag);
         let hu_lbl = format!("ACLIK {}", inv.vitals.hunger.ceil() as i32);
         draw_vital_bar(canvas, x0 - 4, bar_y, bar_w, bar_h, inv.vitals.health, HUD_RED, &hp_lbl);
+        if inv.vitals.damage_flash > 0.05 {
+            canvas.draw_rect_border(x0 - 5, bar_y.saturating_sub(1), bar_w + 2, bar_h + 2, 1, HUD_RED);
+        }
         draw_vital_bar(
             canvas,
             x0 - 4 + bar_w + 11,

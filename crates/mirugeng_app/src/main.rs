@@ -589,6 +589,7 @@ fn main() {
     let event_loop = EventLoop::new().expect("EventLoop olusturulamadi");
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = MirugengApp::new();
+    app.apply_saved_settings();
     event_loop
         .run_app(&mut app)
         .expect("Uygulama dongusu hatayla sonlandi");

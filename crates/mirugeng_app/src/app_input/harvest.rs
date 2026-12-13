@@ -149,8 +149,9 @@ impl MirugengApp {
         broken: bool,
         target_label: &'static str,
     ) {
-        let (_progress, _target) =
+        let (progress, target) =
             compute_break_progress(done_hits, hits_needed, broken, target_label);
+        self.inventory.set_break_progress(progress, target);
     }
     fn current_swing_style(&self) -> crate::drops::SwingStyle {
         match self.inventory.active_item() {
