@@ -3,6 +3,79 @@
 use crate::MirugengApp;
 
 impl MirugengApp {
+    /// Yerleştirilecek bloğun iç hacminin doğal arazi vokselleriyle çakışıp çakışmadığını denetler.
+    fn overlaps_terrain_voxels(&self, pos: glam::DVec3, he: glam::Vec3) -> bool {
+        let cy = pos.y + he.y as f64;
+        let dx = (he.x as f64 * 0.55).max(0.02);
+        let dy = (he.y as f64 * 0.55).max(0.02);
+        let dz = (he.z as f64 * 0.55).max(0.02);
+        let samples = [
+            glam::DVec3::new(pos.x, cy, pos.z),
+            glam::DVec3::new(pos.x + dx, cy, pos.z),
+            glam::DVec3::new(pos.x - dx, cy, pos.z),
+            glam::DVec3::new(pos.x, cy, pos.z + dz),
+            glam::DVec3::new(pos.x, cy, pos.z - dz),
+            glam::DVec3::new(pos.x, cy + dy, pos.z),
+        ];
+        samples.iter().any(|&p| self.world.is_solid_at_f64(p))
+    }
+
+    /// Doğal flora/prop objelerine (`SPECIES_PROP_CACTUS_BASE..SPECIES_OBJ_BASE`: kaktüs, kaya, mantar, yatık kütük)
+    /// kamera ışınıyla kesişim testi: `Some((species_idx, instance_idx, merkez_dvec3, yaricap))`.
+    pub(super) fn raycast_natural_prop(
+        &self,
+        eye: glam::DVec3,
+        fwd: glam::Vec3,
+        max_dist: f32,
+    ) -> Option<(usize, usize, glam::DVec3, f32)> {
+        use mirugeng_render::flora::{
+            SPECIES_OBJ_BASE, SPECIES_PROP_CACTUS_BASE, SPECIES_PROP_LOG_BASE,
+            SPECIES_PROP_MUSHROOM_BASE, SPECIES_PROP_ROCK_BASE,
+        };
+        let d = fwd.normalize_or_zero().as_dvec3();
+        if d.length_squared() < 1e-6 {
+            return None;
+        }
+        let anchor = self.cached_flora_anchor;
+        let max_d = max_dist as f64;
+        let mut best: Option<(f64, usize, usize, glam::DVec3, f32)> = None;
+        for sp in SPECIES_PROP_CACTUS_BASE..SPECIES_OBJ_BASE {
+            let (base_r, base_cy) = if sp < SPECIES_PROP_ROCK_BASE {
+                (0.45f64, 0.90f64) // Kaktüs
+            } else if sp < SPECIES_PROP_MUSHROOM_BASE {
+                (0.62f64, 0.42f64) // Doğal kaya
+            } else if sp < SPECIES_PROP_LOG_BASE {
+                (0.35f64, 0.24f64) // Mantar
+            } else {
+                (0.75f64, 0.30f64) // Yatık kütük
+            };
+            for (idx, inst) in self.cached_base_flora[sp].iter().enumerate() {
+                let s = inst.pos_scale[3].abs().max(0.25) as f64;
+                let wx = anchor.x + inst.pos_scale[0] as f64;
+                let wy = anchor.y + inst.pos_scale[1] as f64;
+                let wz = anchor.z + inst.pos_scale[2] as f64;
+                if self.trees.is_chopped(wx, wz) {
+                    continue;
+                }
+                let center = glam::DVec3::new(wx, wy + base_cy * s, wz);
+                let r = base_r * s;
+                let oc = center - eye;
+                let proj = oc.dot(d);
+                if proj < 0.1 || proj > max_d + r {
+                    continue;
+                }
+                let perp2 = oc.length_squared() - proj * proj;
+                if perp2 <= r * r {
+                    let hit_t = (proj - (r * r - perp2).sqrt()).max(0.05);
+                    if hit_t <= max_d && best.map_or(true, |b| hit_t < b.0) {
+                        best = Some((hit_t, sp, idx, center, r as f32));
+                    }
+                }
+            }
+        }
+        best.map(|(_, sp, idx, c, r)| (sp, idx, c, r))
+    }
+
     fn compute_drag_place_end(&self, start: glam::DVec3) -> glam::DVec3 {
         let eye = self.player.eye_position_f64();
         let (fwd, _, _) = self.player.basis();
@@ -43,8 +116,9 @@ impl MirugengApp {
         let pf = self.player.feet_pos;
         let pr = 0.30f64;
         let mut placed_any = false;
+        let cost = item.piece_cost_for_scale(scale);
         for pos in cells {
-            if self.inventory.overlaps_any(pos, he) {
+            if self.inventory.overlaps_any(pos, he) || self.overlaps_terrain_voxels(pos, he) {
                 continue;
             }
             let bmin = glam::DVec3::new(pos.x - he.x as f64, pos.y, pos.z - he.z as f64);
@@ -62,9 +136,12 @@ impl MirugengApp {
             {
                 continue;
             }
-            if !self.inventory.consume_item(item, 1) {
-                self.inventory
-                    .set_toast(format!("YETERSIZ: {}", item.short_label()));
+            if !self.inventory.consume_item(item, cost) {
+                self.inventory.set_toast(format!(
+                    "YETERSIZ: {} ({} PARCA GEREKLI)",
+                    item.short_label(),
+                    cost
+                ));
                 self.menu_dirty = true;
                 break;
             }
@@ -201,6 +278,31 @@ impl MirugengApp {
                 3.0,
                 crate::tree_harvest::tree_species_label(hit.species_idx).to_string(),
                 HUD_GREEN,
+            ));
+        }
+
+        // 4.5. Doğa objeleri (Kaya, Yatık Kütük, Mantar, Kaktüs — 3.6 m)
+        if let Some((sp, _, prop_center, prop_r)) =
+            self.raycast_natural_prop(eye, fwd, HARVEST_REACH_M)
+        {
+            use mirugeng_render::flora::{
+                SPECIES_PROP_LOG_BASE, SPECIES_PROP_MUSHROOM_BASE, SPECIES_PROP_ROCK_BASE,
+            };
+            let (lbl, col) = if sp < SPECIES_PROP_ROCK_BASE {
+                ("KAKTUS", HUD_GREEN)
+            } else if sp < SPECIES_PROP_MUSHROOM_BASE {
+                ("DOGAL KAYA (KAZMA)", HUD_GOLD)
+            } else if sp < SPECIES_PROP_LOG_BASE {
+                ("MANTAR (TOPLA)", HUD_GREEN)
+            } else {
+                ("YATIK KUTUK", HUD_GOLD)
+            };
+            return Some((
+                prop_center,
+                glam::Vec3::splat(prop_r),
+                3.0,
+                lbl.to_string(),
+                col,
             ));
         }
 
@@ -443,8 +545,9 @@ impl MirugengApp {
             return None;
         };
 
-        // Çakışma koruması: zaten dolu hücreye veya oyuncunun kendi gövdesine blok koyulmaz
-        if self.inventory.overlaps_any(place_pos, he) {
+        // Çakışma koruması: zaten dolu hücreye, arazi içine veya oyuncunun kendi gövdesine blok koyulmaz
+        if self.inventory.overlaps_any(place_pos, he) || self.overlaps_terrain_voxels(place_pos, he)
+        {
             return None;
         }
         if matches!(
@@ -490,9 +593,13 @@ impl MirugengApp {
             } else {
                 self.inventory.place_rot_steps as f32 * std::f32::consts::FRAC_PI_2
             };
-            if !self.inventory.consume_item(item, 1) {
-                self.inventory
-                    .set_toast(format!("YETERSIZ: {}", item.short_label()));
+            let cost = item.piece_cost_for_scale(scale);
+            if !self.inventory.consume_item(item, cost) {
+                self.inventory.set_toast(format!(
+                    "YETERSIZ: {} ({} PARCA GEREKLI)",
+                    item.short_label(),
+                    cost
+                ));
                 self.menu_dirty = true;
                 return;
             }

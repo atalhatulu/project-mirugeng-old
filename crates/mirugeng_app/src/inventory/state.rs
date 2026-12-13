@@ -4,7 +4,7 @@ use glam::DVec3;
 use mirugeng_render::{HUD_HEIGHT, HUD_WIDTH};
 
 use super::hud::InventoryHit;
-use super::items::{BuildAxisMode, ItemKind, PlacedObject, ALL_ITEMS};
+use super::items::{BuildAxisMode, ItemKind, PlacedObject, ALL_ITEMS, DEFAULT_BUILD_SCALE_IDX};
 use super::recipes::CRAFTING_RECIPES;
 use super::vitals::SurvivalVitals;
 
@@ -70,7 +70,7 @@ impl InventoryState {
             craft_tray: [None; 4],
             toast: None,
             place_rot_steps: 0,
-            build_scale_idx: 0,
+            build_scale_idx: DEFAULT_BUILD_SCALE_IDX,
             build_axis: BuildAxisMode::Auto,
             drag_extra_y: 0,
             drag_dims: None,
@@ -100,12 +100,28 @@ impl InventoryState {
         self.counts[item.index()]
     }
 
+    /// Çanta + birleştirme tezgahındaki tüm eşyaların toplam ağırlığı (kg).
+    pub fn total_weight_kg(&self) -> f32 {
+        let mut kg = 0.0f32;
+        for (i, &c) in self.counts.iter().enumerate() {
+            if c > 0 {
+                if let Some(item) = ItemKind::from_index(i) {
+                    kg += c as f32 * item.unit_weight_kg();
+                }
+            }
+        }
+        for slot in self.craft_tray.iter().flatten() {
+            kg += slot.1 as f32 * slot.0.unit_weight_kg();
+        }
+        kg
+    }
+
     pub fn add_item(&mut self, item: ItemKind, amount: u32) {
         if amount == 0 {
             return;
         }
         let idx = item.index();
-        self.counts[idx] = self.counts[idx].saturating_add(amount).min(999);
+        self.counts[idx] = self.counts[idx].saturating_add(amount).min(9_999);
         // Hotbar'da henüz yoksa ilk boş slota otomatik yerleştir (Minecraft akışı)
         if !self.hotbar.contains(&Some(item)) {
             if let Some(empty) = self.hotbar.iter_mut().find(|s| s.is_none()) {
@@ -215,7 +231,7 @@ impl InventoryState {
             .iter_mut()
             .find(|s| matches!(s, Some((k, _)) if *k == item))
         {
-            *qty = qty.saturating_add(available).min(999);
+            *qty = qty.saturating_add(available).min(9_999);
             self.counts[idx] = 0;
             for slot in &mut self.hotbar {
                 if *slot == Some(item) {

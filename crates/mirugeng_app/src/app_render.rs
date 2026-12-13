@@ -625,7 +625,7 @@ impl MirugengApp {
             for sp in 0..mirugeng_render::flora::SPECIES_OBJ_BASE {
                 self.merged_flora_scratch[sp].clear();
                 if (mirugeng_render::flora::SPECIES_TREE_BASE
-                    ..mirugeng_render::flora::SPECIES_PROP_BASE)
+                    ..mirugeng_render::flora::SPECIES_OBJ_BASE)
                     .contains(&sp)
                     && !self.trees.chopped.is_empty()
                 {

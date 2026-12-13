@@ -246,12 +246,24 @@ impl InventoryState {
         );
 
         let mut cells = Vec::new();
-        for y in y0..=y1 {
+        let mut bx0 = i32::MAX;
+        let mut by0 = i32::MAX;
+        let mut bz0 = i32::MAX;
+        let mut bx1 = i32::MIN;
+        let mut by1 = i32::MIN;
+        let mut bz1 = i32::MIN;
+        'outer: for y in y0..=y1 {
             for z in z0..=z1 {
                 for x in x0..=x1 {
                     if cells.len() >= 512 {
-                        return (DVec3::new(cx, cy, cz), he, cells);
+                        break 'outer;
                     }
+                    bx0 = bx0.min(x);
+                    by0 = by0.min(y);
+                    bz0 = bz0.min(z);
+                    bx1 = bx1.max(x);
+                    by1 = by1.max(y);
+                    bz1 = bz1.max(z);
                     cells.push(DVec3::new(
                         x as f64 * step + half,
                         y as f64 * step,
@@ -260,7 +272,18 @@ impl InventoryState {
                 }
             }
         }
-        (DVec3::new(cx, cy, cz), he, cells)
+        if cells.is_empty() {
+            return (DVec3::new(cx, cy, cz), he, cells);
+        }
+        let rcx = (bx0 + bx1) as f64 * 0.5 * step + half;
+        let rcy = (by0 + by1) as f64 * 0.5 * step + half;
+        let rcz = (bz0 + bz1) as f64 * 0.5 * step + half;
+        let rhe = Vec3::new(
+            ((bx1 - bx0 + 1) as f64 * half) as f32,
+            ((by1 - by0 + 1) as f64 * half) as f32,
+            ((bz1 - bz0 + 1) as f64 * half) as f32,
+        );
+        (DVec3::new(rcx, rcy, rcz), rhe, cells)
     }
 
     /// Verilen 3B kutu içindeki tüm yerleştirilmiş nesneleri tek hamlede kaldırır ve hayatta kalma modunda iade eder.
@@ -276,7 +299,7 @@ impl InventoryState {
             center.y + he.y as f64 + eps,
             center.z + he.z as f64 + eps,
         );
-        let mut refunded: Vec<ItemKind> = Vec::new();
+        let mut refunded: Vec<(ItemKind, u32)> = Vec::new();
         let before = self.objects.len();
         self.objects.retain(|obj| {
             let ohe = obj.half_extents();
@@ -288,15 +311,15 @@ impl InventoryState {
                 && c.z >= bmin.z
                 && c.z <= bmax.z;
             if inside {
-                refunded.push(obj.kind);
+                refunded.push((obj.kind, obj.piece_cost()));
             }
             !inside
         });
         let removed = before - self.objects.len();
         if removed > 0 {
             if self.survival_mode {
-                for kind in refunded {
-                    self.add_item(kind, 1);
+                for (kind, qty) in refunded {
+                    self.add_item(kind, qty);
                 }
             }
             self.dirty_gpu = true;

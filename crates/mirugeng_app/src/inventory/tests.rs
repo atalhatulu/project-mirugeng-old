@@ -160,13 +160,22 @@ fn test_survival_crafting_consumption_and_refund() {
     assert_eq!(inv.count_of(ItemKind::Torch), 2);
     assert_eq!(inv.hotbar[2], Some(ItemKind::Torch));
 
-    // Yerleştir + kır -> iade edildiğini doğrula
-    assert!(inv.consume_item(ItemKind::StoneBlock, 1));
-    inv.place(ItemKind::StoneBlock, DVec3::new(0.5, 70.0, 0.5), 0.0, 1.0);
+    // Varsayılan inşa ölçeği 25 cm mikro-voksel olmalı ve kg ağırlık hesabı tutarlı olmalı
+    assert!((inv.build_scale() - 0.25).abs() < 1e-4);
+    assert!(inv.total_weight_kg() > 0.0);
+    assert_eq!(ItemKind::StoneBlock.piece_cost_for_scale(0.125), 1);
+    assert_eq!(ItemKind::StoneBlock.piece_cost_for_scale(0.25), 1);
+    assert_eq!(ItemKind::StoneBlock.piece_cost_for_scale(0.50), 2);
+    assert_eq!(ItemKind::StoneBlock.piece_cost_for_scale(1.0), 4);
+
+    // Yerleştir + kır -> ölçeğe göre tüketilen parça kadar iade edildiğini doğrula (25 cm = 1 parça)
+    let cost_25 = ItemKind::StoneBlock.piece_cost_for_scale(0.25);
+    assert!(inv.consume_item(ItemKind::StoneBlock, cost_25));
+    inv.place(ItemKind::StoneBlock, DVec3::new(0.5, 70.0, 0.5), 0.0, 0.25);
     let after_place = inv.count_of(ItemKind::StoneBlock);
-    let removed = inv.remove_in_box(DVec3::new(0.5, 70.5, 0.5), Vec3::splat(0.6));
+    let removed = inv.remove_in_box(DVec3::new(0.5, 70.2, 0.5), Vec3::splat(0.6));
     assert_eq!(removed, 1);
-    assert_eq!(inv.count_of(ItemKind::StoneBlock), after_place + 1);
+    assert_eq!(inv.count_of(ItemKind::StoneBlock), after_place + cost_25);
 
     // Vitaller testi: koşma enerji/açlık harcar, su altı nefes azaltır, düşme hasar verir
     let mut vitals = SurvivalVitals::full();

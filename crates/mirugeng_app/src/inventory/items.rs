@@ -107,19 +107,19 @@ impl ItemKind {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::WarmLightBlock => "SICAK ISIK 1M",
-            Self::CoolLightBlock => "MAVI ISIK 1M",
-            Self::EmeraldLightBlock => "ZUMRUT ISIK 1M",
+            Self::WarmLightBlock => "SICAK ISIK",
+            Self::CoolLightBlock => "MAVI ISIK",
+            Self::EmeraldLightBlock => "ZUMRUT ISIK",
             Self::Torch => "MESALE",
             Self::Lantern => "FENER",
             Self::Campfire => "KAMP ATESI",
-            Self::StoneBlock => "TAS BLOK 1M",
-            Self::WoodBlock => "AHSAP BLOK 1M",
-            Self::SandstoneBlock => "KUMTASI 1M",
-            Self::BasaltBlock => "BAZALT 1M",
-            Self::GrassBlock => "CIMEN BLOK 1M",
-            Self::SnowBlock => "KAR BLOK 1M",
-            Self::Log => "KUTUK 1M",
+            Self::StoneBlock => "TAS BLOK",
+            Self::WoodBlock => "AHSAP BLOK",
+            Self::SandstoneBlock => "KUMTASI",
+            Self::BasaltBlock => "BAZALT",
+            Self::GrassBlock => "CIMEN BLOK",
+            Self::SnowBlock => "KAR BLOK",
+            Self::Log => "KUTUK",
             Self::Stick => "CUBUK",
             Self::WoodAxe => "TAHTA BALTA",
             Self::WoodPickaxe => "TAHTA KAZMA",
@@ -276,12 +276,56 @@ impl ItemKind {
             Self::Torch => Vec3::new(0.14, 0.48, 0.14),
             Self::Lantern => Vec3::new(0.24, 0.37, 0.24),
             Self::Campfire => Vec3::new(0.46, 0.25, 0.46),
-            _ => Vec3::new(0.50, 0.50, 0.50), // Tam 1 m × 1 m × 1 m tek parça blok
+            Self::Furnace => Vec3::new(0.50, 0.58, 0.50),
+            _ => Vec3::new(0.50, 0.50, 0.50), // Taban ölçek 1.0 m (PlacedObject.scale ile 12.5..100 cm)
+        }
+    }
+
+    /// Eşyanın birim ağırlığı (kg) — parça/kg envanter yük hesabı için.
+    pub const fn unit_weight_kg(self) -> f32 {
+        match self {
+            Self::WarmLightBlock | Self::CoolLightBlock | Self::EmeraldLightBlock => 1.5,
+            Self::Torch => 0.4,
+            Self::Lantern => 1.2,
+            Self::Campfire => 3.5,
+            Self::StoneBlock => 2.5,
+            Self::WoodBlock => 1.2,
+            Self::SandstoneBlock => 2.2,
+            Self::BasaltBlock => 3.0,
+            Self::GrassBlock => 1.4,
+            Self::SnowBlock => 0.6,
+            Self::Log => 3.2,
+            Self::Stick => 0.25,
+            Self::WoodAxe | Self::WoodPickaxe => 1.4,
+            Self::StoneAxe | Self::StonePickaxe => 2.2,
+            Self::IronAxe | Self::IronPickaxe => 2.8,
+            Self::RawMeat | Self::CookedMeat => 0.5,
+            Self::Workbench => 6.0,
+            Self::Furnace => 9.0,
+            Self::IronOre => 3.5,
+            Self::IronIngot => 2.5,
+        }
+    }
+
+    /// Seçili mikro-voksel ölçeğinde (`0.125 / 0.25 / 0.50 / 1.0 m`) harcanacak/iade edilecek parça sayısı.
+    /// İstasyona/ışığa özel nesneler her zaman `1` parça tüketir; yapı blokları ölçekle orantılı parça harcar.
+    pub fn piece_cost_for_scale(self, scale: f32) -> u32 {
+        if self.species_idx() != SPECIES_OBJ_CUBE {
+            return 1;
+        }
+        if scale >= 0.75 {
+            4
+        } else if scale >= 0.375 {
+            2
+        } else {
+            1
         }
     }
 }
 
 pub const BUILD_SCALES: [f32; 4] = [1.0, 0.50, 0.25, 0.125];
+/// Varsayılan inşa ölçeği indeksi (`2` = `25CM` mikro-voksel yapı bloğu).
+pub const DEFAULT_BUILD_SCALE_IDX: usize = 2;
 
 /// Sürükle-inşa yön kilidi (`X` tuşuyla değiştirilir).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -334,6 +378,11 @@ impl PlacedObject {
     #[inline]
     pub fn half_extents(&self) -> Vec3 {
         self.kind.half_extents() * self.scale
+    }
+
+    #[inline]
+    pub fn piece_cost(&self) -> u32 {
+        self.kind.piece_cost_for_scale(self.scale)
     }
 
     #[inline]

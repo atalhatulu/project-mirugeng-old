@@ -252,6 +252,96 @@ impl MirugengApp {
                     .set_toast(format!("YARIK ACILIYOR (KALAN: {})", rem_slice));
             }
             self.menu_dirty = true;
+        } else if let Some((sp, inst_idx, prop_center, _)) =
+            self.raycast_natural_prop(eye, fwd, HARVEST_REACH_M)
+        {
+            // 4.5. Öncelik: Doğa objelerini (Kaya, Yatık Kütük, Mantar, Kaktüs) toplama / kırma
+            use crate::inventory::ItemKind;
+            use mirugeng_render::flora::{
+                SPECIES_PROP_LOG_BASE, SPECIES_PROP_MUSHROOM_BASE, SPECIES_PROP_ROCK_BASE,
+            };
+            self.effects.trigger_swing_styled(style);
+            let is_rock = (SPECIES_PROP_ROCK_BASE..SPECIES_PROP_MUSHROOM_BASE).contains(&sp);
+            let can_mine_stone = !self.inventory.survival_mode
+                || self
+                    .inventory
+                    .active_item()
+                    .is_some_and(|k| k.can_mine_stone());
+            if is_rock && !can_mine_stone {
+                self.inventory.set_toast("KAYA ICIN KAZMA GEREKLI!");
+                self.menu_dirty = true;
+                return;
+            }
+            let hits_needed = if !self.inventory.survival_mode || sp >= SPECIES_PROP_MUSHROOM_BASE && sp < SPECIES_PROP_LOG_BASE {
+                1
+            } else if is_rock {
+                2
+            } else {
+                2
+            };
+            let key = [
+                (prop_center.x * 2.0).round() as i32,
+                (prop_center.y * 2.0).round() as i32,
+                (prop_center.z * 2.0).round() as i32,
+            ];
+            let (done, broken) = self.effects.record_break_hit(key, hits_needed);
+            if !broken {
+                let (snd, rgb) = if is_rock {
+                    (crate::audio::SoundId::HitStone, ItemKind::StoneBlock.rgb())
+                } else {
+                    (crate::audio::SoundId::HitWood, ItemKind::Log.rgb())
+                };
+                self.audio.play(snd);
+                self.effects.spawn_break_burst(prop_center, rgb, 5);
+                self.inventory
+                    .set_toast(format!("TOPLANIYOR [{}/{}]", done, hits_needed));
+                self.menu_dirty = true;
+                return;
+            }
+            let inst = self.cached_base_flora[sp].swap_remove(inst_idx);
+            let wx = self.cached_flora_anchor.x + inst.pos_scale[0] as f64;
+            let wz = self.cached_flora_anchor.z + inst.pos_scale[2] as f64;
+            self.trees
+                .chopped
+                .insert(crate::tree_harvest::TreeHarvestState::quantize(wx, wz));
+            self.flora_static_dirty = true;
+            if sp < SPECIES_PROP_ROCK_BASE {
+                self.audio.play(crate::audio::SoundId::HitWood);
+                self.effects
+                    .spawn_break_burst(prop_center, [0.24, 0.54, 0.22], 10);
+                if self.inventory.survival_mode {
+                    self.effects.spawn_drop(ItemKind::Stick, 2, prop_center);
+                }
+                self.inventory.set_toast("KAKTUS TOPLANDI (+2 CUBUK)");
+            } else if sp < SPECIES_PROP_MUSHROOM_BASE {
+                self.audio.play(crate::audio::SoundId::HitStone);
+                self.effects
+                    .spawn_break_burst(prop_center, ItemKind::StoneBlock.rgb(), 14);
+                if self.inventory.survival_mode {
+                    self.effects.spawn_drop(ItemKind::StoneBlock, 2, prop_center);
+                }
+                self.inventory.set_toast("KAYA KIRILDI (+2 TAS PARCA)");
+            } else if sp < SPECIES_PROP_LOG_BASE {
+                self.audio.play(crate::audio::SoundId::BlockBreak);
+                self.effects
+                    .spawn_break_burst(prop_center, [0.85, 0.28, 0.22], 8);
+                if self.inventory.survival_mode {
+                    self.inventory.vitals.feed(8.0, 2.0);
+                    self.inventory.set_toast("MANTAR YENDI (+8 ACLIK)");
+                } else {
+                    self.inventory.set_toast("MANTAR TOPLANDI");
+                }
+            } else {
+                self.audio.play(crate::audio::SoundId::HitWood);
+                self.effects
+                    .spawn_break_burst(prop_center, ItemKind::Log.rgb(), 12);
+                if self.inventory.survival_mode {
+                    self.effects.spawn_drop(ItemKind::Log, 1, prop_center);
+                    self.effects.spawn_drop(ItemKind::Stick, 2, prop_center);
+                }
+                self.inventory.set_toast("YATIK KUTUK (+1 KUTUK, +2 CUBUK)");
+            }
+            self.menu_dirty = true;
         } else {
             // 5. Öncelik: Doğal araziyi veya vokselleştirilmiş ağaç gövdesini oyma
             self.try_gather_terrain_resource();
@@ -312,9 +402,9 @@ impl MirugengApp {
                     2
                 };
                 let key = [
-                    (obj.pos.x * 2.0).round() as i32,
-                    (obj.pos.y * 2.0).round() as i32,
-                    (obj.pos.z * 2.0).round() as i32,
+                    (obj.pos.x * 8.0).round() as i32,
+                    (obj.pos.y * 8.0).round() as i32,
+                    (obj.pos.z * 8.0).round() as i32,
                 ];
                 let drop_pos = obj.pos + glam::DVec3::new(0.0, obj.half_extents().y as f64, 0.0);
                 let (done, broken) = self.effects.record_break_hit(key, hits_needed);
@@ -324,7 +414,8 @@ impl MirugengApp {
                         self.effects
                             .spawn_break_burst(drop_pos, removed.kind.rgb(), 10);
                         if self.inventory.survival_mode {
-                            self.effects.spawn_drop(removed.kind, 1, drop_pos);
+                            self.effects
+                                .spawn_drop(removed.kind, removed.piece_cost(), drop_pos);
                         }
                     }
                 } else {
@@ -672,7 +763,7 @@ impl MirugengApp {
                 && c.z >= bmin.z
                 && c.z <= bmax.z
             {
-                broken.push((obj.kind, c));
+                broken.push((obj.kind, c, obj.piece_cost()));
             }
         }
         let was_survival = self.inventory.survival_mode;
@@ -684,20 +775,20 @@ impl MirugengApp {
             let burst_per = if broken.len() <= 3 { 12 } else { 4 };
             let bulk = broken.len() > 4;
             let mut grouped: Vec<(crate::inventory::ItemKind, u32, glam::DVec3)> = Vec::new();
-            for (idx, (kind, pos)) in broken.into_iter().enumerate() {
+            for (idx, (kind, pos, qty)) in broken.into_iter().enumerate() {
                 if idx < 14 {
                     self.effects.spawn_break_burst(pos, kind.rgb(), burst_per);
                 }
                 if was_survival {
                     if bulk {
                         if let Some(entry) = grouped.iter_mut().find(|(k, _, _)| *k == kind) {
-                            entry.1 += 1;
-                            entry.2 += pos;
+                            entry.1 += qty;
+                            entry.2 += pos * qty as f64;
                         } else {
-                            grouped.push((kind, 1, pos));
+                            grouped.push((kind, qty, pos * qty as f64));
                         }
                     } else {
-                        self.effects.spawn_drop(kind, 1, pos);
+                        self.effects.spawn_drop(kind, qty, pos);
                     }
                 }
             }

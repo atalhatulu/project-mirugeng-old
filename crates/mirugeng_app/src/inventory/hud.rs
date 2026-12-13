@@ -103,13 +103,28 @@ pub fn draw_hotbar_strip(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
             inv.build_axis.label()
         )
     } else if let Some(item) = inv.active_item() {
-        format!(
-            "[{}] {} [{}] X:{} (ENTER:KOMUT)",
-            mode_tag,
-            item.label(),
-            inv.build_scale_label(),
-            inv.build_axis.label()
-        )
+        let scale = inv.build_scale();
+        let cost = item.piece_cost_for_scale(scale);
+        let kg = item.unit_weight_kg();
+        if item.species_idx() == mirugeng_render::flora::SPECIES_OBJ_CUBE {
+            format!(
+                "[{}] {} [{}:{}P {:.1}KG] X:{}",
+                mode_tag,
+                item.label(),
+                inv.build_scale_label(),
+                cost,
+                kg * cost as f32,
+                inv.build_axis.label()
+            )
+        } else {
+            format!(
+                "[{}] {} [{:.1}KG] X:{} (ENTER:KOMUT)",
+                mode_tag,
+                item.label(),
+                kg,
+                inv.build_axis.label()
+            )
+        }
     } else {
         format!(
             "[{}] BOS SLOT (SOL TIK: TOPLA | E: ENVANTER | ENTER: KOMUT)",
@@ -358,15 +373,19 @@ pub fn draw_inventory_overlay(canvas: &mut DebugHudCanvas, inv: &InventoryState)
     );
     let dragging_to_bag = matches!(inv.dragging, Some((DragSource::Tray(_), _, _)));
 
-    // 1. Üst Bölüm: CANTA (18 slot, 6x3) - yalnızca sahip olunan (count > 0) eşyalar
+    // 1. Üst Bölüm: CANTA (30 slot, 6x5) - yalnızca sahip olunan (count > 0) eşyalar
     let owned = inv.owned_bag_items();
+    let bag_title = format!(
+        "CANTA ({:.1} KG) | SURUKLE -> TEZGAH/HOTBAR | TIKLA: TEZGAH",
+        inv.total_weight_kg()
+    );
     draw_section_box(
         canvas,
         BAG_BOX_X,
         BAG_BOX_Y,
         BAG_BOX_W,
         BAG_BOX_H,
-        "CANTA (SURUKLE -> TEZGAH/HOTBAR | TIKLA: TEZGAH)",
+        &bag_title,
         HUD_GOLD,
         if dragging_to_bag { HUD_GOLD } else { HUD_BORDER },
     );
