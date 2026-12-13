@@ -88,18 +88,18 @@ float compute_cloud_shadow(vec3 world_pos, vec3 light_dir, float time) {
     vec2 wind_vel = vec2(28.0, 13.0) + scene.wind_params.xy * 1.4;
     vec2 hit_xz = world_pos.xz + light_dir.xz * t_up + wind_vel * time;
     vec2 w = vec2(
-        noise2(hit_xz * 0.00068 + vec2(5.2, -3.7)) - 0.5,
-        noise2(hit_xz * 0.00068 + vec2(-8.1, 6.4)) - 0.5
-    ) * 310.0;
+        noise2(hit_xz * 0.00145 + vec2(5.2, -3.7)) - 0.5,
+        noise2(hit_xz * 0.00145 + vec2(-8.1, 6.4)) - 0.5
+    ) * 145.0;
     vec2 p = hit_xz + w;
-    float macro = noise2(p * 0.00088) * 0.60
-                + noise2(p * 0.00210 + vec2(17.3, -9.1)) * 0.28
-                + noise2(p * 0.00480 + vec2(-5.4, 23.7)) * 0.12;
+    float macro = noise2(p * 0.00195) * 0.54
+                + noise2(p * 0.00440 + vec2(17.3, -9.1)) * 0.30
+                + noise2(p * 0.00960 + vec2(-5.4, 23.7)) * 0.16;
     float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
     float eff_cov = clamp(scene.cloud_params.w + overcast * 0.16, 0.05, 0.96);
-    float th = (1.0 - eff_cov * 0.90) - overcast * 0.12;
-    float cover = smoothstep(th - 0.02, th + 0.15, macro) * height_fade;
-    return mix(1.0, 0.12, cover);
+    float th = (1.0 - eff_cov * 0.82) - overcast * 0.12;
+    float cover = smoothstep(th - 0.04, th + 0.20, macro) * height_fade;
+    return mix(1.0, 0.38, cover);
 }
 
 float sample_csm_flora(vec3 rel_pos, vec3 normal, vec3 light_dir, float dist) {

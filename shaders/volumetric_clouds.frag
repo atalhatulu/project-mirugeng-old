@@ -73,17 +73,17 @@ float noise3(vec3 p) {
     return mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z);
 }
 
-// Parçalı prosedürel kümülüs bulutları (400-1200 m ölçek — voxel_mesh.frag & flora.frag ile %100 senkron!)
+// Parçalı prosedürel kümülüs bulutları (200-520 m ölçek — voxel_mesh.frag & flora.frag ile %100 senkron)
 float cloud_macro_2d(vec2 xz) {
     vec2 w = vec2(
-        noise2(xz * 0.00068 + vec2(5.2, -3.7)) - 0.5,
-        noise2(xz * 0.00068 + vec2(-8.1, 6.4)) - 0.5
-    ) * 310.0;
+        noise2(xz * 0.00145 + vec2(5.2, -3.7)) - 0.5,
+        noise2(xz * 0.00145 + vec2(-8.1, 6.4)) - 0.5
+    ) * 145.0;
     vec2 p = xz + w;
-    float n0 = noise2(p * 0.00088);
-    float n1 = noise2(p * 0.00210 + vec2(17.3, -9.1));
-    float n2 = noise2(p * 0.00480 + vec2(-5.4, 23.7));
-    return n0 * 0.60 + n1 * 0.28 + n2 * 0.12;
+    float n0 = noise2(p * 0.00195);
+    float n1 = noise2(p * 0.00440 + vec2(17.3, -9.1));
+    float n2 = noise2(p * 0.00960 + vec2(-5.4, 23.7));
+    return n0 * 0.54 + n1 * 0.30 + n2 * 0.16;
 }
 
 // Sıkı, kabartmalı, tok pamuksu 3B prosedürel kümülüs & fırtına örsü
@@ -97,15 +97,15 @@ float sample_cloud_density(vec3 pos, float min_y, float max_y, float time, float
     vec3 pw = pos + wind;
 
     float macro = cloud_macro_2d(pw.xz);
-    float threshold = 1.0 - coverage * 0.90;
-    float island = smoothstep(threshold - 0.02, threshold + 0.14, macro);
+    float threshold = 1.0 - coverage * 0.82;
+    float island = smoothstep(threshold - 0.02, threshold + 0.12, macro);
     if (island < 0.005) {
         return 0.0;
     }
 
-    // Her bulut adasına rastgele taban yüksekliği ve 335..520m kabuğu içinde kalın kubbe
-    float alt_rnd = noise2(pw.xz * 0.00065 + vec2(41.2, -19.7));
-    float thick_rnd = noise2(pw.xz * 0.00095 - vec2(12.5, 31.4));
+    // Her bulut parçasına rastgele taban yüksekliği ve kabuk içinde kalın kubbe
+    float alt_rnd = noise2(pw.xz * 0.00145 + vec2(41.2, -19.7));
+    float thick_rnd = noise2(pw.xz * 0.00205 - vec2(12.5, 31.4));
     float span_y = max(max_y - min_y, 100.0);
     float local_min_y = mix(min_y, min_y + span_y * 0.24, alt_rnd) * (1.0 - overcast * 0.06);
     float storm_boost = mix(1.0, 1.28, overcast * smoothstep(0.45, 0.90, island));
@@ -156,10 +156,10 @@ float sample_cloud_occ(vec3 pos, float min_y, float max_y, float time, float cov
     }
     vec2 wind_vel = vec2(28.0, 13.0) + scene.wind_params.xy * 1.4;
     vec3 pw = pos + vec3(wind_vel.x * time, 0.0, wind_vel.y * time);
-    float macro = noise2(pw.xz * 0.00088) * 0.68
-                + noise2(pw.xz * 0.00210 + vec2(17.3, -9.1)) * 0.32;
-    float threshold = 1.0 - coverage * 0.90;
-    float island = smoothstep(threshold - 0.03, threshold + 0.15, macro);
+    float macro = noise2(pw.xz * 0.00195) * 0.65
+                + noise2(pw.xz * 0.00440 + vec2(17.3, -9.1)) * 0.35;
+    float threshold = 1.0 - coverage * 0.82;
+    float island = smoothstep(threshold - 0.03, threshold + 0.13, macro);
     if (island < 0.005) {
         return 0.0;
     }
@@ -184,14 +184,14 @@ float sample_mid_cloud_density(vec3 pos, float min_y, float max_y, float time) {
     }
     vec3 pw = pos + vec3(time * 46.0, 0.0, time * 20.0);
     vec2 w = vec2(
-        noise2(pw.xz * 0.00018 + vec2(-13.4, 9.2)) - 0.5,
-        noise2(pw.xz * 0.00018 + vec2(7.8, -15.1)) - 0.5
-    ) * 1100.0;
+        noise2(pw.xz * 0.00038 + vec2(-13.4, 9.2)) - 0.5,
+        noise2(pw.xz * 0.00038 + vec2(7.8, -15.1)) - 0.5
+    ) * 480.0;
     vec2 p = pw.xz + w;
-    float m0 = noise2(p * 0.00022 + vec2(31.1, -17.4));
-    float m1 = noise2(p * 0.00056 - vec2(8.3, 24.9));
-    float macro = m0 * 0.68 + m1 * 0.32;
-    float island = smoothstep(0.46, 0.68, macro);
+    float m0 = noise2(p * 0.00048 + vec2(31.1, -17.4));
+    float m1 = noise2(p * 0.00125 - vec2(8.3, 24.9));
+    float macro = m0 * 0.64 + m1 * 0.36;
+    float island = smoothstep(0.50, 0.72, macro);
     if (island < 0.005) {
         return 0.0;
     }
@@ -215,9 +215,9 @@ float sample_cloud_shadow_at(vec3 pos, vec3 sun_dir, float time, float min_y, fl
     vec2 hit_xz = pos.xz + sun_dir.xz * t_up + wind_vel * time;
     float macro = cloud_macro_2d(hit_xz);
     float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
-    float th = (1.0 - coverage * 0.90) - overcast * 0.12;
-    float cover = smoothstep(th - 0.02, th + 0.15, macro) * height_fade;
-    return mix(1.0, 0.12, cover);
+    float th = (1.0 - coverage * 0.82) - overcast * 0.12;
+    float cover = smoothstep(th - 0.04, th + 0.20, macro) * height_fade;
+    return mix(1.0, 0.38, cover);
 }
 
 // CSM gölge haritasından yumuşak kenarlı donanım PCF örneği (kutu sınırı kesintisi yapmaz!)

@@ -121,20 +121,20 @@ float compute_cloud_shadow(vec3 world_pos, vec3 light_dir, float time) {
     vec2 wind_vel = vec2(28.0, 13.0) + scene.wind_params.xy * 1.4;
     vec2 hit_xz = world_pos.xz + light_dir.xz * t_up + wind_vel * time;
     vec2 w = vec2(
-        noise2(hit_xz * 0.00068 + vec2(5.2, -3.7)) - 0.5,
-        noise2(hit_xz * 0.00068 + vec2(-8.1, 6.4)) - 0.5
-    ) * 310.0;
+        noise2(hit_xz * 0.00145 + vec2(5.2, -3.7)) - 0.5,
+        noise2(hit_xz * 0.00145 + vec2(-8.1, 6.4)) - 0.5
+    ) * 145.0;
     vec2 p = hit_xz + w;
-    float n0 = noise2(p * 0.00088);
-    float n1 = noise2(p * 0.00210 + vec2(17.3, -9.1));
-    float n2 = noise2(p * 0.00480 + vec2(-5.4, 23.7));
-    float macro = n0 * 0.60 + n1 * 0.28 + n2 * 0.12;
+    float n0 = noise2(p * 0.00195);
+    float n1 = noise2(p * 0.00440 + vec2(17.3, -9.1));
+    float n2 = noise2(p * 0.00960 + vec2(-5.4, 23.7));
+    float macro = n0 * 0.54 + n1 * 0.30 + n2 * 0.16;
     float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
     float eff_cov = clamp(scene.cloud_params.w + overcast * 0.16, 0.05, 0.96);
-    float th = (1.0 - eff_cov * 0.90) - overcast * 0.12;
-    float cover = smoothstep(th - 0.02, th + 0.15, macro) * height_fade;
-    // Belirgin hareketli bulut gölgesi (güneş ışığının %88'ini keser)
-    return mix(1.0, 0.12, cover);
+    float th = (1.0 - eff_cov * 0.82) - overcast * 0.12;
+    float cover = smoothstep(th - 0.04, th + 0.20, macro) * height_fade;
+    // Doğal parçalı bulut gölgesi (güneş ışığını yumuşak kenarla %62 kısar)
+    return mix(1.0, 0.38, cover);
 }
 
 float hash31f(vec3 p) {
@@ -924,16 +924,16 @@ void main() {
                 vec2 r_wind = vec2(28.0, 13.0) + scene.wind_params.xy * 1.4;
                 vec2 r_xz = v_world_pos.xz + refl_dir.xz * t_rc + r_wind * time;
                 vec2 rw = vec2(
-                    noise2(r_xz * 0.00068 + vec2(5.2, -3.7)) - 0.5,
-                    noise2(r_xz * 0.00068 + vec2(-8.1, 6.4)) - 0.5
-                ) * 310.0;
+                    noise2(r_xz * 0.00145 + vec2(5.2, -3.7)) - 0.5,
+                    noise2(r_xz * 0.00145 + vec2(-8.1, 6.4)) - 0.5
+                ) * 145.0;
                 vec2 rp_c = r_xz + rw;
-                float r_macro = noise2(rp_c * 0.00088) * 0.60
-                              + noise2(rp_c * 0.00210 + vec2(17.3, -9.1)) * 0.28
-                              + noise2(rp_c * 0.00480 + vec2(-5.4, 23.7)) * 0.12;
+                float r_macro = noise2(rp_c * 0.00195) * 0.54
+                              + noise2(rp_c * 0.00440 + vec2(17.3, -9.1)) * 0.30
+                              + noise2(rp_c * 0.00960 + vec2(-5.4, 23.7)) * 0.16;
                 float r_overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
                 float r_cov = clamp(scene.cloud_params.w + r_overcast * 0.16, 0.05, 0.96);
-                float r_th = (1.0 - r_cov * 0.90) - r_overcast * 0.12;
+                float r_th = (1.0 - r_cov * 0.82) - r_overcast * 0.12;
                 float r_cl = smoothstep(r_th, r_th + 0.20, r_macro) * smoothstep(0.02, 0.14, refl_dir.y);
                 vec3 r_cl_col = mix(vec3(0.03, 0.04, 0.09), mix(vec3(0.95, 0.88, 0.78), vec3(1.0, 0.62, 0.36), sunset_t), day_t);
                 r_cl_col = mix(r_cl_col, vec3(0.32, 0.36, 0.44) * mix(0.12, 1.0, day_t), r_overcast * 0.60)
