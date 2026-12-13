@@ -85,7 +85,7 @@ impl MirugengApp {
         self.seed = seed;
         let atlas = get_or_build_atlas(seed);
         if let Some(state) = self.render.as_mut() {
-            state.pipeline.update_planet_atlas(atlas.to_gpu_rgba32f());
+            state.pipeline.update_planet_atlas(&atlas.to_gpu_rgba32f());
         }
         let (scenic_feet, _) = find_scenic_spawn(seed);
         self.landing_target_xz = (scenic_feet.x, scenic_feet.z);

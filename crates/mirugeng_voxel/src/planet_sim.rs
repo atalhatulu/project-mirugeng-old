@@ -256,8 +256,11 @@ pub fn world_xz_to_atlas_uv(wx: f32, wz: f32) -> (f32, f32) {
     let r = cfg.planet_radius_m();
     let half_circ = std::f32::consts::PI * r;
     let eq_z = cfg.planet_equator_z_m();
-    let u = (wx / (2.0 * half_circ) + 0.5).rem_euclid(1.0);
-    let lat_sin = ((eq_z - wz) / r).sin().clamp(-1.0, 1.0);
+    let theta = (eq_z - wz) / r;
+    // Kutbu geçince (`cos(theta) < 0`) aynı boylama ayna geri sekmesi yerine arka yarımküreye (+180°) geç
+    let hemi_flip = if theta.cos() < 0.0 { 0.5 } else { 0.0 };
+    let u = (wx / (2.0 * half_circ) + 0.5 + hemi_flip).rem_euclid(1.0);
+    let lat_sin = theta.sin().clamp(-1.0, 1.0);
     let lat = lat_sin.asin();
     let v = (0.5 - lat / std::f32::consts::PI).clamp(0.0, 1.0);
     (u, v)
@@ -775,9 +778,24 @@ impl PlanetAtlas {
         }
     }
 
-    #[inline]
-    pub fn to_gpu_rgba32f(&self) -> &[[f32; 4]] {
-        &self.gpu_rgba32f
+    /// Aktif `WorldGenConfig` deniz seviyesi ve dağ ölçeği uygulanmış GPU gezegen atlasını döndürür.
+    pub fn to_gpu_rgba32f(&self) -> Vec<[f32; 4]> {
+        let cfg = crate::terrain_noise::active_world_gen_config();
+        if cfg.is_default() {
+            return self.gpu_rgba32f.clone();
+        }
+        let m_scale = cfg.mountain_scale();
+        let sea_off = cfg.terrain_sea_offset_m();
+        self.gpu_rgba32f
+            .iter()
+            .map(|&[mut elev, uplift, temp, moist]| {
+                if (m_scale - 1.0).abs() > 0.001 && elev > 64.0 {
+                    elev = 64.0 + (elev - 64.0) * m_scale;
+                }
+                elev = (elev + sea_off).clamp(4.0, 424.0);
+                [elev, uplift, temp, moist]
+            })
+            .collect()
     }
 
     /// Verilen dünya koordinatı `(wx, wz)` için bilinear ara-değerlemeli gezegen verisi (~1 ns!).

@@ -592,7 +592,15 @@ pub fn draw_world_map_2d(
             let ax = ((u * ATLAS_W as f32) as usize).min(ATLAS_W - 1);
             let idx = ay * ATLAS_W + ax;
 
-            let h = atlas.elevation_m[idx];
+            let cfg = mirugeng_voxel::active_world_gen_config();
+            let mut h = atlas.elevation_m[idx];
+            if !cfg.is_default() {
+                let m_scale = cfg.mountain_scale();
+                if (m_scale - 1.0).abs() > 0.001 && h > LANDSCAPE_WATER_Y_M {
+                    h = LANDSCAPE_WATER_Y_M + (h - LANDSCAPE_WATER_Y_M) * m_scale;
+                }
+                h = (h + cfg.terrain_sea_offset_m()).clamp(4.0, LANDSCAPE_WATER_Y_M + 360.0);
+            }
             let up = atlas.uplift[idx];
             let can = atlas.canyon[idx];
             let temp = atlas.temperature[idx];

@@ -280,15 +280,16 @@ vec4 sample_planet_climate_3d(vec3 p_world, vec4 at, float h_m) {
     float raw_lat = clamp(p_world.y, -1.0, 1.0); // +1 Kuzey Kutbu, 0 Ekvator, -1 Güney Kutbu
     float abs_lat = abs(raw_lat);
     float alt_above = max(h_m - 64.0, 0.0);
-    float temp = clamp(at.z - alt_above / 2600.0, 0.0, 1.0);
+    // Yerdeki `424 m` tavanı ve `terrain_gen` irtifa soğumasıyla uyumlu
+    float temp = clamp(at.z - max(alt_above - 140.0, 0.0) / 1100.0, 0.0, 1.0);
     return vec4(abs_lat, temp, at.w, raw_lat);
 }
 
-// 3B birim-küre noktası `p_world` için tektonik yükseklik + sıradağ detayı (gerçek 3B gürültü: 0 kenar uzaması, 0 kutup bozulması!)
+// 3B birim-küre noktası `p_world` için tektonik yükseklik + sıradağ detayı (yerdeki 424 m tavanıyla hizalı!)
 vec2 sample_unified_planet_3d(vec3 p_world, out vec4 out_at) {
     out_at = sample_planet_atlas_3d(p_world);
     float close_vis = smoothstep(550000.0, 45000.0, scene.cam_pos_time.y);
-    float coast_break = (shared_fbm3(p_world * 22.0 + vec3(3.1, -5.7, 1.9), 3) - 0.5) * 16.0 * mix(0.35, 1.0, close_vis);
+    float coast_break = (shared_fbm3(p_world * 22.0 + vec3(3.1, -5.7, 1.9), 3) - 0.5) * 14.0 * mix(0.45, 1.0, close_vis);
     float base_e = out_at.x + coast_break;
     float land_mask = clamp((base_e - 62.0) / 18.0, 0.0, 1.0);
     float alpine_h = 0.0;
@@ -299,9 +300,9 @@ vec2 sample_unified_planet_3d(vec3 p_world, out vec4 out_at) {
             ? clamp((shared_ridged3(p_world * 85.0 + vec3(4.1, -2.7, -3.5), 3) - 0.22) / 0.56, 0.0, 1.0)
             : macro_mtn;
         float m_blend = mix(macro_mtn, fine_mtn, mid_vis);
-        alpine_h = (pow(macro_mtn, 1.15) * 1050.0 + pow(m_blend, 1.3) * 1350.0) * out_at.y * land_mask;
+        alpine_h = (pow(macro_mtn, 1.15) * 165.0 + pow(m_blend, 1.3) * 195.0) * out_at.y * land_mask;
     }
-    return vec2(base_e + alpine_h, out_at.y);
+    return vec2(clamp(base_e + alpine_h, 4.0, 424.0), out_at.y);
 }
 
 // Fiziksel Rayleigh + Mie atmosfer saçılımı (lineer HDR çıkış)
@@ -511,8 +512,9 @@ void main() {
                         float ndotl_p = dot(n_p, sun_dir);
                         float lit_p = smoothstep(-0.08, 0.22, ndotl_p);
 
-                        float lon_c = scene.cam_pos_time.x * INV_R;
-                        float lat_c = asin(clamp(sin((EQUATOR_Z - scene.cam_pos_time.z) * INV_R), -0.9999, 0.9999));
+                        float theta_c = (EQUATOR_Z - scene.cam_pos_time.z) * INV_R;
+                        float lon_c = scene.cam_pos_time.x * INV_R + ((cos(theta_c) < 0.0) ? 3.14159265 : 0.0);
+                        float lat_c = asin(clamp(sin(theta_c), -0.9999, 0.9999));
                         float c_lat = cos(lat_c);
                         float s_lat = sin(lat_c);
                         float c_lon = cos(lon_c);
@@ -550,10 +552,10 @@ void main() {
                         float moisture = clim.z;
 
                         float is_land = smoothstep(62.5, 64.8, h_m);
-                        // Okyanuslar: ekvatorda turkuaz resif sığlıkları, orta enlemlerde derin lacivert, kutuplarda dairesel deniz buzu!
+                        // Okyanuslar: ekvatorda turkuaz-zümrüt resif sığlıkları, orta enlemlerde derin petrol-safir, kutuplarda deniz buzu!
                         float trop_ocean = smoothstep(0.45, 0.12, abs_lat);
-                        vec3 ocean_deep = mix(vec3(0.010, 0.045, 0.155), vec3(0.012, 0.068, 0.185), trop_ocean);
-                        vec3 ocean_shal = mix(vec3(0.032, 0.165, 0.29), vec3(0.045, 0.34, 0.38), trop_ocean);
+                        vec3 ocean_deep = mix(vec3(0.008, 0.048, 0.135), vec3(0.010, 0.082, 0.145), trop_ocean);
+                        vec3 ocean_shal = mix(vec3(0.024, 0.22, 0.28), vec3(0.038, 0.44, 0.39), trop_ocean);
                         vec3 ocean_col = mix(ocean_deep, ocean_shal, smoothstep(32.0, 63.0, h_m));
                         float sea_ice = smoothstep(0.945, 0.980, abs_lat);
                         ocean_col = mix(ocean_col, vec3(0.84, 0.90, 0.96), sea_ice);
@@ -576,9 +578,9 @@ void main() {
                         float beach_t = smoothstep(71.0, 64.5, h_m) * smoothstep(0.72, 0.58, abs_lat);
                         land_col = mix(land_col, vec3(0.76, 0.68, 0.49), beach_t);
 
-                        // Dağ kayaları (çöl kuşağında kızıl kumtaşı, diğer yerlerde Alp graniti)
+                        // Dağ kayaları (çöl kuşağında kızıl kumtaşı, diğer yerlerde Alp graniti — yerdeki 424 m tavanıyla uyumlu!)
                         vec3 rock_col = mix(vec3(0.35, 0.32, 0.28), vec3(0.58, 0.36, 0.24), desert_t);
-                        land_col = mix(land_col, rock_col, smoothstep(420.0, 680.0, h_m));
+                        land_col = mix(land_col, rock_col, smoothstep(210.0, 340.0, h_m));
                         // Kutup buzulları + yüksek Alp kar zirveleri
                         land_col = mix(land_col, vec3(0.91, 0.94, 0.98), snow_t);
                         vec3 surf_albedo = mix(ocean_col, land_col, is_land);

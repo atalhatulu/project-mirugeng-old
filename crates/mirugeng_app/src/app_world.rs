@@ -225,7 +225,7 @@ impl MirugengApp {
                 Vec::new()
             } else {
                 let atlas = get_or_build_atlas(new_seed);
-                atlas.to_gpu_rgba32f().to_vec()
+                atlas.to_gpu_rgba32f()
             };
 
             st_bg.store(1, Ordering::Relaxed);
