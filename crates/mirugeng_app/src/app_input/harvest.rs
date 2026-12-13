@@ -41,8 +41,18 @@ impl MirugengApp {
 
         const HARVEST_REACH_M: f32 = 3.6;
 
-        // 1. Öncelik: Canlılara yumruk / darbe (3.6 m menzil)
-        if let Some((c_idx, _, _)) = self.creatures.raycast_creature(eye, fwd, HARVEST_REACH_M) {
+        // 1. Öncelik: Avlanabilir canlılara yumruk / darbe (3.6 m menzil; kelebek blok/ağaç kırmayı engellemez)
+        if self.creatures_enabled {
+            if let Some((c_idx, _, _)) = self
+                .creatures
+                .raycast_creature(eye, fwd, HARVEST_REACH_M)
+                .filter(|&(idx, _, _)| {
+                    self.creatures
+                        .creatures
+                        .get(idx)
+                        .is_some_and(|c| c.kind != crate::creatures::CreatureKind::Butterfly)
+                })
+            {
             self.effects.trigger_swing_styled(style);
             let dmg = if self
                 .inventory
@@ -57,6 +67,7 @@ impl MirugengApp {
                 self.creatures.hit_creature(c_idx, fwd_xz, dmg)
             {
                 if killed {
+                    self.audio.play(crate::audio::SoundId::HitSoft);
                     self.effects
                         .spawn_break_burst(hit_pos, [0.92, 0.24, 0.20], 16);
                     let meat_count = match kind {
@@ -84,6 +95,7 @@ impl MirugengApp {
                             .set_toast(format!("{} AVLANDI!", kind.label_tr()));
                     }
                 } else {
+                    self.audio.play(crate::audio::SoundId::HitSoft);
                     self.effects
                         .spawn_break_burst(hit_pos, [0.95, 0.34, 0.26], 10);
                     self.inventory
@@ -93,6 +105,7 @@ impl MirugengApp {
                 self.menu_dirty = true;
             }
             return;
+            }
         }
 
         // 2. Öncelik: Yerdeki yatay ağaç gövdesini parçalama (2.0 m menzil)

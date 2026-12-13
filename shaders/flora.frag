@@ -388,10 +388,11 @@ void main() {
         lit = mix(lit, lit * vec3(0.42, 0.78, 0.88), uw_d * 0.55);
     }
     if (v_uv_kind.z < -3.5 && v_uv_kind.z > -4.5) {
-        // Ateşböceği: gece/alacakaranlıkta HDR lineer emisyon parıltısı (1.6..3.7 -> Bloom tetikler!)
-        float night_boost = mix(0.25, 1.35, 1.0 - day_t);
+        // Ateşböceği: yalnızca gece/alacakaranlıkta ve parlak karın kısmında HDR emisyon (koyu kafa parlamaz)
+        float night_boost = smoothstep(0.55, 0.12, day_t) * 1.45;
+        float belly_mask = smoothstep(0.28, 0.58, dot(v_color, vec3(0.333)));
         vec3 firefly_glow = mix(vec3(0.68, 1.00, 0.22), vec3(1.00, 0.92, 0.36), v_ao);
-        lit = firefly_glow * (0.35 + 2.4 * v_ao) * night_boost;
+        lit = mix(lit, firefly_glow * (0.35 + 2.4 * v_ao) * night_boost, belly_mask * smoothstep(0.02, 0.25, night_boost));
     }
 
     // Adaptif orman & vadi sisi + Rayleigh/Mie güneş in-scattering (voxel_mesh.frag ile %100 uyumlu!)

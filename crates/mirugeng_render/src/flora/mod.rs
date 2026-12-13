@@ -229,25 +229,27 @@ pub(super) fn try_load_sprite(filename: &str) -> Option<SpriteImage> {
 
 pub(super) fn fox_limb_wind(_cidx: u8, x: f32, y: f32, z: f32) -> f32 {
     if y < 0.24 {
+        let w = ((0.24 - y) / 0.24).clamp(0.0, 1.0);
         if (x > 0.0) == (z > 0.0) {
-            1.0
+            w
         } else {
-            -1.0
+            -w
         }
     } else if z < -0.22 {
-        0.5
+        let tw = ((-z - 0.22) / 0.30).clamp(0.0, 1.0);
+        0.5 * tw
     } else {
         0.0
     }
 }
 
 pub(super) fn rabbit_limb_wind(_cidx: u8, _x: f32, y: f32, z: f32) -> f32 {
-    if y >= 0.36 {
-        1.0
+    if y >= 0.35 {
+        ((y - 0.35) / 0.20).clamp(0.0, 1.0)
     } else if y < 0.12 && z > 0.04 {
-        1.0
+        ((0.12 - y) / 0.12).clamp(0.0, 1.0)
     } else if y < 0.12 && z < -0.02 {
-        -1.0
+        -((0.12 - y) / 0.12).clamp(0.0, 1.0)
     } else {
         0.0
     }

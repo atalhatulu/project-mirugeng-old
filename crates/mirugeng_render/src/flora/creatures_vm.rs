@@ -27,14 +27,14 @@ pub(super) fn append_creatures_and_viewmodel(
         let wing = [1.0, 1.0, 1.0];
         let spot = [0.16, 0.14, 0.18];
         add_voxel_box(verts, idxs, base_v, 0.0, 0.0, 0.018, 0.075, 0.04, 0.07, 0.0, 0.0, -1.0, -1.0, body, 0.0);
-        // Üst kanatlar (x = ±0.095, wind = 1.0 -> omuzdan hızlı çırpma)
-        add_voxel_box(verts, idxs, base_v, 0.095, 0.035, 0.070, 0.060, 0.050, 0.064, 1.0, 1.0, -1.0, -1.0, wing, 1.0);
-        add_voxel_box(verts, idxs, base_v, -0.095, 0.035, 0.070, 0.060, 0.050, 0.064, 1.0, 1.0, -1.0, -1.0, wing, 1.0);
-        // Alt kanatlar + koyu desen benekleri
-        add_voxel_box(verts, idxs, base_v, 0.072, -0.045, 0.048, 0.045, 0.048, 0.060, 1.0, 1.0, -1.0, -1.0, wing, 1.0);
-        add_voxel_box(verts, idxs, base_v, -0.072, -0.045, 0.048, 0.045, 0.048, 0.060, 1.0, 1.0, -1.0, -1.0, wing, 1.0);
-        add_voxel_box(verts, idxs, base_v, 0.115, 0.045, 0.022, 0.022, 0.052, 0.066, 1.0, 1.0, -1.0, -1.0, spot, 0.0);
-        add_voxel_box(verts, idxs, base_v, -0.115, 0.045, 0.022, 0.022, 0.052, 0.066, 1.0, 1.0, -1.0, -1.0, spot, 0.0);
+        // Üst kanatlar (iç kenar gövdeye ±0.016'da bitişik, wind = 1.0 -> omuzdan hızlı çırpma)
+        add_voxel_box(verts, idxs, base_v, 0.078, 0.035, 0.062, 0.060, 0.050, 0.064, 1.0, 1.0, -1.0, -1.0, wing, 1.0);
+        add_voxel_box(verts, idxs, base_v, -0.078, 0.035, 0.062, 0.060, 0.050, 0.064, 1.0, 1.0, -1.0, -1.0, wing, 1.0);
+        // Alt kanatlar + koyu desen benekleri (gövdeye bitişik)
+        add_voxel_box(verts, idxs, base_v, 0.058, -0.045, 0.044, 0.045, 0.048, 0.060, 1.0, 1.0, -1.0, -1.0, wing, 1.0);
+        add_voxel_box(verts, idxs, base_v, -0.058, -0.045, 0.044, 0.045, 0.048, 0.060, 1.0, 1.0, -1.0, -1.0, wing, 1.0);
+        add_voxel_box(verts, idxs, base_v, 0.098, 0.045, 0.022, 0.022, 0.052, 0.066, 1.0, 1.0, -1.0, -1.0, spot, 0.0);
+        add_voxel_box(verts, idxs, base_v, -0.098, 0.045, 0.022, 0.022, 0.052, 0.066, 1.0, 1.0, -1.0, -1.0, spot, 0.0);
         finish_species(ranges, SPECIES_BUTTERFLY, vs, is, idxs);
     }
 
@@ -121,11 +121,11 @@ pub(super) fn append_creatures_and_viewmodel(
             // Gür kuyruk + beyaz uç (wind = 0.5 -> yatay kuyruk sallama)
             add_voxel_box(verts, idxs, base_v, 0.0, -0.38, 0.075, 0.16, 0.28, 0.42, 0.5, 0.5, -6.0, -6.0, orange, 1.0);
             add_voxel_box(verts, idxs, base_v, 0.0, -0.56, 0.068, 0.085, 0.30, 0.42, 0.5, 0.5, -6.0, -6.0, cream, 0.0);
-            // 4 bacak (çapraz faz: wind = 1.0 ve -1.0)
-            add_voxel_box(verts, idxs, base_v, 0.09, 0.18, 0.042, 0.042, 0.0, 0.24, 1.0, 1.0, -6.0, -6.0, dark, 0.0);
-            add_voxel_box(verts, idxs, base_v, -0.09, -0.18, 0.042, 0.042, 0.0, 0.24, 1.0, 1.0, -6.0, -6.0, dark, 0.0);
-            add_voxel_box(verts, idxs, base_v, -0.09, 0.18, 0.042, 0.042, 0.0, 0.24, -1.0, -1.0, -6.0, -6.0, dark, 0.0);
-            add_voxel_box(verts, idxs, base_v, 0.09, -0.18, 0.042, 0.042, 0.0, 0.24, -1.0, -1.0, -6.0, -6.0, dark, 0.0);
+            // 4 bacak (çapraz faz: ayak ucu ±1.0, kalça 0.0 -> sıfır kopma)
+            add_voxel_box(verts, idxs, base_v, 0.09, 0.18, 0.042, 0.042, 0.0, 0.24, 1.0, 0.0, -6.0, -6.0, dark, 0.0);
+            add_voxel_box(verts, idxs, base_v, -0.09, -0.18, 0.042, 0.042, 0.0, 0.24, 1.0, 0.0, -6.0, -6.0, dark, 0.0);
+            add_voxel_box(verts, idxs, base_v, -0.09, 0.18, 0.042, 0.042, 0.0, 0.24, -1.0, 0.0, -6.0, -6.0, dark, 0.0);
+            add_voxel_box(verts, idxs, base_v, 0.09, -0.18, 0.042, 0.042, 0.0, 0.24, -1.0, 0.0, -6.0, -6.0, dark, 0.0);
         }
         finish_species(ranges, SPECIES_FOX, vs, is, idxs);
     }
@@ -163,9 +163,9 @@ pub(super) fn append_creatures_and_viewmodel(
         let cream = [0.92, 0.86, 0.76];
         let antler = [0.82, 0.76, 0.64];
         let dark = [0.14, 0.11, 0.10];
-        // Gövde + açık renk karın & kuyruk
+        // Gövde + açık renk karın & kuyruk (kuyruk dibi 0.0, ucu 0.35 -> kopmaz)
         add_voxel_box(verts, idxs, base_v, 0.0, 0.0, 0.19, 0.44, 0.56, 0.94, 0.0, 0.0, -6.0, -6.0, coat, 1.0);
-        add_voxel_box(verts, idxs, base_v, 0.0, -0.46, 0.07, 0.07, 0.74, 0.90, 0.5, 0.5, -6.0, -6.0, cream, 0.0);
+        add_voxel_box(verts, idxs, base_v, 0.0, -0.46, 0.07, 0.07, 0.74, 0.90, 0.0, 0.35, -6.0, -6.0, cream, 0.0);
         // Boyun + kafa + burun + gözler
         add_voxel_box(verts, idxs, base_v, 0.0, 0.36, 0.105, 0.125, 0.86, 1.24, 0.0, 0.0, -6.0, -6.0, coat, 1.0);
         add_voxel_box(verts, idxs, base_v, 0.0, 0.48, 0.115, 0.165, 1.12, 1.34, 0.0, 0.0, -6.0, -6.0, coat, 1.0);
@@ -179,11 +179,11 @@ pub(super) fn append_creatures_and_viewmodel(
         add_voxel_box(verts, idxs, base_v, -0.17, 0.45, 0.075, 0.022, 1.48, 1.54, 0.0, 0.0, -6.0, -6.0, antler, 0.0);
         add_voxel_box(verts, idxs, base_v, 0.22, 0.45, 0.022, 0.022, 1.54, 1.72, 0.0, 0.0, -6.0, -6.0, antler, 0.0);
         add_voxel_box(verts, idxs, base_v, -0.22, 0.45, 0.022, 0.022, 1.54, 1.72, 0.0, 0.0, -6.0, -6.0, antler, 0.0);
-        // 4 ince bacak (çapraz faz)
-        add_voxel_box(verts, idxs, base_v, 0.12, 0.28, 0.048, 0.048, 0.0, 0.58, 1.0, 1.0, -6.0, -6.0, coat, 1.0);
-        add_voxel_box(verts, idxs, base_v, -0.12, -0.28, 0.048, 0.048, 0.0, 0.58, 1.0, 1.0, -6.0, -6.0, coat, 1.0);
-        add_voxel_box(verts, idxs, base_v, -0.12, 0.28, 0.048, 0.048, 0.0, 0.58, -1.0, -1.0, -6.0, -6.0, coat, 1.0);
-        add_voxel_box(verts, idxs, base_v, 0.12, -0.28, 0.048, 0.048, 0.0, 0.58, -1.0, -1.0, -6.0, -6.0, coat, 1.0);
+        // 4 ince bacak (ayak ucu ±1.0, kalça 0.0 -> sıfır kopma)
+        add_voxel_box(verts, idxs, base_v, 0.12, 0.28, 0.048, 0.048, 0.0, 0.58, 1.0, 0.0, -6.0, -6.0, coat, 1.0);
+        add_voxel_box(verts, idxs, base_v, -0.12, -0.28, 0.048, 0.048, 0.0, 0.58, 1.0, 0.0, -6.0, -6.0, coat, 1.0);
+        add_voxel_box(verts, idxs, base_v, -0.12, 0.28, 0.048, 0.048, 0.0, 0.58, -1.0, 0.0, -6.0, -6.0, coat, 1.0);
+        add_voxel_box(verts, idxs, base_v, 0.12, -0.28, 0.048, 0.048, 0.0, 0.58, -1.0, 0.0, -6.0, -6.0, coat, 1.0);
         finish_species(ranges, SPECIES_DEER, vs, is, idxs);
     }
 

@@ -166,6 +166,7 @@ void main() {
 
     float inst_rnd = hash_inst(uint(gl_InstanceIndex) ^ 0x9E37u);
     float eff_scale = abs(inst_pos_scale.w);
+    float is_moving = (inst_pos_scale.w >= 0.0) ? 1.0 : 0.0;
     vec3 local = in_pos_wind.xyz * eff_scale;
 
     vec3 world_base = scene.cam_pos_time.xyz + base_rel;
@@ -198,7 +199,7 @@ void main() {
         n_loc.y = nx_s * sa + n_loc.y * ca;
     } else if (is_butterfly && in_pos_wind.w > 0.5) {
         float sgn = (in_pos_wind.x >= 0.0) ? 1.0 : -1.0;
-        float pivot_x = sgn * 0.03 * eff_scale;
+        float pivot_x = sgn * 0.018 * eff_scale;
         float pivot_y = 0.055 * eff_scale;
         float flap_ang = sin(time * 22.0 + inst_rnd * 25.0) * 0.72;
         float ca = cos(flap_ang);
@@ -211,33 +212,36 @@ void main() {
         n_loc.x = (nx_s * ca - n_loc.y * sa) * sgn;
         n_loc.y = nx_s * sa + n_loc.y * ca;
     } else if (is_hopper) {
-        // Tavşan: kulak kıpırtısı ve pati salınımı (zıplama yayı CPU AI'dan gelir)
+        // Tavşan: kulak kıpırtısı (her zaman hafif) + hareketliyken kademeli pati salınımı
         float ph = time * (7.5 + 2.0 * inst_rnd) + inst_rnd * 17.0;
-        if (in_pos_wind.w > 0.5) {
-            local.z += sin(ph) * 0.025 * eff_scale;
-        } else if (in_pos_wind.w < -0.5) {
-            local.z -= sin(ph) * 0.035 * eff_scale;
+        float w = in_pos_wind.w;
+        if (in_pos_wind.y >= 0.34 && w > 0.01) {
+            local.z += sin(ph * 0.7) * 0.022 * w * (0.35 + 0.65 * is_moving) * eff_scale;
+        } else if (abs(w) > 0.01) {
+            local.z += sin(ph) * 0.032 * w * is_moving * eff_scale;
         } else {
-            local.y += sin(ph * 0.5) * 0.006 * eff_scale;
+            local.y += sin(ph * 0.5) * 0.005 * (0.3 + 0.7 * is_moving) * eff_scale;
         }
     } else if (is_quadruped) {
-        // Tilki / Geyik: çapraz bacak yürüyüş salınımı + kuyruk sallama
+        // Tilki / Geyik: kalçadan ayağa kademeli bacak salınımı (dururken 0) + kuyruk sallama
         float ph = time * (6.2 + 1.8 * inst_rnd) + inst_rnd * 23.0;
-        if (abs(in_pos_wind.w) > 0.8) {
-            float leg_sgn = (in_pos_wind.w > 0.0) ? 1.0 : -1.0;
-            float hip_h = max(0.24, local.y + 0.01);
-            float swing = clamp(1.0 - local.y / (hip_h * 1.65), 0.0, 1.0);
-            local.z += sin(ph) * leg_sgn * 0.095 * swing * eff_scale;
-        } else if (in_pos_wind.w > 0.3 && in_pos_wind.w < 0.7) {
-            local.x += sin(time * (4.8 + 1.4 * inst_rnd) + inst_rnd * 19.0) * 0.065 * eff_scale;
+        float w = in_pos_wind.w;
+        if (in_pos_wind.z < -0.22 && w > 0.01 && w < 0.65) {
+            local.x += sin(time * (4.2 + 1.4 * inst_rnd) + inst_rnd * 19.0) * 0.055 * w * (0.45 + 0.55 * is_moving) * eff_scale;
+        } else if (abs(w) > 0.01) {
+            local.z += sin(ph) * w * 0.095 * is_moving * eff_scale;
         } else {
-            local.y += abs(sin(ph)) * 0.012 * eff_scale;
+            local.y += abs(sin(ph)) * 0.010 * is_moving * eff_scale;
         }
     } else if (is_swimmer) {
-        // Ördek: su yüzeyinde yumuşak salınım
+        // Ördek: su yüzeyinde yumuşak salınım + kanat/kuyruk kıpırtısı
         float ph = time * (2.6 + 0.8 * inst_rnd) + inst_rnd * 19.0;
-        local.y += sin(ph) * 0.024 * eff_scale;
-        local.x += sin(ph * 0.5) * 0.012 * eff_scale;
+        local.y += sin(ph) * 0.022 * eff_scale;
+        local.x += sin(ph * 0.5) * 0.010 * eff_scale;
+        if (in_pos_wind.w > 0.2) {
+            local.y += sin(ph * 2.1) * 0.014 * in_pos_wind.w * (0.3 + 0.7 * is_moving) * eff_scale;
+            local.x += sin(ph * 1.4) * 0.010 * in_pos_wind.w * eff_scale;
+        }
     }
 
     vec3 rot_p;
@@ -287,10 +291,10 @@ void main() {
         base_rel.y += sin(time * 1.70 + inst_rnd * 19.0) * 0.42;
         firefly_pulse = pow(0.5 + 0.5 * sin(time * (2.6 + 2.2 * inst_rnd) + inst_rnd * 43.0), 1.6);
     } else if (is_butterfly) {
-        // Kelebek (tag -1.0): çiçek çevresinde süzülme
-        base_rel.x += sin(time * 1.25 + inst_rnd * 19.0) * 0.75;
-        base_rel.z += cos(time * 1.05 + inst_rnd * 23.0) * 0.75;
-        base_rel.y += sin(time * 2.30 + inst_rnd * 11.0) * 0.24;
+        // Kelebek (tag -1.0): CPU hitbox ile uyumlu ince süzülme
+        base_rel.x += sin(time * 1.35 + inst_rnd * 19.0) * 0.09;
+        base_rel.z += cos(time * 1.15 + inst_rnd * 23.0) * 0.09;
+        base_rel.y += sin(time * 2.40 + inst_rnd * 11.0) * 0.06;
     }
 
     vec3 rel_pos = base_rel + rot_p;

@@ -574,11 +574,16 @@ impl MirugengApp {
             }
         }
 
-        let creatures_dirty = if self.start_screen.is_none() && eye_f64.y < 1550.0 {
-            self.creatures.update(dt, eye_f64, self.seed)
-        } else {
-            false
-        };
+        let creatures_dirty =
+            if self.start_screen.is_none() && self.creatures_enabled && eye_f64.y < 1550.0 {
+                let world_ref = &self.world;
+                let inv_ref = &self.inventory;
+                self.creatures.update_with_solid(dt, eye_f64, self.seed, |p| {
+                    world_ref.is_solid_at_f64(p) || inv_ref.is_solid_at(p.as_vec3())
+                })
+            } else {
+                false
+            };
 
         let was_tree_moving = self.trees.has_active_motion();
         let landed_impacts = if self.start_screen.is_none() {

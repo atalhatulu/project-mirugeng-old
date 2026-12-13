@@ -101,14 +101,12 @@ impl RenderDebugConfig {
         if (SPECIES_TREE_BASE..SPECIES_PROP_BASE).contains(&sp)
             || matches!(
                 sp,
-                SPECIES_PINE | SPECIES_OAK | SPECIES_JUNGLE | SPECIES_DISTANT_TREE | SPECIES_DISTANT_PINE
+                SPECIES_PINE | SPECIES_OAK | SPECIES_DISTANT_TREE | SPECIES_DISTANT_PINE
             )
         {
             return self.trees_enabled;
         }
-        if (SPECIES_PROP_BASE..SPECIES_OBJ_BASE).contains(&sp)
-            || matches!(sp, SPECIES_CACTUS | SPECIES_BOULDER)
-        {
+        if (SPECIES_PROP_BASE..SPECIES_OBJ_BASE).contains(&sp) || sp == SPECIES_BOULDER {
             return self.props_enabled;
         }
         if matches!(
@@ -116,6 +114,8 @@ impl RenderDebugConfig {
             SPECIES_BIRD
                 | SPECIES_FISH
                 | SPECIES_FIREFLY
+                | SPECIES_JUNGLE
+                | SPECIES_CACTUS
                 | SPECIES_BUTTERFLY
                 | SPECIES_RABBIT
                 | SPECIES_FOX

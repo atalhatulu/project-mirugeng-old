@@ -8,7 +8,27 @@ use mirugeng_render::flora::{
     FloraInstance, FLORA_SPECIES_COUNT, SPECIES_BUTTERFLY, SPECIES_DEER, SPECIES_DUCK,
     SPECIES_FOX, SPECIES_RABBIT,
 };
-use mirugeng_voxel::{is_water_test_scene, sample_landscape_height_m, LANDSCAPE_WATER_Y_M};
+use mirugeng_voxel::biome_gen::{classify_biome, BiomeId};
+use mirugeng_voxel::terrain_noise::sample_local_water_y_m;
+use mirugeng_voxel::{
+    is_water_test_scene, sample_landscape_height_m, sample_planet_climate, MICRO_VOXEL_M,
+};
+
+#[inline]
+fn quantize_ground_y(h: f64) -> f64 {
+    let step = MICRO_VOXEL_M as f64;
+    (h / step).floor() * step
+}
+
+#[inline]
+fn biome_allows_creature(biome: BiomeId, kind: CreatureKind) -> bool {
+    match biome {
+        BiomeId::Volcanic => false,
+        BiomeId::Desert | BiomeId::Badlands => matches!(kind, CreatureKind::Fox | CreatureKind::Rabbit),
+        BiomeId::Tundra => !matches!(kind, CreatureKind::Butterfly),
+        _ => true,
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CreatureKind {
@@ -78,7 +98,7 @@ impl CreatureKind {
         }
     }
 
-    const fn hit_radius(self) -> f64 {
+    pub const fn hit_radius(self) -> f64 {
         match self {
             Self::Butterfly => 0.45,
             Self::Rabbit => 0.55,
@@ -88,7 +108,7 @@ impl CreatureKind {
         }
     }
 
-    const fn hit_height_offset(self) -> f64 {
+    pub const fn hit_height_offset(self) -> f64 {
         match self {
             Self::Butterfly => 0.10,
             Self::Rabbit => 0.32,
@@ -115,6 +135,7 @@ pub struct Creature {
     pub hp: u8,
     pub max_hp: u8,
     pub knockback: Vec3,
+    pub avoid_timer: f32,
 }
 
 pub struct CreatureSystem {
@@ -211,7 +232,6 @@ impl CreatureSystem {
         let diorama = is_water_test_scene(seed);
         let min_r = if diorama { 4.0 } else { 7.0 };
         let max_r = if diorama { 26.0 } else { 52.0 };
-        let water_y = LANDSCAPE_WATER_Y_M as f64;
 
         for _ in 0..24 {
             let ang = self.next_f32() * std::f32::consts::TAU;
@@ -222,7 +242,17 @@ impl CreatureSystem {
                 wx = wx.clamp(-27.0, 27.0);
                 wz = wz.clamp(-27.0, 27.0);
             }
-            let h = sample_landscape_height_m(wx as f32, wz as f32, seed) as f64;
+            let h_raw = sample_landscape_height_m(wx as f32, wz as f32, seed);
+            let water_y = sample_local_water_y_m(wx as f32, wz as f32, seed) as f64;
+            let h = quantize_ground_y(h_raw as f64);
+            if !diorama {
+                let (abs_lat, temp, moist, _raw_lat) =
+                    sample_planet_climate(wx as f32, wz as f32, h_raw, seed);
+                let biome = classify_biome(abs_lat, temp, moist);
+                if !biome_allows_creature(biome, kind) {
+                    continue;
+                }
+            }
             let ok = if kind.is_aquatic() {
                 h < water_y - 0.25
             } else if kind.is_flying() {
@@ -271,6 +301,7 @@ impl CreatureSystem {
                 hp: max_hp,
                 max_hp,
                 knockback: Vec3::ZERO,
+                avoid_timer: 0.0,
             });
         }
         None
@@ -299,7 +330,19 @@ impl CreatureSystem {
     }
 
     /// Her karede canlıları hareket ettirir, arazi/su yüzeyine oturtur ve uzaklaşanları yeniler.
+    #[cfg(test)]
     pub fn update(&mut self, dt: f32, player_pos: DVec3, seed: u64) -> bool {
+        self.update_with_solid(dt, player_pos, seed, |_| false)
+    }
+
+    /// Voksel ve yerleştirilen yapı çarpışmasıyla canlıları günceller.
+    pub fn update_with_solid<F: Fn(DVec3) -> bool>(
+        &mut self,
+        dt: f32,
+        player_pos: DVec3,
+        seed: u64,
+        is_solid: F,
+    ) -> bool {
         let dt = dt.clamp(0.0, 0.08);
         if dt <= 0.0 {
             return false;
@@ -310,25 +353,33 @@ impl CreatureSystem {
         }
 
         let diorama = is_water_test_scene(seed);
-        let water_y = LANDSCAPE_WATER_Y_M as f64;
         let recycle_dist2 = if diorama { 90.0 * 90.0 } else { 72.0 * 72.0 };
         let mut to_respawn: Vec<usize> = Vec::new();
 
         for idx in 0..self.creatures.len() {
             let mut c = self.creatures[idx].clone();
             let dx_p = c.pos.x - player_pos.x;
+            let dy_p = c.pos.y - player_pos.y;
             let dz_p = c.pos.z - player_pos.z;
             let dist_p2 = dx_p * dx_p + dz_p * dz_p;
+            let dist_p3_sq = dist_p2 + dy_p * dy_p;
             if dist_p2 > recycle_dist2 {
                 to_respawn.push(idx);
                 continue;
             }
 
+            if c.avoid_timer > 0.0 {
+                c.avoid_timer = (c.avoid_timer - dt).max(0.0);
+            }
+
             let flee_r = c.kind.flee_radius();
-            if dist_p2 < flee_r * flee_r && dist_p2 > 0.01 {
+            if dist_p3_sq < flee_r * flee_r && dist_p2 > 0.01 {
                 c.fleeing = true;
                 c.moving = true;
-                c.target_yaw = (dx_p as f32).atan2(dz_p as f32);
+                // Kıyı/duvar kaçınma manevrası sırasında dönüş açısını ezme (deadlock önleme)
+                if c.avoid_timer <= 0.0 {
+                    c.target_yaw = (dx_p as f32).atan2(dz_p as f32);
+                }
                 c.state_timer = 1.6 + self.next_f32() * 1.4;
             } else {
                 c.state_timer -= dt;
@@ -361,6 +412,7 @@ impl CreatureSystem {
             let turn_rate = if c.fleeing { 7.5 } else { 3.2 };
             c.yaw += diff * (turn_rate * dt).min(1.0);
 
+            let kb_airborne = c.knockback.y.abs() > 0.05;
             if c.moving {
                 let speed = c.kind.base_speed() * if c.fleeing { 2.05 } else { 1.0 };
                 let step_x = (c.yaw.sin() * speed * dt) as f64;
@@ -369,40 +421,54 @@ impl CreatureSystem {
                 let mut nz = c.pos.z + step_z;
                 if diorama && (nx.abs() > 27.5 || nz.abs() > 27.5) {
                     c.target_yaw += std::f32::consts::PI * 0.85;
+                    c.avoid_timer = 0.65;
                     nx = nx.clamp(-27.5, 27.5);
                     nz = nz.clamp(-27.5, 27.5);
                 }
-                let next_h = sample_landscape_height_m(nx as f32, nz as f32, seed) as f64;
-                let valid_surface = if c.kind.is_aquatic() {
-                    next_h < water_y - 0.22
+                let next_h = quantize_ground_y(sample_landscape_height_m(nx as f32, nz as f32, seed) as f64);
+                let next_water_y = sample_local_water_y_m(nx as f32, nz as f32, seed) as f64;
+                let cur_h = quantize_ground_y(sample_landscape_height_m(c.pos.x as f32, c.pos.z as f32, seed) as f64);
+                let cur_water_y = sample_local_water_y_m(c.pos.x as f32, c.pos.z as f32, seed) as f64;
+
+                let blocked_by_solid = !c.kind.is_flying()
+                    && is_solid(DVec3::new(nx, next_h + 0.35, nz));
+
+                let valid_surface = if blocked_by_solid {
+                    false
+                } else if c.kind.is_aquatic() {
+                    next_h < next_water_y - 0.22 || (cur_h >= cur_water_y - 0.22 && next_h < cur_h)
                 } else if c.kind.is_flying() {
-                    true
+                    !is_solid(DVec3::new(nx, c.pos.y, nz))
                 } else {
-                    let cur_h = sample_landscape_height_m(c.pos.x as f32, c.pos.z as f32, seed) as f64;
-                    next_h >= water_y + 0.25 && (next_h - cur_h).abs() < 0.75
+                    let normal_ok = next_h >= next_water_y + 0.25 && (next_h - cur_h).abs() < 0.75;
+                    let recover_from_water = cur_h < cur_water_y + 0.25 && next_h > cur_h;
+                    normal_ok || recover_from_water
                 };
 
                 if valid_surface {
                     c.pos.x = nx;
                     c.pos.z = nz;
-                    if c.kind == CreatureKind::Rabbit {
-                        c.hop_phase += dt * if c.fleeing { 12.5 } else { 8.0 };
-                        let hop_y = (c.hop_phase.sin().max(0.0) * if c.fleeing { 0.42 } else { 0.28 }) as f64;
-                        c.pos.y = next_h + hop_y;
-                    } else if c.kind.is_aquatic() {
-                        c.pos.y = water_y - 0.04;
-                    } else if c.kind.is_flying() {
-                        let target_y = next_h.max(water_y) + c.fly_alt as f64;
-                        c.pos.y += (target_y - c.pos.y) * (2.2 * dt as f64).min(1.0);
-                    } else {
-                        c.pos.y = next_h;
+                    if !kb_airborne {
+                        if c.kind == CreatureKind::Rabbit {
+                            c.hop_phase += dt * if c.fleeing { 12.5 } else { 8.0 };
+                            let hop_y = (c.hop_phase.sin().max(0.0) * if c.fleeing { 0.42 } else { 0.28 }) as f64;
+                            c.pos.y = next_h + hop_y;
+                        } else if c.kind.is_aquatic() {
+                            c.pos.y = next_water_y - 0.04;
+                        } else if c.kind.is_flying() {
+                            let target_y = next_h.max(next_water_y) + c.fly_alt as f64;
+                            c.pos.y += (target_y - c.pos.y) * (2.2 * dt as f64).min(1.0);
+                        } else {
+                            c.pos.y = next_h;
+                        }
                     }
                 } else {
-                    // Su/kara sınırına veya dik uçuruma gelince geri dön
+                    // Su/kara sınırına, duvara veya dik uçuruma gelince dön ve kısa süre bu yönü koru
                     c.target_yaw += std::f32::consts::PI * (0.65 + 0.4 * self.next_f32());
+                    c.avoid_timer = 0.75;
                 }
-            } else if c.kind == CreatureKind::Rabbit {
-                let h = sample_landscape_height_m(c.pos.x as f32, c.pos.z as f32, seed) as f64;
+            } else if c.kind == CreatureKind::Rabbit && !kb_airborne {
+                let h = quantize_ground_y(sample_landscape_height_m(c.pos.x as f32, c.pos.z as f32, seed) as f64);
                 c.pos.y += (h - c.pos.y) * (10.0 * dt as f64).min(1.0);
             }
 
@@ -414,10 +480,16 @@ impl CreatureSystem {
                     nx = nx.clamp(-27.5, 27.5);
                     nz = nz.clamp(-27.5, 27.5);
                 }
-                c.pos.x = nx;
-                c.pos.z = nz;
+                let g = quantize_ground_y(sample_landscape_height_m(nx as f32, nz as f32, seed) as f64);
+                let kb_blocked = !c.kind.is_flying() && is_solid(DVec3::new(nx, g + 0.35, nz));
+                if !kb_blocked {
+                    c.pos.x = nx;
+                    c.pos.z = nz;
+                } else {
+                    c.knockback.x = 0.0;
+                    c.knockback.z = 0.0;
+                }
                 if !c.kind.is_aquatic() && !c.kind.is_flying() {
-                    let g = sample_landscape_height_m(nx as f32, nz as f32, seed) as f64;
                     c.pos.y = (c.pos.y + (c.knockback.y * dt) as f64).max(g);
                 }
                 let damp = (1.0 - 7.5 * dt).max(0.0);
@@ -526,9 +598,14 @@ impl CreatureSystem {
     ) {
         for c in &self.creatures {
             let rel = c.pos - anchor;
+            let gpu_scale = if c.moving || c.knockback.length_squared() > 0.05 {
+                c.scale
+            } else {
+                -c.scale
+            };
             lists[c.kind.species_idx()].push(FloraInstance {
-                pos_scale: [rel.x as f32, c.pos.y as f32, rel.z as f32, c.scale],
-                rot_color: [c.yaw, c.tint[0], c.tint[1], c.tint[2]],
+                pos_scale: [rel.x as f32, c.pos.y as f32, rel.z as f32, gpu_scale],
+                rot_color: [-c.yaw, c.tint[0], c.tint[1], c.tint[2]],
             });
         }
     }
@@ -537,6 +614,7 @@ impl CreatureSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mirugeng_voxel::LANDSCAPE_WATER_Y_M;
 
     #[test]
     fn test_creatures_spawn_ground_and_flee_from_player() {

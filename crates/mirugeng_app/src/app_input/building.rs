@@ -127,31 +127,26 @@ impl MirugengApp {
 
         const HARVEST_REACH_M: f32 = 3.6;
 
-        // 1. Canlılar (3.6 m)
-        if let Some((c_idx, _, _)) = self.creatures.raycast_creature(eye, fwd, HARVEST_REACH_M) {
-            if let Some(c) = self.creatures.creatures.get(c_idx) {
-                let r = match c.kind {
-                    crate::creatures::CreatureKind::Butterfly => 0.45,
-                    crate::creatures::CreatureKind::Rabbit
-                    | crate::creatures::CreatureKind::Duck => 0.58,
-                    crate::creatures::CreatureKind::Fox => 0.82,
-                    crate::creatures::CreatureKind::Deer => 1.15,
-                } * c.scale;
-                let h = match c.kind {
-                    crate::creatures::CreatureKind::Butterfly => 0.40,
-                    crate::creatures::CreatureKind::Rabbit
-                    | crate::creatures::CreatureKind::Duck => 0.55,
-                    crate::creatures::CreatureKind::Fox => 0.72,
-                    crate::creatures::CreatureKind::Deer => 1.25,
-                } * c.scale;
-                let center = glam::DVec3::new(c.pos.x, c.pos.y + h as f64 * 0.75, c.pos.z);
-                return Some((
-                    center,
-                    glam::Vec3::new(r, h, r),
-                    5.0,
-                    format!("{} {}/{}", c.kind.label_tr(), c.hp, c.max_hp),
-                    HUD_RED,
-                ));
+        // 1. Avlanabilir canlılar (3.6 m — raycast hitbox ile %100 eşleştirilmiş kutu)
+        if self.creatures_enabled {
+            if let Some((c_idx, _, _)) = self.creatures.raycast_creature(eye, fwd, HARVEST_REACH_M) {
+                if let Some(c) = self
+                    .creatures
+                    .creatures
+                    .get(c_idx)
+                    .filter(|c| c.kind != crate::creatures::CreatureKind::Butterfly)
+                {
+                    let r = (c.kind.hit_radius() as f32) * c.scale;
+                    let cy_off = c.kind.hit_height_offset() * c.scale as f64;
+                    let center = glam::DVec3::new(c.pos.x, c.pos.y + cy_off, c.pos.z);
+                    return Some((
+                        center,
+                        glam::Vec3::new(r, r, r),
+                        5.0,
+                        format!("{} {}/{}", c.kind.label_tr(), c.hp, c.max_hp),
+                        HUD_RED,
+                    ));
+                }
             }
         }
 
