@@ -429,7 +429,7 @@ void main() {
         if (do_mid) {
             if (!hit_mid) continue;
             float march_len = min(t1_mid - t0_mid, 6800.0);
-            int steps = (mode >= 3) ? 12 : ((mode == 2) ? 10 : 7);
+            int steps = (mode >= 3) ? 18 : ((mode == 2) ? 14 : 10);
             float base_dt = march_len / float(steps);
             for (int i = 0; i < steps; ++i) {
                 if (transmittance < 0.02) break;
@@ -469,8 +469,8 @@ void main() {
         } else {
             if (!hit_lo) continue;
             float march_len = min(t1_lo - t0_lo, 2200.0);
-            int max_steps = (mode >= 3) ? 52 : ((mode == 2) ? 32 : 18);
-            int steps = max(10, int(ceil(float(max_steps) * clamp(march_len / 1350.0, 0.45, 1.0))));
+            int max_steps = (mode >= 3) ? 64 : ((mode == 2) ? 44 : 28);
+            int steps = max(14, int(ceil(float(max_steps) * clamp(march_len / 1350.0, 0.50, 1.0))));
             float base_dt = march_len / float(steps);
             bool fine_det = (mode >= 3);
             for (int i = 0; i < steps; ++i) {

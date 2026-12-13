@@ -202,8 +202,15 @@ void main() {
     vec2 ts = pc.texel_fxaa.xy;
 
     if (mode == 4) {
-        // Ön-çarpımlı (premultiplied) HDR bulut tamponunu doğrudan ONE + ONE_MINUS_SRC_ALPHA ile harmanla
-        vec4 c = texture(src_tex, v_uv);
+        // Ön-çarpımlı (premultiplied) HDR bulut tamponunu 5-örnekli tent filtresiyle yumuşatarak harmanla
+        // (yarım çözünürlüklü IGN dither tarak/çizgi desenini ortadan kaldırır)
+        vec4 c0 = texture(src_tex, v_uv);
+        vec2 off = ts * 0.55;
+        vec4 c1 = texture(src_tex, v_uv + vec2(-off.x, -off.y));
+        vec4 c2 = texture(src_tex, v_uv + vec2( off.x, -off.y));
+        vec4 c3 = texture(src_tex, v_uv + vec2(-off.x,  off.y));
+        vec4 c4 = texture(src_tex, v_uv + vec2( off.x,  off.y));
+        vec4 c = c0 * 0.40 + (c1 + c2 + c3 + c4) * 0.15;
         if (c.a < 0.002) {
             discard;
         }

@@ -253,22 +253,20 @@ float sample_cascade_pcf(int ci, vec3 world_pos, vec3 normal, vec3 light_dir, fl
         return texture(shadow_map, vec4(uv, float(ci), depth));
     }
 
-    float texel = scene.shadow_params.w * ((ci == 0) ? 1.15 : 1.35);
-    float ang = bayer4x4_lod(ivec2(gl_FragCoord.xy)) * 6.2831853;
-    float ca = cos(ang);
-    float sa = sin(ang);
-    mat2 pcf_rot = mat2(ca, -sa, sa, ca);
-    const vec2 ROT_OFF[4] = vec2[4](
-        vec2(-0.70, -0.30),
-        vec2( 0.70,  0.30),
-        vec2(-0.30,  0.70),
-        vec2( 0.30, -0.70)
-    );
-    float sum = texture(shadow_map, vec4(uv, float(ci), depth));
-    for (int k = 0; k < 4; ++k) {
-        sum += texture(shadow_map, vec4(uv + (pcf_rot * ROT_OFF[k]) * texel, float(ci), depth));
-    }
-    return sum * 0.2;
+    // Sabit 3x3 (9-tap) tent ağırlıklı donanım PCF: ekran koordinatlı Bayer dönüşünü kaldırarak
+    // kamera/güneş hareketinde gölge kenar titremesini (shimmer) ortadan kaldırır.
+    float texel = scene.shadow_params.w * ((ci == 0) ? 1.05 : 1.25);
+    float sum = 0.0;
+    sum += texture(shadow_map, vec4(uv + vec2(-texel, -texel), float(ci), depth)) * 1.0;
+    sum += texture(shadow_map, vec4(uv + vec2(   0.0, -texel), float(ci), depth)) * 2.0;
+    sum += texture(shadow_map, vec4(uv + vec2( texel, -texel), float(ci), depth)) * 1.0;
+    sum += texture(shadow_map, vec4(uv + vec2(-texel,    0.0), float(ci), depth)) * 2.0;
+    sum += texture(shadow_map, vec4(uv,                        float(ci), depth)) * 4.0;
+    sum += texture(shadow_map, vec4(uv + vec2( texel,    0.0), float(ci), depth)) * 2.0;
+    sum += texture(shadow_map, vec4(uv + vec2(-texel,  texel), float(ci), depth)) * 1.0;
+    sum += texture(shadow_map, vec4(uv + vec2(   0.0,  texel), float(ci), depth)) * 2.0;
+    sum += texture(shadow_map, vec4(uv + vec2( texel,  texel), float(ci), depth)) * 1.0;
+    return sum * (1.0 / 16.0);
 }
 
 float compute_csm_shadow(vec3 world_pos, vec3 normal, vec3 light_dir, float ndotl, float dist, bool is_water) {

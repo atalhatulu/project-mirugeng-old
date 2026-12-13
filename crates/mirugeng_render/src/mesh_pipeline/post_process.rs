@@ -769,9 +769,15 @@ impl PostProcessResources {
             offset: vk::Offset2D { x: 0, y: 0 },
             extent: full_ext,
         };
+        let c_ext = self.cloud_target.extent;
         let push = PostPushConstants {
             params: [4.0, 0.0, 0.0, 0.0],
-            texel_fxaa: [0.0; 4],
+            texel_fxaa: [
+                1.0 / c_ext.width.max(1) as f32,
+                1.0 / c_ext.height.max(1) as f32,
+                0.0,
+                0.0,
+            ],
             underwater: [0.0; 4],
             sun_screen: [0.0; 4],
         };

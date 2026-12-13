@@ -140,12 +140,12 @@ impl InfiniteChunkStreamer {
             last_zoom_centers: None,
             last_fwd_xz: Vec3::Z,
             smoothed_fwd_xz: Vec3::Z,
-            lod_quality: 1, // Varsayılan ORTA (~6.1 km ufuk)
+            lod_quality: 1, // Varsayılan ORTA (LOD 0..3: 12.5 cm .. 1.0 m maks. küp)
             lod_radii: lod_preset_radii(1),
             forward_shift_ratio: 0.35,
             last_effective_quality: 1,
             last_min_lod: 0,
-            max_active_lod: 9,
+            max_active_lod: 3,
             last_ridge_pos: Vec3::splat(f32::MAX),
             quality_dirty: false,
             initialized: false,
@@ -165,10 +165,10 @@ impl InfiniteChunkStreamer {
     pub fn set_lod_quality(&mut self, quality: u8) {
         let q = quality.min(3);
         let preset = lod_preset_radii(q);
-        if self.lod_quality != q || self.lod_radii != preset || self.max_active_lod != 9 {
+        if self.lod_quality != q || self.lod_radii != preset || self.max_active_lod != 3 {
             self.lod_quality = q;
             self.lod_radii = preset;
-            self.max_active_lod = 9;
+            self.max_active_lod = 3;
             self.quality_dirty = true;
         }
     }
@@ -181,21 +181,19 @@ impl InfiniteChunkStreamer {
         }
     }
 
-    /// Minecraft tarzı `16 m` ana chunk cinsinden görüş mesafesini ayarlar (`2..=1536` chunk).
+    /// Minecraft tarzı `16 m` ana chunk cinsinden görüş mesafesini ayarlar (maks. küp boyutu `1.0 m` = LOD 3).
     pub fn set_render_chunks(&mut self, chunks_16m: u16) {
         let (q, max_lod, preset): (u8, u8, [i32; LOD_COUNT]) = match chunks_16m {
             0..=2 => (0, 2, [2, 1, 1, 1, 1, 1, 1, 1, 1, 1]),
             3..=4 => (0, 2, [2, 2, 2, 1, 1, 1, 1, 1, 1, 1]),
-            5..=8 => (0, 3, [3, 2, 2, 2, 1, 1, 1, 1, 1, 1]),
-            9..=12 => (0, 4, [3, 2, 2, 2, 1, 1, 1, 1, 1, 1]),
-            13..=16 => (0, 4, [3, 2, 2, 2, 2, 1, 1, 1, 1, 1]),
-            17..=32 => (0, 5, [3, 2, 2, 2, 2, 2, 1, 1, 1, 1]),
-            33..=64 => (0, 6, [3, 2, 2, 2, 2, 2, 2, 1, 1, 1]),
-            65..=128 => (0, 7, [3, 2, 2, 2, 2, 2, 2, 2, 1, 1]),
-            129..=256 => (0, 8, [3, 2, 2, 2, 2, 2, 2, 3, 2, 1]),
-            257..=512 => (1, 9, lod_preset_radii(1)),
-            513..=768 => (2, 9, lod_preset_radii(2)),
-            _ => (3, 9, lod_preset_radii(3)),
+            5..=8 => (0, 3, [2, 1, 2, 2, 1, 1, 1, 1, 1, 1]),
+            9..=16 => (0, 3, [2, 1, 2, 3, 1, 1, 1, 1, 1, 1]),
+            17..=32 => (0, 3, [2, 1, 2, 4, 1, 1, 1, 1, 1, 1]),
+            33..=64 => (1, 3, [3, 2, 2, 5, 1, 1, 1, 1, 1, 1]),
+            65..=128 => (1, 3, lod_preset_radii(1)),
+            129..=256 => (2, 3, lod_preset_radii(2)),
+            257..=512 => (3, 3, lod_preset_radii(3)),
+            _ => (3, 3, [4, 3, 4, 12, 3, 3, 3, 4, 4, 12]),
         };
         if self.lod_quality != q || self.lod_radii != preset || self.max_active_lod != max_lod {
             self.lod_quality = q;
@@ -213,7 +211,13 @@ impl InfiniteChunkStreamer {
         if lod >= LOD_COUNT {
             return;
         }
-        let max_r = if lod == 9 { 16 } else { 6 };
+        let max_r = if lod == 9 {
+            16
+        } else if lod == 3 {
+            12
+        } else {
+            6
+        };
         let clamped = radius.clamp(1, max_r);
         if self.lod_radii[lod] != clamped {
             self.lod_radii[lod] = clamped;

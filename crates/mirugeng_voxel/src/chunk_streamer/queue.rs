@@ -29,14 +29,15 @@ pub const LOD_VOXEL_M: [f32; LOD_COUNT] = [
     64.0,
 ];
 
-/// Kalite profiline göre (`0=KISA, 1=ORTA, 2=YUKSEK, 3=ULTRA`) varsayılan 10-kademeli LOD yarıçap tablosu.
+/// Kalite profiline göre (`0=KISA, 1=ORTA, 2=YUKSEK, 3=ULTRA`) varsayılan LOD yarıçap tablosu.
+/// Varsayılan aktif kademeler `LOD 0..3` (`12.5 cm -> 25 cm -> 50 cm -> 1.0 m` maks. küp).
 #[inline]
 pub const fn lod_preset_radii(quality: u8) -> [i32; LOD_COUNT] {
     match quality {
-        0 => [2, 1, 1, 2, 2, 3, 3, 2, 2, 2],  // KISA (~4.1 km)
-        1 => [3, 2, 2, 2, 2, 2, 2, 3, 3, 4],  // ORTA (~8.2 km, akıcı 60+ FPS dengesi)
-        2 => [4, 3, 3, 3, 3, 3, 3, 3, 4, 6],  // YUKSEK (~12.3 km)
-        _ => [5, 3, 3, 3, 3, 3, 3, 4, 4, 12], // ULTRA (~24.6 km)
+        0 => [2, 1, 2, 4, 2, 3, 3, 2, 2, 2],  // KISA (~288 m, maks. 1 m küp)
+        1 => [3, 2, 2, 6, 2, 2, 2, 3, 3, 4],  // ORTA (~416 m, maks. 1 m küp, 60+ FPS)
+        2 => [4, 3, 3, 8, 3, 3, 3, 3, 4, 6],  // YUKSEK (~544 m, maks. 1 m küp)
+        _ => [4, 3, 4, 10, 3, 3, 3, 4, 4, 12], // ULTRA (~672 m, maks. 1 m küp)
     }
 }
 
@@ -45,7 +46,8 @@ pub const fn lod_preset_radii(quality: u8) -> [i32; LOD_COUNT] {
 pub fn lod_aligned_xz_range_r(lod: usize, center_c: i32, r: i32) -> (i32, i32) {
     if lod < 9 {
         let p = center_c.div_euclid(2);
-        let rad = r.clamp(1, 6);
+        let max_r = if lod == 3 { 12 } else { 6 };
+        let rad = r.clamp(1, max_r);
         ((p - rad) * 2, (p + rad + 1) * 2 - 1)
     } else {
         let rad = r.clamp(1, 16);

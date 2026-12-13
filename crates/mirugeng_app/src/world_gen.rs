@@ -382,11 +382,20 @@ pub fn compute_csm_matrices(eye: DVec3, sun_dir: Vec3) -> [Mat4; 2] {
     let make_cascade = |half_ext: f32, pullback: f32, depth: f32| -> Mat4 {
         let base_view_d = DMat4::look_to_rh(DVec3::ZERO, -light_dir_d, up_ref_d);
         let texel_m = (2.0 * half_ext as f64) / SHADOW_MAP_RES as f64;
-        let c_ls = base_view_d.transform_point3(eye);
+        // 512 m yerel hücre ofseti: dünya merkezinden 250+ km uzaktayken güneşin küçük açısal
+        // dönüşünün kaldıraç etkisiyle texel ızgarasını her karede zıplatmasını (shimmer) önler.
+        const SNAP_CELL_M: f64 = 512.0;
+        let rel_eye = DVec3::new(
+            eye.x - (eye.x / SNAP_CELL_M).floor() * SNAP_CELL_M,
+            eye.y - (eye.y / SNAP_CELL_M).floor() * SNAP_CELL_M,
+            eye.z - (eye.z / SNAP_CELL_M).floor() * SNAP_CELL_M,
+        );
+        let c_ls = base_view_d.transform_point3(rel_eye);
         let snapped_x = (c_ls.x / texel_m).floor() * texel_m;
         let snapped_y = (c_ls.y / texel_m).floor() * texel_m;
+        let snapped_z = (c_ls.z / texel_m).floor() * texel_m;
         // Kamera-merkezli (RTE) kayma: [-texel_m, 0] aralığında olduğundan f32 hassasiyeti %100 korunur!
-        let delta_ls = DVec3::new(snapped_x - c_ls.x, snapped_y - c_ls.y, 0.0);
+        let delta_ls = DVec3::new(snapped_x - c_ls.x, snapped_y - c_ls.y, snapped_z - c_ls.z);
         let rel_center = base_view_d
             .inverse()
             .transform_vector3(delta_ls)

@@ -124,6 +124,7 @@
     fn test_lod4_to_9_does_not_enqueue_buried_chunks_below_col_min_h() {
         let seed = 421337u64;
         let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
+        streamer.set_max_active_lod(9);
         let pos = Vec3::new(120.0, 120.0, -80.0);
         let _ = streamer.update(pos, Vec3::NEG_Z, None, 0);
 
@@ -283,6 +284,7 @@
         let ground_y = sample_landscape_height_m(0.0, 0.0, seed).max(LANDSCAPE_WATER_Y_M);
         let pos = Vec3::new(0.0, ground_y + 2.0, 0.0);
         let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
+        streamer.set_max_active_lod(9);
         let _ = streamer.update(pos, Vec3::Z, None, 0);
 
         let to_load: Vec<ChunkKey> = streamer
@@ -409,6 +411,7 @@
         let deep_pos = Vec3::new(wx, ground_y - 26.0, wz);
 
         let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
+        streamer.set_max_active_lod(9);
         // Yüzeydeyken LOD 4..9 ufuk katmanları yüklenir; derin kapalı mağaraya inince dış ufuk temizlenir
         let _ = streamer.update_with_cover(Vec3::new(wx, ground_y + 2.0, wz), Vec3::NEG_Z, None, 0, false);
         assert!(
