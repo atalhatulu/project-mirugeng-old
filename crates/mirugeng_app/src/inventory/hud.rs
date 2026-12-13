@@ -39,19 +39,19 @@ pub fn draw_hotbar_strip(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
     let x0 = (HUD_WIDTH - total_w) / 2;
     let y0 = HUD_HEIGHT - 50; // 430..472 (slotlar)
 
-    if inv.break_progress > 0.01 {
-        let pct = (inv.break_progress.clamp(0.0, 1.0) * 100.0).round() as u32;
+    if let Some((bp, bp_target)) = inv.active_break_progress() {
+        let pct = (bp * 100.0).round() as u32;
         let bw = 240usize;
         let bx = (HUD_WIDTH - bw) / 2;
         let by = 381usize;
         let bh = 15usize;
         canvas.fill_rect(bx, by, bw, bh, HUD_BG);
         let inner_w = bw.saturating_sub(4);
-        let fill_w = ((inner_w as f32) * inv.break_progress.clamp(0.0, 1.0)).round() as usize;
+        let fill_w = ((inner_w as f32) * bp).round() as usize;
         if fill_w > 0 {
-            let fill_col = if inv.break_progress >= 0.75 {
+            let fill_col = if bp >= 0.75 {
                 HUD_GREEN
-            } else if inv.break_progress >= 0.35 {
+            } else if bp >= 0.35 {
                 HUD_GOLD
             } else {
                 HUD_CYAN
@@ -59,7 +59,7 @@ pub fn draw_hotbar_strip(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
             canvas.fill_rect(bx + 2, by + 2, fill_w, bh.saturating_sub(4), fill_col);
         }
         canvas.draw_rect_border(bx, by, bw, bh, 1, HUD_GOLD);
-        let label = if let Some(target) = inv.break_target_label.as_deref() {
+        let label = if let Some(target) = bp_target {
             format!("{} {}%", target, pct)
         } else {
             format!("KIRILIYOR {}%", pct)

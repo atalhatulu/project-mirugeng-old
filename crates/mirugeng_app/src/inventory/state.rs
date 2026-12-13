@@ -27,6 +27,7 @@ pub struct InventoryState {
     pub recipe_page: usize,
     pub break_progress: f32,
     pub break_target_label: Option<String>,
+    pub break_progress_at: Option<std::time::Instant>,
     pub dragging: Option<(DragSource, ItemKind, u32)>,
     pub drag_cursor_hud: Option<(usize, usize)>,
     pub survival_mode: bool,
@@ -68,6 +69,7 @@ impl InventoryState {
             recipe_page: 0,
             break_progress: 0.0,
             break_target_label: None,
+            break_progress_at: None,
             dragging: None,
             drag_cursor_hud: None,
             survival_mode: true,
@@ -91,15 +93,29 @@ impl InventoryState {
         self.toast = Some((msg.into(), std::time::Instant::now()));
     }
 
-    #[allow(dead_code)]
     pub fn set_break_progress(&mut self, progress: f32, label: Option<&str>) {
         let clamped = progress.clamp(0.0, 1.0);
         self.break_progress = clamped;
-        self.break_target_label = if clamped > 0.0 {
-            label.map(|s| s.to_string())
+        if clamped > 0.0 {
+            self.break_target_label = label.map(|s| s.to_string());
+            self.break_progress_at = Some(std::time::Instant::now());
         } else {
-            None
-        };
+            self.break_target_label = None;
+            self.break_progress_at = None;
+        }
+    }
+
+    /// Yalnızca son 1.8 sn içinde güncellenen aktif kırma ilerlemesini döndürür (toast'ları sonsuza kadar maskelemez).
+    pub fn active_break_progress(&self) -> Option<(f32, Option<&str>)> {
+        if self.break_progress <= 0.01 {
+            return None;
+        }
+        if let Some(at) = self.break_progress_at {
+            if at.elapsed().as_secs_f32() > 1.8 {
+                return None;
+            }
+        }
+        Some((self.break_progress.clamp(0.0, 1.0), self.break_target_label.as_deref()))
     }
 
     pub fn recipe_page_count() -> usize {
