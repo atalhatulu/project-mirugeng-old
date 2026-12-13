@@ -131,13 +131,15 @@ impl MirugengApp {
             let (fwd, _, _) = self.player.basis();
             self.effects
                 .update_grab(dt, self.player.eye_position_f64(), fwd, self.seed);
-            self.effects.update(
+            let world_ref = &self.world;
+            self.effects.update_with_solid(
                 dt,
                 player_center,
                 moving_for_fx,
                 sprinting_for_fx,
                 self.seed,
                 &mut self.inventory,
+                |p| world_ref.is_solid_at_f64(p),
             )
         } else {
             false

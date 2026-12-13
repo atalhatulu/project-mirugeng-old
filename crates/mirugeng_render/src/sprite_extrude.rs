@@ -154,7 +154,8 @@ pub fn parse_ascii_sprite(rows: &[&str], palette: &[(char, [u8; 4])]) -> SpriteI
 
 #[inline]
 fn srgb_u8_to_linear(v: u8) -> f32 {
-    (v as f32 / 255.0).powf(2.2)
+    // `flora.frag` zaten `pow(v_color, 2.15)` uyguladığı için burada sRGB 0..1 olarak bırakılır (çift gamma önleme).
+    v as f32 / 255.0
 }
 
 /// 2B `SpriteImage` görselini 3B kabartmalı voksel örgüsüne çevirip `verts`/`idxs` listelerine ekler.

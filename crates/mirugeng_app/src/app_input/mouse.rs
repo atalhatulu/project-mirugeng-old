@@ -87,14 +87,29 @@ impl MirugengApp {
                         }
                         let eye = self.player.eye_position_f64();
                         let (fwd, _, _) = self.player.basis();
-                        if let Some((d_idx, _, _)) = self.effects.raycast_drop(eye, fwd, 4.8) {
-                            if let Some(kind) = self.effects.grab_drop(d_idx) {
-                                self.inventory.set_toast(format!(
-                                    "TASIYOR: {} (SOL:FIRLAT SAG:BIRAK)",
-                                    kind.short_label()
-                                ));
-                                self.menu_dirty = true;
-                                return;
+                        if let Some((d_idx, d_dist, _)) = self.effects.raycast_drop(eye, fwd, 4.8) {
+                            // Duvar arkasından grab engeli: görüş hattında katı blok var mı?
+                            let fwd_d = fwd.normalize_or_zero().as_dvec3();
+                            let steps = ((d_dist / 0.25).ceil() as usize).clamp(1, 20);
+                            let mut occluded = false;
+                            for s in 1..steps {
+                                let p = eye + fwd_d * (s as f64 * (d_dist as f64 / steps as f64));
+                                if self.world.is_solid_at_f64(p)
+                                    || self.inventory.is_solid_at(p.as_vec3())
+                                {
+                                    occluded = true;
+                                    break;
+                                }
+                            }
+                            if !occluded {
+                                if let Some(kind) = self.effects.grab_drop(d_idx) {
+                                    self.inventory.set_toast(format!(
+                                        "TASIYOR: {} (SOL:FIRLAT SAG:BIRAK)",
+                                        kind.short_label()
+                                    ));
+                                    self.menu_dirty = true;
+                                    return;
+                                }
                             }
                         }
                         // 1b. Yere konmuş Çalışma Masası veya Taş Fırın'a sağ tık etkileşimi!
@@ -326,6 +341,7 @@ impl MirugengApp {
                         // Taşınan eşyayı bakış yönünde Half-Life tarzı fırlat!
                         let (fwd, _, _) = self.player.basis();
                         if let Some(kind) = self.effects.throw_grab(fwd, 13.5) {
+                            self.audio.play(crate::audio::SoundId::HitSoft);
                             self.effects
                                 .trigger_swing_styled(crate::drops::SwingStyle::BarePunch);
                             self.inventory

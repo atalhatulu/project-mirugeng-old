@@ -245,7 +245,7 @@ impl VoxelMeshPipeline {
                     } else {
                         0u32
                     };
-                    let kind_flag = if is_obj || is_vm {
+                    let kind_flag = if is_obj {
                         2u32
                     } else if is_tree {
                         1u32

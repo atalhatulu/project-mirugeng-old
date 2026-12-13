@@ -8,7 +8,7 @@ use std::f32::consts::PI;
 
 use glam::{DVec3, Vec3};
 use mirugeng_render::flora::{
-    FloraInstance, FLORA_SPECIES_COUNT, SPECIES_PARTICLE_CUBE, SPECIES_VM_AXE,
+    FloraInstance, FLORA_SPECIES_COUNT, SPECIES_OBJ_CUBE, SPECIES_PARTICLE_CUBE, SPECIES_VM_AXE,
     SPECIES_VM_COOKED_MEAT, SPECIES_VM_HAND, SPECIES_VM_IRON_INGOT, SPECIES_VM_IRON_ORE,
     SPECIES_VM_LOG, SPECIES_VM_PICKAXE, SPECIES_VM_RAW_MEAT, SPECIES_VM_STICK,
 };
@@ -490,6 +490,7 @@ impl WorldEffects {
 
     /// Tüm parçacıkları, düşen eşyaları (yerçekimi, mıknatıslı çekim, toplama) ve viewmodel animasyonunu günceller.
     /// Herhangi bir eşya envantere toplandıysa `true` döndürür.
+    #[cfg(test)]
     pub fn update(
         &mut self,
         dt: f32,
@@ -498,6 +499,21 @@ impl WorldEffects {
         sprinting: bool,
         seed: u64,
         inventory: &mut InventoryState,
+    ) -> bool {
+        self.update_with_solid(dt, player_center, moving, sprinting, seed, inventory, |_| {
+            false
+        })
+    }
+
+    pub fn update_with_solid<F: Fn(DVec3) -> bool>(
+        &mut self,
+        dt: f32,
+        player_center: DVec3,
+        moving: bool,
+        sprinting: bool,
+        seed: u64,
+        inventory: &mut InventoryState,
+        is_solid: F,
     ) -> bool {
         let dt = dt.clamp(0.0, 0.1);
         self.viewmodel.notify_active_item(inventory.active_item());
@@ -576,11 +592,32 @@ impl WorldEffects {
                 d.pos += d.vel.as_dvec3() * dt as f64;
             } else {
                 d.vel.y -= 14.0 * dt;
-                d.pos += d.vel.as_dvec3() * dt as f64;
-
-                let rest_y = sample_landscape_height_m(d.pos.x as f32, d.pos.z as f32, seed) as f64
-                    + DROP_GROUND_OFFSET;
-                if d.pos.y <= rest_y {
+                let nx = d.pos.x + d.vel.x as f64 * dt as f64;
+                let nz = d.pos.z + d.vel.z as f64 * dt as f64;
+                if !is_solid(DVec3::new(nx, d.pos.y, nz)) {
+                    d.pos.x = nx;
+                    d.pos.z = nz;
+                } else {
+                    d.vel.x *= -0.35;
+                    d.vel.z *= -0.35;
+                }
+                let ny = d.pos.y + d.vel.y as f64 * dt as f64;
+                let hit_floor = d.vel.y <= 0.0
+                    && is_solid(DVec3::new(d.pos.x, ny - DROP_GROUND_OFFSET, d.pos.z));
+                let surf_h = sample_landscape_height_m(d.pos.x as f32, d.pos.z as f32, seed) as f64;
+                let rest_y = surf_h + DROP_GROUND_OFFSET;
+                // Mağara içinde değilse heightmap zeminine, katı blok üstündeyse o yüzeye otur
+                let in_cave = d.pos.y < surf_h - 1.8;
+                if hit_floor {
+                    if d.vel.y < -0.9 {
+                        d.vel.y = -d.vel.y * 0.25;
+                    } else {
+                        d.vel.y = 0.0;
+                    }
+                    let drag = (1.0 - dt * 8.0).clamp(0.0, 1.0);
+                    d.vel.x *= drag;
+                    d.vel.z *= drag;
+                } else if !in_cave && ny <= rest_y {
                     d.pos.y = rest_y;
                     if d.vel.y < -0.9 {
                         d.vel.y = -d.vel.y * 0.25;
@@ -590,6 +627,8 @@ impl WorldEffects {
                     let drag = (1.0 - dt * 8.0).clamp(0.0, 1.0);
                     d.vel.x *= drag;
                     d.vel.z *= drag;
+                } else {
+                    d.pos.y = ny;
                 }
             }
 
@@ -713,12 +752,17 @@ impl WorldEffects {
                 _ => 0.28,
             };
             let rgb = Self::item_tint_rgb(d.kind);
+            let eff_drop_scale = if sp == SPECIES_OBJ_CUBE && d.kind.is_emissive_cube() {
+                -drop_scale
+            } else {
+                drop_scale
+            };
             lists[sp].push(FloraInstance {
                 pos_scale: [
                     (d.pos.x - anchor.x) as f32,
                     (d.pos.y - anchor.y) as f32 + bob,
                     (d.pos.z - anchor.z) as f32,
-                    drop_scale,
+                    eff_drop_scale,
                 ],
                 rot_color: [d.yaw, rgb[0], rgb[1], rgb[2]],
             });
@@ -856,9 +900,9 @@ impl WorldEffects {
                     -0.06 + sw_r * 0.35,
                 );
                 let hand_euler = pack_vm_euler(
-                    -0.20 + equip_pitch + sw_p * 0.60,
-                    -0.38 + sw_y_ang * 0.50,
-                    0.20,
+                    -0.20 + equip_pitch + sw_p * 0.60 + sy * 1.4,
+                    -0.38 + sw_y_ang * 0.50 - sx * 1.4,
+                    0.20 + sw_r * 0.35,
                 );
                 let px = 0.31 + bob_x + sx + sw_x * 0.7;
                 let py = -0.25 + bob_y + breath_y + sy + equip_drop_y + sw_y * 0.7;
