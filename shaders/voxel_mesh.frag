@@ -457,53 +457,18 @@ void main() {
     float steep_cliff = 1.0 - smoothstep(0.18, 0.55, abs(n.y));
 
     vec3 tex_col = v_color;
-    vec3 tex_bump_vec = vec3(0.0);
-    // 32x32 anizotropik + mipmap'li makro (50 cm) blok dokusu: kontrollü renk+detay harmanlama ve alfa yükseklik mikro-bump
-    float tex_detail_w = (1.0 - smoothstep(28.0, 88.0, dist)) * (is_smooth ? 0.65 : 1.0);
-    if (!is_water && !is_emissive && tex_detail_w > 0.01) {
-        vec3 proj_n = is_smooth ? n : raw_n;
-        vec2 block_uv;
-        if (abs(proj_n.y) > 0.5) {
-            block_uv = v_tex_pos.xz * 0.25;
-        } else if (abs(proj_n.x) > 0.5) {
-            block_uv = vec2(v_tex_pos.z, -v_tex_pos.y) * 0.25;
-        } else {
-            block_uv = vec2(v_tex_pos.x, -v_tex_pos.y) * 0.25;
-        }
-        int tex_layer = block_tex_layer(mat_id, proj_n);
-        vec4 tex_sample = texture(block_textures, vec3(block_uv, float(tex_layer)));
-        vec3 atlas_srgb = sqrt(clamp(tex_sample.rgb, 0.0, 1.0));
-        float atlas_luma = dot(atlas_srgb, vec3(0.299, 0.587, 0.114));
-        vec3 tinted_tex = clamp(tex_col * (0.74 + 0.52 * atlas_luma), 0.0, 1.0);
-        bool rich_color_tex = (tex_layer == 1 || tex_layer == 13 || tex_layer == 16 || tex_layer == 17
-                            || tex_layer == 19 || tex_layer == 20 || tex_layer == 22 || tex_layer == 25
-                            || tex_layer == 27 || tex_layer == 28 || mat_id == 6u || mat_id == 20u || mat_id == 21u);
-        float chroma_w = rich_color_tex ? 0.58 : 0.24;
-        vec3 detailed_col = mix(tinted_tex, atlas_srgb, chroma_w);
-        tex_col = mix(tex_col, detailed_col, tex_detail_w * 0.85);
-
-        // Alfa kanalındaki yükseklik haritasından (0..1) ekran-uzayı yüzey gradyanı ile mikro-bump
-        float bump_fade = (1.0 - smoothstep(14.0, 44.0, dist)) * tex_detail_w;
-        if (bump_fade > 0.01) {
-            float h = tex_sample.a;
-            vec3 dpdx = dFdx(v_rel_pos);
-            vec3 dpdy = dFdy(v_rel_pos);
-            float dhdx = clamp(dFdx(h), -0.25, 0.25);
-            float dhdy = clamp(dFdy(h), -0.25, 0.25);
-            vec3 r1 = cross(dpdy, n);
-            vec3 r2 = cross(n, dpdx);
-            float det = dot(dpdx, r1);
-            if (abs(det) > 1e-6) {
-                float h_amp = (is_rock_mat || is_wood_mat || is_dirt_mat) ? 0.016
-                            : ((is_grass_mat || is_sand_mat || is_black_sand || is_leaf_mat) ? 0.010 : 0.005);
-                vec3 surf_grad = sign(det) * (dhdx * r1 + dhdy * r2) * (h_amp / max(abs(det), 1e-4));
-                float g_len = length(surf_grad);
-                if (g_len > 0.42) {
-                    surf_grad *= (0.42 / g_len);
-                }
-                tex_bump_vec = -surf_grad * bump_fade;
-            }
-        }
+    // Saf mikro-voksel sanat dili (Lay of the Land / Teardown tarzı):
+    // Her 12.5 cm küp zaten bir piksel/texel gibi davrandığından gereksiz blok doku atlası ve
+    // ekran-uzayı mikro-bump yerine tek bir hızlı voksel-bazlı ton kırılımı + makro arazi dalgası kullanılır.
+    float v_rnd = 0.5;
+    if (!is_water && !is_emissive) {
+        ivec3 local_vc = ivec3(floor(v_tex_pos - raw_n * 0.25));
+        ivec3 chunk_vc = ivec3(
+            int(v_chunk_hash & 0x3FFu),
+            int((v_chunk_hash >> 10u) & 0x3FFu),
+            int((v_chunk_hash >> 20u) & 0x3FFu)
+        );
+        v_rnd = hash31(local_vc + chunk_vc * 37);
     }
     float bump_x = 0.0;
     float bump_z = 0.0;
@@ -520,18 +485,12 @@ void main() {
         if (is_black_sand) {
             float sea_wet = smoothstep(67.2, 64.1, v_world_pos.y);
             float wetness = (mat_id == 18u) ? max(sea_wet, 0.72) : sea_wet;
+            tex_col *= (0.94 + 0.12 * v_rnd);
             tex_col *= mix(1.0, 0.72, wetness);
             wet_spec = wetness * 0.58;
         } else if (is_sand_mat) {
             float wetness = smoothstep(66.5, 64.1, v_world_pos.y);
             // Rüzgarlı çöl kumulu dalgaları + 12.5 cm kum tanesi kırılımı + dalga türevinden normal bükme
-            ivec3 local_vc = ivec3(floor(v_tex_pos - raw_n * 0.25));
-            ivec3 chunk_vc = ivec3(
-                int(v_chunk_hash & 0x3FFu),
-                int((v_chunk_hash >> 10u) & 0x3FFu),
-                int((v_chunk_hash >> 20u) & 0x3FFu)
-            );
-            float v_rnd = hash31(local_vc + chunk_vc * 37);
             float ripple_phase = v_world_pos.x * 0.55 + v_world_pos.z * 0.35 + n_macro * 4.0;
             float ripple = sin(ripple_phase) * 0.5 + 0.5;
             float ripple_d = cos(ripple_phase) * 0.085 * detail_near * smoothstep(0.45, 0.85, n.y);
@@ -545,36 +504,23 @@ void main() {
                 sparkle = max(sparkle, smoothstep(0.88, 0.97, sand_glint) * detail_near * (1.0 - wetness * 2.0) * 0.28);
             }
         } else if (is_snow_mat) {
-            ivec3 local_vc = ivec3(floor(v_tex_pos - raw_n * 0.25));
-            ivec3 chunk_vc = ivec3(
-                int(v_chunk_hash & 0x3FFu),
-                int((v_chunk_hash >> 10u) & 0x3FFu),
-                int((v_chunk_hash >> 20u) & 0x3FFu)
-            );
-            float v_rnd = hash31(local_vc + chunk_vc * 37);
             tex_col = mix(tex_col * vec3(0.92, 0.96, 1.03), tex_col, 0.55 + 0.45 * v_rnd);
             if (do_detail_noise) {
                 float glint = vnoise3(mod(v_world_pos, 64.0) * 26.0 + view_dir * 2.0);
                 sparkle = max(sparkle, smoothstep(0.84, 0.96, glint) * detail_near * 0.65);
             }
         } else if (is_ice_mat) {
+            tex_col *= (0.95 + 0.10 * v_rnd);
             mat_spec = 0.90;
             mat_rough = 0.08;
             mat_f0 = 0.035;
             mat_env_refl = 0.48;
         } else if (is_grass_mat) {
-            // Doğal çayır kırılımı: biyom rengini koruyarak yumuşak makro çayır tonları ve ince doku ekler.
+            // Doğal çayır kırılımı: biyom rengini koruyarak yumuşak makro çayır tonları ve ince voksel kırılımı.
             vec2 gp = v_world_pos.xz;
             float macro_g = noise2(gp * 0.055) * 0.65 + noise2(gp * 0.18) * 0.35;
             float soil_n = noise2(gp * 0.12 + vec2(17.3, -9.1)) * 0.62
                          + noise2(gp * 0.34 - vec2(4.7, 13.2)) * 0.38;
-            ivec3 local_vc = ivec3(floor(v_tex_pos - raw_n * 0.25));
-            ivec3 chunk_vc = ivec3(
-                int(v_chunk_hash & 0x3FFu),
-                int((v_chunk_hash >> 10u) & 0x3FFu),
-                int((v_chunk_hash >> 20u) & 0x3FFu)
-            );
-            float v_rnd = hash31(local_vc + chunk_vc * 37);
             vec3 meadow_deep = tex_col * vec3(0.86, 0.90, 0.76);
             vec3 meadow_warm = tex_col * vec3(1.04, 0.96, 0.78);
             tex_col = mix(meadow_deep, tex_col, smoothstep(0.22, 0.72, macro_g));
@@ -583,33 +529,19 @@ void main() {
             float dirt_mask = smoothstep(0.72, 0.86, soil_n + (v_rnd - 0.5) * 0.08) * smoothstep(0.55, 0.85, n.y);
             vec3 forest_soil = mix(vec3(0.32, 0.21, 0.12), vec3(0.42, 0.28, 0.16), v_rnd);
             tex_col = mix(tex_col, forest_soil, dirt_mask * 0.32);
-            tex_col *= (0.95 + 0.10 * v_rnd);
+            tex_col *= (0.94 + 0.12 * v_rnd);
         } else if (is_dirt_mat) {
-            float soil_g = noise2(v_world_pos.xz * 0.22 + vec2(5.2, -3.8)) * 0.60
-                         + noise2(v_world_pos.xz * 0.75) * 0.40;
-            tex_col *= (0.90 + 0.18 * soil_g);
-            if (do_detail_noise) {
-                vec3 dp = mod(v_world_pos, 64.0);
-                float n_fine = vnoise3(dp * 8.5);
-                float n_micro = vnoise3(dp * 24.0);
-                bump_x = (n_fine - 0.5) * 0.14 * detail_near;
-                bump_z = (n_micro - 0.5) * 0.14 * detail_near;
-            }
+            float soil_g = noise2(v_world_pos.xz * 0.22 + vec2(5.2, -3.8)) * 0.65
+                         + noise2(v_world_pos.xz * 0.75) * 0.35;
+            tex_col *= (0.89 + 0.14 * soil_g + (v_rnd - 0.5) * 0.10);
         } else if (is_rock_mat) {
-            // Dik kayalıklarda jeolojik tabakalanma (strata) + dünya-kilitli mineral/tane kontrastı ve hafif kabartma
+            // Dik kayalıklarda jeolojik tabakalanma (strata) + voksel ton kırılımı
             float strata_warp = (n_macro - 0.5) * 1.9 + sin(v_world_pos.x * 0.042 + v_world_pos.z * 0.036) * 1.3;
             float strata_coord = v_world_pos.y * 0.44 + strata_warp;
             float strata_band = sin(strata_coord * 1.9) * 0.62 + sin(strata_coord * 4.7 + 1.3) * 0.38;
             vec2 cliff_uv = vec2(v_world_pos.x + v_world_pos.z * 0.82, v_world_pos.y);
             float grain_med = noise2(cliff_uv * 1.65 + vec2(3.7, -5.1)) - 0.5;
             float grain_fine = (noise2(cliff_uv * 5.8 + vec2(-11.3, 7.9)) - 0.5) * detail_near;
-            ivec3 local_vc = ivec3(floor(v_tex_pos - raw_n * 0.25));
-            ivec3 chunk_vc = ivec3(
-                int(v_chunk_hash & 0x3FFu),
-                int((v_chunk_hash >> 10u) & 0x3FFu),
-                int((v_chunk_hash >> 20u) & 0x3FFu)
-            );
-            float v_rnd = hash31(local_vc + chunk_vc * 37);
             float vox_w = is_smooth ? 0.0 : (1.0 - smoothstep(0.4, 1.5, v_voxel_m));
 
             // Aşırı koyu bazalt/kaya tonunun dik yüzeylerde kömür siyaha ezilmesini yumuşakça önle (parlak taşlara dokunma)
@@ -630,9 +562,12 @@ void main() {
             rock_bump_h = (grain_med * 0.14 + grain_fine * 0.16) * cliff_relief;
             mat_spec = 0.22 * detail_near;
             mat_rough = 0.62;
-        } else if (!is_dirt_mat && !is_wood_mat && !is_leaf_mat) {
-            mat_spec = 0.18 * detail_near;
-            mat_rough = 0.65;
+        } else {
+            tex_col *= (0.94 + 0.12 * v_rnd);
+            if (!is_wood_mat && !is_leaf_mat) {
+                mat_spec = 0.18 * detail_near;
+                mat_rough = 0.65;
+            }
         }
         if (!is_black_sand && !is_sand_mat && !is_snow_mat && !is_ice_mat) {
             float shore_wet = smoothstep(64.85, 64.05, v_world_pos.y);
@@ -674,7 +609,6 @@ void main() {
             wet_spec = max(wet_spec, dyn_wet * wet_mat_scale * (0.35 + 0.55 * puddle));
             bump_x = mix(bump_x, 0.0, puddle * dyn_wet * 0.75);
             bump_z = mix(bump_z, 0.0, puddle * dyn_wet * 0.75);
-            tex_bump_vec *= mix(1.0, 0.25, puddle * dyn_wet);
             float rain_i = scene.weather_params.x;
             if (rain_i > 0.05 && dist < 42.0 && puddle > 0.12) {
                 float r_fade = (1.0 - smoothstep(16.0, 42.0, dist)) * puddle * rain_i;
@@ -710,7 +644,7 @@ void main() {
     } else if (abs(n_base.z) > 0.5) {
         bump_vec.x += rock_bump_h;
     }
-    vec3 n_lit = normalize(n_base + bump_vec + tex_bump_vec);
+    vec3 n_lit = normalize(n_base + bump_vec);
 
     vec3 albedo_srgb = clamp(tex_col, 0.0, 1.0);
     if (dbg_view == 2 && !is_water) {
@@ -900,15 +834,16 @@ void main() {
             ? vnoise3(em_p + (is_warm_ember ? vec3(0.0, time * 0.12, 0.0) : vec3(0.0)))
             : noise2((abs(raw_n.y) > 0.5 ? v_tex_pos.xz : (abs(raw_n.x) > 0.5 ? v_tex_pos.zy : v_tex_pos.xy)) * 3.6);
         float facet_e = is_warm_ember
-            ? smoothstep(0.24, 0.78, n3_e)
+            ? smoothstep(0.42, 0.84, n3_e)
             : (0.72 + 0.52 * abs(n3_e * 2.0 - 1.0));
+        // Koyu bazalt/kömür kabuk arasından sızan kızıl-turuncu kor (patlayan neon sarı bloom yok!)
         vec3 core_tint = is_warm_ember
-            ? mix(albedo * 0.35, vec3(1.0, 0.68, 0.18), facet_e)
+            ? mix(vec3(0.06, 0.04, 0.04), vec3(0.96, 0.24, 0.03), facet_e)
             : (is_cold_ice ? mix(albedo, vec3(0.76, 0.95, 1.0), 0.45) : mix(albedo, vec3(1.0, 0.86, 0.52), 0.35));
         float em_gain = is_warm_ember
-            ? (1.15 + 2.35 * facet_e + 1.10 * fres_e)
+            ? (0.45 + 1.15 * facet_e + 0.28 * fres_e)
             : (1.15 + 0.55 * fres_e);
-        lit = mix(albedo, core_tint, is_warm_ember ? 0.85 : (facet_e * 0.65)) * em_gain * pulse_t;
+        lit = mix(albedo, core_tint, is_warm_ember ? 0.92 : (facet_e * 0.65)) * em_gain * pulse_t;
         if (!is_warm_ember && dist < 95.0) {
             // Kristal / buz çekirdeği için keskin 3B faset parıltısı
             vec3 fn_e = normalize(n + vec3(n3_e - 0.5, (facet_e - 0.85) * 0.6, 0.5 - n3_e) * 0.28);

@@ -314,11 +314,12 @@ pub fn generate_landscape_chunk_ex(
                                 material::STONE
                             }
                         } else if biome_c == BiomeId::Volcanic {
+                            // Geniş yapay kor şeritleri yerine yalnızca çok dik yarık diplerinde nadir ince çatlak koru
                             let vein_band = ((wy * 0.35 + wx * 0.09 - wz * 0.08).sin()).abs();
-                            if (slope > 0.75 || surf_h > local_water_y + 38.0)
-                                && depth < 2.0
-                                && volcanic_fissure.abs() < 0.13
-                                && vein_band > 0.64
+                            if slope > 1.35
+                                && depth < 1.2
+                                && volcanic_fissure.abs() < 0.028
+                                && vein_band > 0.88
                             {
                                 material::CAMPFIRE_EMBER
                             } else if depth < surf_thick
