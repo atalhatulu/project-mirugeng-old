@@ -1062,8 +1062,8 @@ void main() {
                 // Su altından yukarı bakış: yumuşak Snell Penceresi (yerel su yüzeyi yüksekliğiyle uyumlu!)
                 float up_cos = max(dot(-wn, view_dir), 0.0);
                 float snell_win = smoothstep(0.38, 0.66, up_cos);
-                vec3 tir_col = mix(vec3(0.003, 0.010, 0.022), vec3(0.010, 0.055, 0.095), day_t);
-                vec3 sky_up = sky_gradient(-view_dir + wn * 0.14, light_dir) * mix(0.45, 0.68, day_t) * vec3(0.65, 0.88, 0.96);
+                vec3 tir_col = mix(vec3(0.004, 0.018, 0.026), vec3(0.018, 0.145, 0.140), day_t);
+                vec3 sky_up = sky_gradient(-view_dir + wn * 0.14, light_dir) * mix(0.50, 0.78, day_t) * vec3(0.68, 0.94, 0.92);
                 vec3 snell_lit = mix(tir_col, sky_up, snell_win);
                 float snell_alpha = mix(0.76, 0.22, snell_win);
                 lit = mix(surf_lit, snell_lit, sub_t_water);
@@ -1075,13 +1075,13 @@ void main() {
         }
     } else {
         bool in_sea_under = (v_world_pos.y < 64.0)
-            && (cam_in_water || (scene.planet_seed_params.w < 0.5 && !is_underside && v_ao > 0.48));
+            && (cam_in_water || (scene.planet_seed_params.w < 0.5 && !is_underside));
         bool in_lake_under = cam_in_water
             && (cam_pos.y > 64.5)
             && (v_world_pos.y <= cam_pos.y + 10.0)
             && !is_underside;
         if (in_sea_under || in_lake_under) {
-            // Su altındaki araziye çift katmanlı Voronoi/girişim kostik ağı + Beer-Lambert renk soğurması
+            // Su altındaki araziye çift katmanlı Voronoi/girişim kostik ağı + tropik Beer-Lambert renk soğurması
             float water_ref_y = (cam_pos.y > 64.5 && cam_in_water) ? (cam_pos.y + 1.5) : 64.0;
             float depth_under = max(water_ref_y - v_world_pos.y, 0.15);
             float lake_fade = in_lake_under ? smoothstep(cam_pos.y + 10.0, cam_pos.y + 2.0, v_world_pos.y) : 1.0;
@@ -1092,30 +1092,31 @@ void main() {
                 vec2 c_pair = dual_voronoi_caustics(cp * 0.88, time);
                 float sun_elev = smoothstep(0.05, 0.36, light_dir.y);
                 float surf_face = smoothstep(-0.15, 0.38, n_lit.y) * (0.28 + 0.72 * max(dot(n_lit, light_dir), 0.0));
-                float depth_att = smoothstep(0.0, 0.35, depth_under) * exp(-depth_under * 0.052);
+                float depth_att = smoothstep(0.0, 0.35, depth_under) * exp(-depth_under * 0.045);
                 vec3 caustic_col = light_col * vec3(
-                    c_pair.x * 1.06,
-                    mix(c_pair.x, c_pair.y, 0.5) * 1.02,
-                    c_pair.y * 1.08 + c_pair.x * 0.14
+                    c_pair.x * 1.02,
+                    mix(c_pair.x, c_pair.y, 0.5) * 1.12,
+                    c_pair.y * 1.04 + c_pair.x * 0.12
                 );
-                lit += caustic_col * shadow * active_int * sun_elev * surf_face * depth_att * caust_dist_fade * 0.85 * lake_fade;
+                lit += caustic_col * shadow * active_int * sun_elev * surf_face * depth_att * caust_dist_fade * 0.92 * lake_fade;
             }
-            vec3 absorb = exp(-depth_under * vec3(0.048, 0.015, 0.008));
-            lit *= mix(vec3(1.0), absorb, 0.74 * lake_fade);
-            vec3 uw_tint = mix(vec3(0.003, 0.011, 0.024), vec3(0.010, 0.072, 0.105), day_t);
-            lit = mix(lit, uw_tint, d_frac * 0.38 * lake_fade);
+            // Kırılma pass'i su üstünde Beer-Lambert'i uyguladığı için zemin soğurması hafif tutulur (üçlü kararmayı önler)
+            vec3 absorb = exp(-depth_under * vec3(0.030, 0.008, 0.009));
+            lit *= mix(vec3(1.0), absorb, 0.52 * lake_fade);
+            vec3 uw_tint = mix(vec3(0.004, 0.018, 0.024), vec3(0.018, 0.135, 0.125), day_t);
+            lit = mix(lit, uw_tint, d_frac * 0.24 * lake_fade);
         }
     }
 
-    // Kamera su altına girerken yumuşak geçiş (cam_depth < -0.5 ile kuru yeraltı mağaraları korunur)
+    // Kamera su altına girerken yumuşak geçiş (tropik berrak turkuaz-zümrüt su altı sisi)
     if (sub_t > 0.001) {
-        float cam_depth = (cam_pos.y <= 64.5) ? clamp((64.0 - cam_pos.y) / 45.0, 0.0, 1.0) : 0.20;
-        vec3 shallow_fog = mix(vec3(0.003, 0.009, 0.022), vec3(0.009, 0.052, 0.082), day_t);
-        vec3 deep_fog = mix(vec3(0.001, 0.004, 0.012), vec3(0.003, 0.020, 0.045), day_t);
+        float cam_depth = clamp(max(-scene.planet_seed_params.w - 1.0, 0.0) / 36.0, 0.0, 1.0);
+        vec3 shallow_fog = mix(vec3(0.004, 0.018, 0.026), vec3(0.024, 0.185, 0.172), day_t);
+        vec3 deep_fog = mix(vec3(0.002, 0.008, 0.018), vec3(0.007, 0.068, 0.098), day_t);
         vec3 uw_col = mix(shallow_fog, deep_fog, cam_depth);
-        float uw_sun = pow(max(dot(-view_dir, light_dir), 0.0), 4.0) * (is_day ? 1.0 : 0.18);
-        uw_col += vec3(0.04, 0.14, 0.18) * uw_sun * (1.0 - cam_depth * 0.65) * 0.45;
-        vec3 transmittance_uw = exp(-dist * vec3(0.028, 0.012, 0.008));
+        float uw_sun = pow(max(dot(-view_dir, light_dir), 0.0), 3.6) * (is_day ? 1.0 : 0.18);
+        uw_col += vec3(0.04, 0.22, 0.20) * uw_sun * (1.0 - cam_depth * 0.60) * 0.55;
+        vec3 transmittance_uw = exp(-dist * vec3(0.032, 0.010, 0.011));
         vec3 uw_lit = lit * transmittance_uw + uw_col * (vec3(1.0) - transmittance_uw);
         lit = mix(lit, uw_lit, sub_t);
     }
@@ -1285,7 +1286,7 @@ void main() {
         lit += pl_acc;
     }
 
-    vec3 col = mix(lit, fog_col, clamp(fog_t, 0.0, 1.0));
+    vec3 col = mix(lit, fog_col, clamp(fog_t * (1.0 - sub_t), 0.0, 1.0));
 
     // Kırılacak gerçek arazi / ağaç voksellerinin yüzeyi üzerinde İŞARET-İÇİ ŞEFFAF, yalnızca ince kenar çizgisi!
     if (!is_water && scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 3.25) {

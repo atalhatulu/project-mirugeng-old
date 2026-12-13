@@ -431,13 +431,25 @@ impl MirugengApp {
             * (1.0 + sunset_t * 0.20 + overcast * 0.22);
 
         let cam_surf_y = sample_landscape_height_m(eye.x, eye.z, self.seed);
-        let in_or_near_water = self.world.is_water_at(eye)
+        let cam_in_water_exact = self.world.is_water_at(eye);
+        let in_or_near_water = cam_in_water_exact
             || (eye.y >= 63.5
                 && eye.y < 64.35
                 && self.world.is_water_at(Vec3::new(eye.x, 63.5, eye.z)));
         let overhead_cover = !in_or_near_water && self.world.has_overhead_cover(eye, 48.0);
         let cam_depth = if in_or_near_water {
-            -1.0
+            let mut surf_y = mirugeng_voxel::LANDSCAPE_WATER_Y_M;
+            if cam_in_water_exact && eye.y > surf_y + 0.5 {
+                let mut probe_y = eye.y;
+                for _ in 0..48 {
+                    if !self.world.is_water_at(Vec3::new(eye.x, probe_y + 0.25, eye.z)) {
+                        break;
+                    }
+                    probe_y += 0.25;
+                }
+                surf_y = probe_y + 0.125;
+            }
+            -(surf_y - eye.y).max(0.0) - 1.0
         } else {
             let raw_d = (cam_surf_y - eye.y).max(0.0);
             if overhead_cover {
@@ -616,8 +628,9 @@ impl MirugengApp {
             self.last_chopped_count = self.trees.chopped.len();
             self.flora_static_dirty = true;
         }
+        let static_refreshed = self.flora_static_dirty;
         let dyn_dirty =
-            self.inventory.dirty_gpu || creatures_dirty || effects_dirty || trees_dirty;
+            self.inventory.dirty_gpu || creatures_dirty || effects_dirty || trees_dirty || static_refreshed;
 
         if self.flora_static_dirty {
             self.flora_static_dirty = false;
@@ -655,6 +668,13 @@ impl MirugengApp {
                 ..mirugeng_render::flora::FLORA_SPECIES_COUNT
             {
                 self.merged_flora_scratch[sp].clear();
+            }
+            // Statik flora üretiminden gelen nilüfer (`SPECIES_LILYPAD`) ve lale demeti (`SPECIES_TULIP_CLUSTER`) GPU'ya aktarılır
+            for sp in [
+                mirugeng_render::flora::SPECIES_LILYPAD,
+                mirugeng_render::flora::SPECIES_TULIP_CLUSTER,
+            ] {
+                self.merged_flora_scratch[sp].extend_from_slice(&self.cached_base_flora[sp]);
             }
             self.inventory
                 .append_flora_instances(anchor, &mut self.merged_flora_scratch);

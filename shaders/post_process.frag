@@ -181,7 +181,7 @@ vec3 sample_ldr_uw(vec2 uv, vec3 bloom_val, float exposure, vec3 uw_tint, vec3 u
         raw_hdr = vec3(mix(raw_hdr.r, r_ch, 0.55), raw_hdr.g, mix(raw_hdr.b, b_ch, 0.55));
     }
     vec3 hdr = (raw_hdr * exposure + bloom_val) * uw_tint + uw_add;
-    vec3 tm = aces_tonemap(hdr);
+    vec3 tm = apply_stylized_grade(aces_tonemap(hdr));
     return pow(tm, vec3(1.0 / 2.2));
 }
 
@@ -258,12 +258,12 @@ void main() {
     if (uw_sub > 0.001) {
         float aspect = ts.y / max(ts.x, 1e-6);
         float day_t = pc.sun_screen.w;
-        // Beer-Lambert derinlik soğurması: yüzeyde parlak turkuaz -> derinde zengin okyanus teal-mavisi
-        vec3 shallow_tint = vec3(0.76, 0.99, 1.02);
-        vec3 deep_absorb = exp(-max(uw_depth, 0.5) * vec3(0.052, 0.013, 0.007));
-        vec3 deep_tint = max(deep_absorb, vec3(0.16, 0.54, 0.70));
-        vec3 target_tint = mix(shallow_tint, deep_tint, smoothstep(0.0, 22.0, uw_depth));
-        uw_tint = mix(vec3(1.0), target_tint, uw_sub * 0.68);
+        // Beer-Lambert derinlik soğurması: yüzeyde parlak tropik turkuaz-zümrüt -> derinde zengin petrol-teal
+        vec3 shallow_tint = vec3(0.84, 1.02, 0.97);
+        vec3 deep_absorb = exp(-max(uw_depth, 0.5) * vec3(0.042, 0.010, 0.011));
+        vec3 deep_tint = max(deep_absorb, vec3(0.24, 0.66, 0.68));
+        vec3 target_tint = mix(shallow_tint, deep_tint, smoothstep(0.0, 24.0, uw_depth));
+        uw_tint = mix(vec3(1.0), target_tint, uw_sub * 0.52);
 
         uw_add = uw_god_rays(base_uv, aspect, uw_depth, uw_time, uw_sub)
                + uw_motes(v_uv, aspect, uw_time, day_t, uw_depth, uw_sub);
@@ -271,12 +271,12 @@ void main() {
         vec2 dv_uw = v_uv - vec2(0.5);
         float d2_uw = dot(dv_uw, dv_uw);
         float depth_frac = clamp(uw_depth / 32.0, 0.0, 1.0);
-        uw_vig_mix = clamp(d2_uw * (0.58 + 0.42 * depth_frac) * uw_sub, 0.0, 0.42);
-        uw_vig_col = mix(vec3(0.006, 0.032, 0.055), vec3(0.018, 0.115, 0.165), day_t * (1.0 - depth_frac * 0.65));
+        uw_vig_mix = clamp(d2_uw * (0.38 + 0.34 * depth_frac) * uw_sub, 0.0, 0.28);
+        uw_vig_col = mix(vec3(0.008, 0.045, 0.052), vec3(0.025, 0.165, 0.160), day_t * (1.0 - depth_frac * 0.55));
     }
 
     vec3 rgbM = (uw_sub > 0.001)
-        ? sample_ldr_uw(base_uv, bloom_val, exposure, uw_tint, uw_add, uw_sub)
+        ? sample_ldr_uw(base_uv, bloom_val, exposure, uw_tint, uw_add, 0.0)
         : sample_ldr(base_uv, bloom_and_rays, exposure);
 
     vec2 dv = v_uv - vec2(0.5);

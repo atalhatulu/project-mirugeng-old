@@ -42,7 +42,7 @@ void main() {
     vec3 cam_pos = scene.cam_pos_time.xyz;
 
     // Su altındayken, yüksek irtifada (ortam parçacıkları için) veya yoğunluk yoksa ekran dışı at
-    bool cam_in_water = (cam_pos.y < 64.0) || (scene.planet_seed_params.w < -0.5);
+    bool cam_in_water = (scene.planet_seed_params.w < -0.5);
     float alt_fade = (kind == 2u) ? (1.0 - smoothstep(320.0, 660.0, cam_pos.y)) : 1.0;
     if (intensity <= 0.02 || cam_in_water || alt_fade <= 0.01) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);

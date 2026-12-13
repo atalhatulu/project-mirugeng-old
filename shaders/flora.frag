@@ -382,10 +382,22 @@ void main() {
         vec3 light_col = is_day ? sun_col : moon_col;
         lit += eff_col * light_col * caustic_pattern * vis * active_int * sun_elev * leaf_catch * depth_att * 0.95;
 
-        // Beer-Lambert su altı renk soğurması (sığ mercanlar canlı, derin yosunlar okyanus mavisi)
-        vec3 absorb = exp(-depth_under * vec3(0.032, 0.011, 0.006));
-        lit *= mix(vec3(1.0), absorb, 0.65);
-        lit = mix(lit, lit * vec3(0.42, 0.78, 0.88), uw_d * 0.55);
+        // Beer-Lambert su altı renk soğurması (sığ mercanlar canlı, derin yosunlar zümrüt-turkuaz)
+        vec3 absorb = exp(-depth_under * vec3(0.028, 0.008, 0.009));
+        lit *= mix(vec3(1.0), absorb, 0.55);
+        lit = mix(lit, lit * vec3(0.46, 0.88, 0.84), uw_d * 0.42);
+    }
+    // Kamera su altındayken flora/mercan/balıklar için de araziyle birebir aynı su altı sisi!
+    float uw_sub_f = cam_in_water ? 1.0 : 0.0;
+    if (uw_sub_f > 0.001) {
+        float cam_d_f = clamp(max(-scene.planet_seed_params.w - 1.0, 0.0) / 36.0, 0.0, 1.0);
+        vec3 shallow_fog_f = mix(vec3(0.004, 0.018, 0.026), vec3(0.024, 0.185, 0.172), day_t);
+        vec3 deep_fog_f = mix(vec3(0.002, 0.008, 0.018), vec3(0.007, 0.068, 0.098), day_t);
+        vec3 uw_col_f = mix(shallow_fog_f, deep_fog_f, cam_d_f);
+        float uw_sun_f = pow(max(dot(rd, light_dir), 0.0), 3.6) * (is_day ? 1.0 : 0.18);
+        uw_col_f += vec3(0.04, 0.22, 0.20) * uw_sun_f * (1.0 - cam_d_f * 0.60) * 0.55;
+        vec3 tr_uw_f = exp(-dist * vec3(0.032, 0.010, 0.011));
+        lit = lit * tr_uw_f + uw_col_f * (vec3(1.0) - tr_uw_f);
     }
     if (v_uv_kind.z < -3.5 && v_uv_kind.z > -4.5) {
         // Ateşböceği: yalnızca gece/alacakaranlıkta ve parlak karın kısmında HDR emisyon (koyu kafa parlamaz)
@@ -420,7 +432,7 @@ void main() {
     vec3 fog_base = mix(scene.fog_color_density.xyz, valley_mist_col, h_falloff * (0.42 + 0.28 * twilight_mist));
     vec3 scatter_col = is_day ? mix(vec3(1.04, 0.86, 0.58), vec3(1.08, 0.58, 0.26), sunset_t) : vec3(0.14, 0.22, 0.44);
     vec3 fog_col = mix(fog_base, scatter_col, sun_scatter * (is_day ? 0.46 : 0.16) * (1.0 - overcast * 0.45));
-    vec3 col = mix(lit, fog_col, clamp(fog_f, 0.0, 0.85));
+    vec3 col = mix(lit, fog_col, clamp(fog_f * (1.0 - uw_sub_f), 0.0, 0.85));
 
     // Kırılacak gerçek ağaç voksellerinin yüzeyi üzerinde İŞARET-İÇİ ŞEFFAF, yalnızca ince kenar çizgisi!
     if (is_atomic_tree_f && scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 3.25) {

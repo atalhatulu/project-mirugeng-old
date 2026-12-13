@@ -184,7 +184,9 @@ pub fn generate_flora_around_quality(
                     let ground_y = exact_voxel_top_12_5cm(surf_h);
                     let sea_roll = rand_u64(&mut h_rng);
                     let yaw_sea = rand_u64(&mut h_rng) * std::f32::consts::TAU;
-                    if surf_h < local_water_y - 1.2 && sea_roll < 0.22 {
+                    let (abs_lat_w, temp_w, moist_w, _) =
+                        sample_planet_climate(wx_f, wz_f, surf_h, seed);
+                    if surf_h < local_water_y - 1.2 && sea_roll < 0.22 && temp_w > 0.20 {
                         let k_scale = (0.65 + rand_u64(&mut h_rng) * 0.85)
                             .min((local_water_y - ground_y - 0.25) / 1.45);
                         if k_scale > 0.35 {
@@ -194,7 +196,11 @@ pub fn generate_flora_around_quality(
                                 rot_color: [yaw_sea, 0.20 * kv, 0.68 * kv, 0.34 * kv],
                             });
                         }
-                    } else if is_ocean && surf_h > local_water_y - 8.5 && sea_roll > 0.86 {
+                    } else if is_ocean
+                        && surf_h > local_water_y - 8.5
+                        && sea_roll > 0.86
+                        && temp_w > 0.36
+                    {
                         let cr = rand_u64(&mut h_rng);
                         let c_col = if cr < 0.34 {
                             [0.98, 0.46, 0.44]
@@ -212,8 +218,6 @@ pub fn generate_flora_around_quality(
 
                     // Sığ ve sakin sularda yüzen nilüfer + renkli lotus çiçekleri (`SPECIES_LILYPAD`; Bataklıkta çok yoğun!)
                     if surf_h > local_water_y - 3.2 && sea_roll > 0.52 && sea_roll <= 0.86 {
-                        let (abs_lat_w, temp_w, moist_w, _) =
-                            sample_planet_climate(wx_f, wz_f, surf_h, seed);
                         let biome_w = crate::biome_gen::classify_biome_dithered(
                             abs_lat_w, temp_w, moist_w, wx_f, wz_f, seed,
                         );
@@ -250,9 +254,17 @@ pub fn generate_flora_around_quality(
                             let depth_span = (local_water_y - 0.5 - (surf_h + 0.5)).max(0.4);
                             let school_cnt = 1 + (rand_u64(&mut h_rng) * 3.0) as usize;
                             for fi in 0..school_cnt {
-                                let fy = surf_h + 0.5 + rand_u64(&mut h_rng) * depth_span;
                                 let fox = (rand_u64(&mut h_rng) - 0.5) * 1.6;
                                 let foz = (rand_u64(&mut h_rng) - 0.5) * 1.6;
+                                let local_bed =
+                                    sample_landscape_height_m(wx_f + fox, wz_f + foz, seed);
+                                let min_fy = local_bed + 0.45;
+                                let max_fy = local_water_y - 0.40;
+                                if max_fy <= min_fy {
+                                    continue;
+                                }
+                                let fy = (surf_h + 0.5 + rand_u64(&mut h_rng) * depth_span)
+                                    .clamp(min_fy, max_fy);
                                 let f_yaw = rand_u64(&mut h_rng) * std::f32::consts::TAU;
                                 let f_scale = 0.72 + rand_u64(&mut h_rng) * 0.55;
                                 let fc_r = rand_u64(&mut h_rng);
