@@ -573,11 +573,11 @@ impl InfiniteChunkStreamer {
                                 let min_world_cy = (MIN_WORLD_Y_M / span).floor() as i32;
                                 let max_world_cy = (4096.0 / span).ceil() as i32;
                                 if lod == 0 {
-                                    // Dik dağ/vadi yüzeyleri oyuncu `cy_min..cy_max` penceresine sıkıştırılmaz;
-                                    // `col_min_h - 16.0` sığ mağara girişlerini ve uçurum oyuklarını gökyüzü deliksiz kapatır.
-                                    let top = (((col_max_h + 28.0) / span).floor() as i32)
+                                    // LOD 0'da voxel ağaç yok (GPU Flora kullanıyor); en yüksek prop/kaktüs ~4.4 m.
+                                    // +6 m tavan ve yüzeyde -8 m taban, gereksiz boş hava/derin yeraltı chunk üretimini keser.
+                                    let top = (((col_max_h + 6.0) / span).floor() as i32)
                                         .clamp(min_world_cy, max_world_cy);
-                                    let surf_bot = (((col_min_h - 16.0) / span).floor() as i32)
+                                    let surf_bot = (((col_min_h - 8.0) / span).floor() as i32)
                                         .clamp(min_world_cy, top);
                                     let bot = if !player_underground {
                                         surf_bot
@@ -586,9 +586,9 @@ impl InfiniteChunkStreamer {
                                     };
                                     (bot, top, col_min_h, col_max_h)
                                 } else if lod == 1 {
-                                    let top = (((col_max_h + 28.0) / span).floor() as i32)
+                                    let top = (((col_max_h + 8.0) / span).floor() as i32)
                                         .clamp(min_world_cy, max_world_cy);
-                                    let surf_bot = (((col_min_h - 24.0) / span).floor() as i32)
+                                    let surf_bot = (((col_min_h - 12.0) / span).floor() as i32)
                                         .clamp(min_world_cy, top);
                                     let bot = if !player_underground {
                                         surf_bot
@@ -597,9 +597,9 @@ impl InfiniteChunkStreamer {
                                     };
                                     (bot, top, col_min_h, col_max_h)
                                 } else if lod <= 3 {
-                                    let top = (((col_max_h + 32.0) / span).floor() as i32)
+                                    let top = (((col_max_h + 10.0) / span).floor() as i32)
                                         .clamp(min_world_cy, max_world_cy);
-                                    let m = 24.0f32.max(vox_m * 4.0);
+                                    let m = 14.0f32.max(vox_m * 4.0);
                                     let surf_bot = (((col_min_h - m) / span).floor() as i32)
                                         .clamp(min_world_cy, top);
                                     let bot = if !player_underground {

@@ -381,7 +381,7 @@ impl VoxelMeshPipeline {
                 if chunk_metas.len() >= max_metas {
                     continue;
                 }
-                let dir_mask = visible_face_dir_mask(cam_pos, ch.aabb_min, ch.aabb_max);
+                let dir_mask = visible_face_dir_mask(cull_cam_pos, ch.aabb_min, ch.aabb_max);
                 let (ranges, range_cnt) = coalesce_dir_index_ranges(
                     ch.index_offset,
                     ch.index_count,
@@ -447,7 +447,7 @@ impl VoxelMeshPipeline {
                 if chunk_metas.len() >= max_metas {
                     continue;
                 }
-                let dir_mask = visible_face_dir_mask(cam_pos, dch.aabb_min, dch.aabb_max);
+                let dir_mask = visible_face_dir_mask(cull_cam_pos, dch.aabb_min, dch.aabb_max);
                 let solid_slices = if let (Some(vb), Some(ib)) = (dch.solid_vb, dch.solid_ib) {
                     if dch.solid_index_count > 0 {
                         let (ranges, range_cnt) = coalesce_dir_index_ranges(
