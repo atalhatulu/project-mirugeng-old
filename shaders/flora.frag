@@ -117,9 +117,11 @@ float sample_csm_flora(vec3 rel_pos, vec3 normal, vec3 light_dir, float dist) {
     if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998 || d <= 0.0 || d >= 1.0) {
         return 1.0;
     }
-    float texel = scene.shadow_params.w * 1.2;
+    float texel = scene.shadow_params.w * 1.38;
     if (dist > 48.0 || ci == 1) {
-        float s = texture(shadow_map, vec4(uv, float(ci), d));
+        vec2 o = vec2(texel * 0.45);
+        float s = (texture(shadow_map, vec4(uv + vec2(-o.x, -o.y), float(ci), d))
+                 + texture(shadow_map, vec4(uv + vec2( o.x,  o.y), float(ci), d))) * 0.5;
         return mix(1.0, s, smoothstep(0.06, 0.14, light_dir.y));
     }
     const vec2 ROT_OFF[4] = vec2[4](
@@ -188,8 +190,8 @@ void main() {
     vec3 rd = v_rel_pos / max(dist, 0.001);
 
     float ndotl = max(dot(n, light_dir), 0.0);
-    // Yaprak ve çimenlerden arkadan güneş süzülmesi (güçlü sıcak backlit translucency!)
-    float back_lit = pow(clamp(dot(rd, light_dir), 0.0, 1.0), 2.6) * v_translucency * 0.78;
+    // Yaprak ve ladin iğnelerinden arkadan sıcak güneş süzülmesi (backlit translucency)
+    float back_lit = pow(clamp(dot(rd, light_dir), 0.0, 1.0), 2.4) * v_translucency * 0.88;
 
     float csm = sample_csm_flora(v_rel_pos, n, light_dir, dist);
     float cld = (scene.shadow_params.z > 0.5)
@@ -197,19 +199,19 @@ void main() {
         : 1.0;
     float vis = csm * mix(0.32, 1.0, cld);
 
-    vec3 sun_col = mix(vec3(1.00, 0.91, 0.74), vec3(1.00, 0.62, 0.30), sunset_t);
-    vec3 moon_col = vec3(0.30, 0.46, 0.84);
+    vec3 sun_col = mix(vec3(1.06, 0.96, 0.80), vec3(1.12, 0.58, 0.26), sunset_t);
+    vec3 moon_col = vec3(0.34, 0.52, 0.90);
     float active_int = is_day
-        ? scene.sun_dir_intensity.w * 0.80 * smoothstep(0.0, 0.14, sun_dir.y)
-        : 0.135 * smoothstep(0.0, 0.18, -sun_dir.y);
+        ? scene.sun_dir_intensity.w * 0.86 * smoothstep(0.0, 0.14, sun_dir.y)
+        : 0.165 * smoothstep(0.0, 0.18, -sun_dir.y);
     vec3 direct_col = (is_day ? sun_col : moon_col) * active_int;
 
-    vec3 sky_amb = mix(vec3(0.012, 0.022, 0.052), vec3(0.22, 0.37, 0.64) * 1.15, day_t);
-    vec3 ground_amb = mix(vec3(0.005, 0.007, 0.014), vec3(0.16, 0.13, 0.09) * 1.20, day_t);
-    vec3 hemi_amb = mix(ground_amb, sky_amb, n.y * 0.5 + 0.5) * mix(0.42, 0.68, day_t);
+    vec3 sky_amb = mix(vec3(0.016, 0.028, 0.064), vec3(0.20, 0.38, 0.74) * 1.24, day_t);
+    vec3 ground_amb = mix(vec3(0.006, 0.010, 0.020), vec3(0.11, 0.13, 0.11) * 1.16, day_t);
+    vec3 hemi_amb = mix(ground_amb, sky_amb, n.y * 0.5 + 0.5) * mix(0.46, 0.66, day_t);
     // Karşı yönlü sıcak güneş sekme ışığı (gölge tarafındaki ağaç, canlı ve el/aletler düz karanlık kalmaz!)
     float bounce_f = max(dot(n, normalize(vec3(-light_dir.x, 0.35, -light_dir.z))), 0.0);
-    hemi_amb += (is_day ? sun_col : moon_col) * bounce_f * (is_day ? 0.11 : 0.020);
+    hemi_amb += (is_day ? sun_col : moon_col) * bounce_f * (is_day ? 0.13 : 0.026);
     vec3 cld_tint = mix(vec3(0.86, 0.92, 1.08), vec3(1.0), cld);
     hemi_amb *= mix(0.80, 1.0, cld) * mix(vec3(1.0), cld_tint, day_t);
 

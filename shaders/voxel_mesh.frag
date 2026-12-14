@@ -237,13 +237,13 @@ float sample_cascade_pcf(int ci, vec3 world_pos, vec3 normal, vec3 light_dir, fl
     float sun_slope = clamp(1.0 - max(dot(normal, light_dir), 0.0), 0.0, 1.0);
     float cascade_span = (ci == 0) ? max(scene.shadow_params.x * 2.0, 64.0) : max(scene.shadow_params.y * 2.0, 256.0);
     float texel_world = cascade_span * scene.shadow_params.w;
-    float vox_bias = min(v_voxel_m * 0.36, (ci == 0) ? 0.24 : 0.62);
-    float n_bias = max(texel_world * 1.35, vox_bias) * (0.70 + 1.15 * sun_slope);
-    vec3 p_bias = world_pos + normal * n_bias + light_dir * (n_bias * 0.32);
+    float vox_bias = min(v_voxel_m * 0.34, (ci == 0) ? 0.18 : 0.54);
+    float n_bias = max(texel_world * 1.05, vox_bias) * (0.68 + 1.10 * sun_slope);
+    vec3 p_bias = world_pos + normal * n_bias + light_dir * (n_bias * 0.28);
     vec4 ls = scene.light_vp[ci] * vec4(p_bias, 1.0);
     vec3 proj = ls.xyz / ls.w;
     vec2 uv = proj.xy * 0.5 + 0.5;
-    float d_bias = ((ci == 0) ? 0.00036 : 0.00090) * (1.0 + 1.85 * sun_slope) + min(v_voxel_m, 2.0) * 0.00032;
+    float d_bias = ((ci == 0) ? 0.00028 : 0.00078) * (1.0 + 1.75 * sun_slope) + min(v_voxel_m, 2.0) * 0.00026;
     float depth = proj.z - d_bias;
     if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998 || depth <= 0.0 || depth >= 1.0) {
         return 1.0;
@@ -253,9 +253,8 @@ float sample_cascade_pcf(int ci, vec3 world_pos, vec3 normal, vec3 light_dir, fl
         return texture(shadow_map, vec4(uv, float(ci), depth));
     }
 
-    // Sabit donanım PCF: Cascade 0'da 3x3 (9-tap) tent, Cascade 1'de 2x2 (4-tap) kutu ->
-    // sıfır kenar titremesi + uzak arazide %55 daha düşük gölge örnekleme maliyeti.
-    float texel = scene.shadow_params.w * ((ci == 0) ? 1.05 : 1.15);
+    // Yumuşak ve titreşimsiz donanım PCF: Cascade 0'da 3x3 (9-tap) geniş tent, Cascade 1'de 2x2 kutu
+    float texel = scene.shadow_params.w * ((ci == 0) ? 1.35 : 1.45);
     if (ci == 1) {
         vec2 o = vec2(texel * 0.5);
         float s = texture(shadow_map, vec4(uv + vec2(-o.x, -o.y), 1.0, depth))
@@ -812,15 +811,16 @@ void main() {
     vec3 lit = vec3(0.0);
     if (!is_water && !is_emissive) {
         float hemi = n_lit.y * 0.5 + 0.5;
-        vec3 sky_amb = mix(vec3(0.012, 0.022, 0.052), vec3(0.22, 0.37, 0.64) * 1.18, day_t);
-        vec3 ground_amb = mix(vec3(0.005, 0.007, 0.014), vec3(0.16, 0.13, 0.09) * 1.25, day_t);
-        vec3 overcast_sky_amb = mix(vec3(0.018, 0.024, 0.042), vec3(0.32, 0.36, 0.42), day_t);
-        vec3 overcast_ground_amb = mix(vec3(0.008, 0.010, 0.018), vec3(0.20, 0.21, 0.22), day_t);
+        // TerraForged tarzı serin Alp mavisi gökyüzü gölgeleri + temiz orman taban sekmesi + okunaklı ay ışıklı gece
+        vec3 sky_amb = mix(vec3(0.016, 0.028, 0.064), vec3(0.20, 0.38, 0.74) * 1.26, day_t);
+        vec3 ground_amb = mix(vec3(0.006, 0.010, 0.020), vec3(0.11, 0.13, 0.11) * 1.18, day_t);
+        vec3 overcast_sky_amb = mix(vec3(0.020, 0.028, 0.048), vec3(0.32, 0.37, 0.44), day_t);
+        vec3 overcast_ground_amb = mix(vec3(0.009, 0.012, 0.020), vec3(0.19, 0.21, 0.22), day_t);
         sky_amb = mix(sky_amb, overcast_sky_amb, overcast * 0.48);
         ground_amb = mix(ground_amb, overcast_ground_amb, overcast * 0.48);
-        vec3 ambient = mix(ground_amb, sky_amb, hemi) * mix(0.42, mix(0.66, 0.80, overcast), day_t);
+        vec3 ambient = mix(ground_amb, sky_amb, hemi) * mix(0.46, mix(0.64, 0.80, overcast), day_t);
         float bounce = max(dot(n_lit, normalize(vec3(-light_dir.x, 0.32, -light_dir.z))), 0.0);
-        ambient += light_col * bounce * (is_day ? mix(0.12, 0.05, overcast) : 0.022);
+        ambient += light_col * bounce * (is_day ? mix(0.14, 0.05, overcast) : 0.026);
         if (!is_underside) {
             float sky_vis_amb = smoothstep(0.25, 0.72, v_ao);
             vec3 vert_sky_col = mix(
