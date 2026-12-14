@@ -415,7 +415,11 @@ impl MirugengApp {
         }
 
         if let Some(ref out_path) = self.screenshot_path {
-            if self.total_frames == 50 {
+            let shot_frame = std::env::var("MIRUGENG_SCREENSHOT_FRAME")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(50);
+            if self.total_frames == shot_frame {
                 if let Some(state) = self.render.as_ref() {
                     match state.pipeline.readback_rgba(&state.ctx) {
                         Ok((w, h, rgba)) => {

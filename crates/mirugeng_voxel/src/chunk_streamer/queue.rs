@@ -12,19 +12,18 @@ use crate::greedy_mesher::{
 /// Evrensel chunk kimliği: `(lod, cx, cy, cz)`.
 pub type ChunkKey = (u8, i32, i32, i32);
 
-/// 4 iç içe pürüzsüz `2x` kademe (`12.5 cm -> 25 cm -> 50 cm -> 1.0 m` — 1 km Ada için):
-/// Her kademe üstündekinin tam `2x2x2` çocuğu olduğu için geçişler deliksiz ve dalgalı Bayer 4x4 eritmelidir.
-pub const LOD_COUNT: usize = 4;
-pub const LOD_VOXEL_M: [f32; LOD_COUNT] = [MICRO_VOXEL_M, 0.25, 0.50, 1.0];
+/// 5 iç içe pürüzsüz `2x` kademe (`6.25 cm -> 12.5 cm -> 25 cm -> 50 cm -> 1.0 m` — DENEY):
+pub const LOD_COUNT: usize = 5;
+pub const LOD_VOXEL_M: [f32; LOD_COUNT] = [MICRO_VOXEL_M, 0.125, 0.25, 0.50, 1.0];
 
-/// Kalite profiline göre (`0=KISA, 1=ORTA, 2=YUKSEK, 3=ULTRA`) varsayılan 4-kademeli LOD yarıçap tablosu.
+/// Kalite profiline göre (`0=KISA, 1=ORTA, 2=YUKSEK, 3=ULTRA`) 5-kademeli LOD yarıçap tablosu.
 #[inline]
 pub const fn lod_preset_radii(quality: u8) -> [i32; LOD_COUNT] {
     match quality {
-        0 => [2, 2, 3, 8],   // KISA   (L0:20m, L1:40m, L2:112m, L3:544m)
-        1 => [3, 3, 4, 12],  // ORTA   (L0:28m, L1:56m, L2:144m, L3:800m)
-        2 => [4, 4, 5, 16],  // YUKSEK (L0:36m, L1:72m, L2:176m, L3:1056m -> 2.1 km çap, 2 km Ada tam görünür!)
-        _ => [5, 5, 6, 18],  // ULTRA  (L0:44m, L1:88m, L2:208m, L3:1184m -> 2.36 km çap)
+        0 => [2, 2, 2, 3, 8],   // KISA   (L0:10m, L1:20m, L2:40m, L3:112m, L4:544m)
+        1 => [3, 3, 3, 4, 12],  // ORTA   (L0:14m, L1:28m, L2:56m, L3:144m, L4:800m)
+        2 => [4, 4, 4, 5, 16],  // YUKSEK (L0:18m, L1:36m, L2:72m, L3:176m, L4:1056m)
+        _ => [5, 5, 5, 6, 18],  // ULTRA  (L0:22m, L1:44m, L2:88m, L3:208m, L4:1184m)
     }
 }
 
@@ -33,8 +32,8 @@ pub const fn lod_preset_radii(quality: u8) -> [i32; LOD_COUNT] {
 pub fn lod_aligned_xz_range_r(lod: usize, center_c: i32, r: i32) -> (i32, i32) {
     let p = center_c.div_euclid(2);
     let max_r = match lod {
-        3 => 20,
-        2 => 12,
+        4 => 20,
+        3 => 12,
         _ => 8,
     };
     let rad = r.clamp(1, max_r);
@@ -63,19 +62,19 @@ pub fn lod_cy_range(lod: usize, ccy: i32) -> (i32, i32) {
     let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod.min(LOD_COUNT - 1)];
     let min_p = ((MIN_WORLD_Y_M / span).floor() as i32).div_euclid(2);
     match lod {
-        0 => {
+        0 | 1 => {
             let p = ccy.div_euclid(2);
             let pmin = (p - 2).max(min_p);
             let pmax = pmin + 6;
             (pmin * 2, (pmax + 1) * 2 - 1)
         }
-        1 => {
+        2 => {
             let p = ccy.div_euclid(2);
             let pmin = (p - 2).max(min_p);
             let pmax = pmin + 5;
             (pmin * 2, (pmax + 1) * 2 - 1)
         }
-        2 => {
+        3 => {
             let p = ccy.div_euclid(2);
             let pmin = (p - 1).max(min_p);
             let pmax = pmin + 3;
@@ -403,10 +402,11 @@ pub(super) fn make_stream_job(
     } else if ridge_occluded {
         40 + lod
     } else if cone == 0 {
-        if lod >= 3 {
-            9 + (9 - lod) // 9..=15: kaba ufuk (LOD 9..3)
+        if lod >= 4 {
+            9 + (9 - lod) // 9..=15: kaba ufuk (LOD 9..4)
         } else {
             match lod {
+                3 => 15,
                 2 => 16,
                 1 => 17,
                 _ => 18,

@@ -2,10 +2,10 @@
 
 Bu belge, oyundaki **tüm arazi, su, ağaç, bitki, kaya, yapı ve nesnelerin** aynı sanat dilinde ve renk uyumunda üretilmesi için bağlayıcı referanstır.
 
-## 1. Voksel Ölçek Kuralı (Sabit `12.5 cm` Izgara)
-- **Temel birim:** Yakın plandaki her şey (arazi, ağaç, çimen, kaya, köprü, yapı, canlı, el eşyası) **sabit `12.5 cm` (`1/8 m`)** voksel ızgarasında tasarlanır.
-- **LOD kademeleri:** Yalnızca mesafe optimizasyonu için ikinin kuvvetleriyle büyür: `12.5 cm -> 25 cm -> 50 cm -> 100 cm`.
-- **Doku yasağı:** Küplerin içine yüksek frekanslı piksel/fotoğraf dokusu basılmaz. Her `12.5 cm` küp kendi başına bir renk pikseli gibi davranır: **düz tek renk + komşu küpler arası yumuşak ton kırılımı (±10%) + köşe AO gölgesi**.
+## 1. Voksel Ölçek Kuralı (`6.25 cm` Temel Izgara, 5 LOD)
+- **Temel birim:** Yakın plan arazi, çimen, kaya, yapı ve küçük nesneler **sabit `6.25 cm` (`1/16 m`)** voksel ızgarasında tasarlanır.
+- **LOD kademeleri:** Mesafe optimizasyonu için ikinin kuvvetleriyle büyür: `6.25 cm -> 12.5 cm -> 25 cm -> 50 cm -> 100 cm`.
+- **Doku yasağı:** Küplerin içine yüksek frekanslı piksel/fotoğraf dokusu basılmaz. Her küp kendi başına bir renk pikseli gibi davranır: **düz tek renk + komşu küpler arası yumuşak ton kırılımı (±10%) + köşe AO gölgesi**.
 
 ## 2. Renk Kartelası (Lay of the Land İlhamlı Doğal & Olgun Palet)
 Neon/plastik doygun renkler yasaktır; tüm tonlar güneş altında doğal, gölgede derin ve göz yormayan aralıktadır:

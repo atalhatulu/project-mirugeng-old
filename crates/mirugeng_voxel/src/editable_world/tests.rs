@@ -24,9 +24,9 @@
         let mut map = HashMap::new();
         map.insert((0, 0, 0), ch);
         let mut world = EditableMicroWorld::new_from_chunks(12345, map);
-        let center = Vec3::new(2.0, 1.9, 2.0);
+        let center = Vec3::new(16.0 * MICRO_VOXEL_M, 15.0 * MICRO_VOXEL_M, 16.0 * MICRO_VOXEL_M);
         assert!(world.is_solid_at(center));
-        let res = world.carve_sphere(center, 0.55, false);
+        let res = world.carve_sphere(center, 4.4 * MICRO_VOXEL_M, false);
         assert!(res.carved_voxels > 40, "kure oyugu vokselleri temizlemeli: {}", res.carved_voxels);
         assert!(!world.is_solid_at(center), "oyulan merkez artik bosluk olmali");
         assert_eq!(res.dirty_chunks.len(), 1);
@@ -180,7 +180,8 @@
             ch
         };
         world.insert_streamed_lod0((0, 0, 0), make_solid());
-        let res = world.carve_sphere(Vec3::new(2.0, 2.0, 2.0), 0.45, true);
+        let center = Vec3::splat(16.5 * MICRO_VOXEL_M);
+        let res = world.carve_sphere(center, 3.6 * MICRO_VOXEL_M, true);
         assert!(res.carved_voxels > 0);
         let deltas = world.export_deltas();
         assert!(!deltas.is_empty(), "Kazilan vokseller delta olarak kaydedilmeli");

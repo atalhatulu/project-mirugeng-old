@@ -16,7 +16,7 @@ pub const MENU_TAB_DEBUG: usize = 105;
 pub struct MenuViewState<'a> {
     pub tab: u8,
     pub lod_quality: u8,
-    pub lod_radii: [i32; 4],
+    pub lod_radii: [i32; mirugeng_voxel::LOD_COUNT],
     pub fog_density_mult: f32,
     pub forest_mist_mult: f32,
     pub chunk_drain_per_frame: usize,
@@ -457,11 +457,12 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     };
     let lv = &h.stats.lod_voxels;
     let lod_row0 = format!(
-        "KUP L0:{} L1:{} L2:{} L3:{}",
+        "KUP L0:{} L1:{} L2:{} L3:{} L4:{}",
         fmt_cubes(lv[0]),
         fmt_cubes(lv[1]),
         fmt_cubes(lv[2]),
         fmt_cubes(lv[3]),
+        fmt_cubes(lv[4]),
     );
     let gpu_pct_str = h
         .gpu_pct

@@ -124,7 +124,8 @@
     fn test_lod0_to_3_respects_island_bounds_and_max_lod() {
         let seed = 421337u64;
         let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
-        let pos = Vec3::new(40.0, 95.0, 80.0);
+        let ground_y = sample_landscape_height_m(40.0, 80.0, seed).max(LANDSCAPE_WATER_Y_M);
+        let pos = Vec3::new(40.0, ground_y + 2.0, 80.0);
         let _ = streamer.update(pos, Vec3::NEG_Z, None, 0);
 
         assert!(
@@ -308,21 +309,21 @@
         streamer.set_render_chunks(8);
         let _ = streamer.update(pos, Vec3::Z, None, 0);
 
-        assert_eq!(streamer.max_active_lod, 3, "8 chunk (128m) ayarinda tavan LOD 3 olmali");
+        assert_eq!(streamer.max_active_lod, 4, "8 chunk (128m) ayarinda tavan LOD 4 olmali");
         assert!(
-            streamer.pending.iter().all(|&(lod, _, _, _)| lod <= 3),
-            "8 chunk ayarinda LOD >= 4 kuyruga alinmamali"
+            streamer.pending.iter().all(|&(lod, _, _, _)| lod <= 4),
+            "8 chunk ayarinda LOD >= 5 kuyruga alinmamali"
         );
         assert!(
-            streamer.pending.iter().any(|&(lod, _, _, _)| lod == 3),
-            "LOD 3 yuklenmis olmali"
+            streamer.pending.iter().any(|&(lod, _, _, _)| lod == 4),
+            "LOD 4 yuklenmis olmali"
         );
     }
 
     #[test]
     fn test_ridge_occluded_mid_lods_are_skipped_from_enqueue() {
         let seed = 421337u64;
-        let lod = 3usize;
+        let lod = 4usize;
         let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod]; // 32 m
         let p_span = span * 2.0; // 64 m
         let mut found = None;
@@ -475,19 +476,19 @@
     #[test]
     fn test_l3_island_pinned_and_ram_mesh_cache_restores() {
         let seed = 421337u64;
-        let l3_key: ChunkKey = (3, 0, 1, 0);
-        let mut streamer = InfiniteChunkStreamer::new(seed, [l3_key]);
+        let l4_key: ChunkKey = (4, 0, 1, 0);
+        let mut streamer = InfiniteChunkStreamer::new(seed, [l4_key]);
         let g0 = sample_landscape_height_m(0.0, 0.0, seed).max(LANDSCAPE_WATER_Y_M);
         let _ = streamer.update(Vec3::new(0.0, g0 + 2.0, 0.0), Vec3::Z, None, 0);
 
-        // Oyuncu adanın uzak bir ucuna (1.2 km öteye) uçsa bile 2 km ada L3 chunk'ı VRAM'den silinmemeli!
+        // Oyuncu adanın uzak bir ucuna (1.2 km öteye) uçsa bile 2 km ada L4 chunk'ı VRAM'den silinmemeli!
         let tick_far = streamer.update(Vec3::new(1200.0, 90.0, 1200.0), Vec3::Z, None, 0);
         assert!(
-            !tick_far.evicted.contains(&l3_key),
-            "2 km ada icindeki L3 chunk'i evict edilmemeli"
+            !tick_far.evicted.contains(&l4_key),
+            "2 km ada icindeki L4 chunk'i evict edilmemeli"
         );
         assert!(
-            streamer.loaded.contains(&l3_key),
-            "2 km ada icindeki L3 chunk'i VRAM'de kalici kalmali"
+            streamer.loaded.contains(&l4_key),
+            "2 km ada icindeki L4 chunk'i VRAM'de kalici kalmali"
         );
     }

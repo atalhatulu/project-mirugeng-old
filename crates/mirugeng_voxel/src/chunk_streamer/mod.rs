@@ -146,7 +146,7 @@ impl InfiniteChunkStreamer {
             forward_shift_ratio: 0.0,
             last_effective_quality: 1,
             last_min_lod: 0,
-            max_active_lod: 3,
+            max_active_lod: (LOD_COUNT - 1) as u8,
             last_ridge_pos: Vec3::splat(f32::MAX),
             quality_dirty: false,
             initialized: false,
@@ -166,10 +166,11 @@ impl InfiniteChunkStreamer {
     pub fn set_lod_quality(&mut self, quality: u8) {
         let q = quality.min(3);
         let preset = lod_preset_radii(q);
-        if self.lod_quality != q || self.lod_radii != preset || self.max_active_lod != 3 {
+        let max_l = (LOD_COUNT - 1) as u8;
+        if self.lod_quality != q || self.lod_radii != preset || self.max_active_lod != max_l {
             self.lod_quality = q;
             self.lod_radii = preset;
-            self.max_active_lod = 3;
+            self.max_active_lod = max_l;
             self.quality_dirty = true;
         }
     }
@@ -182,18 +183,19 @@ impl InfiniteChunkStreamer {
         }
     }
 
-    /// Minecraft tarzı `16 m` ana chunk cinsinden görüş mesafesini ayarlar (maks. küp boyutu `1.0 m` = LOD 3).
+    /// Minecraft tarzı `16 m` ana chunk cinsinden görüş mesafesini ayarlar (maks. küp boyutu `1.0 m` = LOD 4).
     pub fn set_render_chunks(&mut self, chunks_16m: u16) {
+        let max_l = (LOD_COUNT - 1) as u8;
         let (q, max_lod, preset): (u8, u8, [i32; LOD_COUNT]) = match chunks_16m {
-            0..=2 => (0, 2, [2, 1, 1, 1]),
-            3..=4 => (0, 2, [2, 2, 2, 1]),
-            5..=8 => (0, 3, [2, 1, 2, 2]),
-            9..=16 => (0, 3, [2, 1, 2, 3]),
-            17..=32 => (0, 3, lod_preset_radii(0)),
-            33..=64 => (1, 3, lod_preset_radii(1)),
-            65..=128 => (1, 3, lod_preset_radii(1)),
-            129..=256 => (2, 3, lod_preset_radii(2)),
-            _ => (3, 3, lod_preset_radii(3)),
+            0..=2 => (0, max_l - 1, [2, 2, 1, 1, 1]),
+            3..=4 => (0, max_l - 1, [2, 2, 2, 2, 1]),
+            5..=8 => (0, max_l, [2, 2, 1, 2, 2]),
+            9..=16 => (0, max_l, [2, 2, 1, 2, 3]),
+            17..=32 => (0, max_l, lod_preset_radii(0)),
+            33..=64 => (1, max_l, lod_preset_radii(1)),
+            65..=128 => (1, max_l, lod_preset_radii(1)),
+            129..=256 => (2, max_l, lod_preset_radii(2)),
+            _ => (3, max_l, lod_preset_radii(3)),
         };
         if self.lod_quality != q || self.lod_radii != preset || self.max_active_lod != max_lod {
             self.lod_quality = q;
@@ -212,8 +214,8 @@ impl InfiniteChunkStreamer {
             return;
         }
         let max_r = match lod {
-            3 => 16,
-            2 => 12,
+            4 => 20,
+            3 => 12,
             _ => 8,
         };
         let clamped = radius.clamp(1, max_r);
@@ -453,7 +455,7 @@ impl InfiniteChunkStreamer {
                     .copied()
                     .filter(|&k| {
                         let pin_l3 =
-                            k.0 == 3 && k.1.abs() <= ISLAND_L3_PIN_HALF && k.3.abs() <= ISLAND_L3_PIN_HALF;
+                            k.0 == (LOD_COUNT - 1) as u8 && k.1.abs() <= ISLAND_L3_PIN_HALF && k.3.abs() <= ISLAND_L3_PIN_HALF;
                         !pin_l3 && !in_keep_range(&self.col_bounds, k)
                     })
                     .collect();
@@ -494,7 +496,7 @@ impl InfiniteChunkStreamer {
                     };
                     let (x_min, x_max) = lod_aligned_xz_range_r(lod, ccx, r_use);
                     let (z_min, z_max) = lod_aligned_xz_range_r(lod, ccz, r_use);
-                    let (cy_min, cy_max) = lod_cy_range(lod, ccy);
+                    let (cy_min, _cy_max) = lod_cy_range(lod, ccy);
                     let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
                     if clear_lod {
                         col_bounds.retain(|&(l, _, _), _| l != lod as u8);
@@ -553,12 +555,12 @@ impl InfiniteChunkStreamer {
                                 let vox_m = LOD_VOXEL_M[lod];
                                 let min_world_cy = (MIN_WORLD_Y_M / span).floor() as i32;
                                 let max_world_cy = (4096.0 / span).ceil() as i32;
+                                // Ağaç ve flora GPU-instanced çizildiği için arazi yığınlarında gökyüzü payı gerekmez;
+                                // yalnızca yüzey bandını (col_min_h .. col_max_h) kuyruğa almak boş hava/gömülü kaya işlerini keser.
                                 if lod == 0 {
-                                    // LOD 0'da voxel ağaç yok (GPU Flora kullanıyor); en yüksek prop/kaktüs ~4.4 m.
-                                    // +6 m tavan ve yüzeyde -8 m taban, gereksiz boş hava/derin yeraltı chunk üretimini keser.
-                                    let top = (((col_max_h + 6.0) / span).floor() as i32)
+                                    let top = (((col_max_h + 1.0) / span).floor() as i32)
                                         .clamp(min_world_cy, max_world_cy);
-                                    let surf_bot = (((col_min_h - 8.0) / span).floor() as i32)
+                                    let surf_bot = (((col_min_h - 3.5) / span).floor() as i32)
                                         .clamp(min_world_cy, top);
                                     let bot = if !player_underground {
                                         surf_bot
@@ -567,9 +569,9 @@ impl InfiniteChunkStreamer {
                                     };
                                     (bot, top, col_min_h, col_max_h)
                                 } else if lod == 1 {
-                                    let top = (((col_max_h + 8.0) / span).floor() as i32)
+                                    let top = (((col_max_h + 1.5) / span).floor() as i32)
                                         .clamp(min_world_cy, max_world_cy);
-                                    let surf_bot = (((col_min_h - 12.0) / span).floor() as i32)
+                                    let surf_bot = (((col_min_h - 4.5) / span).floor() as i32)
                                         .clamp(min_world_cy, top);
                                     let bot = if !player_underground {
                                         surf_bot
@@ -577,11 +579,10 @@ impl InfiniteChunkStreamer {
                                         (cy_min - 2).min(surf_bot).clamp(min_world_cy, top)
                                     };
                                     (bot, top, col_min_h, col_max_h)
-                                } else if lod <= 3 {
-                                    let top = (((col_max_h + 10.0) / span).floor() as i32)
+                                } else if lod == 2 {
+                                    let top = (((col_max_h + 2.5) / span).floor() as i32)
                                         .clamp(min_world_cy, max_world_cy);
-                                    let m = 14.0f32.max(vox_m * 4.0);
-                                    let surf_bot = (((col_min_h - m) / span).floor() as i32)
+                                    let surf_bot = (((col_min_h - 6.0) / span).floor() as i32)
                                         .clamp(min_world_cy, top);
                                     let bot = if !player_underground {
                                         surf_bot
@@ -589,23 +590,24 @@ impl InfiniteChunkStreamer {
                                         cy_min.min(surf_bot).clamp(min_world_cy, top)
                                     };
                                     (bot, top, col_min_h, col_max_h)
-                                } else if lod <= 8 {
-                                    let top = (((col_max_h + span.max(128.0)) / span).floor()
-                                        as i32)
-                                        .min(cy_max);
-                                    let m = 48.0f32.max(vox_m * 2.0);
-                                    let bot = (((col_min_h - m) / span).floor() as i32)
-                                        .max(cy_min)
-                                        .min(top);
+                                } else if lod == 3 {
+                                    let top = (((col_max_h + 4.0) / span).floor() as i32)
+                                        .clamp(min_world_cy, max_world_cy);
+                                    let surf_bot = (((col_min_h - 8.0) / span).floor() as i32)
+                                        .clamp(min_world_cy, top);
+                                    let bot = if !player_underground {
+                                        surf_bot
+                                    } else {
+                                        cy_min.min(surf_bot).clamp(min_world_cy, top)
+                                    };
                                     (bot, top, col_min_h, col_max_h)
                                 } else {
-                                    let top = (((col_max_h + 256.0) / span).floor() as i32)
-                                        .max(cy_min)
-                                        .min(cy_max);
-                                    let m = 48.0f32.max(vox_m * 2.0);
+                                    let top = (((col_max_h + (vox_m * 8.0).max(8.0)) / span).floor()
+                                        as i32)
+                                        .clamp(min_world_cy, max_world_cy);
+                                    let m = (vox_m * 12.0).max(12.0);
                                     let bot = (((col_min_h - m) / span).floor() as i32)
-                                        .max(cy_min)
-                                        .min(top);
+                                        .clamp(min_world_cy, top);
                                     (bot, top, col_min_h, col_max_h)
                                 }
                             };
@@ -687,11 +689,11 @@ impl InfiniteChunkStreamer {
                         .iter()
                         .copied()
                         .filter(|&(lod, cx, cy, cz)| {
-                            let pin_l3 = lod == 3
+                            let pin_l3 = lod == (LOD_COUNT - 1) as u8
                                 && cx.abs() <= ISLAND_L3_PIN_HALF
                                 && cz.abs() <= ISLAND_L3_PIN_HALF;
                             !pin_l3
-                                && lod <= 3
+                                && lod <= (LOD_COUNT - 1) as u8
                                 && col_bounds_ref
                                     .get(&(lod, cx, cz))
                                     .is_some_and(|&(cmin, _)| cy < cmin)

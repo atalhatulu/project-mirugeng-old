@@ -34,8 +34,8 @@ pub fn set_greedy_meshing_enabled(enabled: bool) {
 pub const GREEDY_CHUNK_SIZE: usize = 32;
 /// 1 voksel komşu kenarlıklı tampon boyutu (`34x34x34`).
 pub const PADDED_SIZE: usize = GREEDY_CHUNK_SIZE + 2;
-/// Yakın micro-voxel kenar uzunluğu (`0.125 m = 12.5 cm`, tam 2'nin kuvveti -> sıfır kayan nokta kayması).
-pub const MICRO_VOXEL_M: f32 = 0.125;
+/// Yakın micro-voxel kenar uzunluğu (`0.0625 m = 6.25 cm` DENEY, tam 2'nin kuvveti).
+pub const MICRO_VOXEL_M: f32 = 0.0625;
 /// Su yüzeyi yüksekliği (metre — 55 m derin denizler ve 480 m dev zirveler için 64 m).
 pub const LANDSCAPE_WATER_Y_M: f32 = 64.0;
 

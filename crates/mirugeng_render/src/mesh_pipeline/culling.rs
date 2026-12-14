@@ -52,7 +52,7 @@ pub struct MeshFrameStats {
     pub hiz_culled_draws: u32,
     pub rendered_triangles: u64,
     pub rendered_voxels: u64,
-    pub lod_voxels: [u64; 4],
+    pub lod_voxels: [u64; 5],
     pub gpu_ms_shadow: f32,
     pub gpu_ms_terrain: f32,
     pub gpu_ms_flora: f32,
