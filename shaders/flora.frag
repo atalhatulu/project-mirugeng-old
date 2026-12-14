@@ -1,4 +1,5 @@
 #version 460
+layout(early_fragment_tests) in;
 
 layout(location = 0) in vec3 v_rel_pos;
 layout(location = 1) in vec3 v_world_pos;
@@ -177,38 +178,6 @@ void main() {
         vec3 gcell = floor(v_local_vox.xyz + 0.001);
         float gh = fract(sin(dot(gcell, vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 2.0 - 1.0;
         base_col = clamp(base_col * (1.0 + gh * 0.06), 0.01, 1.0);
-    }
-    if (v_uv_kind.z >= 9.5) {
-        // Uzak chunk ağaç billboard kartı (16×16 piksel-sanatı alpha-tested voksel silüet!)
-        float u = (floor(v_uv_kind.x * 16.0) + 0.5) / 16.0;
-        float v = (floor(v_uv_kind.y * 16.0) + 0.5) / 16.0;
-        float dx = abs(u - 0.5);
-        bool in_trunk = (dx < 0.085 && v < 0.44);
-        bool in_canopy = false;
-        if (v_uv_kind.z >= 10.5) {
-            // Çam ağacı (3 kademeli üçgen piksel-voksel silüet)
-            if (v >= 0.24 && v <= 0.98) {
-                float t = (v - 0.24) / 0.74;
-                float tier = fract(t * 3.0);
-                float max_w = mix(0.46, 0.06, t) * (0.65 + 0.35 * (1.0 - tier));
-                in_canopy = (dx < max_w);
-            }
-        } else {
-            // Meşe / geniş yapraklı ağaç tacı (3 loblu voksel kümesi)
-            vec2 p0 = vec2((u - 0.50) / 0.34, (v - 0.72) / 0.24);
-            vec2 p1 = vec2((u - 0.31) / 0.24, (v - 0.56) / 0.20);
-            vec2 p2 = vec2((u - 0.69) / 0.24, (v - 0.56) / 0.20);
-            in_canopy = (dot(p0, p0) <= 1.0) || (dot(p1, p1) <= 1.0) || (dot(p2, p2) <= 1.0);
-        }
-        if (!in_trunk && !in_canopy) {
-            discard;
-        }
-        if (in_trunk && !in_canopy) {
-            base_col = vec3(0.32, 0.21, 0.12);
-        } else {
-            // Taç içinde üstten alta hafif derinlik tonlaması
-            base_col *= mix(0.84, 1.12, clamp((v - 0.35) / 0.60, 0.0, 1.0));
-        }
     }
 
     vec3 n = normalize(v_normal);

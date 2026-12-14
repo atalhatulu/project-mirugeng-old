@@ -26,7 +26,7 @@ use crate::{hash3_f32, material};
 pub const TREE_KIND_COUNT: usize = 10;
 pub const TREE_LOD_COUNT: usize = 3;
 pub const TREE_ATLAS_SLOTS: usize = TREE_KIND_COUNT * TREE_LOD_COUNT;
-pub const TREE_LOD_VOXEL_M: [f32; TREE_LOD_COUNT] = [0.125, 0.35, 0.85];
+pub const TREE_LOD_VOXEL_M: [f32; TREE_LOD_COUNT] = [0.125, 0.38, 1.05];
 
 pub const ALL_TREE_KINDS: [ProcTreeKind; TREE_KIND_COUNT] = [
     ProcTreeKind::Oak,
