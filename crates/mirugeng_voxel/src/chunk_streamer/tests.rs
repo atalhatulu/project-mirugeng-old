@@ -233,6 +233,7 @@
         let ground_y = sample_landscape_height_m(wx, wz, seed).max(LANDSCAPE_WATER_Y_M);
         let pos = Vec3::new(wx, ground_y + 175.0, wz);
         let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
+        streamer.set_forward_shift_ratio(0.35);
         let _tick = streamer.update(pos, Vec3::Z, None, 0);
 
         assert_eq!(streamer.last_min_lod, 2, "175 m AGL ucusunda LOD 0 ve LOD 1 atlanmali");
@@ -468,5 +469,25 @@
         assert!(
             !behind_lod1_or_2,
             "Yuksek hizli ucus sirasinda bakis arkasindaki LOD 0..2 isleri dusurulmeli"
+        );
+    }
+
+    #[test]
+    fn test_l3_island_pinned_and_ram_mesh_cache_restores() {
+        let seed = 421337u64;
+        let l3_key: ChunkKey = (3, 0, 1, 0);
+        let mut streamer = InfiniteChunkStreamer::new(seed, [l3_key]);
+        let g0 = sample_landscape_height_m(0.0, 0.0, seed).max(LANDSCAPE_WATER_Y_M);
+        let _ = streamer.update(Vec3::new(0.0, g0 + 2.0, 0.0), Vec3::Z, None, 0);
+
+        // Oyuncu adanın uzak bir ucuna (1.2 km öteye) uçsa bile 2 km ada L3 chunk'ı VRAM'den silinmemeli!
+        let tick_far = streamer.update(Vec3::new(1200.0, 90.0, 1200.0), Vec3::Z, None, 0);
+        assert!(
+            !tick_far.evicted.contains(&l3_key),
+            "2 km ada icindeki L3 chunk'i evict edilmemeli"
+        );
+        assert!(
+            streamer.loaded.contains(&l3_key),
+            "2 km ada icindeki L3 chunk'i VRAM'de kalici kalmali"
         );
     }

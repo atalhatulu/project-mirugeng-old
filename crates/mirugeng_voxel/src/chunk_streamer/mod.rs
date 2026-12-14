@@ -12,8 +12,8 @@ use std::thread::{self, JoinHandle};
 use glam::Vec3;
 
 use crate::greedy_mesher::{
-    generate_landscape_chunk_ex, greedy_mesh_chunk, sample_landscape_height_m, VoxelVertex,
-    GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M,
+    generate_landscape_chunk_ex, greedy_mesh_chunk, sample_landscape_height_m, GreedyChunkMesh,
+    VoxelVertex, GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M,
 };
 
 pub use queue::{
@@ -26,11 +26,18 @@ use queue::{
     make_stream_job, parent_key, SharedStreamQueue, StreamJob,
 };
 
-/// 6 halkalı (`12.5 cm .. 4.0 m`, canlı kalite ayarlı) 3B (X, Y, Z) sonsuz asenkron Greedy-Mesh akış yöneticisi.
+/// 2 km ada L3 iskeleti (|cx|, |cz| <= 20) VRAM'de kalıcı tutulur (~12 MB);
+/// yakın L0/L1/L2 chunk'ları ise RAM'de pişmiş-mesh LRU önbelleğinde (en fazla 1.500 chunk ≈ ~60 MB) saklanır.
+const ISLAND_L3_PIN_HALF: i32 = 20;
+const MAX_RAM_MESH_CACHE: usize = 1500;
+
+/// 4 halkalı (`12.5 cm .. 1.0 m`, canlı kalite ayarlı) 3B (X, Y, Z) sonsuz asenkron Greedy-Mesh akış yöneticisi.
 pub struct InfiniteChunkStreamer {
     seed: u64,
     loaded: HashSet<ChunkKey>,
     pending: HashSet<ChunkKey>,
+    /// Yakın (LOD 0..2) pişmiş mesh LRU önbelleği: geri dönüşlerde CPU arazi+meshing 0 ms!
+    mesh_cache: HashMap<ChunkKey, (u32, [f32; 3], f32, GreedyChunkMesh)>,
     last_centers: [(i32, i32, i32); LOD_COUNT],
     last_zoom_centers: Option<[(i32, i32, i32); 3]>,
     last_fwd_xz: Vec3,
@@ -129,6 +136,7 @@ impl InfiniteChunkStreamer {
             seed,
             loaded,
             pending: HashSet::new(),
+            mesh_cache: HashMap::with_capacity(512),
             last_centers: [(i32::MAX, i32::MAX, i32::MAX); LOD_COUNT],
             last_zoom_centers: None,
             last_fwd_xz: Vec3::Z,
@@ -437,12 +445,17 @@ impl InfiniteChunkStreamer {
             let mut candidate_jobs: Vec<(ChunkKey, u8)> = Vec::new();
 
             if centers_changed {
-                // 1. Menzil dışına çıkan chunk'ları (histerezis +1 ile) boşalt
+                // 1. Menzil dışına çıkan chunk'ları (histerezis +1 ile) boşalt;
+                //    2 km ada içindeki L3 iskeletini (`|cx|, |cz| <= 20`) VRAM'de kalıcı tut (~12 MB)!
                 let to_evict: Vec<ChunkKey> = self
                     .loaded
                     .iter()
                     .copied()
-                    .filter(|&k| !in_keep_range(&self.col_bounds, k))
+                    .filter(|&k| {
+                        let pin_l3 =
+                            k.0 == 3 && k.1.abs() <= ISLAND_L3_PIN_HALF && k.3.abs() <= ISLAND_L3_PIN_HALF;
+                        !pin_l3 && !in_keep_range(&self.col_bounds, k)
+                    })
                     .collect();
                 for key in to_evict {
                     self.loaded.remove(&key);
@@ -674,7 +687,11 @@ impl InfiniteChunkStreamer {
                         .iter()
                         .copied()
                         .filter(|&(lod, cx, cy, cz)| {
-                            lod <= 3
+                            let pin_l3 = lod == 3
+                                && cx.abs() <= ISLAND_L3_PIN_HALF
+                                && cz.abs() <= ISLAND_L3_PIN_HALF;
+                            !pin_l3
+                                && lod <= 3
                                 && col_bounds_ref
                                     .get(&(lod, cx, cz))
                                     .is_some_and(|&(cmin, _)| cy < cmin)
@@ -798,11 +815,38 @@ impl InfiniteChunkStreamer {
             cvar.notify_all();
         }
 
-        // 3. Arka planda hazır olan chunk'ları topla (boş/menzil dışı eski sonuçlar bütçeyi yemez; 4 MiB/kare tavanı!)
+        // 3. Arka planda hazır olan chunk'ları topla (boş/menzil dışı eski sonuçlar bütçeyi yemez; 2 MiB/kare tavanı!)
         const MAX_DRAIN_BYTES_PER_FRAME: usize = 2 * 1024 * 1024;
         let mut added = Vec::with_capacity(max_drain_per_frame);
         let mut drained_non_empty = 0usize;
         let mut drained_bytes = 0usize;
+
+        // Önbellekte (RAM LRU) zaten pişmiş halde duran yakın chunk'ları 0 ms'de anında geri yükle (worker'ı beklemez!)
+        if centers_changed && !self.mesh_cache.is_empty() {
+            let cur_tick = self.update_tick;
+            let cache_hits: Vec<ChunkKey> = self
+                .pending
+                .iter()
+                .copied()
+                .filter(|k| k.0 < 3 && self.mesh_cache.contains_key(k))
+                .collect();
+            for k in cache_hits {
+                if let Some((last_t, origin, voxel_m, mesh)) = self.mesh_cache.get_mut(&k) {
+                    *last_t = cur_tick;
+                    self.pending.remove(&k);
+                    self.loaded.insert(k);
+                    self.hidden_dirty = true;
+                    force_hidden_recompute = true;
+                    added.push(StreamedChunkResult {
+                        key: k,
+                        origin: *origin,
+                        voxel_m: *voxel_m,
+                        mesh: mesh.clone(),
+                        padded_lod0: None,
+                    });
+                }
+            }
+        }
         let mut total_popped = 0usize;
         while drained_non_empty < max_drain_per_frame
             && (drained_non_empty == 0 || drained_bytes < MAX_DRAIN_BYTES_PER_FRAME)
@@ -871,6 +915,25 @@ impl InfiniteChunkStreamer {
                                 * std::mem::size_of::<VoxelVertex>()
                                 + (res.mesh.indices.len() + res.mesh.water_indices.len())
                                     * std::mem::size_of::<u32>();
+                            // Yakın (LOD 0..2) boş olmayan pişmiş mesh'i RAM LRU önbelleğine kaydet
+                            if res.key.0 < 3 {
+                                self.mesh_cache.insert(
+                                    res.key,
+                                    (self.update_tick, res.origin, res.voxel_m, res.mesh.clone()),
+                                );
+                                if self.mesh_cache.len() > MAX_RAM_MESH_CACHE {
+                                    let mut ages: Vec<(ChunkKey, u32)> = self
+                                        .mesh_cache
+                                        .iter()
+                                        .map(|(&ck, &(t, _, _, _))| (ck, t))
+                                        .collect();
+                                    ages.sort_unstable_by_key(|&(_, t)| t);
+                                    let drop_n = (MAX_RAM_MESH_CACHE / 7).max(1);
+                                    for (old_k, _) in ages.into_iter().take(drop_n) {
+                                        self.mesh_cache.remove(&old_k);
+                                    }
+                                }
+                            }
                         }
                         added.push(res);
                     }
