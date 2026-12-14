@@ -327,13 +327,13 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            lod_quality: 0,
-            render_chunks: 128,
-            cloud_mode: 1,
+            lod_quality: 2,
+            render_chunks: 256,
+            cloud_mode: 0,
             shadows_enabled: true,
             fog_density_mult: 1.0,
             forest_mist_mult: 1.0,
-            fps_cap: 60,
+            fps_cap: 0,
             master_volume: 0.80,
             sfx_volume: 0.85,
             ambience_volume: 0.65,

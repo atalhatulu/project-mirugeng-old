@@ -253,7 +253,9 @@ impl MirugengApp {
             .ok()
             .and_then(|s| s.parse::<u8>().ok())
             .map(|v| v.min(3));
-        let start_screen = if max_frames.is_none()
+        let show_start_menu = std::env::var("MIRUGENG_MENU").is_ok();
+        let start_screen = if show_start_menu
+            && max_frames.is_none()
             && screenshot_path.is_none()
             && !orbit_test
             && !mid_orbit_test
@@ -288,7 +290,7 @@ impl MirugengApp {
             feet = ensure_safe_spawn_above_world(&world, feet);
         }
         let mut streamer = InfiniteChunkStreamer::new(seed, initial_keys);
-        streamer.set_render_chunks(128);
+        streamer.set_render_chunks(256);
         let saved_worlds = list_saved_worlds();
         let gen_ms = t0.elapsed().as_secs_f32() * 1000.0;
         let vram_bytes = built.vertices.len() * std::mem::size_of::<VoxelVertex>()
@@ -365,14 +367,14 @@ impl MirugengApp {
             props_enabled: false,
             creatures_enabled: false,
             water_enabled: true,
-            lod_quality: 1, // Varsayilan ORTA (1 km Ada, 12.5 cm .. 1.0 m)
-            render_chunks: 128,
+            lod_quality: 2, // Varsayilan YUKSEK (1 km Ada, 12.5 cm .. 1.0 m)
+            render_chunks: 256,
             menu_tab: 0,
             fog_density_mult: 1.0,
             forest_mist_mult: 1.0,
             chunk_drain_per_frame: 8,
             forward_shift_ratio: 0.35,
-            fps_cap: 120, // Akici 120 FPS hedefi (ESC'den 60 / 120 / SINIRSIZ)
+            fps_cap: 0, // Sinirsiz (MAILBOX ile yirtilmasiz yuksek FPS)
             frozen_cull_vp: None,
             last_vp: Mat4::IDENTITY,
             menu_open: false,
