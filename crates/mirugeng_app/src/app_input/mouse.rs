@@ -3,7 +3,6 @@
 use winit::event::{ElementState, MouseButton};
 use winit::event_loop::ActiveEventLoop;
 
-use crate::start_menu::{landing_hit_test, start_menu_hit_test, StartScreen};
 use crate::ui_menu::menu_hit_test;
 use crate::MirugengApp;
 
@@ -75,10 +74,7 @@ impl MirugengApp {
                 }
                 if !self.cursor_locked {
                     self.right_mouse_looking = state == ElementState::Pressed;
-                } else if self.start_screen.is_none()
-                    && !self.menu_open
-                    && !self.map_open
-                {
+                } else if !self.menu_open {
                     if state == ElementState::Pressed {
                         // 1. Half-Life tarzı taşıma: elde tutulan varsa nazikçe bırak, yoksa bakılan eşyayı yakala
                         if let Some(kind) = self.effects.release_grab() {
@@ -281,33 +277,6 @@ impl MirugengApp {
                 }
             }
             MouseButton::Left => {
-                if let Some(screen) = self.start_screen {
-                    if state == ElementState::Pressed {
-                        if let Some(st) = self.render.as_ref() {
-                            let ext = st.ctx.swapchain.extent;
-                            if screen == StartScreen::LandingSelect {
-                                if let Some(hit) = landing_hit_test(
-                                    self.cursor_pos.0,
-                                    self.cursor_pos.1,
-                                    ext.width,
-                                    ext.height,
-                                ) {
-                                    self.activate_landing_hit(hit);
-                                }
-                            } else if let Some(idx) = start_menu_hit_test(
-                                screen,
-                                self.cursor_pos.0,
-                                self.cursor_pos.1,
-                                ext.width,
-                                ext.height,
-                                self.saved_worlds.len(),
-                            ) {
-                                self.activate_start_menu(idx, event_loop);
-                            }
-                        }
-                    }
-                    return;
-                }
                 if self.inventory.open {
                     if let Some(st) = self.render.as_ref() {
                         let ext = st.ctx.swapchain.extent;
@@ -348,9 +317,6 @@ impl MirugengApp {
                             self.menu_dirty = true;
                         }
                     }
-                    return;
-                }
-                if self.map_open {
                     return;
                 }
                 if self.menu_open {

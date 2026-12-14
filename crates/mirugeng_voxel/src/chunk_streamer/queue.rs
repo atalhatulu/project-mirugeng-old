@@ -6,8 +6,7 @@ use std::collections::{BinaryHeap, HashMap, HashSet};
 use glam::Vec3;
 
 use crate::greedy_mesher::{
-    sample_landscape_height_m, use_smooth_for_lod, GreedyChunkMesh, PaddedChunk, GREEDY_CHUNK_SIZE,
-    MICRO_VOXEL_M,
+    sample_landscape_height_m, GreedyChunkMesh, PaddedChunk, GREEDY_CHUNK_SIZE, MICRO_VOXEL_M,
 };
 
 /// Evrensel chunk kimliği: `(lod, cx, cy, cz)`.
@@ -74,10 +73,6 @@ pub const MIN_WORLD_Y_M: f32 = -1000.0;
 /// Verilen LOD ve zemin-çıpalı merkez `ccy` için üst kademe sınırına tam `2x` hizalı dikey `(cy_min, cy_max)`.
 #[inline]
 pub fn lod_cy_range(lod: usize, ccy: i32) -> (i32, i32) {
-    // Pürüzsüz uzak LOD'lar tek `cy = 0` üzerinde tam yükseklik (0..512 m) üretir -> 10x hızlı ve sıfır dikey kesik!
-    if use_smooth_for_lod(lod as u8) {
-        return (0, 0);
-    }
     let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
     let min_p = ((MIN_WORLD_Y_M / span).floor() as i32).div_euclid(2);
     match lod {
@@ -192,11 +187,7 @@ pub(super) fn parent_key(key: ChunkKey) -> Option<ChunkKey> {
     Some((
         lod + 1,
         cx.div_euclid(2),
-        if use_smooth_for_lod(lod + 1) {
-            0
-        } else {
-            cy.div_euclid(2)
-        },
+        cy.div_euclid(2),
         cz.div_euclid(2),
     ))
 }
@@ -272,41 +263,7 @@ pub(super) fn is_parent_covered(
     col_bounds: &HashMap<(u8, i32, i32), (i32, i32)>,
     key: ChunkKey,
 ) -> bool {
-    let (lod, cx, _cy, cz) = key;
-    if lod == 0 {
-        return false;
-    }
-    let child_lod = lod - 1;
-    let parent_smooth = use_smooth_for_lod(lod);
-    let child_smooth = use_smooth_for_lod(child_lod);
-    if parent_smooth && child_smooth {
-        for dz in 0..2 {
-            for dx in 0..2 {
-                if !loaded.contains(&(child_lod, cx * 2 + dx, 0, cz * 2 + dz)) {
-                    return false;
-                }
-            }
-        }
-        true
-    } else if parent_smooth && !child_smooth {
-        for dz in 0..2 {
-            let chz = cz * 2 + dz;
-            for dx in 0..2 {
-                let chx = cx * 2 + dx;
-                let Some(&(c_min, c_max)) = col_bounds.get(&(child_lod, chx, chz)) else {
-                    return false;
-                };
-                for ccy in c_min..=c_max {
-                    if !loaded.contains(&(child_lod, chx, ccy, chz)) {
-                        return false;
-                    }
-                }
-            }
-        }
-        true
-    } else {
-        all_v2v_children_loaded(loaded, col_bounds, key)
-    }
+    all_v2v_children_loaded(loaded, col_bounds, key)
 }
 
 #[inline]
@@ -318,11 +275,7 @@ pub(super) fn has_visible_ancestor(
     let (lod, mut ax, mut ay, mut az) = key;
     for p_lod in (lod + 1)..(LOD_COUNT as u8) {
         ax = ax.div_euclid(2);
-        ay = if use_smooth_for_lod(p_lod) {
-            0
-        } else {
-            ay.div_euclid(2)
-        };
+        ay = ay.div_euclid(2);
         az = az.div_euclid(2);
         let anc = (p_lod, ax, ay, az);
         if loaded.contains(&anc) && !hidden.contains(&anc) {

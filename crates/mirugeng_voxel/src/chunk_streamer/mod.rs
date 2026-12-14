@@ -12,8 +12,8 @@ use std::thread::{self, JoinHandle};
 use glam::Vec3;
 
 use crate::greedy_mesher::{
-    generate_landscape_chunk_ex, greedy_mesh_chunk, sample_landscape_height_m, smooth_mesh_chunk,
-    use_smooth_for_lod, VoxelVertex, GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M,
+    generate_landscape_chunk_ex, greedy_mesh_chunk, sample_landscape_height_m, VoxelVertex,
+    GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M,
 };
 
 pub use queue::{
@@ -93,30 +93,23 @@ impl InfiniteChunkStreamer {
                 let (lod, cx, cy, cz) = job.key;
                 let vox_m = LOD_VOXEL_M[lod as usize];
                 let span = GREEDY_CHUNK_SIZE as f32 * vox_m;
-                let mut origin = [cx as f32 * span, cy as f32 * span, cz as f32 * span];
-                let (mesh, padded_lod0) = if use_smooth_for_lod(lod) {
-                    let m = smooth_mesh_chunk(cx, cy, cz, vox_m, seed);
-                    origin[1] = m.smooth_base_y;
-                    (m, None)
+                let origin = [cx as f32 * span, cy as f32 * span, cz as f32 * span];
+                let detail_flora = lod == 0;
+                let padded = generate_landscape_chunk_ex(
+                    cx,
+                    cy,
+                    cz,
+                    vox_m,
+                    seed,
+                    detail_flora,
+                    false,
+                    job.caves_allowed,
+                );
+                let mesh = greedy_mesh_chunk(&padded, origin[1], vox_m);
+                let padded_lod0 = if lod == 0 && !mesh.is_empty() {
+                    Some(padded)
                 } else {
-                    let detail_flora = lod == 0;
-                    let padded = generate_landscape_chunk_ex(
-                        cx,
-                        cy,
-                        cz,
-                        vox_m,
-                        seed,
-                        detail_flora,
-                        false,
-                        job.caves_allowed,
-                    );
-                    let mesh = greedy_mesh_chunk(&padded, origin[1], vox_m);
-                    let padded_lod0 = if lod == 0 && !mesh.is_empty() {
-                        Some(padded)
-                    } else {
-                        None
-                    };
-                    (mesh, padded_lod0)
+                    None
                 };
                 let res = StreamedChunkResult {
                     key: job.key,
@@ -492,7 +485,6 @@ impl InfiniteChunkStreamer {
                     let (z_min, z_max) = lod_aligned_xz_range_r(lod, ccz, r_use);
                     let (cy_min, cy_max) = lod_cy_range(lod, ccy);
                     let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
-                    let smooth = use_smooth_for_lod(lod as u8);
                     if clear_lod {
                         col_bounds.retain(|&(l, _, _), _| l != lod as u8);
                     }
@@ -501,32 +493,7 @@ impl InfiniteChunkStreamer {
                         let wz0 = cz as f32 * span;
                         for cx in x_min..=x_max {
                             let wx0 = cx as f32 * span;
-                            let (col_cy_min, col_cy_max, col_surf_min_h, col_surf_max_h) =
-                                if smooth {
-                                    let mx = if (1..=4).contains(&lod) {
-                                        let mut m = LANDSCAPE_WATER_Y_M;
-                                        for &(ox, oz) in &[
-                                            (0.0f32, 0.0f32),
-                                            (1.0, 0.0),
-                                            (0.0, 1.0),
-                                            (1.0, 1.0),
-                                            (0.5, 0.5),
-                                        ] {
-                                            let h = sample_landscape_height_m(
-                                                wx0 + ox * span,
-                                                wz0 + oz * span,
-                                                seed,
-                                            );
-                                            if h > m {
-                                                m = h;
-                                            }
-                                        }
-                                        m
-                                    } else {
-                                        0.0f32
-                                    };
-                                    (cy_min, cy_max, 0.0f32, mx)
-                                } else {
+                            let (col_cy_min, col_cy_max, col_surf_min_h, col_surf_max_h) = {
                                 let (col_min_h, col_max_h) = if lod < 2 {
                                     let mut mn = f32::MAX;
                                     let mut mx = LANDSCAPE_WATER_Y_M;
@@ -664,8 +631,7 @@ impl InfiniteChunkStreamer {
                                     && !pending.contains(&key)
                                 {
                                     pending.insert(key);
-                                    let underground = if !smooth
-                                        && lod <= 3
+                                    let underground = if lod <= 3
                                         && ((cy + 1) as f32 * span) < col_surf_min_h - 4.0
                                     {
                                         1u8
@@ -861,7 +827,7 @@ impl InfiniteChunkStreamer {
                                 } else {
                                     // Parent daha erken gelip hali hazırda görünür çocukları/torunları varsa anında yeniden hesapla
                                     if k.0 >= 1 {
-                                        if self.loaded.len() < 3000 || use_smooth_for_lod(k.0) {
+                                        if self.loaded.len() < 3000 {
                                             force_hidden_recompute = true;
                                         } else {
                                             let child_lod = k.0 - 1;
@@ -893,7 +859,7 @@ impl InfiniteChunkStreamer {
                                         && is_parent_covered(&self.loaded, &self.col_bounds, p)
                                     {
                                         self.true_covered_parents.insert(p);
-                                        if self.loaded.len() < 3000 || use_smooth_for_lod(p.0) {
+                                        if self.loaded.len() < 3000 {
                                             force_hidden_recompute = true;
                                         }
                                     }

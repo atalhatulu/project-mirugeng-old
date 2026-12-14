@@ -9,7 +9,7 @@ use mirugeng_render::{ChunkDrawRecord, SHADOW_MAP_RES};
 use mirugeng_voxel::chunk_streamer::MIN_WORLD_Y_M;
 use mirugeng_voxel::{
     generate_landscape_chunk_ex, greedy_mesh_chunk, lod_cy_range, sample_landscape_height_m,
-    smooth_mesh_chunk, use_smooth_for_lod, ChunkKey, GreedyChunkMesh, PaddedChunk, VoxelVertex,
+    ChunkKey, GreedyChunkMesh, PaddedChunk, VoxelVertex,
     GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M, LOD_COUNT, LOD_VOXEL_M,
 };
 
@@ -254,30 +254,23 @@ pub fn build_landscape_parallel_with_progress(
                 for &((lod, cx, cy, cz), caves_enabled) in slice {
                     let vox_m = LOD_VOXEL_M[lod as usize];
                     let span = GREEDY_CHUNK_SIZE as f32 * vox_m;
-                    let mut origin = [cx as f32 * span, cy as f32 * span, cz as f32 * span];
-                    let (mesh, keep) = if use_smooth_for_lod(lod) {
-                        let m = smooth_mesh_chunk(cx, cy, cz, vox_m, seed);
-                        origin[1] = m.smooth_base_y;
-                        (m, None)
+                    let origin = [cx as f32 * span, cy as f32 * span, cz as f32 * span];
+                    let flora = lod == 0;
+                    let padded = generate_landscape_chunk_ex(
+                        cx,
+                        cy,
+                        cz,
+                        vox_m,
+                        seed,
+                        flora,
+                        false,
+                        caves_enabled,
+                    );
+                    let mesh = greedy_mesh_chunk(&padded, origin[1], vox_m);
+                    let keep = if flora && !mesh.is_empty() {
+                        Some(padded)
                     } else {
-                        let flora = lod == 0;
-                        let padded = generate_landscape_chunk_ex(
-                            cx,
-                            cy,
-                            cz,
-                            vox_m,
-                            seed,
-                            flora,
-                            false,
-                            caves_enabled,
-                        );
-                        let mesh = greedy_mesh_chunk(&padded, origin[1], vox_m);
-                        let keep = if flora && !mesh.is_empty() {
-                            Some(padded)
-                        } else {
-                            None
-                        };
-                        (mesh, keep)
+                        None
                     };
                     if let Some(dc) = done_counter {
                         dc.fetch_add(1, Ordering::Relaxed);

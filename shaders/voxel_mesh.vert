@@ -130,43 +130,13 @@ void main() {
     }
 
     v_rel_pos = rel_pos;
-
-    // Dinamik küre gezegen eğriliği (`planet_seed_params.x = R`, 2 km .. 1,737.4 km) — RTE iptal-hatasız formül:
-    // rel_y * cos(theta) - 2*(R + cam_y)*sin^2(theta/2) -> yüzlerce km uzakta bile 0 kayan nokta titremesi!
-    float PLANET_R = max(scene.planet_seed_params.x, 1000.0);
-    vec2 rel_xz = rel_pos.xz;
-    float d = length(rel_xz);
-    vec3 curved_rel_pos = rel_pos;
-    if (d > 0.001) {
-        float theta = d / PLANET_R;
-        float sin_t = sin(theta);
-        float cos_t = cos(theta);
-        float sin_half = sin(0.5 * theta);
-        float world_y = rel_pos.y + scene.cam_pos_time.y;
-        float h_scale = ((PLANET_R + world_y) * sin_t) / d;
-        float curved_rel_y = rel_pos.y * cos_t - 2.0 * (PLANET_R + scene.cam_pos_time.y) * sin_half * sin_half;
-        curved_rel_pos = vec3(
-            rel_xz.x * h_scale,
-            curved_rel_y,
-            rel_xz.y * h_scale
-        );
-        // Normali küre eğriliğine göre hafifçe döndür
-        vec2 dir_xz = rel_xz / d;
-        float n_rad = dot(normal.xz, dir_xz);
-        vec3 n_tan = vec3(normal.x - dir_xz.x * n_rad, 0.0, normal.z - dir_xz.y * n_rad);
-        float new_n_rad = n_rad * cos_t + normal.y * sin_t;
-        float new_n_y = normal.y * cos_t - n_rad * sin_t;
-        normal = normalize(n_tan + vec3(dir_xz.x * new_n_rad, new_n_y, dir_xz.y * new_n_rad));
-    }
     v_normal = normal;
 
     float r = float(in_color_rgba & 0xFFu) / 255.0;
     float g = float((in_color_rgba >> 8u) & 0xFFu) / 255.0;
     float b = float((in_color_rgba >> 16u) & 0xFFu) / 255.0;
     v_color = vec3(r, g, b);
-    uint mat_id = is_smooth
-        ? SMOOTH_MAT_LUT[(in_color_rgba >> 28u) & 0xFu]
-        : ((in_packed0 >> 23u) & 0xFFu);
+    uint mat_id = (in_packed0 >> 23u) & 0xFFu;
     v_flags = ((in_color_rgba >> 24u) & 0x0Fu) | ((mat_id & 0xFFu) << 8u) | ((face_n_id & 7u) << 16u);
 
     v_ao = ao;
@@ -174,17 +144,10 @@ void main() {
     v_fade_raw = meta.flags.x;
     v_flash = float(meta.flags.y) / 65535.0;
     v_chunk_hash = meta.flags.w;
-    if (is_smooth) {
-        float lx = float(in_packed0 & 0x3Fu);
-        float lz = float((in_packed0 >> 6u) & 0x3Fu);
-        float ly = float((in_packed0 >> 12u) & 0x7FFu) * 0.0625;
-        v_tex_pos = vec3(lx, ly, lz);
-    } else {
-        float lx = float(in_packed0 & 0x3Fu);
-        float ly = float((in_packed0 >> 6u) & 0x3Fu);
-        float lz = float((in_packed0 >> 12u) & 0x3Fu);
-        v_tex_pos = vec3(lx, ly, lz);
-    }
+    float lx = float(in_packed0 & 0x3Fu);
+    float ly = float((in_packed0 >> 6u) & 0x3Fu);
+    float lz = float((in_packed0 >> 12u) & 0x3Fu);
+    v_tex_pos = vec3(lx, ly, lz);
 
-    gl_Position = scene.view_proj * vec4(curved_rel_pos, 1.0);
+    gl_Position = scene.view_proj * vec4(rel_pos, 1.0);
 }

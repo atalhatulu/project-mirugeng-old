@@ -3,13 +3,11 @@
 use std::time::Instant;
 
 use glam::Vec3;
-use mirugeng_voxel::get_or_build_atlas;
 use winit::event::{ElementState, KeyEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{KeyCode, PhysicalKey};
 
 use crate::spawn::{find_biome_teleport_target, DISCOVERY_TARGETS};
-use crate::start_menu::{LandingHit, NewWorldField, StartScreen};
 use crate::{MirugengApp, DOUBLE_TAP_WINDOW_SECS};
 
 impl MirugengApp {
@@ -21,115 +19,6 @@ impl MirugengApp {
         if let PhysicalKey::Code(code) = event.physical_key {
             match event.state {
                 ElementState::Pressed => {
-                    if let Some(screen) = self.start_screen {
-                        match screen {
-                            StartScreen::Home => {
-                                if code == KeyCode::Escape {
-                                    event_loop.exit();
-                                } else if !event.repeat {
-                                    match code {
-                                        KeyCode::Digit1 => self.activate_start_menu(0, event_loop),
-                                        KeyCode::Digit2 | KeyCode::KeyR => {
-                                            self.activate_start_menu(1, event_loop)
-                                        }
-                                        KeyCode::Digit3 => self.activate_start_menu(2, event_loop),
-                                        KeyCode::Digit4 => self.activate_start_menu(3, event_loop),
-                                        _ => {}
-                                    }
-                                }
-                            }
-                            StartScreen::NewWorld => {
-                                if code == KeyCode::Escape {
-                                    self.activate_start_menu(8, event_loop);
-                                } else if code == KeyCode::Tab && !event.repeat {
-                                    self.active_field = match self.active_field {
-                                        NewWorldField::Name => NewWorldField::Seed,
-                                        NewWorldField::Seed => NewWorldField::Name,
-                                    };
-                                    self.menu_dirty = true;
-                                } else if code == KeyCode::Enter && !event.repeat {
-                                    mirugeng_voxel::set_active_world_gen_config(
-                                        self.new_world_cfg,
-                                    );
-                                    self.begin_landing_selection();
-                                } else if code == KeyCode::Backspace {
-                                    match self.active_field {
-                                        NewWorldField::Name => {
-                                            self.new_name_buf.pop();
-                                        }
-                                        NewWorldField::Seed => {
-                                            self.new_seed_buf.pop();
-                                        }
-                                    }
-                                    self.menu_dirty = true;
-                                } else if let Some(txt) = event.text.as_ref() {
-                                    for ch in txt.chars() {
-                                        if !ch.is_ascii() || ch.is_control() {
-                                            continue;
-                                        }
-                                        match self.active_field {
-                                            NewWorldField::Name => {
-                                                if self.new_name_buf.len() < 22
-                                                    && (ch.is_ascii_alphanumeric()
-                                                        || ch == ' '
-                                                        || ch == '-'
-                                                        || ch == '_')
-                                                {
-                                                    self.new_name_buf
-                                                        .push(ch.to_ascii_uppercase());
-                                                }
-                                            }
-                                            NewWorldField::Seed => {
-                                                if self.new_seed_buf.len() < 20
-                                                    && (ch.is_ascii_alphanumeric()
-                                                        || ch == '-')
-                                                {
-                                                    self.new_seed_buf.push(ch);
-                                                }
-                                            }
-                                        }
-                                    }
-                                    self.menu_dirty = true;
-                                }
-                            }
-                            StartScreen::LoadWorld => {
-                                if code == KeyCode::Escape {
-                                    self.activate_start_menu(6, event_loop);
-                                }
-                            }
-                            StartScreen::LandingSelect => {
-                                if !event.repeat {
-                                    match code {
-                                        KeyCode::Escape => {
-                                            self.activate_landing_hit(LandingHit::Back);
-                                        }
-                                        KeyCode::Enter | KeyCode::Space => {
-                                            self.activate_landing_hit(LandingHit::Confirm);
-                                        }
-                                        KeyCode::Digit1 => {
-                                            self.map_layer = 0;
-                                            self.menu_dirty = true;
-                                        }
-                                        KeyCode::Digit2 => {
-                                            self.map_layer = 1;
-                                            self.menu_dirty = true;
-                                        }
-                                        KeyCode::Digit3 => {
-                                            self.map_layer = 2;
-                                            self.menu_dirty = true;
-                                        }
-                                        KeyCode::Digit4 => {
-                                            self.map_layer = 3;
-                                            self.menu_dirty = true;
-                                        }
-                                        _ => {}
-                                    }
-                                }
-                            }
-                            StartScreen::Loading => {}
-                        }
-                        return;
-                    }
                     // Minecraft tarzı komut/sohbet konsolu açıkken tüm klavye metin girişine gider
                     if self.console.open {
                         if event.state == ElementState::Pressed {
@@ -179,7 +68,6 @@ impl MirugengApp {
                     if event.state == ElementState::Pressed
                         && !event.repeat
                         && !self.menu_open
-                        && !self.map_open
                         && !self.inventory.open
                     {
                         let is_slash = code == KeyCode::Slash
@@ -205,15 +93,6 @@ impl MirugengApp {
                                 self.inventory.open = false;
                                 self.menu_dirty = true;
                                 self.set_cursor_lock(true);
-                            } else if self.map_open {
-                                self.map_open = false;
-                                self.genesis_active = false;
-                                self.menu_dirty = true;
-                                if self.pending_world_rebuild {
-                                    let s = self.seed;
-                                    self.rebuild_world_for_seed(s);
-                                }
-                                self.set_cursor_lock(true);
                             } else if self.menu_open {
                                 self.menu_open = false;
                                 self.menu_dirty = true;
@@ -229,80 +108,6 @@ impl MirugengApp {
                         return;
                     }
                     if !event.repeat {
-                        if self.map_open {
-                            match code {
-                                KeyCode::KeyM => {
-                                    self.map_open = false;
-                                    self.genesis_active = false;
-                                    self.menu_dirty = true;
-                                    if self.pending_world_rebuild {
-                                        let s = self.seed;
-                                        self.rebuild_world_for_seed(s);
-                                    }
-                                    self.set_cursor_lock(true);
-                                }
-                                KeyCode::KeyR => {
-                                    let new_seed = self.next_random_seed();
-                                    // Harita açıkken R -> yeni tektonik gezegeni 1/4 aşamasından başlatıp göster!
-                                    self.seed = new_seed;
-                                    let atlas = get_or_build_atlas(new_seed);
-                                    if let Some(state) = self.render.as_mut() {
-                                        state.pipeline.update_planet_atlas(&atlas.to_gpu_rgba32f());
-                                    }
-                                    self.pending_world_rebuild = true;
-                                    self.genesis_active = true;
-                                    self.genesis_timer = Instant::now();
-                                    self.map_layer = 0;
-                                    self.map_dirty = true;
-                                }
-                                KeyCode::Space if self.genesis_active => {
-                                    self.genesis_active = false;
-                                    self.map_open = false;
-                                    self.map_layer = 3;
-                                    self.menu_dirty = true;
-                                    if self.pending_world_rebuild {
-                                        let s = self.seed;
-                                        self.rebuild_world_for_seed(s);
-                                    }
-                                }
-                                KeyCode::Digit1 => {
-                                    self.genesis_active = false;
-                                    self.map_layer = 0;
-                                    self.map_dirty = true;
-                                }
-                                KeyCode::Digit2 => {
-                                    self.genesis_active = false;
-                                    self.map_layer = 1;
-                                    self.map_dirty = true;
-                                }
-                                KeyCode::Digit3 => {
-                                    self.genesis_active = false;
-                                    self.map_layer = 2;
-                                    self.map_dirty = true;
-                                }
-                                KeyCode::Digit4 => {
-                                    self.genesis_active = false;
-                                    self.map_layer = 3;
-                                    self.map_dirty = true;
-                                }
-                                KeyCode::F11 => {
-                                    if let Some(st) = self.render.as_ref() {
-                                        if st.window.fullscreen().is_some() {
-                                            st.window.set_fullscreen(None);
-                                            let _ = st.window.request_inner_size(
-                                                winit::dpi::LogicalSize::new(1920, 1080),
-                                            );
-                                        } else {
-                                            st.window.set_fullscreen(Some(
-                                                winit::window::Fullscreen::Borderless(None),
-                                            ));
-                                        }
-                                    }
-                                }
-                                _ => {}
-                            }
-                            return;
-                        }
                         if self.menu_open || self.inventory.open {
                             match code {
                                 KeyCode::KeyE if self.inventory.open => {
@@ -337,26 +142,7 @@ impl MirugengApp {
                             return;
                         }
                         match code {
-                            KeyCode::KeyM => {
-                                self.menu_open = false;
-                                self.map_open = true;
-                                self.map_dirty = true;
-                                self.pressed_keys.clear();
-                                self.set_cursor_lock(false);
-                                return;
-                            }
                             KeyCode::Space => {
-                                if self.map_open && self.genesis_active {
-                                    self.genesis_active = false;
-                                    self.map_open = false;
-                                    self.map_layer = 3;
-                                    self.menu_dirty = true;
-                                    if self.pending_world_rebuild {
-                                        let s = self.seed;
-                                        self.rebuild_world_for_seed(s);
-                                    }
-                                    return;
-                                }
                                 let now = Instant::now();
                                 if self.player.grounded
                                     && !self.player.fly_mode
@@ -391,44 +177,20 @@ impl MirugengApp {
                                 self.menu_dirty = true;
                             }
                             KeyCode::Digit1 => {
-                                if self.map_open {
-                                    self.genesis_active = false;
-                                    self.map_layer = 0;
-                                    self.map_dirty = true;
-                                } else {
-                                    self.inventory.select_slot(0);
-                                    self.menu_dirty = true;
-                                }
+                                self.inventory.select_slot(0);
+                                self.menu_dirty = true;
                             }
                             KeyCode::Digit2 => {
-                                if self.map_open {
-                                    self.genesis_active = false;
-                                    self.map_layer = 1;
-                                    self.map_dirty = true;
-                                } else {
-                                    self.inventory.select_slot(1);
-                                    self.menu_dirty = true;
-                                }
+                                self.inventory.select_slot(1);
+                                self.menu_dirty = true;
                             }
                             KeyCode::Digit3 => {
-                                if self.map_open {
-                                    self.genesis_active = false;
-                                    self.map_layer = 2;
-                                    self.map_dirty = true;
-                                } else {
-                                    self.inventory.select_slot(2);
-                                    self.menu_dirty = true;
-                                }
+                                self.inventory.select_slot(2);
+                                self.menu_dirty = true;
                             }
                             KeyCode::Digit4 => {
-                                if self.map_open {
-                                    self.genesis_active = false;
-                                    self.map_layer = 3;
-                                    self.map_dirty = true;
-                                } else {
-                                    self.inventory.select_slot(3);
-                                    self.menu_dirty = true;
-                                }
+                                self.inventory.select_slot(3);
+                                self.menu_dirty = true;
                             }
                             KeyCode::F8 => {
                                 self.weather.cycle_mode();
@@ -474,7 +236,6 @@ impl MirugengApp {
                                 self.audio.play(crate::audio::SoundId::UiOpen);
                                 if self.inventory.open {
                                     self.menu_open = false;
-                                    self.map_open = false;
                                     self.set_cursor_lock(false);
                                 } else {
                                     self.inventory.dragging = None;

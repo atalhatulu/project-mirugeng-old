@@ -8,24 +8,20 @@ use std::time::Instant;
 use glam::Vec3;
 use mirugeng_render::DynamicChunkUpload;
 use mirugeng_voxel::{
-    get_or_build_atlas, sample_landscape_height_m, ChunkKey, EditableMicroWorld, GreedyChunkMesh,
+    sample_landscape_height_m, ChunkKey, EditableMicroWorld, GreedyChunkMesh,
     InfiniteChunkStreamer, VoxelVertex, LANDSCAPE_WATER_Y_M,
 };
 
-use crate::spawn::{ensure_safe_spawn_above_world, find_random_planet_spawn, find_scenic_spawn};
-use crate::start_menu::StartScreen;
+use crate::spawn::{ensure_safe_spawn_above_world, find_scenic_spawn};
 use crate::world_gen::build_landscape_parallel_with_progress;
 use crate::world_save::{
-    load_settings, load_world_voxel_deltas, sanitize_slug, save_settings, save_world,
+    load_settings, load_world_voxel_deltas, save_settings, save_world,
     save_world_voxel_deltas, AppSettings, SavedObject, SavedWorld,
 };
 use crate::{MirugengApp, PendingWorldLoad, WorldBuildResult};
 
 impl MirugengApp {
     pub(crate) fn save_current_world(&self) {
-        if self.start_screen.is_some() {
-            return;
-        }
         let save = SavedWorld {
             slug: self.world_slug.clone(),
             name: self.world_name.clone(),
@@ -119,111 +115,6 @@ impl MirugengApp {
         self.audio.adjust_ambience(da);
     }
 
-    pub(crate) fn land_at_selected_spot(&mut self) {
-        mirugeng_voxel::set_active_world_gen_config(self.new_world_cfg);
-        let (wx, wz) = self.landing_target_xz;
-        let surf_y =
-            sample_landscape_height_m(wx, wz, self.seed).max(LANDSCAPE_WATER_Y_M + 1.5);
-        self.player.feet_pos = glam::DVec3::new(wx as f64, surf_y as f64 + 1.5, wz as f64);
-        self.player.vel_y = 0.0;
-        self.player.glide_vel = Vec3::ZERO;
-        self.player.grounded = false;
-        self.player.glide_mode = false;
-        self.player.fly_mode = false;
-        self.player.pitch = -0.08;
-        let trimmed = self.new_name_buf.trim();
-        self.world_name = if trimmed.is_empty() {
-            "MIRUGENG-1".to_string()
-        } else {
-            trimmed.to_string()
-        };
-        self.world_slug = sanitize_slug(&self.world_name);
-        self.hovered_menu_idx = None;
-        self.hovered_landing = None;
-        self.start_async_world_load(self.seed, true, true);
-    }
-
-    /// Zar ikonu (Rastgele Dünya) tıklandığında rastgele tohum + rastgele konumla hemen yeni dünya başlatır.
-    pub(crate) fn launch_random_world(&mut self) {
-        let new_seed = self.next_random_seed();
-        self.seed = new_seed;
-        self.new_world_cfg = mirugeng_voxel::WorldGenConfig::default();
-        mirugeng_voxel::set_active_world_gen_config(self.new_world_cfg);
-        let spawn_feet = find_random_planet_spawn(new_seed);
-        self.player.feet_pos = spawn_feet.as_dvec3();
-        self.player.yaw = ((new_seed % 360) as f32).to_radians();
-        self.player.pitch = -0.08;
-        self.player.vel_y = 0.0;
-        self.player.glide_vel = Vec3::ZERO;
-        self.player.grounded = false;
-        self.player.glide_mode = false;
-        self.player.fly_mode = false;
-        let short_tag = (new_seed % 9000) + 1000;
-        self.world_name = format!("RASTGELE-{short_tag}");
-        self.world_slug = sanitize_slug(&self.world_name);
-        self.new_name_buf = self.world_name.clone();
-        self.new_seed_buf = new_seed.to_string();
-        self.hovered_menu_idx = None;
-        self.hovered_landing = None;
-        self.start_async_world_load(new_seed, true, true);
-    }
-
-    pub(crate) fn load_saved_world(&mut self, w: SavedWorld) {
-        self.world_name = w.name;
-        self.world_slug = w.slug;
-        self.player.feet_pos = glam::DVec3::new(w.pos_x, w.pos_y, w.pos_z);
-        self.player.yaw = w.yaw;
-        self.player.pitch = w.pitch;
-        self.player.vel_y = 0.0;
-        self.player.glide_vel = Vec3::ZERO;
-        self.player.glide_mode = false;
-        self.player.fly_mode = w.fly_mode;
-        self.hovered_menu_idx = None;
-        let saved_survival = w.survival_mode;
-        let saved_hotbar = w.hotbar;
-        let saved_counts = w.counts;
-        let saved_objects = w.objects;
-        let saved_trees = w.chopped_trees;
-        let saved_health = w.health;
-        let saved_hunger = w.hunger;
-        let saved_energy = w.energy;
-        let saved_sun_time = w.sun_time;
-        self.new_world_cfg = w.world_gen_cfg;
-        mirugeng_voxel::set_active_world_gen_config(w.world_gen_cfg);
-        self.start_async_world_load(w.seed, true, false);
-        self.trees.chopped.clear();
-        for key in saved_trees {
-            self.trees.chopped.insert(key);
-        }
-        self.inventory.survival_mode = saved_survival;
-        self.inventory.vitals.health = saved_health.clamp(0.0, 100.0);
-        self.inventory.vitals.hunger = saved_hunger.clamp(0.0, 100.0);
-        self.inventory.vitals.energy = saved_energy.clamp(0.0, 100.0);
-        if saved_sun_time.is_finite() {
-            self.sun_angle = saved_sun_time;
-        }
-        for (i, &kidx) in saved_hotbar.iter().take(9).enumerate() {
-            self.inventory.hotbar[i] = if kidx >= 0 {
-                crate::inventory::ItemKind::from_index(kidx as usize)
-            } else {
-                None
-            };
-        }
-        let copy_len = saved_counts.len().min(self.inventory.counts.len());
-        self.inventory.counts[..copy_len].copy_from_slice(&saved_counts[..copy_len]);
-        for o in saved_objects {
-            if let Some(kind) = crate::inventory::ItemKind::from_index(o.kind_idx) {
-                self.inventory.place(
-                    kind,
-                    glam::DVec3::new(o.x, o.y, o.z),
-                    o.yaw,
-                    o.scale.clamp(0.125, 1.0),
-                );
-            }
-        }
-        self.inventory.dirty_gpu = true;
-    }
-
     /// Minecraft tarzı asenkron dünya oluşturma/yükleme başlatır; ana pencere asla donmaz.
     pub(crate) fn start_async_world_load(
         &mut self,
@@ -247,10 +138,7 @@ impl MirugengApp {
         save_after_load: bool,
     ) {
         self.seed = new_seed;
-        self.pending_world_rebuild = false;
         self.menu_open = false;
-        self.map_open = false;
-        self.start_screen = Some(StartScreen::Loading);
         self.menu_dirty = true;
         self.last_flora_key = None;
         self.flora_rx = None;
@@ -275,13 +163,7 @@ impl MirugengApp {
             let t0 = Instant::now();
             let is_test = mirugeng_voxel::is_water_test_scene(new_seed);
             st_bg.store(0, Ordering::Relaxed);
-            // Test sahnesinde gezegen tektonik/hidroloji atlası üretilmez!
-            let atlas_gpu = if is_test {
-                Vec::new()
-            } else {
-                let atlas = get_or_build_atlas(new_seed);
-                atlas.to_gpu_rgba32f()
-            };
+            let atlas_gpu: Vec<[f32; 4]> = Vec::new();
 
             st_bg.store(1, Ordering::Relaxed);
             let (center, spawn_override) = if is_test || (!keep_player && !fly_or_glide) {
@@ -416,9 +298,7 @@ impl MirugengApp {
             self.upload_carved_chunks(&restored_dirty);
         }
 
-        self.start_screen = None;
         self.menu_dirty = true;
-        self.map_dirty = true;
         if save_after {
             self.save_current_world();
         }
@@ -434,8 +314,7 @@ impl MirugengApp {
     }
 
     pub(crate) fn pump_infinite_streaming(&mut self) {
-        if self.start_screen.is_some()
-            || self.frozen_cull_vp.is_some()
+        if self.frozen_cull_vp.is_some()
             || mirugeng_voxel::is_water_test_scene(self.seed)
         {
             self.stream_pending = 0;

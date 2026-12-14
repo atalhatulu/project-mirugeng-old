@@ -1,194 +1,12 @@
-//! Menü, Debug HUD ve 2B Dünya Haritası durum güncellemeleri.
+//! Menü ve Debug HUD durum güncellemeleri.
 
-use std::sync::atomic::Ordering;
-
-use mirugeng_voxel::{atlas_uv_to_world_xz, get_or_build_atlas, parse_world_seed};
 use winit::event_loop::ActiveEventLoop;
 
-use crate::spawn::find_scenic_spawn;
-use crate::start_menu::{
-    draw_landing_selector, draw_load_world_menu, draw_loading_screen, draw_new_world_menu,
-    draw_start_home, LandingHit, NewWorldField, StartScreen,
-};
-use crate::ui_menu::{
-    draw_debug_hud, draw_pause_menu, draw_world_map_2d, HudViewState, MenuViewState,
-};
+use crate::ui_menu::{draw_debug_hud, draw_pause_menu, HudViewState, MenuViewState};
 use crate::weather;
-use crate::world_save::list_saved_worlds;
 use crate::MirugengApp;
 
 impl MirugengApp {
-    pub(crate) fn refresh_start_screen(&mut self) {
-        let Some(screen) = self.start_screen else {
-            return;
-        };
-        match screen {
-            StartScreen::Home => {
-                draw_start_home(&mut self.hud_canvas, self.hovered_menu_idx, self.saved_worlds.len());
-            }
-            StartScreen::NewWorld => {
-                draw_new_world_menu(
-                    &mut self.hud_canvas,
-                    &self.new_name_buf,
-                    &self.new_seed_buf,
-                    self.new_world_cfg,
-                    self.active_field,
-                    self.hovered_menu_idx,
-                );
-            }
-            StartScreen::LoadWorld => {
-                draw_load_world_menu(&mut self.hud_canvas, &self.saved_worlds, self.hovered_menu_idx);
-            }
-            StartScreen::LandingSelect => {
-                draw_landing_selector(
-                    &mut self.hud_canvas,
-                    self.seed,
-                    self.landing_target_xz.0,
-                    self.landing_target_xz.1,
-                    self.map_layer,
-                    self.hovered_landing,
-                );
-            }
-            StartScreen::Loading => {
-                let (seed, stage, done, total) = if let Some(p) = self.pending_world_load.as_ref() {
-                    (
-                        p.seed,
-                        p.stage.load(Ordering::Relaxed),
-                        p.done_chunks.load(Ordering::Relaxed),
-                        p.total_chunks.load(Ordering::Relaxed),
-                    )
-                } else {
-                    (self.seed, 2, 1, 1)
-                };
-                draw_loading_screen(
-                    &mut self.hud_canvas,
-                    &self.world_name,
-                    seed,
-                    stage,
-                    done,
-                    total,
-                );
-            }
-        }
-        if let Some(state) = self.render.as_mut() {
-            state.pipeline.update_hud(self.hud_canvas.as_bytes());
-        }
-        self.menu_dirty = false;
-    }
-
-    pub(crate) fn begin_landing_selection(&mut self) {
-        let seed = if self.new_seed_buf.trim().is_empty() {
-            self.next_random_seed()
-        } else {
-            parse_world_seed(&self.new_seed_buf)
-        };
-        self.seed = seed;
-        let atlas = get_or_build_atlas(seed);
-        if let Some(state) = self.render.as_mut() {
-            state.pipeline.update_planet_atlas(&atlas.to_gpu_rgba32f());
-        }
-        let (scenic_feet, _) = find_scenic_spawn(seed);
-        self.landing_target_xz = (scenic_feet.x, scenic_feet.z);
-        self.player.feet_pos = glam::DVec3::new(0.0, 68_000.0, 0.0);
-        self.player.fly_mode = true;
-        self.map_layer = 3;
-        self.start_screen = Some(StartScreen::LandingSelect);
-        self.hovered_menu_idx = None;
-        self.hovered_landing = None;
-        self.menu_dirty = true;
-    }
-
-    pub(crate) fn activate_start_menu(&mut self, idx: usize, event_loop: &ActiveEventLoop) {
-        let Some(screen) = self.start_screen else {
-            return;
-        };
-        match screen {
-            StartScreen::Home => match idx {
-                0 => {
-                    self.start_screen = Some(StartScreen::NewWorld);
-                    self.active_field = NewWorldField::Name;
-                    self.hovered_menu_idx = None;
-                }
-                1 => {
-                    self.launch_random_world();
-                }
-                2 => {
-                    self.saved_worlds = list_saved_worlds();
-                    self.start_screen = Some(StartScreen::LoadWorld);
-                    self.hovered_menu_idx = None;
-                }
-                3 => {
-                    self.world_name = "SU TEST SAHNESI".to_string();
-                    self.start_async_world_load(
-                        mirugeng_voxel::WATER_TEST_SCENE_SEED,
-                        false,
-                        false,
-                    );
-                }
-                4 => event_loop.exit(),
-                _ => {}
-            },
-            StartScreen::NewWorld => match idx {
-                0 => self.active_field = NewWorldField::Name,
-                1 => self.active_field = NewWorldField::Seed,
-                2 => {
-                    self.new_seed_buf = self.next_random_seed().to_string();
-                }
-                3 => {
-                    self.new_world_cfg.size_idx =
-                        (self.new_world_cfg.size_idx + 1) % mirugeng_voxel::WorldGenConfig::SIZE_COUNT;
-                }
-                4 => {
-                    self.new_world_cfg.sea_idx =
-                        (self.new_world_cfg.sea_idx + 1) % mirugeng_voxel::WorldGenConfig::SEA_COUNT;
-                }
-                5 => {
-                    self.new_world_cfg.biome_idx =
-                        (self.new_world_cfg.biome_idx + 1) % mirugeng_voxel::WorldGenConfig::BIOME_COUNT;
-                }
-                6 => {
-                    self.new_world_cfg.mountain_idx = (self.new_world_cfg.mountain_idx + 1)
-                        % mirugeng_voxel::WorldGenConfig::MOUNTAIN_COUNT;
-                }
-                7 => {
-                    mirugeng_voxel::set_active_world_gen_config(self.new_world_cfg);
-                    self.begin_landing_selection();
-                }
-                8 => {
-                    self.start_screen = Some(StartScreen::Home);
-                    self.hovered_menu_idx = None;
-                }
-                _ => {}
-            },
-            StartScreen::LoadWorld => {
-                if idx == 6 {
-                    self.start_screen = Some(StartScreen::Home);
-                    self.hovered_menu_idx = None;
-                } else if let Some(w) = self.saved_worlds.get(idx).cloned() {
-                    self.load_saved_world(w);
-                }
-            }
-            StartScreen::LandingSelect | StartScreen::Loading => {}
-        }
-        self.menu_dirty = true;
-    }
-
-    pub(crate) fn activate_landing_hit(&mut self, hit: LandingHit) {
-        match hit {
-            LandingHit::MapUv(u, v) => {
-                self.landing_target_xz = atlas_uv_to_world_xz(u, v);
-                self.menu_dirty = true;
-            }
-            LandingHit::Confirm => {
-                self.land_at_selected_spot();
-            }
-            LandingHit::Back => {
-                self.start_screen = Some(StartScreen::NewWorld);
-                self.hovered_landing = None;
-                self.menu_dirty = true;
-            }
-        }
-    }
     pub(crate) fn refresh_menu(&mut self) {
         self.sys_mon.poll();
         let phase = self.sun_phase_label();
@@ -483,11 +301,7 @@ impl MirugengApp {
                 4 => {
                     self.weather.cycle_mode();
                 }
-                5 => {
-                    self.menu_open = false;
-                    self.map_open = true;
-                    self.map_dirty = true;
-                }
+                5 => {}
                 6 => self.wireframe = !self.wireframe,
                 7 => {
                     self.render_chunks = 512;
@@ -765,21 +579,6 @@ impl MirugengApp {
             state.pipeline.update_hud(self.hud_canvas.as_bytes());
         }
         self.menu_dirty = false;
-    }
-
-    pub(crate) fn refresh_map(&mut self) {
-        draw_world_map_2d(
-            &mut self.hud_canvas,
-            self.seed,
-            self.player.feet_position_f32(),
-            self.map_layer,
-            self.genesis_active,
-            self.pending_world_rebuild,
-        );
-        if let Some(state) = self.render.as_mut() {
-            state.pipeline.update_hud(self.hud_canvas.as_bytes());
-        }
-        self.map_dirty = false;
     }
 }
 

@@ -132,13 +132,6 @@
         for lod in 4..LOD_COUNT {
             let vox_m = LOD_VOXEL_M[lod];
             let span = GREEDY_CHUNK_SIZE as f32 * vox_m;
-            if use_smooth_for_lod(lod as u8) {
-                for &(_, _cx, cy, _cz) in streamer.pending.iter().filter(|k| k.0 as usize == lod) {
-                    assert_eq!(cy, 0, "Smooth ufuk LOD {lod} yalnizca tek katman cy=0 uretmeli");
-                    checked_cols += 1;
-                }
-                continue;
-            }
             for &(_, cx, cy, cz) in streamer.pending.iter().filter(|k| k.0 as usize == lod) {
                 let wx0 = cx as f32 * span;
                 let wz0 = cz as f32 * span;

@@ -20,11 +20,7 @@ impl MirugengApp {
 
         self.poll_async_world_load();
 
-        let ui_blocking = self.menu_open
-            || self.map_open
-            || self.inventory.open
-            || self.console.open
-            || self.start_screen.is_some();
+        let ui_blocking = self.menu_open || self.inventory.open || self.console.open;
         if !ui_blocking {
             let prev_grounded = self.player.grounded;
             let prev_vel_y = self.player.vel_y;
@@ -179,7 +175,7 @@ impl MirugengApp {
             self.hold_chop_cooldown = 0.0;
         }
         let player_center = self.player.feet_pos + DVec3::new(0.0, 0.85, 0.0);
-        let collected_any = if self.start_screen.is_none() {
+        let collected_any = {
             let (fwd, _, _) = self.player.basis();
             self.effects
                 .update_grab(dt, self.player.eye_position_f64(), fwd, self.seed);
@@ -193,15 +189,13 @@ impl MirugengApp {
                 &mut self.inventory,
                 |p| world_ref.is_solid_at_f64(p),
             )
-        } else {
-            false
         };
         if collected_any {
             self.audio.play(crate::audio::SoundId::ItemPickup);
             self.menu_dirty = true;
             self.inventory.dirty_gpu = true;
         }
-        if self.start_screen.is_none() {
+        {
             let eye = self.player.eye_position();
             let underwater = self.world.is_water_at(eye);
             self.audio.set_ambience(
@@ -268,8 +262,6 @@ impl MirugengApp {
                     self.audio.play_scaled(step_snd, gain, 0.0);
                 }
             }
-        } else {
-            self.audio.set_ambience(2.0, 0.0, 120.0, false);
         }
         self.pump_infinite_streaming();
 
@@ -289,32 +281,7 @@ impl MirugengApp {
             self.world_time += dt * 55.0;
         }
 
-        if self.genesis_active && self.map_open {
-            // Başlangıç 4 aşamalı gezegen oluşum animasyonu (her aşama ~0.90 sn -> 3.6 sn sonra 3B dünyaya geçer)
-            let elapsed_g = self.genesis_timer.elapsed().as_secs_f32();
-            let stage = (elapsed_g / 0.90) as u8;
-            if stage >= 4 {
-                self.genesis_active = false;
-                self.map_open = false;
-                self.map_layer = 3;
-                self.menu_dirty = true;
-                if self.pending_world_rebuild {
-                    let s = self.seed;
-                    self.rebuild_world_for_seed(s);
-                } else {
-                    self.set_cursor_lock(true);
-                }
-            } else if stage != self.map_layer {
-                self.map_layer = stage;
-                self.map_dirty = true;
-            }
-        }
-
-        let overlay_open = self.menu_open
-            || self.map_open
-            || self.inventory.open
-            || self.profiler_open
-            || self.start_screen.is_some();
+        let overlay_open = self.menu_open || self.inventory.open || self.profiler_open;
         let look_target = if !overlay_open && !self.console.open {
             self.compute_look_target()
         } else {
@@ -328,18 +295,7 @@ impl MirugengApp {
             self.menu_dirty = true;
         }
 
-        if self.start_screen.is_some() {
-            if self.start_screen == Some(crate::start_menu::StartScreen::Loading)
-                || self.menu_dirty
-                || self.total_frames == 0
-            {
-                self.refresh_start_screen();
-            }
-        } else if self.map_open {
-            if self.map_dirty || self.total_frames == 0 {
-                self.refresh_map();
-            }
-        } else if self.inventory.open {
+        if self.inventory.open {
             if self.menu_dirty || self.total_frames == 0 {
                 self.refresh_inventory();
             }
@@ -594,7 +550,7 @@ impl MirugengApp {
             point_lights_occ_a,
             point_lights_occ_b,
             cloud_params: [
-                if self.start_screen.is_some() { 0.0 } else { self.cloud_mode as f32 },
+                self.cloud_mode as f32,
                 self.cloud_min_y,
                 self.cloud_max_y,
                 self.cloud_coverage,
@@ -661,7 +617,7 @@ impl MirugengApp {
         }
 
         let (creatures_dirty, predator_attack) =
-            if self.start_screen.is_none() && self.creatures_enabled && eye_f64.y < 1550.0 {
+            if self.creatures_enabled && eye_f64.y < 1550.0 {
                 let world_ref = &self.world;
                 let inv_ref = &self.inventory;
                 let is_night = sun_dir.y < 0.04;
@@ -704,12 +660,9 @@ impl MirugengApp {
         }
 
         let was_tree_moving = self.trees.has_active_motion();
-        let landed_impacts = if self.start_screen.is_none() {
-            self.trees
-                .update_physics(dt, self.player.feet_pos, self.seed)
-        } else {
-            Vec::new()
-        };
+        let landed_impacts = self
+            .trees
+            .update_physics(dt, self.player.feet_pos, self.seed);
         for &(pos, is_log) in &landed_impacts {
             let item = if is_log {
                 crate::inventory::ItemKind::Log
@@ -797,8 +750,7 @@ impl MirugengApp {
                 .update_dynamic_flora_instances(&self.merged_flora_scratch);
         }
 
-        if self.start_screen.is_none()
-            && self.frozen_cull_vp.is_none()
+        if self.frozen_cull_vp.is_none()
             && !mirugeng_voxel::is_water_test_scene(self.seed)
             && (self.trees_enabled
                 || self.plants_enabled
@@ -837,8 +789,8 @@ impl MirugengApp {
             }
         }
 
-        let eff_shadows = shadows_enabled && self.start_screen.is_none();
-        let eff_clouds = if self.start_screen.is_some() { 0 } else { cloud_mode };
+        let eff_shadows = shadows_enabled;
+        let eff_clouds = cloud_mode;
         state.pipeline.set_debug_config(mirugeng_render::RenderDebugConfig {
             cloud_min_y: self.cloud_min_y,
             cloud_max_y: self.cloud_max_y,

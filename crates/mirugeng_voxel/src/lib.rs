@@ -13,7 +13,6 @@ pub mod greedy_mesher;
 pub mod hydrology;
 pub mod planet_sim;
 pub mod procedural_trees;
-pub mod smooth_mesher;
 pub mod terrain_gen;
 pub mod terrain_noise;
 
@@ -24,8 +23,8 @@ pub use editable_world::{
 };
 pub use greedy_mesher::{
     generate_landscape_chunk, generate_landscape_chunk_ex, greedy_mesh_chunk,
-    sample_landscape_height_m, sample_planet_climate, seed_planet_offset, smooth_mesh_chunk,
-    smooth_terrain_enabled, use_smooth_for_lod, GreedyChunkMesh, PaddedChunk, VoxelVertex,
+    sample_landscape_height_m, sample_planet_climate, seed_planet_offset, GreedyChunkMesh,
+    PaddedChunk, VoxelVertex,
     GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M, MICRO_VOXEL_M,
 };
 pub use planet_sim::{

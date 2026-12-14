@@ -4,7 +4,6 @@ use winit::dpi::PhysicalPosition;
 use winit::event::{DeviceEvent, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 
-use crate::start_menu::{landing_hit_test, start_menu_hit_test, StartScreen};
 use crate::ui_menu::menu_hit_test;
 use crate::MirugengApp;
 
@@ -33,37 +32,6 @@ impl MirugengApp {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_pos = (position.x as f32, position.y as f32);
-                if let Some(screen) = self.start_screen {
-                    if let Some(state) = self.render.as_ref() {
-                        let ext = state.ctx.swapchain.extent;
-                        if screen == StartScreen::LandingSelect {
-                            let hit = landing_hit_test(
-                                self.cursor_pos.0,
-                                self.cursor_pos.1,
-                                ext.width,
-                                ext.height,
-                            );
-                            if hit != self.hovered_landing {
-                                self.hovered_landing = hit;
-                                self.menu_dirty = true;
-                            }
-                        } else {
-                            let hit = start_menu_hit_test(
-                                screen,
-                                self.cursor_pos.0,
-                                self.cursor_pos.1,
-                                ext.width,
-                                ext.height,
-                                self.saved_worlds.len(),
-                            );
-                            if hit != self.hovered_menu_idx {
-                                self.hovered_menu_idx = hit;
-                                self.menu_dirty = true;
-                            }
-                        }
-                    }
-                    return;
-                }
                 if self.inventory.open {
                     if let Some(state) = self.render.as_ref() {
                         let ext = state.ctx.swapchain.extent;
@@ -151,7 +119,7 @@ impl MirugengApp {
                 self.handle_keyboard_input(event_loop, event);
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                if self.start_screen.is_none() && !self.menu_open && !self.map_open {
+                if !self.menu_open {
                     let dy = match delta {
                         winit::event::MouseScrollDelta::LineDelta(_, y) => {
                             if y > 0.0 {
@@ -199,9 +167,7 @@ impl MirugengApp {
 
     pub(crate) fn handle_device_event(&mut self, event: DeviceEvent) {
         if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
-            if self.start_screen.is_none()
-                && !self.menu_open
-                && !self.map_open
+            if !self.menu_open
                 && !self.inventory.open
                 && !self.console.open
                 && (self.cursor_locked || self.right_mouse_looking)

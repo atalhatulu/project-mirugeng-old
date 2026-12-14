@@ -126,7 +126,6 @@ impl VoxelVertex {
 /// Verilen LOD kademesi için pürüzsüz eğimli ağ mı yoksa saf micro-voxel küp mü üretilsin?
 /// - Varsayılan (Saf Mikro-Voksel): TÜM kademeler (`LOD 0..9`: `12.5 cm .. 64 m`) kübik Greedy Meshing!
 /// - `MIRUGENG_SMOOTH=1`: isteğe bağlı pürüzsüz yükseklik ağı modu.
-pub use crate::smooth_mesher::{smooth_mesh_chunk, smooth_terrain_enabled, use_smooth_for_lod};
 pub use crate::terrain_noise::{
     sample_landscape_height_m, sample_planet_climate, seed_planet_offset,
 };
@@ -228,29 +227,6 @@ impl PaddedChunk {
     #[inline]
     pub fn set(&mut self, x: usize, y: usize, z: usize, mat: u8) {
         self.voxels[Self::idx(x, y, z)] = mat;
-    }
-}
-
-/// Pürüzsüz (smooth) arazi köşeleri için 4-bit yüzey malzeme kodu (`rgba[3]` bit 4..7).
-#[inline]
-pub(crate) const fn smooth_mat_code(mat: u8) -> u8 {
-    match mat {
-        material::GRASS => 1,
-        material::DIRT => 2,
-        material::BASALT => 3,
-        material::SAND => 4,
-        material::WATER => 5,
-        material::SNOW => 6,
-        material::MOSS_STONE => 7,
-        material::SAVANNA_GRASS => 8,
-        material::TAIGA_GRASS => 9,
-        material::TUNDRA_GROUND => 10,
-        material::JUNGLE_GRASS => 11,
-        material::RED_SANDSTONE => 12,
-        material::WET_GRAVEL => 13,
-        material::PACKED_ICE => 14,
-        material::MOSS_TURF => 15,
-        _ => 0, // STONE
     }
 }
 

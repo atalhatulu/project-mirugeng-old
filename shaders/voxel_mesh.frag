@@ -357,14 +357,6 @@ void main() {
 
     vec3 cam_pos = scene.cam_pos_time.xyz;
     vec3 v_world_pos = v_rel_pos + cam_pos;
-    // Yüksek yörüngede yerel gezegen LOD'ları küresel yörünge görünümüne devredilir
-    float planet_r_orb = max(scene.planet_seed_params.x, 1000.0);
-    float orb_fade_start = min(5500.0, planet_r_orb * 0.08);
-    float orb_fade_end = min(13500.0, planet_r_orb * 0.16);
-    if (cam_pos.y > orb_fade_end + 500.0) {
-        discard;
-    }
-    // Kare chunk sınırı yerine pürüzsüz dairesel gezegen ufku eritmesi
     float horiz_d = length(v_rel_pos.xz);
     // Dalgalı Bayer 4x4 LOD Cross-Fade: kamera ilerledikçe küpler pat diye değil, tamamlayıcı dalga halinde yumuşakça dönüşür
     if (v_fade_raw != 0u) {
@@ -381,18 +373,6 @@ void main() {
             }
         } else {
             if (b_lod >= t_wave) {
-                discard;
-            }
-        }
-    }
-    float high_alt_t = smoothstep(orb_fade_start * 0.65, orb_fade_end, cam_pos.y);
-    if (high_alt_t > 0.001) {
-        float r_fade = 1.0 - smoothstep(3600.0, 5800.0, horiz_d);
-        float alt_fade = 1.0 - smoothstep(orb_fade_start, orb_fade_end, cam_pos.y);
-        float keep_prob = mix(1.0, r_fade * alt_fade, high_alt_t);
-        if (keep_prob < 0.999) {
-            float b_orb = bayer4x4_lod(ivec2(gl_FragCoord.xy));
-            if (b_orb >= keep_prob) {
                 discard;
             }
         }

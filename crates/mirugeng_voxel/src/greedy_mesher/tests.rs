@@ -100,16 +100,6 @@
         assert_eq!(mesh.dir_index_counts.iter().sum::<u32>(), mesh.indices.len() as u32);
         assert_eq!(mesh.local_aabb_min, [3.0 * vox_m, 2.0 * vox_m, 7.0 * vox_m]);
         assert_eq!(mesh.local_aabb_max, [10.0 * vox_m, 6.0 * vox_m, 14.0 * vox_m]);
-
-        let smooth = smooth_mesh_chunk(0, 0, 0, 2.0, 421337);
-        assert!(!smooth.is_empty());
-        assert_eq!(smooth.dir_index_counts, [0; 6]);
-        assert_eq!(smooth.local_aabb_min[0], 0.0);
-        assert_eq!(smooth.local_aabb_min[2], 0.0);
-        assert_eq!(smooth.local_aabb_max[0], 32.0 * 2.0);
-        assert_eq!(smooth.local_aabb_max[2], 32.0 * 2.0);
-        assert!(smooth.local_aabb_max[1] >= smooth.local_aabb_min[1]);
-        assert!(smooth.local_aabb_max[1] < 500.0);
     }
 
     #[test]

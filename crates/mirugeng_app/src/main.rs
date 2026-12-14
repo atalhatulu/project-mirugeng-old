@@ -16,7 +16,6 @@ mod drops;
 mod inventory;
 mod player;
 mod spawn;
-mod start_menu;
 mod tree_harvest;
 mod ui_menu;
 mod weather;
@@ -31,7 +30,7 @@ use std::time::Instant;
 use glam::{DVec3, Mat4, Vec3};
 use mirugeng_render::{DebugHudCanvas, MeshFrameStats, VoxelMeshPipeline, VulkanContext};
 use mirugeng_voxel::{
-    get_or_build_atlas, parse_world_seed, sample_landscape_height_m, ChunkKey, EditableMicroWorld,
+    parse_world_seed, sample_landscape_height_m, ChunkKey, EditableMicroWorld,
     InfiniteChunkStreamer, VoxelVertex, DEFAULT_WORLD_SEED, LANDSCAPE_WATER_Y_M,
 };
 use winit::application::ApplicationHandler;
@@ -43,10 +42,8 @@ use winit::window::{CursorGrabMode, Window, WindowId};
 
 use player::PlayerController;
 use spawn::{ensure_safe_spawn_above_world, find_scenic_spawn, next_random_seed};
-use start_menu::{LandingHit, NewWorldField, StartScreen};
 use weather::WeatherSystem;
 use world_gen::{build_landscape_parallel, BuiltLandscape};
-use world_save::{list_saved_worlds, SavedWorld};
 
 const DOUBLE_TAP_WINDOW_SECS: f32 = 0.30;
 // KRİTİK: `ctx`, `window` yok edilmeden önce düşmelidir (Wayland/X11).
@@ -130,22 +127,9 @@ pub(crate) struct MirugengApp {
     pub(crate) last_vp: Mat4,
     pub(crate) menu_open: bool,
     pub(crate) menu_dirty: bool,
-    pub(crate) start_screen: Option<StartScreen>,
     pub(crate) world_name: String,
     pub(crate) world_slug: String,
-    pub(crate) new_name_buf: String,
-    pub(crate) new_seed_buf: String,
     pub(crate) new_world_cfg: mirugeng_voxel::WorldGenConfig,
-    pub(crate) active_field: NewWorldField,
-    pub(crate) saved_worlds: Vec<SavedWorld>,
-    pub(crate) landing_target_xz: (f32, f32),
-    pub(crate) hovered_landing: Option<LandingHit>,
-    pub(crate) map_open: bool,
-    pub(crate) map_dirty: bool,
-    pub(crate) map_layer: u8,
-    pub(crate) genesis_active: bool,
-    pub(crate) genesis_timer: Instant,
-    pub(crate) pending_world_rebuild: bool,
     pub(crate) pending_world_load: Option<PendingWorldLoad>,
     pub(crate) last_flora_key: Option<(i32, i32, u64, u8)>,
     pub(crate) flora_rx: Option<
@@ -212,8 +196,6 @@ impl MirugengApp {
         let wireframe = std::env::var("MIRUGENG_WIREFRAME").is_ok();
         let random_face_colors = std::env::var("MIRUGENG_RANDOM_COLORS").is_ok();
         let far_fly = std::env::var("MIRUGENG_FAR_FLY").is_ok();
-        let orbit_test = std::env::var("MIRUGENG_ORBIT_TEST").is_ok();
-        let mid_orbit_test = std::env::var("MIRUGENG_MID_ORBIT_TEST").is_ok();
         let seed = match std::env::var("MIRUGENG_SEED") {
             Ok(raw) if !raw.trim().is_empty() && !raw.trim().eq_ignore_ascii_case("random") => {
                 parse_world_seed(&raw)
@@ -238,60 +220,22 @@ impl MirugengApp {
         };
         let spawn_y =
             sample_landscape_height_m(spawn_x, spawn_z, seed).max(LANDSCAPE_WATER_Y_M + 1.5);
-        let mut feet = if orbit_test {
-            Vec3::new(0.0, 2_600_000.0, 0.0)
-        } else if mid_orbit_test {
-            Vec3::new(0.0, 68_000.0, 0.0)
-        } else if far_fly {
+        let mut feet = if far_fly {
             Vec3::new(spawn_x, spawn_y + 28.0, spawn_z)
         } else {
             scenic_feet
         };
 
-        let map_test = std::env::var("MIRUGENG_MAP_TEST").is_ok();
-        let map_layer_env = std::env::var("MIRUGENG_MAP_LAYER")
-            .ok()
-            .and_then(|s| s.parse::<u8>().ok())
-            .map(|v| v.min(3));
-        let show_start_menu = std::env::var("MIRUGENG_MENU").is_ok();
-        let start_screen = if show_start_menu
-            && max_frames.is_none()
-            && screenshot_path.is_none()
-            && !orbit_test
-            && !mid_orbit_test
-            && !far_fly
-            && !map_test
-        {
-            Some(StartScreen::Home)
-        } else {
-            None
-        };
-        if start_screen.is_some() {
-            feet = Vec3::new(0.0, 68_000.0, 0.0);
-        }
         let t0 = Instant::now();
-        let mut built = if start_screen.is_none() {
-            build_landscape_parallel(seed, feet)
-        } else {
-            BuiltLandscape {
-                vertices: Vec::new(),
-                indices: Vec::new(),
-                chunks: Vec::new(),
-                initial_keys: Vec::new(),
-                near_chunks: std::collections::HashMap::new(),
-                total_naive_quads: 0,
-                total_greedy_quads: 0,
-            }
-        };
+        let mut built = build_landscape_parallel(seed, feet);
         let near_chunks = std::mem::take(&mut built.near_chunks);
         let initial_keys = std::mem::take(&mut built.initial_keys);
         let world = EditableMicroWorld::new_from_chunks(seed, near_chunks);
-        if start_screen.is_none() && !far_fly && !orbit_test && !mid_orbit_test {
+        if !far_fly {
             feet = ensure_safe_spawn_above_world(&world, feet);
         }
         let mut streamer = InfiniteChunkStreamer::new(seed, initial_keys);
         streamer.set_render_chunks(256);
-        let saved_worlds = list_saved_worlds();
         let gen_ms = t0.elapsed().as_secs_f32() * 1000.0;
         let vram_bytes = built.vertices.len() * std::mem::size_of::<VoxelVertex>()
             + built.indices.len() * std::mem::size_of::<u32>();
@@ -312,21 +256,14 @@ impl MirugengApp {
             "[Mirugeng 0.4] Kontroller: Esc = Ayarlar Menusu | G = Suzul | 2x Space = Ucus | Z = Zoom | T = Gun/Gece"
         );
 
-        let target = if orbit_test {
-            Vec3::new(1_200_000.0, -400_000.0, -900_000.0)
-        } else if mid_orbit_test || start_screen.is_some() {
-            Vec3::new(140_000.0, 0.0, -140_000.0)
-        } else if far_fly {
+        let target = if far_fly {
             Vec3::new(spawn_x + 90.0, spawn_y + 20.0, spawn_z - 120.0)
         } else {
             scenic_target
         };
         let mut player = PlayerController::new(feet, target);
-        player.fly_mode = wireframe || far_fly || orbit_test || mid_orbit_test || start_screen.is_some();
+        player.fly_mode = wireframe || far_fly;
 
-        let genesis_active = false;
-        let map_open = map_test;
-        let map_layer = map_layer_env.unwrap_or(3);
         let now = Instant::now();
         Self {
             seed,
@@ -379,22 +316,9 @@ impl MirugengApp {
             last_vp: Mat4::IDENTITY,
             menu_open: false,
             menu_dirty: true,
-            start_screen,
             world_name: "MIRUGENG-1".to_string(),
             world_slug: "mirugeng-1".to_string(),
-            new_name_buf: format!("MIRUGENG-{}", saved_worlds.len() + 1),
-            new_seed_buf: String::new(),
             new_world_cfg: mirugeng_voxel::WorldGenConfig::default(),
-            active_field: NewWorldField::Name,
-            saved_worlds,
-            landing_target_xz: (scenic_feet.x, scenic_feet.z),
-            hovered_landing: None,
-            map_open,
-            map_dirty: true,
-            map_layer,
-            genesis_active,
-            genesis_timer: now,
-            pending_world_rebuild: false,
             pending_world_load: None,
             last_flora_key: None,
             flora_rx: None,
@@ -529,8 +453,6 @@ impl ApplicationHandler for MirugengApp {
             built.chunks,
         )
         .expect("VoxelMeshPipeline olusturulamadi");
-        let atlas = get_or_build_atlas(self.seed);
-        pipeline.update_planet_atlas(&atlas.to_gpu_rgba32f());
         // Bağımsız 7 tür × 3 atomik voksel LOD ağaç mesh atlasını yalnızca ağaçlar açıkken yükle
         if self.trees_enabled {
             let baked_trees = mirugeng_voxel::procedural_trees::bake_procedural_tree_lod_meshes();
@@ -556,7 +478,6 @@ impl ApplicationHandler for MirugengApp {
                 .set_extra_flora_tree_meshes(&ctx, &tree_verts, &baked_trees.indices, &tree_ranges)
                 .expect("Bagimsiz agac LOD atlasi yuklenemedi");
         }
-        self.genesis_timer = Instant::now();
 
         self.render = Some(RenderState {
             pipeline,
