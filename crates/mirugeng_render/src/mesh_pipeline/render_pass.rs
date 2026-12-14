@@ -590,6 +590,14 @@ impl VoxelMeshPipeline {
                 if rng.index_count == 0 {
                     continue;
                 }
+                let is_tree_sp = (crate::flora::SPECIES_TREE_BASE
+                    ..crate::flora::SPECIES_PROP_BASE)
+                    .contains(&sp);
+                let tree_lod_idx = if is_tree_sp {
+                    (sp - crate::flora::SPECIES_TREE_BASE) % crate::flora::TREE_LOD_COUNT
+                } else {
+                    0
+                };
                 let start = flora_cmds.len() as u32;
                 for cell in &self.flora_static_cells[sp] {
                     if flora_cmds.len() >= MAX_MDI_DRAWS || chunk_metas.len() >= MAX_MDI_DRAWS * 2
@@ -606,6 +614,28 @@ impl VoxelMeshPipeline {
                         cell.aabb_max[1] + rel_cam.y,
                         cell.aabb_max[2] + rel_cam.z,
                     ];
+                    if is_tree_sp {
+                        // Hücre bazlı 3-kademeli ağaç LOD ön-elemesi (uzak hücreler LOD0'da hiç gönderilmez!)
+                        let cx_m = 0.5 * (cmin[0] + cmax[0]);
+                        let cy_m = 0.5 * (cmin[1] + cmax[1]);
+                        let cz_m = 0.5 * (cmin[2] + cmax[2]);
+                        let half_r = 0.5
+                            * ((cmax[0] - cmin[0]).powi(2)
+                                + (cmax[1] - cmin[1]).powi(2)
+                                + (cmax[2] - cmin[2]).powi(2))
+                            .sqrt();
+                        let d_center = (cx_m * cx_m + cy_m * cy_m + cz_m * cz_m).sqrt();
+                        let d_near = (d_center - half_r).max(0.0);
+                        let d_far = d_center + half_r;
+                        let keep_lod = match tree_lod_idx {
+                            0 => d_near < 44.0,
+                            1 => d_far >= 34.0 && d_near < 152.0,
+                            _ => d_far >= 138.0 && d_near < 1100.0,
+                        };
+                        if !keep_lod {
+                            continue;
+                        }
+                    }
                     let (kmin, kmax) = curved_cull_aabb(cmin, cmax);
                     chunk_metas.push(GpuChunkMeta {
                         origin_scale: [0.0; 4],

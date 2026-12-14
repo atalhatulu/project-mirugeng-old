@@ -1,6 +1,6 @@
 //! Sonsuz chunk akışı (`pump_infinite_streaming`) ve anlık seed yenileme (`regenerate_random_island`).
 
-use glam::Vec3;
+use glam::{DVec3, Vec3};
 use mirugeng_render::DynamicChunkUpload;
 use mirugeng_voxel::{
     sample_landscape_height_m, ChunkKey, EditableMicroWorld, GreedyChunkMesh,
@@ -70,10 +70,18 @@ impl MirugengApp {
             ) {
                 eprintln!("[Mirugeng] GPU yeni seed sifirlama hatasi: {e}");
             }
+            if self.trees_enabled {
+                let (tree_lists, tree_count) =
+                    crate::island_trees::generate_island_trees(new_seed, safe_feet);
+                state
+                    .pipeline
+                    .update_static_flora_instances(DVec3::ZERO, &tree_lists);
+                println!("[Mirugeng] Yeni 2 km Ada ormani: {} agac.", tree_count);
+            }
         }
         self.menu_dirty = true;
         println!(
-            "[Mirugeng] Yeni 1 km Ada hazir (SEED: {}, {:.0} ms).",
+            "[Mirugeng] Yeni 2 km Ada hazir (SEED: {}, {:.0} ms).",
             new_seed,
             t0.elapsed().as_secs_f32() * 1000.0
         );

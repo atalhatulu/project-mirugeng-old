@@ -186,17 +186,19 @@ impl VoxelMeshPipeline {
                             } else {
                                 35.0f32
                             };
-                            // Bağımsız ağaç gölge optimizasyonu: gölge haritasında yüksek poligonlu LOD 0 yerine
-                            // kaba LOD 1/2 gölge silüeti kullanılır (Cascade 0'da uzak LOD 2 atlanır -> ~15x hızlı gölge!)
+                            // Bağımsız ağaç gölge optimizasyonu: her tür yalnızca tek bir LOD slotunda çizilir
+                            // (Cascade 0: LOD 1 = 35 cm, Cascade 1: LOD 2 = 85 cm -> 0 çift gölge, ~15x hızlı gölge!)
                             let rng = if is_tree {
                                 let rel = sp - SPECIES_TREE_BASE;
                                 let kind_base = SPECIES_TREE_BASE + (rel / TREE_LOD_COUNT) * TREE_LOD_COUNT;
                                 let lod_idx = rel % TREE_LOD_COUNT;
-                                if ci == 0 && lod_idx >= 2 {
+                                if ci == 0 && lod_idx != 1 {
                                     continue;
                                 }
-                                let shadow_lod = if ci == 0 { lod_idx.max(1) } else { TREE_LOD_COUNT - 1 };
-                                self.flora_ranges[kind_base + shadow_lod]
+                                if ci == 1 && lod_idx != TREE_LOD_COUNT - 1 {
+                                    continue;
+                                }
+                                self.flora_ranges[kind_base + lod_idx]
                             } else {
                                 self.flora_ranges[sp]
                             };
@@ -219,14 +221,39 @@ impl VoxelMeshPipeline {
                                 0,
                                 bytemuck::bytes_of(&push),
                             );
-                            ctx.device.cmd_draw_indexed(
-                                cmd,
-                                rng.index_count,
-                                cnt,
-                                rng.index_offset,
-                                rng.vertex_offset,
-                                self.flora_offsets[sp],
-                            );
+                            if is_tree && !self.flora_static_cells[sp].is_empty() {
+                                // Hücre bazlı gölge mesafe elemesi: 2 km adadaki tüm 4.000 ağacı değil,
+                                // yalnızca aktif CSM kademesinin (c0: 52m, c1: 210m) içindeki hücreleri çiz!
+                                let max_shadow_r = sp_flora_max + 28.0;
+                                for cell in &self.flora_static_cells[sp] {
+                                    let cx_m = 0.5 * (cell.aabb_min[0] + cell.aabb_max[0]) + rel_anc.x as f32;
+                                    let cz_m = 0.5 * (cell.aabb_min[2] + cell.aabb_max[2]) + rel_anc.z as f32;
+                                    let cell_r = 0.5
+                                        * ((cell.aabb_max[0] - cell.aabb_min[0]).powi(2)
+                                            + (cell.aabb_max[2] - cell.aabb_min[2]).powi(2))
+                                        .sqrt();
+                                    if (cx_m * cx_m + cz_m * cz_m).sqrt() - cell_r > max_shadow_r {
+                                        continue;
+                                    }
+                                    ctx.device.cmd_draw_indexed(
+                                        cmd,
+                                        rng.index_count,
+                                        cell.instance_count,
+                                        rng.index_offset,
+                                        rng.vertex_offset,
+                                        cell.first_instance,
+                                    );
+                                }
+                            } else {
+                                ctx.device.cmd_draw_indexed(
+                                    cmd,
+                                    rng.index_count,
+                                    cnt,
+                                    rng.index_offset,
+                                    rng.vertex_offset,
+                                    self.flora_offsets[sp],
+                                );
+                            }
                         }
                     }
                     ctx.device.cmd_end_rendering(cmd);

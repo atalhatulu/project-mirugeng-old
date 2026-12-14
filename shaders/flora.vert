@@ -135,8 +135,22 @@ void main() {
     if (is_placed_obj) {
         // Oyuncunun yerleştirdiği atomik nesneler asla seyreltilmez
     } else if (is_atomic_tree) {
-        // Bağımsız çok-LOD'lu voksel ağaçlar: yakında seyreltme yok, yalnızca en uzak ufuk kenarında yumuşak geçiş
-        float tree_fade_start = max_d * 0.90;
+        // 3-kademeli GPU ağaç LOD seçimi (`1: 0..38 m`, `2: 38..145 m`, `3: 145..max_d`) -> 0 çakışma, 0 CPU upload!
+        uint t_lod = pc.cascade_pad.z;
+        if (t_lod == 1u && dist >= 38.0) {
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            return;
+        }
+        if (t_lod == 2u && (dist < 38.0 || dist >= 145.0)) {
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            return;
+        }
+        if (t_lod == 3u && dist < 145.0) {
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            return;
+        }
+        // Yalnızca en uzak ufuk kenarında yumuşak geçiş
+        float tree_fade_start = max_d * 0.88;
         if (dist > tree_fade_start) {
             float tf = 1.0 - smoothstep(tree_fade_start, max_d, dist);
             if (hash_inst(uint(gl_InstanceIndex)) > tf) {

@@ -10,6 +10,7 @@ mod app_render;
 mod app_ui;
 mod app_world;
 mod audio;
+mod island_trees;
 mod player;
 mod spawn;
 mod ui_menu;
@@ -238,12 +239,12 @@ impl MirugengApp {
             cloud_coverage: 0.56,
             hiz_cull_enabled: true,
             cirrus_enabled: false,
-            trees_enabled: false,     // Agir sistemler baslangicta kapali (ESC -> DEBUG'dan tek tikla acilabilir)
+            trees_enabled: true,      // 2 km Ada GPU-instanced 3-LOD orman agaclari
             plants_enabled: false,
             props_enabled: false,
             creatures_enabled: false,
             water_enabled: true,
-            lod_quality: 2, // Varsayilan YUKSEK (1 km Ada, 12.5 cm .. 1.0 m)
+            lod_quality: 2, // Varsayilan YUKSEK (2 km Ada, 12.5 cm .. 1.0 m)
             render_chunks: 256,
             menu_tab: 0,
             fog_density_mult: 1.0,
@@ -364,8 +365,9 @@ impl ApplicationHandler for MirugengApp {
             built.chunks,
         )
         .expect("VoxelMeshPipeline olusturulamadi");
-        // Bağımsız 7 tür × 3 atomik voksel LOD ağaç mesh atlasını yalnızca ağaçlar açıkken yükle
+        // Bağımsız 3-kademeli voksel ağaç LOD atlasını + 2 km ada orman yerleşimini yükle
         if self.trees_enabled {
+            let t_tree = Instant::now();
             let baked_trees = mirugeng_voxel::procedural_trees::bake_procedural_tree_lod_meshes();
             let tree_verts: Vec<mirugeng_render::flora::FloraVertex> = baked_trees
                 .vertices
@@ -388,6 +390,14 @@ impl ApplicationHandler for MirugengApp {
             pipeline
                 .set_extra_flora_tree_meshes(&ctx, &tree_verts, &baked_trees.indices, &tree_ranges)
                 .expect("Bagimsiz agac LOD atlasi yuklenemedi");
+            let (tree_lists, tree_count) =
+                island_trees::generate_island_trees(self.seed, self.player.feet_position_f32());
+            pipeline.update_static_flora_instances(DVec3::ZERO, &tree_lists);
+            println!(
+                "[Mirugeng] 2 km Ada ormani hazir: {} agac (3-LOD GPU instanced, {:.0} ms).",
+                tree_count,
+                t_tree.elapsed().as_secs_f32() * 1000.0
+            );
         }
 
         self.render = Some(RenderState {
