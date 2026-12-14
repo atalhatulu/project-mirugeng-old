@@ -39,11 +39,11 @@ vec3 apply_stylized_grade(vec3 srgb) {
     float sat_scale = mix(1.02, 0.82, smoothstep(0.26, 0.72, sat));
     vec3 c = max(mix(vec3(luma), srgb, sat_scale), vec3(0.0));
 
-    // Gölge / parlak alan ayrımı (split-toning): derin serin gölgeler + sıcak altın-bal güneş vurgusu
-    float sh_w = (1.0 - smoothstep(0.04, 0.42, luma)) * day_t;
-    float hi_w = smoothstep(0.52, 0.95, luma) * day_t;
-    c *= mix(vec3(1.0), vec3(0.93, 0.97, 1.04), sh_w * 0.46);
-    c *= mix(vec3(1.0), vec3(1.07, 1.01, 0.92), hi_w * 0.48);
+    // Gölge / parlak alan ayrımı (TerraForged split-toning): derin serin Alp mavisi gölgeler + sıcak altın güneş
+    float sh_w = (1.0 - smoothstep(0.04, 0.44, luma)) * day_t;
+    float hi_w = smoothstep(0.50, 0.95, luma) * day_t;
+    c *= mix(vec3(1.0), vec3(0.90, 0.96, 1.07), sh_w * 0.52);
+    c *= mix(vec3(1.0), vec3(1.08, 1.02, 0.91), hi_w * 0.46);
 
     // Hafif filmik S-eğrisi kontrastı (gece gölge ezilmesini önlemek için day_t ile sönümlenir)
     vec3 cc = clamp(c, 0.0, 1.0);
@@ -56,7 +56,7 @@ float ign_dither(vec2 frag_coord) {
     return fract(52.9829189 * fract(dot(frag_coord, vec2(0.06711056, 0.00583715))));
 }
 
-// Su üstünde ağaç dallarından süzülen 12-adımlı ekran-uzayı radyal güneş ışınları (Volumetric God Rays)
+// Ağaç dalları ve dağ sırtları arasından süzülen 16-adımlı ekran-uzayı güneş huzmeleri (TerraForged God Rays)
 vec3 above_water_god_rays(vec2 uv) {
     if (pc.sun_screen.z <= 0.02 || pc.sun_screen.w <= 0.04 || pc.underwater.x < -0.5) {
         return vec3(0.0);
@@ -64,25 +64,28 @@ vec3 above_water_god_rays(vec2 uv) {
     vec2 sun_uv = pc.sun_screen.xy;
     float aspect = pc.texel_fxaa.y / max(pc.texel_fxaa.x, 1e-6);
     float sd = length((uv - sun_uv) * vec2(aspect, 1.0));
-    if (sd > 1.35) {
+    if (sd > 1.45) {
         return vec3(0.0);
     }
-    vec2 delta = (sun_uv - uv) * (0.72 / 12.0);
+    vec2 delta = (sun_uv - uv) * (0.86 / 16.0);
     float jitter = ign_dither(gl_FragCoord.xy);
     vec2 cur = uv + delta * jitter;
     float decay = 1.0;
     vec3 shafts = vec3(0.0);
-    for (int i = 0; i < 12; ++i) {
+    for (int i = 0; i < 16; ++i) {
         vec2 sc = clamp(cur, vec2(0.002), vec2(0.998));
         vec3 s = max(texture(aux_tex, sc).rgb, vec3(0.0));
         shafts += s * decay;
-        decay *= 0.88;
+        decay *= 0.91;
         cur += delta;
     }
-    float radial = exp(-sd * 1.9) * smoothstep(1.35, 0.05, sd);
-    float halo = exp(-sd * 3.0) * 0.12 + exp(-sd * 9.0) * 0.09;
-    vec3 warm_sun = vec3(1.05, 0.84, 0.54);
-    return (shafts * (0.095 * radial) + warm_sun * halo) * pc.sun_screen.z * pc.sun_screen.w;
+    // Güneş dağın/ağacın arkasındaysa iç hale otomatik söner, yalnızca açıklıklardan huzme süzülür!
+    vec3 sun_center = max(texture(aux_tex, clamp(sun_uv, vec2(0.002), vec2(0.998))).rgb, vec3(0.0));
+    float sun_open = clamp(max(sun_center.r, sun_center.g) * 0.85, 0.0, 1.0);
+    float radial = exp(-sd * 1.55) * smoothstep(1.45, 0.04, sd);
+    float tight_corona = exp(-sd * 10.5) * 0.08 * sun_open;
+    vec3 warm_sun = vec3(1.06, 0.86, 0.56);
+    return (shafts * (0.125 * radial) + warm_sun * tight_corona) * pc.sun_screen.z * pc.sun_screen.w;
 }
 
 vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {

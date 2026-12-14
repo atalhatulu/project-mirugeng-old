@@ -137,8 +137,8 @@ float compute_cloud_shadow(vec3 world_pos, vec3 light_dir, float time) {
     float eff_cov = clamp(scene.cloud_params.w + overcast * 0.16, 0.05, 0.96);
     float th = (1.0 - eff_cov * 0.82) - overcast * 0.12;
     float cover = smoothstep(th - 0.04, th + 0.20, macro) * height_fade;
-    // Doğal parçalı bulut gölgesi (güneş ışığını yumuşak kenarla %62 kısar)
-    return mix(1.0, 0.38, cover);
+    // Belirgin parçalı bulut gölgesi (dağ yamaçları ve ormanda güneş ışığını yumuşak kenarla %76 kısar)
+    return mix(1.0, 0.24, cover);
 }
 
 float hash31f(vec3 p) {
