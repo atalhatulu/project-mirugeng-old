@@ -673,11 +673,22 @@ pub(crate) fn sample_tree_voxel(
         return material::AIR;
     }
 
+    // Uzak kaba LOD'larda (voxel_m >= 0.45) gövde/dal şişip yaprakları yutmasın diye
+    // önce yaprak rafları kontrol edilir; yakında (LOD 0/1) gövde ve dallar önce gelir.
+    let mut hit_trunk = false;
     for &(a, b, ra, rb) in &skel.trunk_segs {
         let (d2, t) = dist_sq_point_segment(p, a, b);
         let r = ra + (rb - ra) * t;
+        // Kaba LOD'da sadece ana gövdeyi (r >= 0.20) koru; ince dallar kahverengi kütüğe şişmesin!
+        if voxel_m >= 0.45 && ra.max(rb) < 0.24 {
+            continue;
+        }
         if d2 <= r * r {
-            return skel.trunk_mat;
+            if voxel_m < 0.45 {
+                return skel.trunk_mat;
+            }
+            hit_trunk = true;
+            break;
         }
     }
 
@@ -754,6 +765,17 @@ pub(crate) fn sample_tree_voxel(
         }
     }
 
+    if voxel_m >= 0.45 {
+        if min_d <= 1.08 || willow_hang {
+            return skel.leaf_mat;
+        }
+        return if hit_trunk {
+            skel.trunk_mat
+        } else {
+            material::AIR
+        };
+    }
+
     if min_d <= 1.0 || willow_hang {
         let (n_coarse, n_fine) = *canopy_noise_cached.get_or_insert_with(|| {
             let nc = value_noise_3d(p * 1.18, seed_hash);
@@ -773,6 +795,10 @@ pub(crate) fn sample_tree_voxel(
         }
     }
 
-    material::AIR
+    if hit_trunk {
+        skel.trunk_mat
+    } else {
+        material::AIR
+    }
 }
 

@@ -135,17 +135,17 @@ void main() {
     if (is_placed_obj) {
         // Oyuncunun yerleştirdiği atomik nesneler asla seyreltilmez
     } else if (is_atomic_tree) {
-        // 3-kademeli GPU ağaç LOD seçimi (`1: 0..28 m`, `2: 28..115 m`, `3: 115..max_d`) -> 0 çakışma, 0 CPU upload!
+        // 3-kademeli GPU ağaç LOD seçimi (`1: 0..52 m`, `2: 52..185 m`, `3: 185..max_d`) -> yakın orman tam 12.5 cm!
         uint t_lod = pc.cascade_pad.z;
-        if (t_lod == 1u && dist >= 28.0) {
+        if (t_lod == 1u && dist >= 52.0) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
         }
-        if (t_lod == 2u && (dist < 28.0 || dist >= 115.0)) {
+        if (t_lod == 2u && (dist < 52.0 || dist >= 185.0)) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
         }
-        if (t_lod == 3u && dist < 115.0) {
+        if (t_lod == 3u && dist < 185.0) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
         }
