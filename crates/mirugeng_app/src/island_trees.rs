@@ -1,22 +1,11 @@
-//! 2 km Prosedürel Ada için performanslı, doğal orman kümelenmeli GPU-instanced ağaç yerleşimi.
-//!
-//! 12.5 cm tam mikro-voksel `procedural_trees` (Meşe, Huş, Çam, Söğüt) 3-LOD atlasını kullanır;
-//! Early-Z + CSM gölge hücre elemesi + 2-katmanlı chunk önbelleği ile yüksek FPS korunur.
+//! 2 km Prosedürel Ada için Lithium-ilhamlı Boyut Sınıflı (Fidan/Genç/Olgun/Anıt) ve
+//! Tür Korulu GPU-instanced orman yerleşimi (10 Space Colonization varyasyonu × 3 LOD).
 
 use glam::Vec3;
 use mirugeng_render::flora::{
     FloraInstance, FLORA_SPECIES_COUNT, SPECIES_TREE_BASE, TREE_LOD_COUNT,
 };
-use mirugeng_voxel::{
-    procedural_trees::{tree_kind_index, ProcTreeKind},
-    sample_landscape_height_m, IslandBlueprint, LANDSCAPE_WATER_Y_M,
-};
-
-/// Yalnızca 2 km ılıman orman adasında kullanılan 4 türün bit maskesi (açılışı ~4x hızlandırır).
-pub const ISLAND_TREE_KIND_MASK: u32 = (1u32 << tree_kind_index(ProcTreeKind::Oak))
-    | (1u32 << tree_kind_index(ProcTreeKind::Birch))
-    | (1u32 << tree_kind_index(ProcTreeKind::Pine))
-    | (1u32 << tree_kind_index(ProcTreeKind::WeepingWillow));
+use mirugeng_voxel::{sample_landscape_height_m, IslandBlueprint, LANDSCAPE_WATER_Y_M};
 
 #[inline]
 fn hash2_u64(x: i32, z: i32, seed: u64) -> u64 {
@@ -58,7 +47,26 @@ fn fbm2(x: f32, z: f32, seed: u64) -> f32 {
     n0 * 0.56 + n1 * 0.29 + n2 * 0.15
 }
 
+/// Lithium-ilhamlı 4 boyut sınıfı: Fidan (%12), Genç (%24), Olgun (%46), Anıt (%18).
+#[inline]
+fn pick_size_class_scale(r_class: f32, r_fine: f32) -> f32 {
+    if r_class < 0.12 {
+        0.50 + r_fine * 0.14 // Fidan (sapling)
+    } else if r_class < 0.36 {
+        0.72 + r_fine * 0.16 // Genç (young)
+    } else if r_class < 0.82 {
+        0.95 + r_fine * 0.18 // Olgun (mature)
+    } else {
+        1.18 + r_fine * 0.22 // Anıt / Yaşlı (veteran)
+    }
+}
+
 /// 2 km ada üzerindeki tüm statik ağaç örneklerini (`FLORA_SPECIES_COUNT` slot) tek seferde üretir.
+/// Space Colonization atlasındaki 10 benzersiz varyasyonu kullanır:
+/// - `0..=2`: Meşe (3 varyasyon)
+/// - `3..=5`: Çam (3 varyasyon)
+/// - `6..=7`: Huş (2 varyasyon)
+/// - `8..=9`: Söğüt (2 varyasyon)
 pub fn generate_island_trees(
     seed: u64,
     spawn_clear: Vec3,
@@ -67,14 +75,8 @@ pub fn generate_island_trees(
         std::array::from_fn(|_| Vec::new());
     let bp = IslandBlueprint::from_seed(seed);
 
-    let oak_base = SPECIES_TREE_BASE + tree_kind_index(ProcTreeKind::Oak) * TREE_LOD_COUNT;
-    let birch_base = SPECIES_TREE_BASE + tree_kind_index(ProcTreeKind::Birch) * TREE_LOD_COUNT;
-    let pine_base = SPECIES_TREE_BASE + tree_kind_index(ProcTreeKind::Pine) * TREE_LOD_COUNT;
-    let willow_base =
-        SPECIES_TREE_BASE + tree_kind_index(ProcTreeKind::WeepingWillow) * TREE_LOD_COUNT;
-
-    const CELL_M: f32 = 15.0;
-    const HALF_CELLS: i32 = 74;
+    const CELL_M: f32 = 14.8;
+    const HALF_CELLS: i32 = 75;
 
     let mut total_trees = 0usize;
     for gz in -HALF_CELLS..=HALF_CELLS {
@@ -108,16 +110,17 @@ pub fn generate_island_trees(
                 continue;
             }
 
-            let forest_n = fbm2(wx * 0.0042 + 4.3, wz * 0.0042 - 6.1, seed ^ 0xF0AE);
-            let grove_n = smooth_noise2(wx * 0.016 - 2.1, wz * 0.016 + 8.4, seed ^ 0x6A0E);
+            // Doğal koru + çayır açıklığı (clearing) gürültüsü
+            let forest_n = fbm2(wx * 0.0040 + 4.3, wz * 0.0040 - 6.1, seed ^ 0xF0AE);
+            let grove_n = smooth_noise2(wx * 0.015 - 2.1, wz * 0.015 + 8.4, seed ^ 0x6A0E);
             let density_v = forest_n * 0.72 + grove_n * 0.28;
 
             let (lx, lz) = bp.to_local(wx, wz);
             let d_lake = ((lx - bp.lake.0).powi(2) + (lz - bp.lake.1).powi(2)).sqrt();
-            let near_lake = d_lake < bp.lake.2 + 48.0 && h < LANDSCAPE_WATER_Y_M + 7.5;
+            let near_lake = d_lake < bp.lake.2 + 52.0 && h < LANDSCAPE_WATER_Y_M + 7.5;
 
             let min_density = if near_lake {
-                0.38
+                0.36
             } else if h < LANDSCAPE_WATER_Y_M + 3.0 {
                 0.62
             } else if h > 112.0 {
@@ -129,38 +132,40 @@ pub fn generate_island_trees(
                 continue;
             }
 
+            // Tür bazlı koru alanları (ayrı huş koruları, çam yamaçları, meşe ormanları, göl kenarı söğüt şeridi)
+            let birch_grove = smooth_noise2(wx * 0.0058 + 19.2, wz * 0.0058 - 11.4, seed ^ 0xB1AC);
+            let pine_grove = smooth_noise2(wx * 0.0052 - 14.7, wz * 0.0052 + 7.9, seed ^ 0x91AE);
+
             let r_kind = (((h0 >> 32) & 0xFFFF) as f32) / 65535.0;
-            let r_scale = (((h0 >> 48) & 0xFFFF) as f32) / 65535.0;
+            let r_var = ((h0 >> 48) as usize) % 6;
             let h1 = hash2_u64(gx.wrapping_add(131), gz.wrapping_sub(97), seed ^ 0xC010);
             let yaw = ((h1 & 0xFFFF) as f32 / 65535.0) * std::f32::consts::TAU;
-            let tint_r = 0.90 + (((h1 >> 16) & 0xFF) as f32 / 255.0) * 0.18;
-            let tint_g = 0.92 + (((h1 >> 24) & 0xFF) as f32 / 255.0) * 0.16;
-            let tint_b = 0.88 + (((h1 >> 32) & 0xFF) as f32 / 255.0) * 0.16;
+            let r_class = (((h1 >> 16) & 0xFFFF) as f32) / 65535.0;
+            let r_fine = (((h1 >> 32) & 0xFF) as f32) / 255.0;
+            let tint_r = 0.91 + (((h1 >> 40) & 0xFF) as f32 / 255.0) * 0.16;
+            let tint_g = 0.93 + (((h1 >> 48) & 0xFF) as f32 / 255.0) * 0.14;
+            let tint_b = 0.89 + (((h1 >> 56) & 0xFF) as f32 / 255.0) * 0.15;
 
-            let (kind_base, scale) = if near_lake && r_kind < 0.58 {
-                (willow_base, 0.88 + r_scale * 0.36)
-            } else if h > 92.0 {
-                if r_kind < 0.72 {
-                    (pine_base, 0.85 + r_scale * 0.45)
+            let variant_idx = if near_lake && r_kind < 0.64 {
+                8 + (r_var % 2) // Söğüt (2 varyasyon)
+            } else if h > 90.0 || (h > 75.0 && pine_grove > 0.62) {
+                if r_kind < 0.78 {
+                    3 + (r_var % 3) // Çam (3 varyasyon)
                 } else {
-                    (oak_base, 0.80 + r_scale * 0.35)
+                    r_var % 3 // Meşe (3 varyasyon)
                 }
-            } else if h > 78.0 {
-                if r_kind < 0.38 {
-                    (pine_base, 0.86 + r_scale * 0.42)
-                } else if r_kind < 0.80 {
-                    (oak_base, 0.84 + r_scale * 0.44)
-                } else {
-                    (birch_base, 0.86 + r_scale * 0.34)
-                }
-            } else if r_kind < 0.62 {
-                (oak_base, 0.86 + r_scale * 0.48)
-            } else if r_kind < 0.88 {
-                (birch_base, 0.86 + r_scale * 0.36)
+            } else if birch_grove > 0.64 && r_kind < 0.70 {
+                6 + (r_var % 2) // Huş korusu (2 varyasyon)
+            } else if r_kind < 0.64 {
+                r_var % 3 // Meşe (3 varyasyon)
+            } else if r_kind < 0.84 {
+                6 + (r_var % 2) // Huş (2 varyasyon)
             } else {
-                (pine_base, 0.85 + r_scale * 0.36)
+                3 + (r_var % 3) // Çam (3 varyasyon)
             };
 
+            let scale = pick_size_class_scale(r_class, r_fine);
+            let kind_base = SPECIES_TREE_BASE + variant_idx * TREE_LOD_COUNT;
             let inst = FloraInstance {
                 pos_scale: [wx, h - 0.35, wz, scale],
                 rot_color: [yaw, tint_r, tint_g, tint_b],
@@ -184,7 +189,7 @@ mod tests {
     fn test_generate_island_trees_counts_and_grounding() {
         let (lists, total) = generate_island_trees(DEFAULT_WORLD_SEED, Vec3::ZERO);
         assert!(
-            (1500..=7000).contains(&total),
+            (1500..=7500).contains(&total),
             "2 km ada agac sayisi dengeli aralikta olmali: total={total}"
         );
         for (sp, v) in lists.iter().enumerate() {
@@ -194,7 +199,7 @@ mod tests {
             for inst in v.iter().take(64) {
                 let [wx, wy, wz, sc] = inst.pos_scale;
                 assert!(wy >= LANDSCAPE_WATER_Y_M + 0.5, "Agac su altinda olmamali");
-                assert!(sc > 0.7 && sc < 1.6, "Agac olcegi dogal olmali");
+                assert!(sc >= 0.45 && sc <= 1.50, "Boyut sinifi olcegi dogal olmali: {sc}");
                 let surf = sample_landscape_height_m(wx, wz, DEFAULT_WORLD_SEED);
                 assert!((wy - (surf - 0.35)).abs() < 0.05);
             }

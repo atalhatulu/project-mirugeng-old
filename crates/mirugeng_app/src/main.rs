@@ -12,6 +12,7 @@ mod app_world;
 mod audio;
 mod island_trees;
 mod player;
+mod space_trees;
 mod spawn;
 mod ui_menu;
 mod weather;
@@ -365,39 +366,18 @@ impl ApplicationHandler for MirugengApp {
             built.chunks,
         )
         .expect("VoxelMeshPipeline olusturulamadi");
-        // İlk 12.5 cm mikro-voksel prosedürel ağaç atlası (yalnızca 4 ada türü paralel pişirilir -> hızlı açılış!)
+        // Space Colonization + Pipe Model: 10 benzersiz ada ağacı varyasyonu × 3 LOD (12.5/30/65 cm)
         if self.trees_enabled {
             let t_tree = Instant::now();
-            let baked_trees =
-                mirugeng_voxel::procedural_trees::bake_procedural_tree_lod_meshes_for_mask(
-                    island_trees::ISLAND_TREE_KIND_MASK,
-                );
-            let tree_verts: Vec<mirugeng_render::flora::FloraVertex> = baked_trees
-                .vertices
-                .iter()
-                .map(|v| mirugeng_render::flora::FloraVertex {
-                    pos_wind: v.pos_wind,
-                    norm_ao: v.norm_ao,
-                    color_tint: v.color_tint,
-                })
-                .collect();
-            let tree_ranges: [mirugeng_render::flora::FloraMeshRange;
-                mirugeng_render::flora::TREE_ATLAS_SLOTS] = std::array::from_fn(|i| {
-                let r = baked_trees.ranges[i];
-                mirugeng_render::flora::FloraMeshRange {
-                    index_offset: r.index_offset,
-                    index_count: r.index_count,
-                    vertex_offset: r.vertex_offset,
-                }
-            });
+            let atlas = space_trees::bake_space_colonization_atlas();
             pipeline
-                .set_extra_flora_tree_meshes(&ctx, &tree_verts, &baked_trees.indices, &tree_ranges)
-                .expect("Ada agac LOD atlasi yuklenemedi");
+                .set_extra_flora_tree_meshes(&ctx, &atlas.vertices, &atlas.indices, &atlas.ranges)
+                .expect("Space Colonization agac LOD atlasi yuklenemedi");
             let (tree_lists, tree_count) =
                 island_trees::generate_island_trees(self.seed, self.player.feet_position_f32());
             pipeline.update_static_flora_instances(DVec3::ZERO, &tree_lists);
             println!(
-                "[Mirugeng] 2 km Ada ormani hazir: {} agac (12.5 cm 3-LOD GPU instanced, {:.0} ms).",
+                "[Mirugeng] 2 km Ada ormani hazir: {} agac (10 Space-Colonization varyasyon x 3 LOD, {:.0} ms).",
                 tree_count,
                 t_tree.elapsed().as_secs_f32() * 1000.0
             );
