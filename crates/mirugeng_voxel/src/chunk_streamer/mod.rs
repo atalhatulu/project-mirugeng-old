@@ -135,7 +135,7 @@ impl InfiniteChunkStreamer {
             smoothed_fwd_xz: Vec3::Z,
             lod_quality: 1, // Varsayılan ORTA (LOD 0..3: 12.5 cm .. 1.0 m maks. küp)
             lod_radii: lod_preset_radii(1),
-            forward_shift_ratio: 0.35,
+            forward_shift_ratio: 0.0,
             last_effective_quality: 1,
             last_min_lod: 0,
             max_active_lod: 3,
