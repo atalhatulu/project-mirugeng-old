@@ -10,21 +10,14 @@ mod app_render;
 mod app_ui;
 mod app_world;
 mod audio;
-mod console;
-mod creatures;
-mod drops;
-mod inventory;
 mod player;
 mod spawn;
-mod tree_harvest;
 mod ui_menu;
 mod weather;
 mod world_gen;
-mod world_save;
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicU32, AtomicU8};
-use std::sync::{mpsc::Receiver, Arc};
+use std::sync::Arc;
 use std::time::Instant;
 
 use glam::{DVec3, Mat4, Vec3};
@@ -41,7 +34,7 @@ use winit::keyboard::KeyCode;
 use winit::window::{CursorGrabMode, Window, WindowId};
 
 use player::PlayerController;
-use spawn::{ensure_safe_spawn_above_world, find_scenic_spawn, next_random_seed};
+use spawn::{ensure_safe_spawn_above_world, find_scenic_spawn};
 use weather::WeatherSystem;
 use world_gen::{build_landscape_parallel, BuiltLandscape};
 
@@ -57,23 +50,6 @@ impl Drop for RenderState {
     fn drop(&mut self) {
         self.pipeline.destroy(&self.ctx);
     }
-}
-
-pub(crate) struct WorldBuildResult {
-    pub(crate) seed: u64,
-    pub(crate) built: BuiltLandscape,
-    pub(crate) atlas_gpu: Vec<[f32; 4]>,
-    pub(crate) spawn_override: Option<(Vec3, f32, f32)>,
-    pub(crate) elapsed_ms: f32,
-}
-
-pub(crate) struct PendingWorldLoad {
-    pub(crate) seed: u64,
-    pub(crate) save_after_load: bool,
-    pub(crate) stage: Arc<AtomicU8>,
-    pub(crate) done_chunks: Arc<AtomicU32>,
-    pub(crate) total_chunks: Arc<AtomicU32>,
-    pub(crate) rx: Receiver<WorldBuildResult>,
 }
 
 pub(crate) struct MirugengApp {
@@ -127,33 +103,6 @@ pub(crate) struct MirugengApp {
     pub(crate) last_vp: Mat4,
     pub(crate) menu_open: bool,
     pub(crate) menu_dirty: bool,
-    pub(crate) world_name: String,
-    pub(crate) world_slug: String,
-    pub(crate) new_world_cfg: mirugeng_voxel::WorldGenConfig,
-    pub(crate) pending_world_load: Option<PendingWorldLoad>,
-    pub(crate) last_flora_key: Option<(i32, i32, u64, u8)>,
-    pub(crate) flora_rx: Option<
-        Receiver<(
-            u64,
-            DVec3,
-            [Vec<mirugeng_voxel::flora_gen::FloraInstanceRaw>;
-                mirugeng_render::flora::FLORA_SPECIES_COUNT],
-        )>,
-    >,
-    pub(crate) cached_flora_anchor: DVec3,
-    pub(crate) cached_base_flora: [Vec<mirugeng_render::flora::FloraInstance>;
-        mirugeng_render::flora::FLORA_SPECIES_COUNT],
-    pub(crate) merged_flora_scratch: [Vec<mirugeng_render::flora::FloraInstance>;
-        mirugeng_render::flora::FLORA_SPECIES_COUNT],
-    pub(crate) flora_static_dirty: bool,
-    pub(crate) last_chopped_count: usize,
-    pub(crate) creatures: creatures::CreatureSystem,
-    pub(crate) trees: tree_harvest::TreeHarvestState,
-    pub(crate) inventory: inventory::InventoryState,
-    pub(crate) effects: drops::WorldEffects,
-    pub(crate) last_vm_state: (Option<inventory::ItemKind>, bool),
-    pub(crate) look_label: Option<(String, u8)>,
-    pub(crate) console: console::ConsoleState,
     pub(crate) cursor_pos: (f32, f32),
     pub(crate) hovered_menu_idx: Option<usize>,
     pub(crate) weather: WeatherSystem,
@@ -161,14 +110,10 @@ pub(crate) struct MirugengApp {
     pub(crate) prev_in_water: bool,
     pub(crate) prev_grounded: bool,
     pub(crate) prev_bob_step: i32,
-    pub(crate) discovery_idx: usize,
-    pub(crate) discovery_notice: Option<(String, Instant)>,
     pub(crate) player: PlayerController,
     pub(crate) pressed_keys: HashSet<KeyCode>,
     pub(crate) last_space_press: Option<Instant>,
     pub(crate) right_mouse_looking: bool,
-    pub(crate) left_mouse_held: bool,
-    pub(crate) hold_chop_cooldown: f32,
     pub(crate) cursor_locked: bool,
     pub(crate) saw_raw_motion: bool,
     pub(crate) ignore_next_warp: bool,
@@ -316,24 +261,6 @@ impl MirugengApp {
             last_vp: Mat4::IDENTITY,
             menu_open: false,
             menu_dirty: true,
-            world_name: "MIRUGENG-1".to_string(),
-            world_slug: "mirugeng-1".to_string(),
-            new_world_cfg: mirugeng_voxel::WorldGenConfig::default(),
-            pending_world_load: None,
-            last_flora_key: None,
-            flora_rx: None,
-            cached_flora_anchor: DVec3::ZERO,
-            cached_base_flora: std::array::from_fn(|_| Vec::new()),
-            merged_flora_scratch: std::array::from_fn(|_| Vec::new()),
-            flora_static_dirty: true,
-            last_chopped_count: 0,
-            creatures: creatures::CreatureSystem::new(seed),
-            trees: tree_harvest::TreeHarvestState::new(),
-            inventory: inventory::InventoryState::new(),
-            effects: drops::WorldEffects::new(),
-            last_vm_state: (None, false),
-            look_label: None,
-            console: console::ConsoleState::new(),
             cursor_pos: (0.0, 0.0),
             hovered_menu_idx: None,
             weather: WeatherSystem::default(),
@@ -341,14 +268,10 @@ impl MirugengApp {
             prev_in_water: false,
             prev_grounded: true,
             prev_bob_step: 0,
-            discovery_idx: 0,
-            discovery_notice: None,
             player,
             pressed_keys: HashSet::new(),
             last_space_press: None,
             right_mouse_looking: false,
-            left_mouse_held: false,
-            hold_chop_cooldown: 0.0,
             cursor_locked: false,
             saw_raw_motion: false,
             ignore_next_warp: false,
@@ -394,7 +317,6 @@ impl MirugengApp {
             let _ = state.window.set_cursor_grab(CursorGrabMode::None);
             state.window.set_cursor_visible(true);
             self.cursor_locked = false;
-            self.left_mouse_held = false;
         }
     }
 
@@ -416,11 +338,6 @@ impl MirugengApp {
             "GECE"
         }
     }
-
-    fn next_random_seed(&self) -> u64 {
-        next_random_seed(self.seed)
-    }
-
 }
 
 impl ApplicationHandler for MirugengApp {
@@ -514,7 +431,6 @@ fn main() {
     let event_loop = EventLoop::new().expect("EventLoop olusturulamadi");
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = MirugengApp::new();
-    app.apply_saved_settings();
     event_loop
         .run_app(&mut app)
         .expect("Uygulama dongusu hatayla sonlandi");

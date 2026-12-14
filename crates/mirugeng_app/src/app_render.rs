@@ -3,9 +3,9 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use glam::{DVec3, Vec3};
+use glam::Vec3;
 use mirugeng_render::{MeshSceneUniforms, SHADOW_MAP_RES};
-use mirugeng_voxel::{sample_landscape_height_m, seed_planet_offset};
+use mirugeng_voxel::sample_landscape_height_m;
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::KeyCode;
 
@@ -18,135 +18,17 @@ impl MirugengApp {
         let dt = (now - self.last_frame_time).as_secs_f32().min(0.1);
         self.last_frame_time = now;
 
-        self.poll_async_world_load();
-
-        let ui_blocking = self.menu_open || self.inventory.open || self.console.open;
+        let ui_blocking = self.menu_open;
         if !ui_blocking {
-            let prev_grounded = self.player.grounded;
-            let prev_vel_y = self.player.vel_y;
             let world_ref = &self.world;
-            let inv_ref = &self.inventory;
             let seed = self.seed;
-            // Hayatta kalma modunda enerji 0 iken Shift sprint'i geçici olarak durdurulur
-            let exhaust_block =
-                self.inventory.survival_mode && self.inventory.vitals.energy <= 1.0 && !self.player.fly_mode;
-            let move_keys_owned;
-            let keys_ref = if exhaust_block
-                && (self.pressed_keys.contains(&KeyCode::ShiftLeft)
-                    || self.pressed_keys.contains(&KeyCode::ShiftRight))
-            {
-                move_keys_owned = self
-                    .pressed_keys
-                    .iter()
-                    .copied()
-                    .filter(|k| !matches!(k, KeyCode::ShiftLeft | KeyCode::ShiftRight))
-                    .collect();
-                &move_keys_owned
-            } else {
-                &self.pressed_keys
-            };
             self.player.update_with_terrain_queries_f64(
                 dt,
-                keys_ref,
-                |p| world_ref.is_solid_at_f64(p) || inv_ref.is_solid_at(p.as_vec3()),
+                &self.pressed_keys,
+                |p| world_ref.is_solid_at_f64(p),
                 |p| world_ref.is_water_at(p),
                 |x, z| sample_landscape_height_m(x, z, seed),
             );
-
-            if self.inventory.survival_mode && !self.player.fly_mode {
-                let feet_f32 = self.player.feet_position_f32();
-                let deep_water_cushion = self.world.is_water_at(feet_f32)
-                    && self.world.is_water_at(feet_f32 + Vec3::new(0.0, 0.75, 0.0));
-                let mut fall_died = false;
-                if !prev_grounded
-                    && self.player.grounded
-                    && !deep_water_cushion
-                    && prev_vel_y < -10.5
-                {
-                    let dmg = self.inventory.vitals.apply_fall_damage(-prev_vel_y);
-                    if dmg >= 1.0 {
-                        self.audio
-                            .play_scaled(crate::audio::SoundId::HitSoft, 1.05, 0.0);
-                        self.inventory
-                            .set_toast(format!("-{} CAN (DUSME)", dmg.round() as i32));
-                        self.menu_dirty = true;
-                        fall_died = self.inventory.vitals.health <= 0.01;
-                    }
-                }
-                let moving = self.pressed_keys.contains(&KeyCode::KeyW)
-                    || self.pressed_keys.contains(&KeyCode::KeyA)
-                    || self.pressed_keys.contains(&KeyCode::KeyS)
-                    || self.pressed_keys.contains(&KeyCode::KeyD);
-                let sprinting = !exhaust_block
-                    && (self.pressed_keys.contains(&KeyCode::ShiftLeft)
-                        || self.pressed_keys.contains(&KeyCode::ShiftRight));
-                let eye = self.player.eye_position();
-                let underwater = self.world.is_water_at(eye);
-                let near_camp = self.inventory.is_near_campfire(self.player.feet_pos);
-                let near_heat = near_camp
-                    || self.inventory.objects.iter().any(|o| {
-                        o.kind == crate::inventory::ItemKind::Furnace
-                            && o.pos.distance_squared(self.player.feet_pos) <= 36.0
-                    })
-                    || matches!(
-                        self.inventory.active_item(),
-                        Some(
-                            crate::inventory::ItemKind::Torch
-                                | crate::inventory::ItemKind::Lantern
-                        )
-                    );
-                let sun_dir_now = self.sun_direction();
-                let target_temp = compute_ambient_temperature(
-                    self.weather.active_biome,
-                    sun_dir_now.y,
-                    self.weather.rain_intensity,
-                    self.weather.snow_intensity,
-                    eye.y,
-                    underwater,
-                );
-                let vitals_died = self.inventory.vitals.update(
-                    dt,
-                    sprinting,
-                    moving,
-                    underwater,
-                    near_camp,
-                );
-                let climate_died = self
-                    .inventory
-                    .vitals
-                    .update_climate(dt, target_temp, near_heat);
-                if fall_died || vitals_died || climate_died {
-                    let death_msg = if fall_died {
-                        "DUSMEDEN OLDUN - YENIDEN DOGDUN"
-                    } else if climate_died && self.inventory.vitals.temperature < 12.0 {
-                        "DONARAK OLDUN - YENIDEN DOGDUN"
-                    } else if climate_died && self.inventory.vitals.temperature > 90.0 {
-                        "SICAKTAN OLDUN - YENIDEN DOGDUN"
-                    } else {
-                        "OLDUN - YENIDEN DOGDUN"
-                    };
-                    respawn_player_at_safe_ground(
-                        &mut self.player,
-                        &mut self.inventory,
-                        &mut self.menu_dirty,
-                        self.seed,
-                        death_msg,
-                    );
-                } else if self.inventory.vitals.temperature < 12.0
-                    && self.inventory.vitals.climate_toast_cooldown <= 0.0
-                {
-                    self.inventory.set_toast("DONUYORSUN! KAMP ATESI YAK");
-                    self.inventory.vitals.climate_toast_cooldown = 6.0;
-                    self.menu_dirty = true;
-                } else if self.inventory.vitals.temperature > 90.0
-                    && self.inventory.vitals.climate_toast_cooldown <= 0.0
-                {
-                    self.inventory
-                        .set_toast("ASIRI SICAK! GOLGEYE VEYA SUYA GEC");
-                    self.inventory.vitals.climate_toast_cooldown = 6.0;
-                    self.menu_dirty = true;
-                }
-            }
         }
         {
             let eye = self.player.eye_position();
@@ -160,41 +42,6 @@ impl MirugengApp {
         let sprinting_for_fx = moving_for_fx
             && (self.pressed_keys.contains(&KeyCode::ShiftLeft)
                 || self.pressed_keys.contains(&KeyCode::ShiftRight));
-        let effects_was_active = self.effects.has_active_fx();
-        if self.left_mouse_held
-            && self.cursor_locked
-            && !ui_blocking
-            && self.inventory.drag_break_start.is_none()
-        {
-            self.hold_chop_cooldown -= dt;
-            if self.hold_chop_cooldown <= 0.0 {
-                self.hold_chop_cooldown = 0.34;
-                self.perform_hold_harvest();
-            }
-        } else {
-            self.hold_chop_cooldown = 0.0;
-        }
-        let player_center = self.player.feet_pos + DVec3::new(0.0, 0.85, 0.0);
-        let collected_any = {
-            let (fwd, _, _) = self.player.basis();
-            self.effects
-                .update_grab(dt, self.player.eye_position_f64(), fwd, self.seed);
-            let world_ref = &self.world;
-            self.effects.update_with_solid(
-                dt,
-                player_center,
-                moving_for_fx,
-                sprinting_for_fx,
-                self.seed,
-                &mut self.inventory,
-                |p| world_ref.is_solid_at_f64(p),
-            )
-        };
-        if collected_any {
-            self.audio.play(crate::audio::SoundId::ItemPickup);
-            self.menu_dirty = true;
-            self.inventory.dirty_gpu = true;
-        }
         {
             let eye = self.player.eye_position();
             let underwater = self.world.is_water_at(eye);
@@ -281,25 +128,9 @@ impl MirugengApp {
             self.world_time += dt * 55.0;
         }
 
-        let overlay_open = self.menu_open || self.inventory.open || self.profiler_open;
-        let look_target = if !overlay_open && !self.console.open {
-            self.compute_look_target()
-        } else {
-            None
-        };
-        let new_look_label = look_target
-            .as_ref()
-            .map(|(_, _, _, lbl, acc)| (lbl.clone(), *acc));
-        if new_look_label != self.look_label {
-            self.look_label = new_look_label;
-            self.menu_dirty = true;
-        }
+        let overlay_open = self.menu_open || self.profiler_open;
 
-        if self.inventory.open {
-            if self.menu_dirty || self.total_frames == 0 {
-                self.refresh_inventory();
-            }
-        } else if self.menu_open {
+        if self.menu_open {
             if self.menu_dirty || self.hud_timer.elapsed().as_secs_f32() >= 0.20 {
                 self.refresh_menu();
                 self.hud_timer = Instant::now();
@@ -341,28 +172,7 @@ impl MirugengApp {
         let show_hud = self.show_hud;
         let shadows_enabled = self.shadows_enabled;
         let cloud_mode = self.cloud_mode;
-        let (_seed_ox, _seed_oz) = seed_planet_offset(self.seed);
-        let (brush_sphere, preview_he) = if let Some((center, he, mode_w, _, _)) = look_target {
-            if self.inventory.drag_place_start.is_some() {
-                let s = self.inventory.build_scale().max(0.125);
-                let dims = (
-                    ((he.x * 2.0) / s).round() as i32,
-                    ((he.y * 2.0) / s).round() as i32,
-                    ((he.z * 2.0) / s).round() as i32,
-                );
-                if self.inventory.drag_dims != Some(dims) {
-                    self.inventory.drag_dims = Some(dims);
-                    self.menu_dirty = true;
-                }
-            } else if self.inventory.drag_dims.is_some() {
-                self.inventory.drag_dims = None;
-                self.menu_dirty = true;
-            }
-            let rel = (center - eye_f64).as_vec3();
-            ([rel.x, rel.y, rel.z, mode_w], [he.x, he.y, he.z])
-        } else {
-            ([0.0; 4], [0.0; 3])
-        };
+        let brush_sphere = [0.0f32; 4];
 
         let Some(state) = self.render.as_mut() else {
             return;
@@ -491,18 +301,11 @@ impl MirugengApp {
             fog_rgb = fog_rgb.lerp(Vec3::new(0.014, 0.017, 0.024), cave_fog_t);
         }
 
-        let (
-            mut point_light_meta,
-            point_lights_pos_rad,
-            point_lights_col_int,
-            point_lights_occ_a,
-            point_lights_occ_b,
-        ) = self
-            .inventory
-            .build_point_lights(eye_f64, elapsed, |p| self.world.is_solid_at(p));
-        point_light_meta[1] = preview_he[0];
-        point_light_meta[2] = preview_he[1];
-        point_light_meta[3] = preview_he[2];
+        let point_light_meta = [0.0f32; 4];
+        let point_lights_pos_rad = [[0.0f32; 4]; 32];
+        let point_lights_col_int = [[0.0f32; 4]; 32];
+        let point_lights_occ_a = [[0.0f32; 4]; 32];
+        let point_lights_occ_b = [[0.0f32; 4]; 32];
         let ubo = MeshSceneUniforms {
             view_proj: vp.to_cols_array_2d(),
             inv_view_proj: inv_vp.to_cols_array_2d(),
@@ -560,234 +363,6 @@ impl MirugengApp {
         state
             .pipeline
             .set_ambient_weather(self.weather.ambient_params());
-
-        // GPU-Instanced Biyom Bitki Örtüsü (24 m'lik sabit dünya ızgarasında arka planda üretilir -> 0 ana-thread takılması)
-        if let Some(rx) = self.flora_rx.take() {
-            match rx.try_recv() {
-                Ok((req_seed, anchor, raw_lists)) => {
-                    if req_seed == self.seed {
-                        let ax = anchor.x as f32;
-                        let az = anchor.z as f32;
-                        let gpu_lists: [Vec<mirugeng_render::flora::FloraInstance>;
-                            mirugeng_render::flora::FLORA_SPECIES_COUNT] =
-                            std::array::from_fn(|sp| {
-                                let skip_solid_check = sp >= mirugeng_render::flora::SPECIES_TREE_BASE
-                                    || matches!(
-                                        sp,
-                                        mirugeng_render::flora::SPECIES_BIRD
-                                            | mirugeng_render::flora::SPECIES_FISH
-                                            | mirugeng_render::flora::SPECIES_FIREFLY
-                                            | mirugeng_render::flora::SPECIES_JUNGLE
-                                            | mirugeng_render::flora::SPECIES_CACTUS
-                                            | mirugeng_render::flora::SPECIES_DISTANT_TREE
-                                            | mirugeng_render::flora::SPECIES_DISTANT_PINE
-                                    );
-                                raw_lists[sp]
-                                    .iter()
-                                    .filter(|r| {
-                                        if skip_solid_check
-                                            || (r.pos_scale[0] * r.pos_scale[0]
-                                                + r.pos_scale[2] * r.pos_scale[2])
-                                                >= 36.0 * 36.0
-                                        {
-                                            return true;
-                                        }
-                                        let wx = ax + r.pos_scale[0];
-                                        let wy = r.pos_scale[1] - 0.14;
-                                        let wz = az + r.pos_scale[2];
-                                        self.world.is_solid_at(Vec3::new(wx, wy, wz))
-                                    })
-                                    .map(|r| mirugeng_render::flora::FloraInstance {
-                                        pos_scale: r.pos_scale,
-                                        rot_color: r.rot_color,
-                                    })
-                                    .collect()
-                            });
-                        self.cached_flora_anchor = anchor;
-                        self.cached_base_flora = gpu_lists;
-                        self.flora_static_dirty = true;
-                        self.inventory.dirty_gpu = true;
-                    }
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    self.flora_rx = Some(rx);
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
-            }
-        }
-
-        let (creatures_dirty, predator_attack) =
-            if self.creatures_enabled && eye_f64.y < 1550.0 {
-                let world_ref = &self.world;
-                let inv_ref = &self.inventory;
-                let is_night = sun_dir.y < 0.04;
-                let can_attack =
-                    !ui_blocking && self.inventory.survival_mode && !self.player.fly_mode;
-                self.creatures.update_with_combat(
-                    dt,
-                    self.player.feet_pos,
-                    self.seed,
-                    is_night,
-                    can_attack,
-                    |p| world_ref.is_solid_at_f64(p) || inv_ref.is_solid_at(p.as_vec3()),
-                )
-            } else {
-                (false, crate::creatures::PredatorAttack::default())
-            };
-        if predator_attack.total_damage > 0.0 {
-            let died = self
-                .inventory
-                .vitals
-                .take_damage(predator_attack.total_damage);
-            self.audio
-                .play_scaled(crate::audio::SoundId::HitSoft, 1.15, 0.0);
-            let attacker = predator_attack.attacker_label.unwrap_or("YABANI HAYVAN");
-            if died {
-                respawn_player_at_safe_ground(
-                    &mut self.player,
-                    &mut self.inventory,
-                    &mut self.menu_dirty,
-                    self.seed,
-                    &format!("{attacker} SALDIRISINDA OLDUN - YENIDEN DOGDUN"),
-                );
-            } else {
-                self.inventory.set_toast(format!(
-                    "{attacker} SALDIRDI! -{} CAN",
-                    predator_attack.total_damage.round() as i32
-                ));
-                self.menu_dirty = true;
-            }
-        }
-
-        let was_tree_moving = self.trees.has_active_motion();
-        let landed_impacts = self
-            .trees
-            .update_physics(dt, self.player.feet_pos, self.seed);
-        for &(pos, is_log) in &landed_impacts {
-            let item = if is_log {
-                crate::inventory::ItemKind::Log
-            } else {
-                crate::inventory::ItemKind::Stick
-            };
-            self.effects.spawn_drop(item, 1, pos);
-        }
-        let trees_dirty =
-            was_tree_moving || self.trees.has_active_motion() || !landed_impacts.is_empty();
-
-        let show_viewmodel = !overlay_open && !self.console.open;
-        let active_item = self.inventory.active_item();
-        let vm_state = (active_item, show_viewmodel);
-        let effects_dirty =
-            effects_was_active || self.effects.has_active_fx() || self.last_vm_state != vm_state;
-
-        let chopped_changed = self.trees.chopped.len() != self.last_chopped_count;
-        if chopped_changed || trees_dirty {
-            self.last_chopped_count = self.trees.chopped.len();
-            self.flora_static_dirty = true;
-        }
-        let static_refreshed = self.flora_static_dirty;
-        let dyn_dirty =
-            self.inventory.dirty_gpu || creatures_dirty || effects_dirty || trees_dirty || static_refreshed;
-
-        if self.flora_static_dirty {
-            self.flora_static_dirty = false;
-            let anchor = self.cached_flora_anchor;
-            for sp in 0..mirugeng_render::flora::SPECIES_OBJ_BASE {
-                self.merged_flora_scratch[sp].clear();
-                if (mirugeng_render::flora::SPECIES_TREE_BASE
-                    ..mirugeng_render::flora::SPECIES_OBJ_BASE)
-                    .contains(&sp)
-                    && !self.trees.chopped.is_empty()
-                {
-                    self.merged_flora_scratch[sp].extend(
-                        self.cached_base_flora[sp].iter().copied().filter(|inst| {
-                            let wx = anchor.x + inst.pos_scale[0] as f64;
-                            let wz = anchor.z + inst.pos_scale[2] as f64;
-                            !self.trees.is_chopped(wx, wz)
-                        }),
-                    );
-                } else {
-                    self.merged_flora_scratch[sp].extend_from_slice(&self.cached_base_flora[sp]);
-                }
-            }
-            self.trees
-                .append_falling_tree_instances(anchor, &mut self.merged_flora_scratch);
-            state
-                .pipeline
-                .update_static_flora_instances(anchor, &self.merged_flora_scratch);
-        }
-
-        if dyn_dirty || chopped_changed {
-            self.inventory.dirty_gpu = false;
-            self.last_vm_state = vm_state;
-            let anchor = self.cached_flora_anchor;
-            for sp in mirugeng_render::flora::SPECIES_OBJ_BASE
-                ..mirugeng_render::flora::FLORA_SPECIES_COUNT
-            {
-                self.merged_flora_scratch[sp].clear();
-            }
-            // Statik flora üretiminden gelen nilüfer (`SPECIES_LILYPAD`) ve lale demeti (`SPECIES_TULIP_CLUSTER`) GPU'ya aktarılır
-            for sp in [
-                mirugeng_render::flora::SPECIES_LILYPAD,
-                mirugeng_render::flora::SPECIES_TULIP_CLUSTER,
-            ] {
-                self.merged_flora_scratch[sp].extend_from_slice(&self.cached_base_flora[sp]);
-            }
-            self.inventory
-                .append_flora_instances(anchor, &mut self.merged_flora_scratch);
-            self.trees
-                .append_flora_instances(anchor, &mut self.merged_flora_scratch);
-            self.creatures
-                .append_flora_instances(anchor, &mut self.merged_flora_scratch);
-            self.effects.append_flora_instances(
-                anchor,
-                active_item,
-                show_viewmodel,
-                &mut self.merged_flora_scratch,
-            );
-            state
-                .pipeline
-                .update_dynamic_flora_instances(&self.merged_flora_scratch);
-        }
-
-        if self.frozen_cull_vp.is_none()
-            && !mirugeng_voxel::is_water_test_scene(self.seed)
-            && (self.trees_enabled
-                || self.plants_enabled
-                || self.props_enabled
-                || self.creatures_enabled)
-            && eye_f64.y < 1550.0
-            && self.flora_rx.is_none()
-        {
-            let lod_q = self.lod_quality.min(3);
-            let need_flora_regen = match self.last_flora_key {
-                Some((_, _, prev_seed, prev_lod))
-                    if prev_seed == self.seed && prev_lod == lod_q =>
-                {
-                    let dx = eye_f64.x - self.cached_flora_anchor.x;
-                    let dz = eye_f64.z - self.cached_flora_anchor.z;
-                    dx * dx + dz * dz >= 20.0 * 20.0
-                }
-                _ => true,
-            };
-            if need_flora_regen {
-                let snap_x = (eye_f64.x / 24.0).floor() as i32;
-                let snap_z = (eye_f64.z / 24.0).floor() as i32;
-                self.last_flora_key = Some((snap_x, snap_z, self.seed, lod_q));
-                let ax = eye_f64.x;
-                let az = eye_f64.z;
-                let req_seed = self.seed;
-                let (tx, rx) = std::sync::mpsc::channel();
-                self.flora_rx = Some(rx);
-                std::thread::spawn(move || {
-                    let raw_lists =
-                        mirugeng_voxel::flora_gen::generate_flora_around_quality(
-                            ax, az, req_seed, lod_q,
-                        );
-                    let _ = tx.send((req_seed, DVec3::new(ax, 0.0, az), raw_lists));
-                });
-            }
-        }
 
         let eff_shadows = shadows_enabled;
         let eff_clouds = cloud_mode;
@@ -878,65 +453,6 @@ impl MirugengApp {
             }
         }
     }
-}
-
-fn compute_ambient_temperature(
-    biome: mirugeng_voxel::biome_gen::BiomeId,
-    sun_y: f32,
-    rain_intensity: f32,
-    snow_intensity: f32,
-    altitude_y: f32,
-    underwater: bool,
-) -> f32 {
-    use mirugeng_voxel::biome_gen::BiomeId;
-    let base = match biome {
-        BiomeId::Tundra => 12.0,
-        BiomeId::Taiga => 26.0,
-        BiomeId::Swamp => 44.0,
-        BiomeId::TemperateForest => 48.0,
-        BiomeId::Plains => 52.0,
-        BiomeId::Jungle => 66.0,
-        BiomeId::Savanna => 72.0,
-        BiomeId::Badlands => 80.0,
-        BiomeId::Desert => 88.0,
-        BiomeId::Volcanic => 95.0,
-    };
-    let night_cool = if sun_y < 0.05 {
-        ((-sun_y + 0.05) / 0.45).clamp(0.0, 1.0) * 18.0
-    } else {
-        0.0
-    };
-    let midday_warm = if sun_y > 0.35 {
-        ((sun_y - 0.35) / 0.65).clamp(0.0, 1.0) * 8.0
-    } else {
-        0.0
-    };
-    let precip_cool = rain_intensity * 10.0 + snow_intensity * 14.0;
-    let alt_cool = if altitude_y > 90.0 {
-        ((altitude_y - 90.0) / 140.0).clamp(0.0, 1.0) * 20.0
-    } else {
-        0.0
-    };
-    let water_cool = if underwater { 14.0 } else { 0.0 };
-    (base + midday_warm - night_cool - precip_cool - alt_cool - water_cool).clamp(0.0, 100.0)
-}
-
-fn respawn_player_at_safe_ground(
-    player: &mut crate::player::PlayerController,
-    inventory: &mut crate::inventory::InventoryState,
-    menu_dirty: &mut bool,
-    seed: u64,
-    death_msg: &str,
-) {
-    let fx = player.feet_pos.x as f32;
-    let fz = player.feet_pos.z as f32;
-    let safe_y = sample_landscape_height_m(fx, fz, seed)
-        .max(mirugeng_voxel::LANDSCAPE_WATER_Y_M + 1.5);
-    player.feet_pos.y = safe_y as f64 + 1.0;
-    player.vel_y = 0.0;
-    inventory.vitals.restore_all();
-    inventory.set_toast(death_msg);
-    *menu_dirty = true;
 }
 
 fn save_rgba_as_ppm(path: &str, width: u32, height: u32, rgba: &[u8]) -> std::io::Result<()> {

@@ -145,7 +145,6 @@ impl MirugengApp {
                 _ => {}
             }
             if settings_changed {
-                self.save_current_settings();
             }
             self.menu_dirty = true;
             return;
@@ -161,7 +160,6 @@ impl MirugengApp {
                 5 => {
                     let next = !mirugeng_voxel::greedy_mesher::greedy_meshing_enabled();
                     mirugeng_voxel::greedy_mesher::set_greedy_meshing_enabled(next);
-                    self.reload_world_at_player();
                 }
                 6 => self.hiz_cull_enabled = !self.hiz_cull_enabled,
                 7 => {
@@ -196,7 +194,6 @@ impl MirugengApp {
                     self.show_chunk_borders = false;
                     if !mirugeng_voxel::greedy_mesher::greedy_meshing_enabled() {
                         mirugeng_voxel::greedy_mesher::set_greedy_meshing_enabled(true);
-                        self.reload_world_at_player();
                     }
                 }
                 _ => {}
@@ -238,13 +235,11 @@ impl MirugengApp {
                     self.set_cursor_lock(true);
                 }
                 6 => {
-                    self.save_current_world();
                     event_loop.exit();
                 }
                 _ => {}
             }
             if settings_changed {
-                self.save_current_settings();
             }
             self.menu_dirty = true;
             return;
@@ -259,7 +254,6 @@ impl MirugengApp {
                 self.render_chunks = 512;
                 self.lod_quality = 1;
                 self.streamer.set_render_chunks(512);
-                self.save_current_settings();
             }
             self.menu_dirty = true;
             return;
@@ -319,13 +313,11 @@ impl MirugengApp {
                     self.set_cursor_lock(true);
                 }
                 9 => {
-                    self.save_current_world();
                     event_loop.exit();
                 }
                 _ => {}
             }
             if settings_changed {
-                self.save_current_settings();
             }
             self.menu_dirty = true;
             return;
@@ -348,7 +340,6 @@ impl MirugengApp {
                     _ => 1536,
                 };
                 self.streamer.set_render_chunks(self.render_chunks);
-                self.last_flora_key = None;
                 settings_changed = true;
             }
             2 => {
@@ -411,58 +402,12 @@ impl MirugengApp {
             }
             9 => self.player.fly_mode = !self.player.fly_mode,
             10 => {
-                self.save_current_world();
                 event_loop.exit();
             }
             _ => {}
         }
-        if settings_changed {
-            self.save_current_settings();
-        }
+        let _ = settings_changed;
         self.menu_dirty = true;
-    }
-
-    fn compute_starter_guide_hint(&self) -> Option<&'static str> {
-        use crate::inventory::ItemKind;
-        let inv = &self.inventory;
-        if !inv.survival_mode {
-            return None;
-        }
-        let has_furnace = inv.count_of(ItemKind::Furnace) > 0
-            || inv.objects.iter().any(|o| o.kind == ItemKind::Furnace)
-            || inv.count_of(ItemKind::IronIngot) > 0
-            || inv.count_of(ItemKind::IronAxe) > 0
-            || inv.count_of(ItemKind::IronPickaxe) > 0;
-        if has_furnace {
-            return None;
-        }
-        let has_campfire = inv.count_of(ItemKind::Campfire) > 0
-            || inv.objects.iter().any(|o| o.kind == ItemKind::Campfire)
-            || inv.count_of(ItemKind::CookedMeat) > 0;
-        if has_campfire {
-            return Some("HEDEF [5/5]: TAS KAZ VE FIRIN YAP");
-        }
-        let has_tool = inv.count_of(ItemKind::WoodAxe) > 0
-            || inv.count_of(ItemKind::WoodPickaxe) > 0
-            || inv.count_of(ItemKind::StoneAxe) > 0
-            || inv.count_of(ItemKind::StonePickaxe) > 0
-            || inv.count_of(ItemKind::IronAxe) > 0
-            || inv.count_of(ItemKind::IronPickaxe) > 0;
-        if has_tool {
-            return Some("HEDEF [4/5]: KAMP ATESI YAK");
-        }
-        let has_workbench = inv.count_of(ItemKind::Workbench) > 0
-            || inv.objects.iter().any(|o| o.kind == ItemKind::Workbench);
-        if has_workbench {
-            return Some("HEDEF [3/5]: TAHTA BALTA/KAZMA YAP");
-        }
-        let has_wood = inv.count_of(ItemKind::Log) > 0
-            || inv.count_of(ItemKind::WoodBlock) > 0
-            || inv.count_of(ItemKind::Stick) > 0;
-        if has_wood {
-            return Some("HEDEF [2/5]: E ILE CALISMA MASASI YAP");
-        }
-        Some("HEDEF [1/5]: AGAC KES VE KUTUK TOPLA")
     }
 
     pub(crate) fn refresh_hud(&mut self, extent_w: u32, extent_h: u32) {
@@ -480,11 +425,6 @@ impl MirugengApp {
         } else {
             "WALK".to_string()
         };
-        let discovery_label = self
-            .discovery_notice
-            .as_ref()
-            .filter(|(_, t)| t.elapsed().as_secs_f32() < 4.5)
-            .map(|(lbl, _)| lbl.as_str());
         self.sys_mon.poll();
         let view = HudViewState {
             seed: self.seed,
@@ -510,24 +450,14 @@ impl MirugengApp {
             greedy_ratio: self.greedy_ratio,
             weather_label: self.weather.mode.label(),
             biome_label: weather::biome_label(self.weather.active_biome),
-            discovery_label,
-            starter_hint: self.compute_starter_guide_hint(),
+            discovery_label: None,
+            starter_hint: None,
             cpu_pct: self.sys_mon.cpu_pct,
             gpu_pct: self.sys_mon.gpu_pct,
             ram_mb: self.sys_mon.ram_mb,
             hw_vram_mb: self.sys_mon.hw_vram_mb,
         };
         draw_debug_hud(&mut self.hud_canvas, &view);
-        if let Some((ref label, accent)) = self.look_label {
-            let w = (label.chars().count() * 6 + 14).min(276);
-            self.hud_canvas
-                .fill_rect(0, 178, w, 18, mirugeng_render::HUD_BG);
-            self.hud_canvas.fill_rect(0, 178, 3, 18, accent);
-            self.hud_canvas
-                .draw_text_at(7, 183, label, mirugeng_render::HUD_WHITE, 1);
-        }
-        crate::inventory::draw_hotbar_strip(&mut self.hud_canvas, &self.inventory);
-        crate::console::draw_console_overlay(&mut self.hud_canvas, &self.console);
         if let Some(state) = self.render.as_mut() {
             state.pipeline.update_hud(self.hud_canvas.as_bytes());
         }
@@ -571,14 +501,6 @@ impl MirugengApp {
         if let Some(state) = self.render.as_mut() {
             state.pipeline.update_hud(self.hud_canvas.as_bytes());
         }
-    }
-
-    pub(crate) fn refresh_inventory(&mut self) {
-        crate::inventory::draw_inventory_overlay(&mut self.hud_canvas, &self.inventory);
-        if let Some(state) = self.render.as_mut() {
-            state.pipeline.update_hud(self.hud_canvas.as_bytes());
-        }
-        self.menu_dirty = false;
     }
 }
 
