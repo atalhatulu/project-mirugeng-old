@@ -244,17 +244,21 @@ void main() {
     vec3 grounded_col = mix(root_soil, base_col, smoothstep(0.0, 0.45, root_h));
     float root_ao = mix(0.58, 1.0, smoothstep(0.0, 0.60, root_h)) * max(v_ao, 0.52);
 
-    // Dinamik kar örtüsü ve yağmur ıslaklığı (su üstü sabit bitki/kaya türleri için)
+    // Dinamik hava karı + yüksek Alp dağ yamacı kar örtüsü (126 m üstünde ladin dallarının üstü karla kaplanır!)
     float dyn_wet = 0.0;
     if (v_world_pos.y > 64.12 && !in_underwater_flora && v_uv_kind.z >= -0.5) {
         float snow_mask = 0.0;
-        float dyn_snow = scene.weather_params.w;
-        if (dyn_snow > 0.01 && n.y > 0.15) {
+        float alt_snow = smoothstep(126.0, 148.0, v_world_pos.y);
+        float eff_snow = max(scene.weather_params.w, alt_snow);
+        if (eff_snow > 0.01 && n.y > 0.08) {
             float sn_n = noise2(v_world_pos.xz * 0.45) * 0.6 + noise2(v_world_pos.xz * 1.8) * 0.4;
-            snow_mask = smoothstep(1.0 - dyn_snow * 1.15, 1.12 - dyn_snow * 0.85, sn_n)
-                      * smoothstep(0.15, 0.55, n.y)
-                      * smoothstep(0.45, 0.85, v_ao);
-            grounded_col = mix(grounded_col, vec3(0.91, 0.94, 0.99), snow_mask * 0.88);
+            // Yalnızca yaprak/dal üst yüzeyleri (gövde kabuğu temiz kalır, alt dallar koyu ladin yeşili kalır!)
+            float foliage_gate = is_atomic_tree_f ? smoothstep(0.10, 0.35, v_translucency) : 1.0;
+            snow_mask = smoothstep(1.0 - eff_snow * 1.15, 1.10 - eff_snow * 0.85, sn_n)
+                      * smoothstep(0.08, 0.50, n.y)
+                      * smoothstep(0.40, 0.82, v_ao)
+                      * foliage_gate;
+            grounded_col = mix(grounded_col, vec3(0.91, 0.95, 1.00), snow_mask * 0.92);
         }
         dyn_wet = scene.weather_params.z * (1.0 - snow_mask) * smoothstep(0.42, 0.75, v_ao);
         grounded_col *= mix(1.0, 0.72, dyn_wet * 0.75);

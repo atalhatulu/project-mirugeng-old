@@ -101,8 +101,8 @@ pub fn generate_island_trees(
             }
 
             let h = sample_landscape_height_m(wx, wz, seed);
-            // Kıyıdan en az +2.2 m yüksekte ve tüm komşuları su üstünde -> uzak L4'te su üstünde havada duran ağaç 0!
-            if !(LANDSCAPE_WATER_Y_M + 2.2..=146.0).contains(&h) {
+            // Kıyıdan en az +2.2 m yüksekte, Alp ağaç sınırına (168 m karlı yamaçlar) kadar doğal orman
+            if !(LANDSCAPE_WATER_Y_M + 2.2..=168.0).contains(&h) {
                 continue;
             }
 
@@ -115,7 +115,7 @@ pub fn generate_island_trees(
                 continue;
             }
             let slope = ((hx1 - hx0).abs() + (hz1 - hz0).abs()) / 5.0;
-            if slope > 0.54 {
+            if slope > 0.62 {
                 continue;
             }
 
@@ -132,8 +132,8 @@ pub fn generate_island_trees(
                 0.36
             } else if h < LANDSCAPE_WATER_Y_M + 3.0 {
                 0.62
-            } else if h > 112.0 {
-                0.48 + ((h - 112.0) / 34.0) * 0.24
+            } else if h > 118.0 {
+                0.44 + ((h - 118.0) / 52.0) * 0.30
             } else {
                 0.45
             };
