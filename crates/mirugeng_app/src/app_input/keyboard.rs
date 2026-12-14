@@ -88,6 +88,10 @@ impl MirugengApp {
                                     5.0
                                 } else if self.time_scale < 9.5 {
                                     10.0
+                                } else if self.time_scale < 49.5 {
+                                    50.0
+                                } else if self.time_scale < 99.5 {
+                                    100.0
                                 } else {
                                     1.0
                                 };

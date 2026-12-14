@@ -423,7 +423,7 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
 
     // Tek sade alt kontrol ipucu şeridi
     canvas.fill_rect(6, 112, 460, 14, HUD_BG);
-    canvas.draw_text_at(10, 116, "T:HIZ(1/2/5/10X) F5:BULUT F1:PROFIL R:ADA ESC:MENU", HUD_MUTED, 1);
+    canvas.draw_text_at(10, 116, "T:HIZ(1..100X) F5:BULUT F1:PROFIL R:ADA ESC:MENU", HUD_MUTED, 1);
 }
 
 /// `F1` tuşuyla açılan canlı GPU zamanlama (ms & %) + sistem bazlı VRAM/RAM (MB) profil paneli.
