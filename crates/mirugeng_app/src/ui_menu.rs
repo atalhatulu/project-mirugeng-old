@@ -372,134 +372,52 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
 }
 
 pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
-    let wire_str = if h.wireframe { "ON" } else { "OFF" };
-    let lock_str = if h.cursor_locked { "LOCK" } else { "CLICK" };
-    let cap_str = if h.fps_cap > 0 {
-        format!("{}", h.fps_cap)
-    } else {
-        "MAX".to_string()
-    };
+    let _ = (
+        h.wireframe,
+        h.cursor_locked,
+        h.fps_cap,
+        h.cloud_mode,
+        h.mode_label,
+        h.weather_label,
+        h.biome_label,
+        h.shadows_enabled,
+        h.greedy_ratio,
+        h.extent_w,
+        h.extent_h,
+        h.stream_loaded,
+        h.stream_vis_loaded,
+        h.stream_vis_pending,
+        h.stream_unseen_loaded,
+        h.stream_unseen_pending,
+        h.discovery_label,
+    );
+
     let frz_tag = if h.frustum_frozen { " [FRZ]" } else { "" };
-    let cld_str = match h.cloud_mode {
-        3 => "HI",
-        2 => "MED",
-        1 => "LOW",
-        _ => "OFF",
+    let fps_col = if h.fps >= 90.0 {
+        HUD_GREEN
+    } else if h.fps >= 55.0 {
+        HUD_GOLD
+    } else {
+        HUD_RED
     };
 
     let l0 = format!(
-        "FPS:{:.0} [KILIT:{}] ({:.1}MS) S:{}",
-        h.fps, cap_str, h.frame_ms, h.seed
+        "FPS:{:.0} ({:.1}MS)  GPU:{:.1}MS{}",
+        h.fps, h.frame_ms, h.stats.gpu_ms_total, frz_tag
     );
-    let alt_msl = h.pos.y - mirugeng_voxel::LANDSCAPE_WATER_Y_M;
-    let l1 = format!(
-        "POS:{:+.0} {:+.0} {:+.0} {} {}",
-        h.pos.x, alt_msl, h.pos.z, h.mode_label, lock_str
-    );
-    let vis_total = h.stream_vis_loaded + h.stream_vis_pending;
-    let vis_pct = if vis_total == 0 {
-        100
-    } else {
-        ((h.stream_vis_loaded * 100) / vis_total).min(100)
-    };
-    let unseen_total = h.stream_unseen_loaded + h.stream_unseen_pending;
-    let unseen_pct = if unseen_total == 0 {
-        100
-    } else {
-        ((h.stream_unseen_loaded * 100) / unseen_total).min(100)
-    };
-    let _ = (h.stream_loaded, h.stream_pending);
-    let l2 = format!(
-        "CHK:{} REN:{} HIZ:-{} Q:{} (GOR:{}% DIS:{}%) {}X{}{}",
-        h.stats.total_chunks,
-        h.stats.rendered_chunks,
-        h.stats.hiz_culled_draws,
-        h.stream_pending,
-        vis_pct,
-        unseen_pct,
-        h.extent_w,
-        h.extent_h,
-        frz_tag
-    );
-    let vox_str = if h.stats.rendered_voxels >= 1_000_000 {
-        format!("{:.1}M", h.stats.rendered_voxels as f64 / 1_000_000.0)
-    } else {
-        format!("{}K", h.stats.rendered_voxels / 1000)
-    };
-    let l3 = format!(
-        "TRI:{}K VOX:{} GRD:{:.1}X VRAM:{:.0}MB",
-        h.stats.rendered_triangles / 1000,
-        vox_str,
-        h.greedy_ratio,
-        h.stats.vram_total_mb
-    );
-    let l4 = if let Some(tp_label) = h.discovery_label {
-        format!("KESIF (F9): {}", tp_label)
-    } else {
-        format!(
-            "WTH:{} [{}] CSM:{} CLD:{} W:{}",
-            h.weather_label,
-            h.biome_label,
-            if h.shadows_enabled { "ON" } else { "OFF" },
-            cld_str,
-            wire_str
-        )
-    };
 
-    let fmt_cubes = |n: u64| -> String {
-        if n >= 1_000_000 {
-            format!("{:.1}M", n as f64 / 1_000_000.0)
-        } else if n >= 1_000 {
-            format!("{:.1}K", n as f64 / 1_000.0)
-        } else {
-            format!("{}", n)
-        }
-    };
-    let lv = &h.stats.lod_voxels;
-    let lod_row0 = format!(
-        "KUP L0:{} L1:{} L2:{} L3:{} L4:{}",
-        fmt_cubes(lv[0]),
-        fmt_cubes(lv[1]),
-        fmt_cubes(lv[2]),
-        fmt_cubes(lv[3]),
-        fmt_cubes(lv[4]),
-    );
     let gpu_pct_str = h
         .gpu_pct
         .map(|g| format!("{g}%"))
-        .unwrap_or_else(|| "N/A".to_string());
-    let vram_disp = h.hw_vram_mb.unwrap_or(h.stats.vram_total_mb);
-    let sys_row = format!(
-        "SYS CPU:{:.0}% GPU:{} RAM:{:.0}MB VRAM:{:.0}MB",
-        h.cpu_pct, gpu_pct_str, h.ram_mb, vram_disp
-    );
-    let max_load = h.cpu_pct.max(h.gpu_pct.unwrap_or(0) as f32);
-    let sys_col = if max_load >= 85.0 {
-        HUD_RED
-    } else if max_load >= 65.0 {
-        HUD_GOLD
-    } else {
-        HUD_GREEN
-    };
-
-    canvas.clear();
-    canvas.draw_line(0, &l0, HUD_GOLD);
-    canvas.draw_line(1, &l1, HUD_GREEN);
-    canvas.draw_line(2, &l2, HUD_WHITE);
-    canvas.draw_line(3, &l3, HUD_GOLD);
-    canvas.draw_line(
-        4,
-        &l4,
-        if h.discovery_label.is_some() {
-            HUD_GREEN
-        } else {
-            HUD_WHITE
-        },
+        .unwrap_or_else(|| "-".to_string());
+    let vram_gb = h.hw_vram_mb.unwrap_or(h.stats.vram_total_mb) / 1024.0;
+    let l1 = format!(
+        "CPU:{:.0}% GPU:{} RAM:{:.0}M VRAM:{:.1}G",
+        h.cpu_pct, gpu_pct_str, h.ram_mb, vram_gb
     );
 
-    let gpu_row = format!(
-        "GPU:{:.1}MS  SH:{:.1}  TR:{:.1}  WT:{:.1}  CL:{:.1}  PT:{:.1}",
-        h.stats.gpu_ms_total,
+    let l2 = format!(
+        "SH:{:.1} TR:{:.1} WT:{:.1} CL:{:.1} PT:{:.1}",
         h.stats.gpu_ms_shadow,
         h.stats.gpu_ms_terrain,
         h.stats.gpu_ms_water,
@@ -507,22 +425,29 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
         h.stats.gpu_ms_post,
     );
 
-    canvas.fill_rect(6, 106, 500, 14, HUD_BG);
-    canvas.draw_text_at(10, 110, &lod_row0, HUD_CYAN, 1);
-    canvas.fill_rect(6, 122, 500, 14, HUD_BG);
-    canvas.draw_text_at(10, 126, &sys_row, sys_col, 1);
-    canvas.fill_rect(6, 140, 500, 14, HUD_BG);
-    canvas.draw_text_at(10, 144, &gpu_row, HUD_GOLD, 1);
-
-    // Alt kontrol ipucu seridi (y = 161..174, sky_hud.frag 512x176 siniri icinde)
-    canvas.fill_rect(6, 161, 500, 13, HUD_BG);
-    canvas.draw_text_at(
-        10,
-        164,
-        "F1:PROFIL R:YENI ADA V:LOD F2:TEL F7:FRZ F8:HAVA G:SUZUL ESC:MENU",
-        HUD_WHITE,
-        1,
+    let l3 = format!(
+        "TRI:{}K  CHK:{}  Q:{}",
+        h.stats.rendered_triangles / 1000,
+        h.stats.total_chunks,
+        h.stream_pending,
     );
+
+    let alt_msl = h.pos.y - mirugeng_voxel::LANDSCAPE_WATER_Y_M;
+    let l4 = format!(
+        "POS:{:+.0} {:+.0} {:+.0}  S:{}",
+        h.pos.x, alt_msl, h.pos.z, h.seed
+    );
+
+    canvas.clear();
+    canvas.draw_line(0, &l0, fps_col);
+    canvas.draw_line(1, &l1, HUD_WHITE);
+    canvas.draw_line(2, &l2, HUD_CYAN);
+    canvas.draw_line(3, &l3, HUD_GOLD);
+    canvas.draw_line(4, &l4, HUD_GREEN);
+
+    // Tek sade alt kontrol ipucu şeridi
+    canvas.fill_rect(6, 112, 420, 14, HUD_BG);
+    canvas.draw_text_at(10, 116, "F1:PROFIL  R:YENI ADA  V:LOD  ESC:MENU", HUD_MUTED, 1);
 }
 
 /// `F1` tuşuyla açılan canlı GPU zamanlama (ms & %) + sistem bazlı VRAM/RAM (MB) profil paneli.

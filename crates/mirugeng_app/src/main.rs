@@ -376,9 +376,15 @@ impl ApplicationHandler for MirugengApp {
             let (tree_lists, tree_count) =
                 island_trees::generate_island_trees(self.seed, self.player.feet_position_f32());
             pipeline.update_static_flora_instances(DVec3::ZERO, &tree_lists);
+            let atlas_tris_k = atlas.indices.len() / 3000;
+            let atlas_mb = (atlas.vertices.len() * std::mem::size_of::<mirugeng_render::flora::FloraVertex>()
+                + atlas.indices.len() * 4) as f32
+                / (1024.0 * 1024.0);
             println!(
-                "[Mirugeng] 2 km Ada ormani hazir: {} agac (10 Space-Colonization varyasyon x 3 LOD, {:.0} ms).",
+                "[Mirugeng] 2 km Ada ormani hazir: {} agac (10x3 LOD, {}K ucgen, {:.1} MB VRAM, {:.0} ms).",
                 tree_count,
+                atlas_tris_k,
+                atlas_mb,
                 t_tree.elapsed().as_secs_f32() * 1000.0
             );
         }

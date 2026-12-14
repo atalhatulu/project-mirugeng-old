@@ -628,9 +628,9 @@ impl VoxelMeshPipeline {
                         let d_near = (d_center - half_r).max(0.0);
                         let d_far = d_center + half_r;
                         let keep_lod = match tree_lod_idx {
-                            0 => d_near < 38.0,
-                            1 => d_far >= 28.0 && d_near < 178.0,
-                            _ => d_far >= 164.0 && d_near < 920.0,
+                            0 => d_near < 30.0,
+                            1 => d_far >= 20.0 && d_near < 158.0,
+                            _ => d_far >= 144.0 && d_near < 920.0,
                         };
                         if !keep_lod {
                             continue;

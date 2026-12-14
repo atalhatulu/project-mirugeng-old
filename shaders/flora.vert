@@ -135,17 +135,17 @@ void main() {
     if (is_placed_obj) {
         // Oyuncunun yerleştirdiği atomik nesneler asla seyreltilmez
     } else if (is_atomic_tree) {
-        // 3-kademeli GPU ağaç LOD seçimi (`1: 0..32 m = 6.25 cm`, `2: 32..170 m = 25 cm`, `3: 170..max_d = 62.5 cm`)
+        // 3-kademeli GPU ağaç LOD seçimi (`1: 0..24 m = 6.25 cm`, `2: 24..150 m = 18.75 cm`, `3: 150..max_d = 62.5 cm`)
         uint t_lod = pc.cascade_pad.z;
-        if (t_lod == 1u && dist >= 32.0) {
+        if (t_lod == 1u && dist >= 24.0) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
         }
-        if (t_lod == 2u && (dist < 32.0 || dist >= 170.0)) {
+        if (t_lod == 2u && (dist < 24.0 || dist >= 150.0)) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
         }
-        if (t_lod == 3u && dist < 170.0) {
+        if (t_lod == 3u && dist < 150.0) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
         }
@@ -333,8 +333,8 @@ void main() {
             : ((pc.cascade_pad.z == 2u) ? vec3(0.12, 0.86, 0.96) : vec3(0.98, 0.88, 0.16));
         v_color = mix(lod_dbg, v_color, 0.16);
     }
-    // Yerel (dönmemiş/ölçeklenmemiş) voksel koordinatı: her 6.25/25/62.5 cm küpün rengi ve V-ızgarası küp kenarına tam oturur!
-    float tree_vox_m = (pc.cascade_pad.z == 2u) ? 0.25 : ((pc.cascade_pad.z >= 3u) ? 0.625 : 0.0625);
+    // Yerel (dönmemiş/ölçeklenmemiş) voksel koordinatı: her 6.25/18.75/62.5 cm küpün rengi ve V-ızgarası küp kenarına tam oturur!
+    float tree_vox_m = (pc.cascade_pad.z == 2u) ? 0.1875 : ((pc.cascade_pad.z >= 3u) ? 0.625 : 0.0625);
     v_local_vox = vec4(in_pos_wind.xyz / tree_vox_m, float(pc.cascade_pad.z));
     v_local_norm = in_norm_ao.xyz;
     v_ao = is_billboard ? 0.88 : (is_firefly ? firefly_pulse : (is_creature ? 0.95 : in_norm_ao.w));
