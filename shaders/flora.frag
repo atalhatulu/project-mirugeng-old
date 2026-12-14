@@ -371,20 +371,20 @@ void main() {
         lit = mix(lit, firefly_glow * (0.35 + 2.4 * v_ao) * night_boost, belly_mask * smoothstep(0.02, 0.25, night_boost));
     }
 
-    // Adaptif orman & vadi sisi + Rayleigh/Mie güneş in-scattering (voxel_mesh.frag ile %100 uyumlu!)
+    // 3-Katmanlı Adaptif Orman & Vadi Sisi (voxel_mesh.frag ile %100 senkron!)
     float time = scene.cam_pos_time.w;
     float twilight_mist = smoothstep(-0.14, 0.06, sun_dir.y) * (1.0 - smoothstep(0.16, 0.48, sun_dir.y));
-    float mist_boost = 1.0 + twilight_mist * 0.45 + scene.weather_params.x * 0.68 + scene.weather_params.y * 0.78;
-    vec2 mist_drift = vec2(time * 0.022, -time * 0.014);
-    float mist_wisp = 0.70
-        + 0.36 * noise2(v_world_pos.xz * 0.0085 + mist_drift)
-        + 0.24 * noise2(v_world_pos.xz * 0.024 - mist_drift * 1.6);
-    float h_falloff = exp(-max(v_world_pos.y - 64.0, 0.0) * 0.0160);
-    float cam_h_thin = exp(-max(scene.cam_pos_time.y - 64.0, 0.0) * 0.005);
-    float user_fog_scale = clamp(scene.fog_color_density.w / 0.00045, 0.0, 4.5);
-    float fog_start_f = mix(90.0, 35.0, clamp((scene.fog_color_density.w - 0.0003) / 0.0014, 0.0, 1.0));
-    float near_haze = max(dist - fog_start_f, 0.0) * 0.00068 * user_fog_scale * h_falloff * cam_h_thin * mist_boost * mist_wisp;
-    float far_haze = max(dist - fog_start_f, 0.0) * scene.fog_color_density.w * (0.72 + 0.36 * h_falloff * mist_boost);
+    float mist_boost = 1.25 + twilight_mist * 0.85 + scene.weather_params.x * 0.75 + scene.weather_params.y * 0.85;
+    vec2 mist_drift = vec2(time * 0.026, -time * 0.016);
+    float mist_wisp = 0.62
+        + 0.44 * noise2(v_world_pos.xz * 0.0075 + mist_drift)
+        + 0.28 * noise2(v_world_pos.xz * 0.022 - mist_drift * 1.5);
+    float h_falloff = exp(-max(v_world_pos.y - 64.0, 0.0) * 0.0240);
+    float cam_h_thin = exp(-max(scene.cam_pos_time.y - 64.0, 0.0) * 0.0035);
+    float user_fog_scale = clamp(scene.fog_color_density.w / 0.00055, 0.0, 4.0);
+    float fog_start_f = mix(48.0, 24.0, clamp((scene.fog_color_density.w - 0.0003) / 0.0012, 0.0, 1.0));
+    float near_haze = max(dist - 45.0, 0.0) * 0.00185 * user_fog_scale * h_falloff * cam_h_thin * mist_boost * mist_wisp;
+    float far_haze = max(dist - fog_start_f, 0.0) * scene.fog_color_density.w * (0.85 + 0.55 * h_falloff * mist_boost);
     float fog_f = (scene.fog_color_density.w <= 0.000005) ? 0.0 : (1.0 - exp(-(near_haze + far_haze)));
 
     float sdot_raw = dot(rd, sun_dir);
@@ -392,12 +392,13 @@ void main() {
     float hg_mie = (1.0 - g_mie * g_mie) / (4.0 * 3.14159265 * pow(max(1.0 + g_mie * g_mie - 2.0 * g_mie * sdot_raw, 0.01), 1.5));
     float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
     float sun_scatter = clamp(pow(max(dot(rd, light_dir), 0.0), 4.0) * 0.72 + hg_mie * 0.18, 0.0, 1.0) * mix(0.32, 1.0, vis);
-    vec3 mist_sun_tint = mix(vec3(0.70, 0.78, 0.90), vec3(1.04, 0.78, 0.54), max(twilight_mist, 0.28) * smoothstep(-0.3, 0.8, sdot_raw));
-    vec3 valley_mist_col = mix(vec3(0.012, 0.020, 0.044), mist_sun_tint, day_t);
-    vec3 fog_base = mix(scene.fog_color_density.xyz, valley_mist_col, h_falloff * (0.42 + 0.28 * twilight_mist));
-    vec3 scatter_col = is_day ? mix(vec3(1.04, 0.86, 0.58), vec3(1.08, 0.58, 0.26), sunset_t) : vec3(0.14, 0.22, 0.44);
-    vec3 fog_col = mix(fog_base, scatter_col, sun_scatter * (is_day ? 0.46 : 0.16) * (1.0 - overcast * 0.45));
-    vec3 col = mix(lit, fog_col, clamp(fog_f * (1.0 - uw_sub_f), 0.0, 0.85));
+    vec3 alpine_cool = mix(vec3(0.008, 0.015, 0.036), vec3(0.42, 0.58, 0.84), day_t);
+    vec3 mist_sun_tint = mix(vec3(0.76, 0.82, 0.90), vec3(1.04, 0.84, 0.62), (0.35 + 0.65 * twilight_mist) * smoothstep(-0.25, 0.85, sdot_raw));
+    vec3 valley_mist_col = mix(vec3(0.010, 0.018, 0.040), mist_sun_tint, day_t);
+    vec3 fog_base = mix(mix(scene.fog_color_density.xyz, alpine_cool, 0.48), valley_mist_col, h_falloff * (0.48 + 0.28 * twilight_mist));
+    vec3 scatter_col = is_day ? mix(vec3(1.08, 0.92, 0.68), vec3(1.12, 0.58, 0.24), sunset_t) : vec3(0.14, 0.22, 0.44);
+    vec3 fog_col = mix(fog_base, scatter_col, sun_scatter * (is_day ? 0.56 : 0.14) * (1.0 - overcast * 0.45));
+    vec3 col = mix(lit, fog_col, clamp(fog_f * (1.0 - uw_sub_f), 0.0, 0.88));
 
     // Kırılacak gerçek ağaç voksellerinin yüzeyi üzerinde İŞARET-İÇİ ŞEFFAF, yalnızca ince kenar çizgisi!
     if (is_atomic_tree_f && scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 3.25) {

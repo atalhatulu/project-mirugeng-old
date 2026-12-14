@@ -1252,39 +1252,41 @@ void main() {
     float twilight_mist = smoothstep(-0.14, 0.06, sun_dir.y) * (1.0 - smoothstep(0.16, 0.48, sun_dir.y));
     if (base_sigma > 0.000005) {
         // Yoğun siste (YUKSEK) sis daha yakından başlar; DUSUK'te uzak ufukta yumuşak kalır
-        float fog_start = mix(105.0, 38.0, clamp((base_sigma - 0.0003) / 0.0014, 0.0, 1.0));
+        // 3-Katmanlı Adaptif Sis:
+        // (1) Yakın orman derinliği (> 28 m), (2) Alçak vadi & göl pusu (> 45 m, Y=64..98 m), (3) Uzak Alp hava perspektifi (> 120 m)
+        float fog_start = mix(52.0, 26.0, clamp((base_sigma - 0.0003) / 0.0012, 0.0, 1.0));
         float fog_dist = max(dist - fog_start, 0.0);
 
-        const float H_FALLOFF = 0.0022;
+        const float H_FALLOFF = 0.0042;
         float cam_h = max(cam_pos.y - 64.0, 0.0);
         float dy = v_world_pos.y - cam_pos.y;
         float b_dy = H_FALLOFF * dy;
         float height_integral = (abs(b_dy) > 0.001)
             ? (1.0 - exp(-b_dy)) / b_dy
             : 1.0 - 0.5 * b_dy;
-        valley_optical = fog_dist * (base_sigma * 0.62) * exp(-H_FALLOFF * cam_h) * clamp(height_integral, 0.0, 2.4);
+        valley_optical = fog_dist * (base_sigma * 0.92) * exp(-H_FALLOFF * cam_h) * clamp(height_integral, 0.0, 2.4);
 
-        // TerraForged tarzı alçak vadi tabanlarına yerleşen ışıklı pus + uzak dağ hava perspektifi
-        if (dist > 95.0) {
-            float mist_boost = 1.15 + twilight_mist * 0.55 + scene.weather_params.x * 0.68 + scene.weather_params.y * 0.78;
-            const float MIST_H_FALLOFF = 0.0185;
+        // Katman 2: Alçak vadi ve göl tabanlarına çöken, rüzgârla yavaşça akan canlı pus katmanı
+        if (dist > 45.0) {
+            float mist_boost = 1.25 + twilight_mist * 0.85 + scene.weather_params.x * 0.75 + scene.weather_params.y * 0.85;
+            const float MIST_H_FALLOFF = 0.0240;
             float mist_b_dy = MIST_H_FALLOFF * dy;
             float mist_integral = (abs(mist_b_dy) > 0.001)
                 ? (1.0 - exp(-mist_b_dy)) / mist_b_dy
                 : 1.0 - 0.5 * mist_b_dy;
-            vec2 mist_drift = vec2(time * 0.022, -time * 0.014);
-            float mist_wisp = 0.68
-                + 0.40 * noise2(v_world_pos.xz * 0.0085 + mist_drift)
-                + 0.24 * noise2(v_world_pos.xz * 0.024 - mist_drift * 1.6);
-            float user_fog_scale = clamp(base_sigma / 0.00045, 0.0, 4.5);
-            float ground_haze_sigma = 0.00058 * user_fog_scale * mist_boost * mist_wisp * exp(-max(cam_pos.y - 64.0, 0.0) * 0.0032);
-            valley_mist_opt = (dist - 95.0)
+            vec2 mist_drift = vec2(time * 0.026, -time * 0.016);
+            float mist_wisp = 0.62
+                + 0.44 * noise2(v_world_pos.xz * 0.0075 + mist_drift)
+                + 0.28 * noise2(v_world_pos.xz * 0.022 - mist_drift * 1.5);
+            float user_fog_scale = clamp(base_sigma / 0.00055, 0.0, 4.0);
+            float ground_haze_sigma = 0.00185 * user_fog_scale * mist_boost * mist_wisp * exp(-max(cam_pos.y - 64.0, 0.0) * 0.0028);
+            valley_mist_opt = (dist - 45.0)
                 * ground_haze_sigma
-                * exp(-MIST_H_FALLOFF * cam_h) * clamp(mist_integral, 0.0, 1.65);
+                * exp(-MIST_H_FALLOFF * cam_h) * clamp(mist_integral, 0.0, 1.85);
         }
 
         float strato_thin = exp(-max(cam_pos.y - 1400.0, 0.0) / 7500.0);
-        float aerial_optical = max(dist - 160.0, 0.0) * (base_sigma * 0.55) * strato_thin;
+        float aerial_optical = max(dist - 110.0, 0.0) * (base_sigma * 0.78) * strato_thin;
         total_optical = valley_optical + valley_mist_opt + aerial_optical;
         float base_hor_end = 2.05 / max(base_sigma, 0.00010);
         float high_alt_hor = smoothstep(900.0, 2600.0, cam_pos.y);

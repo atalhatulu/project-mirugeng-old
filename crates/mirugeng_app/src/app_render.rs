@@ -248,10 +248,9 @@ impl MirugengApp {
             1.0
         };
         let base_lod_fog = match self.lod_quality {
-            0 => 0.00062, // DUSUK
-            1 => 0.00038, // ORTA
-            2 => 0.00020, // YUKSEK (1 km Ada'nin tamami berrak gorunur)
-            _ => 0.00014, // ULTRA
+            0 => 0.00085,
+            1 => 0.00072,
+            _ => 0.00062, // 2 km Alp Adası için zengin 3-katmanlı atmosferik derinlik
         };
         let chunk_fog = if self.render_chunks < 256 {
             let view_m = (self.render_chunks as f32 * 16.0).max(32.0);
@@ -262,12 +261,14 @@ impl MirugengApp {
         let adaptive_fog_density = if self.fog_density_mult <= 0.001 {
             0.0
         } else {
+            // Şafak/akşam puslu-sıcak (+%55), öğlen berrak, yağmur/kapalı havada yoğun (+%45)
+            let time_fog_mult = 1.0 + sunset_t * 0.55 + overcast * 0.45 - (day_t * (1.0 - sunset_t)) * 0.14;
             chunk_fog
                 * biome_fog_mult
                 * alt_factor
                 * low_alt_mist
                 * self.fog_density_mult
-                * (1.0 + sunset_t * 0.20 + overcast * 0.25)
+                * time_fog_mult
         };
 
         let cam_surf_y = sample_landscape_height_m(eye.x, eye.z, self.seed);
