@@ -31,6 +31,7 @@ pub fn build_landscape_parallel(seed: u64, center: Vec3) -> BuiltLandscape {
 
 /// Gezegen sistemi ve sonsuz akış olmadan yalnızca sınırlı `64 m × 64 m` (`LOD 0`, 12.5 cm)
 /// Su & Şelale Test Sahnesi dioramasını paralel olarak üretir (< 0.3 sn).
+#[allow(dead_code)]
 pub fn build_water_test_diorama_with_progress(
     seed: u64,
     done_counter: Option<&AtomicU32>,

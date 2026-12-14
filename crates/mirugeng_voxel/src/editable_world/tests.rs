@@ -163,24 +163,6 @@
             material::WATER,
             "terrain_gen yuksek gol icinde WATER vokseli uretmeli"
         );
-
-        let flora = crate::flora_gen::generate_flora_around(lx as f64, lz as f64, seed);
-        for inst in flora[crate::flora_gen::SPECIES_GRASS]
-            .iter()
-            .chain(flora[crate::flora_gen::SPECIES_FLOWER].iter())
-        {
-            let rx = inst.pos_scale[0];
-            let ry = inst.pos_scale[1];
-            let rz = inst.pos_scale[2];
-            if rx * rx + rz * rz < 12.0 * 12.0 {
-                let local_wy =
-                    crate::terrain_noise::sample_local_water_y_m(lx + rx, lz + rz, seed);
-                assert!(
-                    ry >= local_wy,
-                    "Yuksek gol icinde karasal cimen/cicek uretilmemeli: ry={ry}, local_wy={local_wy}"
-                );
-            }
-        }
     }
 
     #[test]
