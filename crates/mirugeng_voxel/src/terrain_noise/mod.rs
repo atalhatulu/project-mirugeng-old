@@ -24,7 +24,7 @@ pub struct WorldGenConfig {
 impl Default for WorldGenConfig {
     fn default() -> Self {
         Self {
-            size_idx: 0,     // 1 KM ADA (R=500 m, varsayılan odaklı oyun alanı)
+            size_idx: 0,     // 2 KM ADA (R=1000 m, varsayılan odaklı oyun alanı)
             sea_idx: 1,      // DENGELI
             biome_idx: 1,    // ORMAN (Tek biyom: yeşil çayır + orman + taşlık dağ)
             mountain_idx: 1, // NORMAL
@@ -107,7 +107,7 @@ impl WorldGenConfig {
     #[inline]
     pub const fn size_label(self) -> &'static str {
         match self.size_idx {
-            0 => "1 KM ADA (R=500M)",
+            0 => "2 KM ADA (R=1000M)",
             1 => "R=250 KM (ORTA)",
             2 => "R=500 KM (GENIS)",
             3 => "R=1000 KM (DEV)",
@@ -771,63 +771,63 @@ impl IslandBlueprint {
         let core_sz = range(next(), 0.86, 1.14);
 
         let pen1 = (
-            range(next(), 155.0, 265.0),
-            range(next(), -70.0, 145.0),
-            range(next(), 195.0, 265.0),
+            range(next(), 310.0, 530.0),
+            range(next(), -140.0, 290.0),
+            range(next(), 390.0, 530.0),
         );
         let pen2 = (
-            -range(next(), 150.0, 260.0),
-            range(next(), -125.0, 115.0),
-            range(next(), 185.0, 255.0),
+            -range(next(), 300.0, 520.0),
+            range(next(), -250.0, 230.0),
+            range(next(), 370.0, 510.0),
         );
 
         let bay1 = (
-            range(next(), -115.0, 95.0),
-            range(next(), 295.0, 365.0),
-            range(next(), 155.0, 220.0),
+            range(next(), -230.0, 190.0),
+            range(next(), 590.0, 730.0),
+            range(next(), 310.0, 440.0),
             range(next(), 0.34, 0.50),
         );
         let bay2_side = if next() > 0.5 { 1.0 } else { -1.0 };
         let bay2 = (
-            bay2_side * range(next(), 275.0, 355.0),
-            range(next(), -195.0, 45.0),
-            range(next(), 110.0, 165.0),
+            bay2_side * range(next(), 550.0, 710.0),
+            range(next(), -390.0, 90.0),
+            range(next(), 220.0, 330.0),
             range(next(), 0.22, 0.36),
         );
 
         let i1_ang = range(next(), -0.9, 0.8);
-        let i1_r = range(next(), 375.0, 435.0);
-        let islet1 = (i1_ang.cos() * i1_r, i1_ang.sin() * i1_r, range(next(), 48.0, 72.0));
+        let i1_r = range(next(), 750.0, 870.0);
+        let islet1 = (i1_ang.cos() * i1_r, i1_ang.sin() * i1_r, range(next(), 96.0, 144.0));
         let i2_ang = i1_ang + range(next(), 2.2, 4.1);
-        let i2_r = range(next(), 370.0, 430.0);
-        let islet2 = (i2_ang.cos() * i2_r, i2_ang.sin() * i2_r, range(next(), 42.0, 64.0));
+        let i2_r = range(next(), 740.0, 860.0);
+        let islet2 = (i2_ang.cos() * i2_r, i2_ang.sin() * i2_r, range(next(), 84.0, 128.0));
 
         let mtn_main = (
-            range(next(), -95.0, 105.0),
-            -range(next(), 115.0, 195.0),
-            range(next(), 215.0, 275.0),
+            range(next(), -190.0, 210.0),
+            -range(next(), 230.0, 390.0),
+            range(next(), 430.0, 550.0),
             range(next(), 0.88, 1.18),
         );
         let mtn_sub1 = (
-            mtn_main.0 - range(next(), 105.0, 185.0),
-            mtn_main.1 + range(next(), -35.0, 85.0),
-            range(next(), 135.0, 185.0),
+            mtn_main.0 - range(next(), 210.0, 370.0),
+            mtn_main.1 + range(next(), -70.0, 170.0),
+            range(next(), 270.0, 370.0),
             range(next(), 0.62, 0.86),
         );
         let mtn_sub2 = (
-            mtn_main.0 + range(next(), 100.0, 180.0),
-            mtn_main.1 + range(next(), -25.0, 95.0),
-            range(next(), 125.0, 175.0),
+            mtn_main.0 + range(next(), 200.0, 360.0),
+            mtn_main.1 + range(next(), -50.0, 190.0),
+            range(next(), 250.0, 350.0),
             range(next(), 0.52, 0.78),
         );
 
         let lake = (
-            range(next(), -95.0, 85.0),
-            range(next(), 45.0, 115.0),
-            range(next(), 56.0, 88.0),
+            range(next(), -190.0, 170.0),
+            range(next(), 90.0, 230.0),
+            range(next(), 105.0, 165.0),
         );
         let stream_phase = next() * std::f32::consts::TAU;
-        let stream_amp = range(next(), 32.0, 68.0);
+        let stream_amp = range(next(), 64.0, 130.0);
 
         Self {
             cos_a: angle.cos(),
@@ -902,17 +902,17 @@ fn ridged_fbm2(x: f32, z: f32, seed: u64, octaves: u32) -> f32 {
     }
 }
 
-/// 1 km Çapında (`R ≈ 500 m`) Prosedürel Ada v2 (Lay of the Land standardı):
+/// 2 km Çapında (`R ≈ 1000 m`) Prosedürel Ada v2 (Lay of the Land standardı):
 /// - Her seed için `IslandBlueprint` ile farklı yarımada, 2 koy, 2 adacık, dağ yerleşimi ve iç göl
 /// - Sığ koylarda doğal kum bankaları (sandbar) ve su altı kayalık resif kümeleri
-/// - Ridged erozyonlu + Worley kayalık çıkıntılı + yumuşak teraslı taşlık dağ ve plato sırtı (`y = 135..205 m`)
+/// - Ridged erozyonlu + Worley kayalık çıkıntılı + yumuşak teraslı taşlık dağ ve plato sırtı (`y = 155..235 m`)
 #[inline]
 fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
     let cfg = active_world_gen_config();
     let r = (wx * wx + wz * wz).sqrt();
 
     // Hızlı çıkış: adanın dışındaki açık okyanus (sıfır ağır gürültü)
-    if r > 610.0 {
+    if r > 1220.0 {
         let deep_n = vnoise2(wx * 0.011, wz * 0.011, seed ^ 0x0CEA);
         return (44.0 + deep_n * 4.5, 0.0, LANDSCAPE_WATER_Y_M);
     }
@@ -920,13 +920,13 @@ fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
     let bp = IslandBlueprint::from_seed(seed);
     let (lx, lz) = bp.to_local(wx, wz);
 
-    // 1. Seed'e özel organik çok-loblu ada silüeti + 2 koy + 2 kıyı adacığı
-    let warp_x = (fbm2(wx * 0.0036 + 3.1, wz * 0.0036 - 5.2, seed ^ 0xA1D1, 3) - 0.5) * 120.0;
-    let warp_z = (fbm2(wx * 0.0036 - 7.4, wz * 0.0036 + 4.8, seed ^ 0xA1D2, 3) - 0.5) * 120.0;
+    // 1. Seed'e özel organik çok-loblu ada silüeti + 2 koy + 2 kıyı adacığı (2 km çap)
+    let warp_x = (fbm2(wx * 0.0019 + 3.1, wz * 0.0019 - 5.2, seed ^ 0xA1D1, 3) - 0.5) * 230.0;
+    let warp_z = (fbm2(wx * 0.0019 - 7.4, wz * 0.0019 + 4.8, seed ^ 0xA1D2, 3) - 0.5) * 230.0;
     let bx = lx + warp_x;
     let bz = lz + warp_z;
 
-    let d_core = ((bx * bp.core_sx).powi(2) + (bz * bp.core_sz).powi(2)).sqrt() / 435.0;
+    let d_core = ((bx * bp.core_sx).powi(2) + (bz * bp.core_sz).powi(2)).sqrt() / 870.0;
     let d_pen1 = (((bx - bp.pen1.0) * 1.06).powi(2) + ((bz - bp.pen1.1) * 1.24).powi(2)).sqrt()
         / bp.pen1.2;
     let d_pen2 = (((bx - bp.pen2.0) * 1.10).powi(2) + ((bz - bp.pen2.1) * 1.20).powi(2)).sqrt()
@@ -935,21 +935,21 @@ fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
 
     let d_bay1 = (((bx - bp.bay1.0) * 1.12).powi(2) + ((bz - bp.bay1.1) * 0.95).powi(2)).sqrt();
     let d_bay2 = (((bx - bp.bay2.0) * 1.05).powi(2) + ((bz - bp.bay2.1) * 1.05).powi(2)).sqrt();
-    let bay_cut = smoothstep_f32(bp.bay1.2, 42.0, d_bay1) * bp.bay1.3
-        + smoothstep_f32(bp.bay2.2, 34.0, d_bay2) * bp.bay2.3;
+    let bay_cut = smoothstep_f32(bp.bay1.2, 84.0, d_bay1) * bp.bay1.3
+        + smoothstep_f32(bp.bay2.2, 68.0, d_bay2) * bp.bay2.3;
 
     let d_islet1 = ((lx - bp.islet1.0).powi(2) + (lz - bp.islet1.1).powi(2)).sqrt();
     let d_islet2 = ((lx - bp.islet2.0).powi(2) + (lz - bp.islet2.1).powi(2)).sqrt();
-    let islet_lift = smoothstep_f32(bp.islet1.2, 12.0, d_islet1) * 0.56
-        + smoothstep_f32(bp.islet2.2, 10.0, d_islet2) * 0.48;
+    let islet_lift = smoothstep_f32(bp.islet1.2, 24.0, d_islet1) * 0.56
+        + smoothstep_f32(bp.islet2.2, 20.0, d_islet2) * 0.48;
 
-    let cliff_n = fbm2(wx * 0.0055 + 11.2, wz * 0.0055 - 8.7, seed ^ 0xC11F, 2);
-    let bay_soft = smoothstep_f32(bp.bay1.2 + 55.0, 95.0, d_bay1)
-        .max(smoothstep_f32(bp.bay2.2 + 45.0, 80.0, d_bay2) * 0.85);
+    let cliff_n = fbm2(wx * 0.0032 + 11.2, wz * 0.0032 - 8.7, seed ^ 0xC11F, 2);
+    let bay_soft = smoothstep_f32(bp.bay1.2 + 110.0, 190.0, d_bay1)
+        .max(smoothstep_f32(bp.bay2.2 + 90.0, 160.0, d_bay2) * 0.85);
     let cliff_strength =
         (smoothstep_f32(0.46, 0.72, cliff_n) * (1.0 - bay_soft * 0.92)).clamp(0.0, 1.0);
 
-    let outer_cap = smoothstep_f32(590.0, 475.0, r);
+    let outer_cap = smoothstep_f32(1180.0, 950.0, r);
     let signed_land = ((1.0 - lobe_d - bay_cut + islet_lift) * outer_cap).clamp(-0.6, 1.0);
     let edge_lo = -0.06 - (1.0 - cliff_strength) * 0.11;
     let edge_hi = 0.09 + (1.0 - cliff_strength) * 0.14;
@@ -985,25 +985,25 @@ fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
     }
 
     // 3. Seed'e özel konumlu ridged + Worley + katmanlı taşlık dağ kütlesi
-    let m_warp_x = (fbm2(wx * 0.0055, wz * 0.0055, seed ^ 0xD461, 2) - 0.5) * 68.0;
-    let m_warp_z = (fbm2(wx * 0.0055 + 9.3, wz * 0.0055 - 4.7, seed ^ 0xD462, 2) - 0.5) * 68.0;
+    let m_warp_x = (fbm2(wx * 0.0032, wz * 0.0032, seed ^ 0xD461, 2) - 0.5) * 120.0;
+    let m_warp_z = (fbm2(wx * 0.0032 + 9.3, wz * 0.0032 - 4.7, seed ^ 0xD462, 2) - 0.5) * 120.0;
     let mx = lx + m_warp_x;
     let mz = lz + m_warp_z;
 
     let d_main = (((mx - bp.mtn_main.0) * 0.82).powi(2) + ((mz - bp.mtn_main.1) * 1.08).powi(2)).sqrt();
     let d_sub1 = (((mx - bp.mtn_sub1.0) * 0.94).powi(2) + ((mz - bp.mtn_sub1.1) * 1.12).powi(2)).sqrt();
     let d_sub2 = (((mx - bp.mtn_sub2.0) * 1.02).powi(2) + ((mz - bp.mtn_sub2.1) * 0.96).powi(2)).sqrt();
-    let mtn_env = (smoothstep_f32(bp.mtn_main.2, 26.0, d_main) * bp.mtn_main.3)
-        .max(smoothstep_f32(bp.mtn_sub1.2, 22.0, d_sub1) * bp.mtn_sub1.3)
-        .max(smoothstep_f32(bp.mtn_sub2.2, 24.0, d_sub2) * bp.mtn_sub2.3)
+    let mtn_env = (smoothstep_f32(bp.mtn_main.2, 48.0, d_main) * bp.mtn_main.3)
+        .max(smoothstep_f32(bp.mtn_sub1.2, 40.0, d_sub1) * bp.mtn_sub1.3)
+        .max(smoothstep_f32(bp.mtn_sub2.2, 44.0, d_sub2) * bp.mtn_sub2.3)
         .min(1.18)
         * smoothstep_f32(0.05, 0.34, signed_land);
 
     if mtn_env > 0.002 {
-        let ridge_macro = ridged_fbm2(wx * 0.0068 + 2.3, wz * 0.0068 - 4.1, seed ^ 0xA1D9, 3);
-        let ridge_fine = ridged_fbm2(wx * 0.017 - 6.1, wz * 0.017 + 1.9, seed ^ 0xA1DA, 2);
-        let (f1_big, edge_big, rnd_big) = worley_crag_2d(wx, wz, 22.0, seed ^ 0xA0C1);
-        let (f1_med, edge_med, rnd_med) = worley_crag_2d(wx, wz, 9.5, seed ^ 0xA0C2);
+        let ridge_macro = ridged_fbm2(wx * 0.0042 + 2.3, wz * 0.0042 - 4.1, seed ^ 0xA1D9, 3);
+        let ridge_fine = ridged_fbm2(wx * 0.015 - 6.1, wz * 0.015 + 1.9, seed ^ 0xA1DA, 2);
+        let (f1_big, edge_big, rnd_big) = worley_crag_2d(wx, wz, 26.0, seed ^ 0xA0C1);
+        let (f1_med, edge_med, rnd_med) = worley_crag_2d(wx, wz, 10.5, seed ^ 0xA0C2);
 
         let tower_big = smoothstep_f32(0.88, 0.16, f1_big) * (0.48 + 0.52 * rnd_big);
         let tower_med = smoothstep_f32(0.82, 0.18, f1_med) * (0.40 + 0.60 * rnd_med);
@@ -1014,8 +1014,8 @@ fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
             (mtn_env * (0.56 + 0.44 * ridge_macro) + mtn_env * tower_big * 0.36).clamp(0.0, 1.38);
         let tiered = raw_profile * 0.60 + smooth_terrace(raw_profile, 6.0, 0.20) * 0.40;
 
-        let mtn_lift = (tiered * 78.0
-            + mtn_env * (ridge_fine * 16.0 + tower_big * 26.0 + tower_med * 12.0 - crevice * 10.0))
+        let mtn_lift = (tiered * 92.0
+            + mtn_env * (ridge_fine * 18.0 + tower_big * 28.0 + tower_med * 13.0 - crevice * 11.0))
             .max(0.0)
             * cfg.mountain_scale();
         land_h += mtn_lift;
@@ -1037,19 +1037,19 @@ fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
         river_factor = river_factor.max(lake_carve);
     }
 
-    if lz > bp.lake.1 - 8.0 && island_mask > 0.06 && mtn_env < 0.22 {
-        let t_bay = ((lz - bp.lake.1) / (bp.bay1.1 - bp.lake.1).max(80.0)).clamp(0.0, 1.0);
+    if lz > bp.lake.1 - 16.0 && island_mask > 0.06 && mtn_env < 0.22 {
+        let t_bay = ((lz - bp.lake.1) / (bp.bay1.1 - bp.lake.1).max(160.0)).clamp(0.0, 1.0);
         let base_cx = bp.lake.0 + (bp.bay1.0 - bp.lake.0) * t_bay;
         let stream_cx = base_cx
-            + (lz * 0.0125 + bp.stream_phase).sin() * bp.stream_amp * (1.0 - t_bay * 0.45)
-            + (fbm2(wx * 0.009, wz * 0.009, seed ^ 0x57AE, 2) - 0.5) * 28.0;
+            + (lz * 0.0068 + bp.stream_phase).sin() * bp.stream_amp * (1.0 - t_bay * 0.45)
+            + (fbm2(wx * 0.0055, wz * 0.0055, seed ^ 0x57AE, 2) - 0.5) * 48.0;
         let dist_s = (lx - stream_cx).abs();
-        let half_w = 11.0 + smoothstep_f32(bp.lake.1 + 60.0, bp.bay1.1 - 20.0, lz) * 14.0;
+        let half_w = 14.0 + smoothstep_f32(bp.lake.1 + 110.0, bp.bay1.1 - 40.0, lz) * 20.0;
         if dist_s < half_w * 1.55 {
             let carve = smoothstep_f32(half_w * 1.55, half_w * 0.22, dist_s)
-                * smoothstep_f32(bp.lake.1 - 8.0, bp.lake.1 + 42.0, lz)
+                * smoothstep_f32(bp.lake.1 - 16.0, bp.lake.1 + 75.0, lz)
                 * smoothstep_f32(0.22, 0.05, mtn_env);
-            let bed = 57.8 - t_bay * 4.2 + detail * 1.8;
+            let bed = 57.5 - t_bay * 4.5 + detail * 1.8;
             h = h * (1.0 - carve) + bed * carve;
             river_factor = river_factor.max(carve.clamp(0.0, 1.0));
         }

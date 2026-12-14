@@ -10,12 +10,12 @@ use mirugeng_voxel::{
 pub fn find_scenic_spawn(seed: u64) -> (Vec3, Vec3) {
     let bp = IslandBlueprint::from_seed(seed);
     let mut best_score = f32::NEG_INFINITY;
-    let (def_x, def_z) = bp.to_world(45.0, 155.0);
+    let (def_x, def_z) = bp.to_world(90.0, 310.0);
     let mut best_pos = Vec3::new(def_x, LANDSCAPE_WATER_Y_M + 12.0, def_z);
-    for gz in 4..=18 {
-        for gx in -12..=12 {
-            let lx = gx as f32 * 14.0;
-            let lz = gz as f32 * 14.0;
+    for gz in 4..=20 {
+        for gx in -14..=14 {
+            let lx = gx as f32 * 24.0;
+            let lz = gz as f32 * 24.0;
             let (cx, cz) = bp.to_world(lx, lz);
             let h = sample_landscape_height_m(cx, cz, seed);
             if !(LANDSCAPE_WATER_Y_M + 2.5..=LANDSCAPE_WATER_Y_M + 28.0).contains(&h) {
@@ -31,10 +31,10 @@ pub fn find_scenic_spawn(seed: u64) -> (Vec3, Vec3) {
             }
             // İç göle ve koya yakın, düz ve manzaralı bir nokta seç
             let d_lake = ((lx - bp.lake.0).powi(2) + (lz - bp.lake.1).powi(2)).sqrt();
-            let lake_bonus = (1.0 - ((d_lake - (bp.lake.2 + 35.0)).abs() / 110.0)).clamp(0.0, 1.0) * 14.0;
+            let lake_bonus = (1.0 - ((d_lake - (bp.lake.2 + 55.0)).abs() / 180.0)).clamp(0.0, 1.0) * 14.0;
             let score = 20.0
                 - slope * 35.0
-                - ((lz - 150.0).abs() * 0.04)
+                - ((lz - 300.0).abs() * 0.02)
                 + (h - LANDSCAPE_WATER_Y_M).min(16.0) * 0.40
                 + lake_bonus;
             if score > best_score {

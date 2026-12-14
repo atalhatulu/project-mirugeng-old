@@ -240,8 +240,8 @@
         let bp = IslandBlueprint::from_seed(seed);
         // 1. Adanın içi kara olmalı
         let mut land_found = false;
-        for lz in (80..=200).step_by(20) {
-            for lx in (-120..=120).step_by(20) {
+        for lz in (160..=400).step_by(40) {
+            for lx in (-240..=240).step_by(40) {
                 let (cx, cz) = bp.to_world(lx as f32, lz as f32);
                 if sample_landscape_height_m(cx, cz, seed) > LANDSCAPE_WATER_Y_M + 2.0 {
                     land_found = true;
@@ -249,35 +249,35 @@
                 }
             }
         }
-        assert!(land_found, "1 km ada güney/orta alanı su üstünde olmalı");
+        assert!(land_found, "2 km ada güney/orta alanı su üstünde olmalı");
 
-        // 2. Taşlık dağ kütlesi belirgin yükselmeli (>115 m) ve iç göl su altında olmalı
+        // 2. Taşlık dağ kütlesi belirgin yükselmeli (>125 m) ve iç göl su altında olmalı
         let mut max_mtn = 0.0f32;
-        for iz in (-260..=260).step_by(20) {
-            for ix in (-260..=260).step_by(20) {
+        for iz in (-520..=520).step_by(40) {
+            for ix in (-520..=520).step_by(40) {
                 let h = sample_landscape_height_m(ix as f32, iz as f32, seed);
                 max_mtn = max_mtn.max(h);
             }
         }
         assert!(
-            max_mtn > 115.0,
-            "1 km ada taşlık dağı 115 m üstüne çıkmalı: max_mtn={max_mtn}"
+            max_mtn > 125.0,
+            "2 km ada taşlık dağı 125 m üstüne çıkmalı: max_mtn={max_mtn}"
         );
         let (lx_lake, lz_lake) = bp.to_world(bp.lake.0, bp.lake.1);
         let lake_h = sample_landscape_height_m(lx_lake, lz_lake, seed);
         assert!(
             lake_h < LANDSCAPE_WATER_Y_M - 2.0,
-            "1 km ada iç gölü su altında olmalı: lake_h={lake_h}"
+            "2 km ada iç gölü su altında olmalı: lake_h={lake_h}"
         );
 
-        // 3. R = 620 m dışında her yönde tamamen açık deniz olmalı (h < 64 m)
+        // 3. R = 1240 m dışında her yönde tamamen açık deniz olmalı (h < 64 m)
         for &(ox, oz) in &[
-            (620.0f32, 0.0f32),
-            (-620.0, 0.0),
-            (0.0, 620.0),
-            (0.0, -620.0),
-            (450.0, 450.0),
-            (-450.0, -450.0),
+            (1240.0f32, 0.0f32),
+            (-1240.0, 0.0),
+            (0.0, 1240.0),
+            (0.0, -1240.0),
+            (900.0, 900.0),
+            (-900.0, -900.0),
         ] {
             let h = sample_landscape_height_m(ox, oz, seed);
             assert!(

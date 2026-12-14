@@ -1427,7 +1427,7 @@ void main() {
     if (is_water && !cam_in_water && cam_pos.y > 64.02 && v_world_pos.y < 64.6) {
         vec3 rd_sea = -view_dir;
         if (rd_sea.y < -0.0004) {
-            float seam_dist_t = smoothstep(260.0, 440.0, horiz_d);
+            float seam_dist_t = smoothstep(380.0, 620.0, horiz_d);
             // Kıyı sığ sularını (vert_depth < 6m) koru, sadece derin açık denizde sonsuz okyanusa harmanla
             float raw_z_s = texture(depth_tex, clamp(gl_FragCoord.xy / max(scene.screen_hud_params.xy, vec2(1.0)), vec2(0.001), vec2(0.999))).r;
             float open_sea_m = 1.0;
