@@ -57,7 +57,7 @@ pub fn ensure_safe_spawn_above_world(world: &EditableMicroWorld, mut feet: Vec3)
             feet.y = y + 0.35;
             break;
         }
-        y -= 0.125;
+        y -= mirugeng_voxel::MICRO_VOXEL_M;
     }
     for _ in 0..48 {
         let low_solid = world.is_solid_at(feet + Vec3::Y * 0.25);

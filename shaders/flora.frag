@@ -402,7 +402,8 @@ void main() {
         float r = max(scene.point_light_meta.y, 0.16);
         vec3 ln = normalize(v_local_norm);
         vec3 cell_idx = floor(v_local_vox.xyz - ln * 0.25);
-        vec3 cell_center_rel = v_rel_pos + ((cell_idx + 0.5) - v_local_vox.xyz) * 0.125;
+        float tree_vox_f = (v_local_vox.w > 2.5) ? 0.625 : ((v_local_vox.w > 1.5) ? 0.25 : 0.0625);
+        vec3 cell_center_rel = v_rel_pos + ((cell_idx + 0.5) - v_local_vox.xyz) * tree_vox_f;
         vec3 dv = cell_center_rel - scene.brush_sphere.xyz;
         if (dot(dv, dv) <= r * r) {
             vec3 fv = fract(v_local_vox.xyz);

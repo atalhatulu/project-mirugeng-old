@@ -16,7 +16,7 @@ use glam::Vec3;
 use mirugeng_render::flora::{FloraMeshRange, FloraVertex, TREE_ATLAS_SLOTS, TREE_LOD_COUNT};
 
 pub const SPACE_TREE_VARIANTS: usize = 10;
-const LOD_VOXEL_M: [f32; TREE_LOD_COUNT] = [0.125, 0.30, 0.65];
+const LOD_VOXEL_M: [f32; TREE_LOD_COUNT] = [0.0625, 0.25, 0.625];
 
 const VOX_AIR: u8 = 0;
 const VOX_OAK_WOOD: u8 = 1;

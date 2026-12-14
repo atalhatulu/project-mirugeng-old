@@ -80,9 +80,10 @@ impl MirugengApp {
                     let step_snd = if cur_in_water {
                         crate::audio::SoundId::FootstepWater
                     } else {
-                        let fx = (self.player.feet_pos.x / 0.125).floor() as i32;
-                        let fy = ((self.player.feet_pos.y - 0.18) / 0.125).floor() as i32;
-                        let fz = (self.player.feet_pos.z / 0.125).floor() as i32;
+                        let vox_d = mirugeng_voxel::MICRO_VOXEL_M as f64;
+                        let fx = (self.player.feet_pos.x / vox_d).floor() as i32;
+                        let fy = ((self.player.feet_pos.y - 0.18) / vox_d).floor() as i32;
+                        let fz = (self.player.feet_pos.z / vox_d).floor() as i32;
                         match self.world.get_voxel(fx, fy, fz) {
                             mirugeng_voxel::material::STONE
                             | mirugeng_voxel::material::MOSS_STONE
@@ -285,7 +286,7 @@ impl MirugengApp {
                     }
                     probe_y += 0.25;
                 }
-                surf_y = probe_y + 0.125;
+                surf_y = probe_y + mirugeng_voxel::MICRO_VOXEL_M;
             }
             -(surf_y - eye.y).max(0.0) - 1.0
         } else {
