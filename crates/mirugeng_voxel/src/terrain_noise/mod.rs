@@ -984,38 +984,34 @@ fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
         land_h += cliff_strength * coast_rim * (12.0 + crag_cl * 11.0);
     }
 
-    // 3. Seed'e özel konumlu ridged + Worley + katmanlı taşlık dağ kütlesi
-    let m_warp_x = (fbm2(wx * 0.0032, wz * 0.0032, seed ^ 0xD461, 2) - 0.5) * 120.0;
-    let m_warp_z = (fbm2(wx * 0.0032 + 9.3, wz * 0.0032 - 4.7, seed ^ 0xD462, 2) - 0.5) * 120.0;
+    // 3. Tek parça, kesintisiz Alp zirve sırtları (TerraForged tarzı alan-bükümlü Ridged Multifractal — 0 yumurta kartonu!)
+    let m_warp_x = (fbm2(wx * 0.0024, wz * 0.0024, seed ^ 0xD461, 2) - 0.5) * 145.0;
+    let m_warp_z = (fbm2(wx * 0.0024 + 9.3, wz * 0.0024 - 4.7, seed ^ 0xD462, 2) - 0.5) * 145.0;
     let mx = lx + m_warp_x;
     let mz = lz + m_warp_z;
 
-    let d_main = (((mx - bp.mtn_main.0) * 0.82).powi(2) + ((mz - bp.mtn_main.1) * 1.08).powi(2)).sqrt();
-    let d_sub1 = (((mx - bp.mtn_sub1.0) * 0.94).powi(2) + ((mz - bp.mtn_sub1.1) * 1.12).powi(2)).sqrt();
-    let d_sub2 = (((mx - bp.mtn_sub2.0) * 1.02).powi(2) + ((mz - bp.mtn_sub2.1) * 0.96).powi(2)).sqrt();
-    let mtn_env = (smoothstep_f32(bp.mtn_main.2, 48.0, d_main) * bp.mtn_main.3)
-        .max(smoothstep_f32(bp.mtn_sub1.2, 40.0, d_sub1) * bp.mtn_sub1.3)
-        .max(smoothstep_f32(bp.mtn_sub2.2, 44.0, d_sub2) * bp.mtn_sub2.3)
-        .min(1.18)
-        * smoothstep_f32(0.05, 0.34, signed_land);
+    let d_main = (((mx - bp.mtn_main.0) * 0.80).powi(2) + ((mz - bp.mtn_main.1) * 1.12).powi(2)).sqrt();
+    let d_sub1 = (((mx - bp.mtn_sub1.0) * 0.92).powi(2) + ((mz - bp.mtn_sub1.1) * 1.15).powi(2)).sqrt();
+    let d_sub2 = (((mx - bp.mtn_sub2.0) * 1.04).powi(2) + ((mz - bp.mtn_sub2.1) * 0.94).powi(2)).sqrt();
+    let mtn_env = (smoothstep_f32(bp.mtn_main.2, 28.0, d_main) * bp.mtn_main.3)
+        .max(smoothstep_f32(bp.mtn_sub1.2, 24.0, d_sub1) * bp.mtn_sub1.3)
+        .max(smoothstep_f32(bp.mtn_sub2.2, 26.0, d_sub2) * bp.mtn_sub2.3)
+        .min(1.20)
+        * smoothstep_f32(0.06, 0.36, signed_land);
 
     if mtn_env > 0.002 {
-        let ridge_macro = ridged_fbm2(wx * 0.0042 + 2.3, wz * 0.0042 - 4.1, seed ^ 0xA1D9, 3);
-        let ridge_fine = ridged_fbm2(wx * 0.015 - 6.1, wz * 0.015 + 1.9, seed ^ 0xA1DA, 2);
-        let (f1_big, edge_big, rnd_big) = worley_crag_2d(wx, wz, 26.0, seed ^ 0xA0C1);
-        let (f1_med, edge_med, rnd_med) = worley_crag_2d(wx, wz, 10.5, seed ^ 0xA0C2);
+        // Geniş 400 m ana Alp sırt hatları + 170 m yan buzul vadileri/olukları (hücresel tümsek yok!)
+        let rw_x = wx + m_warp_x * 0.45;
+        let rw_z = wz + m_warp_z * 0.45;
+        let ridge_macro = ridged_fbm2(rw_x * 0.0024 + 2.3, rw_z * 0.0024 - 4.1, seed ^ 0xA1D9, 4);
+        let ridge_spur = ridged_fbm2(rw_x * 0.0058 - 6.1, rw_z * 0.0058 + 1.9, seed ^ 0xA1DA, 3);
+        let rock_chisel = (fbm2(wx * 0.020 + 1.7, wz * 0.020 - 3.3, seed ^ 0xA1DB, 2) - 0.5) * 4.5;
 
-        let tower_big = smoothstep_f32(0.88, 0.16, f1_big) * (0.48 + 0.52 * rnd_big);
-        let tower_med = smoothstep_f32(0.82, 0.18, f1_med) * (0.40 + 0.60 * rnd_med);
-        let crevice = smoothstep_f32(0.13, 0.0, edge_big) * 0.70
-            + smoothstep_f32(0.10, 0.0, edge_med) * 0.30;
-
-        let raw_profile =
-            (mtn_env * (0.56 + 0.44 * ridge_macro) + mtn_env * tower_big * 0.36).clamp(0.0, 1.38);
-        let tiered = raw_profile * 0.60 + smooth_terrace(raw_profile, 6.0, 0.20) * 0.40;
-
-        let mtn_lift = (tiered * 92.0
-            + mtn_env * (ridge_fine * 18.0 + tower_big * 28.0 + tower_med * 13.0 - crevice * 11.0))
+        // Piramidal Alp yükselişi: tabandan yumuşak başlar, yukarıda keskin sırt ve zirveye uzanır
+        let peak_curve = mtn_env.powf(1.38);
+        let spine = 0.42 + 0.58 * ridge_macro;
+        let spurs = ridge_spur.powf(1.25) * 26.0 * mtn_env;
+        let mtn_lift = (peak_curve * spine * 138.0 + spurs + rock_chisel * peak_curve)
             .max(0.0)
             * cfg.mountain_scale();
         land_h += mtn_lift;

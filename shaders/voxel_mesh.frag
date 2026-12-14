@@ -1264,23 +1264,23 @@ void main() {
             : 1.0 - 0.5 * b_dy;
         valley_optical = fog_dist * (base_sigma * 0.62) * exp(-H_FALLOFF * cam_h) * clamp(height_integral, 0.0, 2.4);
 
-        // Sabah / akşam + alçak vadi tabanlarına yerleşen canlı adaptif pus katmanı
-        if (dist > 140.0) {
-            float mist_boost = 1.0 + twilight_mist * 0.45 + scene.weather_params.x * 0.68 + scene.weather_params.y * 0.78;
-            const float MIST_H_FALLOFF = 0.0160;
+        // TerraForged tarzı alçak vadi tabanlarına yerleşen ışıklı pus + uzak dağ hava perspektifi
+        if (dist > 95.0) {
+            float mist_boost = 1.15 + twilight_mist * 0.55 + scene.weather_params.x * 0.68 + scene.weather_params.y * 0.78;
+            const float MIST_H_FALLOFF = 0.0185;
             float mist_b_dy = MIST_H_FALLOFF * dy;
             float mist_integral = (abs(mist_b_dy) > 0.001)
                 ? (1.0 - exp(-mist_b_dy)) / mist_b_dy
                 : 1.0 - 0.5 * mist_b_dy;
             vec2 mist_drift = vec2(time * 0.022, -time * 0.014);
-            float mist_wisp = 0.70
-                + 0.36 * noise2(v_world_pos.xz * 0.0085 + mist_drift)
+            float mist_wisp = 0.68
+                + 0.40 * noise2(v_world_pos.xz * 0.0085 + mist_drift)
                 + 0.24 * noise2(v_world_pos.xz * 0.024 - mist_drift * 1.6);
             float user_fog_scale = clamp(base_sigma / 0.00045, 0.0, 4.5);
-            float ground_haze_sigma = 0.00038 * user_fog_scale * mist_boost * mist_wisp * exp(-max(cam_pos.y - 64.0, 0.0) * 0.0045);
-            valley_mist_opt = (dist - 140.0)
+            float ground_haze_sigma = 0.00058 * user_fog_scale * mist_boost * mist_wisp * exp(-max(cam_pos.y - 64.0, 0.0) * 0.0032);
+            valley_mist_opt = (dist - 95.0)
                 * ground_haze_sigma
-                * exp(-MIST_H_FALLOFF * cam_h) * clamp(mist_integral, 0.0, 1.50);
+                * exp(-MIST_H_FALLOFF * cam_h) * clamp(mist_integral, 0.0, 1.65);
         }
 
         float strato_thin = exp(-max(cam_pos.y - 1400.0, 0.0) / 7500.0);
@@ -1353,14 +1353,14 @@ void main() {
         float mie_forward = clamp(pow(max(dot(rd_sky, light_dir), 0.0), 5.0) * 0.65 + hg_mie * 0.16, 0.0, 1.0);
         float sun_scatter = mie_forward * air_scatter_gate;
 
-        vec3 alpine_cool = mix(vec3(0.008, 0.015, 0.036), vec3(0.56, 0.68, 0.84), day_t);
-        vec3 mist_sun_tint = mix(vec3(0.68, 0.76, 0.88), vec3(1.00, 0.76, 0.56), twilight_mist * smoothstep(-0.3, 0.8, sdot_sky_raw));
+        vec3 alpine_cool = mix(vec3(0.008, 0.015, 0.036), vec3(0.42, 0.58, 0.84), day_t);
+        vec3 mist_sun_tint = mix(vec3(0.76, 0.82, 0.90), vec3(1.04, 0.84, 0.62), (0.35 + 0.65 * twilight_mist) * smoothstep(-0.25, 0.85, sdot_sky_raw));
         vec3 valley_mist_col = mix(vec3(0.010, 0.018, 0.040), mist_sun_tint, day_t);
         vec3 scatter_col = is_day
-            ? mix(vec3(1.00, 0.84, 0.60), vec3(1.06, 0.54, 0.22), sunset_t) * mix(0.55, 1.15, clamp(sun_trans.r * 1.4, 0.0, 1.0))
+            ? mix(vec3(1.08, 0.92, 0.68), vec3(1.12, 0.58, 0.24), sunset_t) * mix(0.60, 1.22, clamp(sun_trans.r * 1.4, 0.0, 1.0))
             : vec3(0.14, 0.22, 0.44);
         float valley_ratio = clamp((valley_optical + valley_mist_opt) / max(total_optical, 0.0001), 0.0, 1.0);
-        vec3 base_fog_col = mix(mix(fog_lin, alpine_cool, 0.34), valley_mist_col, valley_ratio * (0.38 + 0.24 * twilight_mist));
+        vec3 base_fog_col = mix(mix(fog_lin, alpine_cool, 0.50), valley_mist_col, valley_ratio * (0.48 + 0.26 * twilight_mist));
         if (precip_overcast > 0.01) {
             vec3 storm_fog_col = mix(vec3(0.022, 0.028, 0.042), vec3(0.26, 0.29, 0.34), day_t);
             base_fog_col = mix(base_fog_col, storm_fog_col, precip_overcast * 0.55);
@@ -1371,7 +1371,7 @@ void main() {
         fog_col = mix(
             base_fog_col,
             scatter_col,
-            sun_scatter * (is_day ? 0.42 : 0.14) * (1.0 - precip_overcast * 0.45)
+            sun_scatter * (is_day ? 0.58 : 0.14) * (1.0 - precip_overcast * 0.45)
         );
         float far_sky_blend = smoothstep(hor_end * 0.38, hor_end * 0.90, horiz_d) * low_alt_hor_mask;
         fog_col = mix(fog_col, sky_exact, max(hor_fade, far_sky_blend));

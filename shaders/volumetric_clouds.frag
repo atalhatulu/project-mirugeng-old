@@ -304,19 +304,20 @@ void main() {
     float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
     float lightning = scene.wind_params.w;
 
+    // TerraForged tarzı parlak gümüş-beyaz güneş kenarlı, derin serin Alp mavi-gri gölgeli bulutlar
     vec3 sun_warm = mix(
         vec3(0.032, 0.052, 0.115),
-        mix(vec3(1.12, 0.96, 0.80), vec3(1.22, 0.52, 0.20), sunset_t),
+        mix(vec3(1.36, 1.22, 1.06), vec3(1.32, 0.58, 0.24), sunset_t),
         day_t
-    ) * (1.0 - overcast * 0.52);
+    ) * (1.0 - overcast * 0.50);
     vec3 sky_top = mix(
         vec3(0.008, 0.014, 0.036),
-        mix(vec3(0.76, 0.84, 0.94), vec3(0.82, 0.52, 0.48), sunset_t),
+        mix(vec3(0.78, 0.88, 0.98), vec3(0.84, 0.54, 0.50), sunset_t),
         day_t
     );
     vec3 shadow_cool = mix(
         vec3(0.0025, 0.0045, 0.014),
-        mix(vec3(0.22, 0.28, 0.44), vec3(0.20, 0.15, 0.28), sunset_t),
+        mix(vec3(0.24, 0.34, 0.54), vec3(0.22, 0.17, 0.32), sunset_t),
         day_t
     );
     sky_top = mix(sky_top, shadow_cool * 0.80, overcast * 0.56);
@@ -514,7 +515,7 @@ void main() {
                     float light_energy = max(beer * mix(0.45, 1.48, powder) * mix(0.55, 1.25, sun_face), 0.05);
 
                     float h_frac = clamp((pos.y - min_y) / max(max_y - min_y, 1.0), 0.0, 1.0);
-                    vec3 direct = sun_warm * (0.75 + 1.85 * cloud_phase) * light_energy;
+                    vec3 direct = sun_warm * (0.88 + 2.35 * cloud_phase) * light_energy;
                     vec3 anvil_base = mix(shadow_cool * 0.22, shadow_cool * 0.36, h_frac);
                     vec3 sky_lit = mix(shadow_cool * 0.52, sky_top * 0.96, pow(h_frac, 0.72));
                     float amb_lit = mix(0.28, 1.0, clamp(light_energy * 1.15, 0.0, 1.0));
