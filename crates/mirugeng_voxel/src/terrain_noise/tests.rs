@@ -1,7 +1,26 @@
     use super::*;
+    use std::sync::Mutex;
+
+    static TEST_CFG_LOCK: Mutex<()> = Mutex::new(());
+
+    fn with_cfg<F: FnOnce()>(cfg: WorldGenConfig, f: F) {
+        let _guard = TEST_CFG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = active_world_gen_config();
+        set_active_world_gen_config(cfg);
+        f();
+        set_active_world_gen_config(prev);
+    }
+
+    const PLANET_CFG: WorldGenConfig = WorldGenConfig {
+        size_idx: 4,
+        sea_idx: 1,
+        biome_idx: 0,
+        mountain_idx: 1,
+    };
 
     #[test]
     fn test_high_mountain_lake_or_stream_deterministic() {
+        with_cfg(PLANET_CFG, || {
         let seed = 421_337u64;
         let cell = 440.0f32;
         let mut found_lake: Option<(f32, f32, f32, f32)> = None;
@@ -45,10 +64,12 @@
             lwy,
             "sample_local_water_y_m deterministik olmali"
         );
+        });
     }
 
     #[test]
     fn test_high_valley_water_never_leaks_on_steep_slopes() {
+        with_cfg(PLANET_CFG, || {
         let seeds = [421_337u64, 2212u64, 42u64];
         let mut checked_high_stream_water = 0usize;
         let mut checked_steep_slopes = 0usize;
@@ -137,10 +158,12 @@
         );
         // Dar yuksek vadi dereleri seyrek olsa da testte en az birinin veya tumunun guvenli oldugu gorulur
         let _ = checked_high_stream_water;
+        });
     }
 
     #[test]
     fn test_mountain_lake_only_in_flat_basins() {
+        with_cfg(PLANET_CFG, || {
         let seed = 421_337u64;
         let cell = 440.0f32;
         let mut verified_lakes = 0usize;
@@ -205,4 +228,62 @@
             verified_lakes > 0,
             "En az bir duz havza dag golu dogrulanmali"
         );
+        });
+    }
+
+    #[test]
+    fn test_island_1km_bounds_crag_mountain_and_single_biome() {
+        with_cfg(WorldGenConfig::default(), || {
+        assert!(active_world_gen_config().is_island_mode());
+
+        let seed = 421337u64;
+        // 1. Adanın içi kara olmalı
+        let center_h = sample_landscape_height_m(0.0, 120.0, seed);
+        assert!(
+            center_h > LANDSCAPE_WATER_Y_M + 2.0,
+            "1 km ada güney/orta alanı su üstünde olmalı: h={center_h}"
+        );
+
+        // 2. Kuzey taşlık dağ kütlesi belirgin yükselmeli (>115 m)
+        let mut max_mtn = 0.0f32;
+        for iz in -220..=-80 {
+            if iz % 10 != 0 {
+                continue;
+            }
+            for ix in -80..=100 {
+                if ix % 10 != 0 {
+                    continue;
+                }
+                let h = sample_landscape_height_m(ix as f32, iz as f32, seed);
+                max_mtn = max_mtn.max(h);
+            }
+        }
+        assert!(
+            max_mtn > 115.0,
+            "1 km ada taşlık dağı 115 m üstüne çıkmalı: max_mtn={max_mtn}"
+        );
+
+        // 3. R = 620 m dışında her yönde tamamen açık deniz olmalı (h < 64 m)
+        for &(ox, oz) in &[
+            (620.0f32, 0.0f32),
+            (-620.0, 0.0),
+            (0.0, 620.0),
+            (0.0, -620.0),
+            (450.0, 450.0),
+            (-450.0, -450.0),
+        ] {
+            let h = sample_landscape_height_m(ox, oz, seed);
+            assert!(
+                h < LANDSCAPE_WATER_Y_M - 4.0,
+                "Ada sınırı dışında ({ox},{oz}) açık deniz olmalı: h={h}"
+            );
+        }
+
+        // 4. Tek biyom iklim kilidi: ılıman orman/çayır (ne kar ne çöl/volkan)
+        let (_lat, temp, moist, _) = sample_planet_climate(20.0, -140.0, max_mtn, seed);
+        assert!(
+            (0.45..=0.68).contains(&temp) && (0.40..=0.72).contains(&moist),
+            "Ada iklimi ılıman orman/çayır bandında kalmalı: temp={temp}, moist={moist}"
+        );
+        });
     }

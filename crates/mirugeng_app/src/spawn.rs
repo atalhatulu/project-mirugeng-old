@@ -92,6 +92,37 @@ pub fn find_scenic_spawn(seed: u64) -> (Vec3, Vec3) {
         let sy = sample_landscape_height_m(sx, sz, seed).max(LANDSCAPE_WATER_Y_M + 1.5) + 2.0;
         return (Vec3::new(sx, sy, sz), Vec3::new(-6.0, 64.0, -2.0));
     }
+    if mirugeng_voxel::active_world_gen_config().is_island_mode() {
+        // 1 km Ada modu: güney çayırında (z = 90..260) düz ve güvenli bir nokta seç, kuzeydeki taşlık dağa bak!
+        let mut best_score = f32::NEG_INFINITY;
+        let mut best_pos = Vec3::new(0.0, LANDSCAPE_WATER_Y_M + 12.0, 140.0);
+        for gz in 6..=17 {
+            for gx in -11..=11 {
+                let cx = gx as f32 * 14.0;
+                let cz = gz as f32 * 14.0;
+                let h = sample_landscape_height_m(cx, cz, seed);
+                if !(LANDSCAPE_WATER_Y_M + 3.5..=LANDSCAPE_WATER_Y_M + 26.0).contains(&h) {
+                    continue;
+                }
+                let hx1 = sample_landscape_height_m(cx + 2.5, cz, seed);
+                let hx0 = sample_landscape_height_m(cx - 2.5, cz, seed);
+                let hz1 = sample_landscape_height_m(cx, cz + 2.5, seed);
+                let hz0 = sample_landscape_height_m(cx, cz - 2.5, seed);
+                let slope = ((hx1 - hx0).abs() + (hz1 - hz0).abs()) / 5.0;
+                if slope > 0.45 {
+                    continue;
+                }
+                let score = 20.0 - slope * 35.0 - (cx.abs() * 0.04) - ((cz - 155.0).abs() * 0.05)
+                    + (h - LANDSCAPE_WATER_Y_M).min(14.0) * 0.4;
+                if score > best_score {
+                    best_score = score;
+                    best_pos = Vec3::new(cx, h + 1.6, cz);
+                }
+            }
+        }
+        let mtn_y = sample_landscape_height_m(20.0, -155.0, seed).max(LANDSCAPE_WATER_Y_M + 40.0);
+        return (best_pos, Vec3::new(20.0, mtn_y * 0.72, -155.0));
+    }
     let mut best_score = f32::NEG_INFINITY;
     let mut best_pos = Vec3::new(-8.0, LANDSCAPE_WATER_Y_M + 4.0, 8.0);
     let mut best_dir = Vec3::new(0.7, 0.0, -0.7).normalize();
@@ -232,9 +263,15 @@ pub fn find_random_planet_spawn(seed: u64) -> Vec3 {
 mod tests {
     use super::*;
     use mirugeng_voxel::DEFAULT_WORLD_SEED;
+    use std::sync::Mutex;
+
+    static SPAWN_CFG_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn test_find_scenic_spawn_is_above_water_and_surface() {
+        let _guard = SPAWN_CFG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = mirugeng_voxel::active_world_gen_config();
+        mirugeng_voxel::set_active_world_gen_config(mirugeng_voxel::WorldGenConfig::default());
         for seed in [DEFAULT_WORLD_SEED, 123_456_789, 987_654_321] {
             let (feet, target) = find_scenic_spawn(seed);
             let surf = sample_landscape_height_m(feet.x, feet.z, seed);
@@ -251,10 +288,19 @@ mod tests {
             );
             assert!((target - feet).length() > 10.0);
         }
+        mirugeng_voxel::set_active_world_gen_config(prev);
     }
 
     #[test]
     fn test_find_biome_teleport_target_finds_all_biomes_above_water() {
+        let _guard = SPAWN_CFG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = mirugeng_voxel::active_world_gen_config();
+        mirugeng_voxel::set_active_world_gen_config(mirugeng_voxel::WorldGenConfig {
+            size_idx: 4,
+            sea_idx: 1,
+            biome_idx: 0,
+            mountain_idx: 1,
+        });
         let origin = Vec3::new(0.0, LANDSCAPE_WATER_Y_M + 10.0, 0.0);
         for &(biome, label) in &DISCOVERY_TARGETS {
             let pos = find_biome_teleport_target(origin, DEFAULT_WORLD_SEED, biome)
@@ -267,5 +313,6 @@ mod tests {
             );
             assert!(pos.y >= surf + 0.5, "{label} buried: {} < {}", pos.y, surf);
         }
+        mirugeng_voxel::set_active_world_gen_config(prev);
     }
 }

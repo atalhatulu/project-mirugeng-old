@@ -346,7 +346,23 @@ pub fn generate_landscape_chunk_ex(
                             } else {
                                 material::WET_GRAVEL
                             }
-                        } else if slope > 1.48 || surf_h > 440.0 || depth > surf_thick.max(2.0) {
+                        } else if slope
+                            > if crate::terrain_noise::active_world_gen_config().is_island_mode() {
+                                0.82
+                            } else {
+                                1.48
+                            }
+                            || surf_h
+                                > if crate::terrain_noise::active_world_gen_config().is_island_mode()
+                                {
+                                    104.0
+                                } else {
+                                    440.0
+                                }
+                            || depth > surf_thick.max(2.0)
+                        {
+                            let is_island =
+                                crate::terrain_noise::active_world_gen_config().is_island_mode();
                             let strata = (wy * 0.18 + (wx + wz) * 0.012).sin();
                             if biome_c == BiomeId::Badlands && surf_h < 420.0 && depth < 24.0 {
                                 let band = (wy * 0.36 + (wx * 0.014 + wz * 0.014).sin() * 1.1).sin()
@@ -359,7 +375,12 @@ pub fn generate_landscape_chunk_ex(
                                 }
                             } else if biome_c == BiomeId::Desert && surf_h < 340.0 && depth < 16.0 {
                                 material::RED_SANDSTONE
-                            } else if wy < 46.0 || (surf_h > 400.0 && strata > 0.25) {
+                            } else if wy < 46.0
+                                || (surf_h > 400.0 && strata > 0.25)
+                                || (is_island
+                                    && (surf_h > 112.0 || slope > 1.35)
+                                    && strata > 0.05)
+                            {
                                 material::BASALT
                             } else if matches!(
                                 biome_c,

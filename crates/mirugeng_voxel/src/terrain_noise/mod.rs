@@ -24,9 +24,9 @@ pub struct WorldGenConfig {
 impl Default for WorldGenConfig {
     fn default() -> Self {
         Self {
-            size_idx: 4,     // SINIRSIZ
+            size_idx: 0,     // 1 KM ADA (R=500 m, varsayılan odaklı oyun alanı)
             sea_idx: 1,      // DENGELI
-            biome_idx: 0,    // TUM BIYOMLAR
+            biome_idx: 1,    // ORMAN (Tek biyom: yeşil çayır + orman + taşlık dağ)
             mountain_idx: 1, // NORMAL
         }
     }
@@ -38,9 +38,15 @@ impl WorldGenConfig {
     pub const BIOME_COUNT: u8 = 5;
     pub const MOUNTAIN_COUNT: u8 = 3;
 
+    /// `size_idx == 0` seçiliyse tam 1 km çapında (`R = 500 m`) denizle çevrili tek biyomlu ada modu aktiftir.
+    #[inline]
+    pub const fn is_island_mode(self) -> bool {
+        self.size_idx == 0
+    }
+
     #[inline]
     pub const fn is_default(self) -> bool {
-        self.size_idx == 4 && self.sea_idx == 1 && self.biome_idx == 0 && self.mountain_idx == 1
+        self.size_idx == 0 && self.sea_idx == 1 && self.biome_idx == 1 && self.mountain_idx == 1
     }
 
     #[inline]
@@ -61,14 +67,14 @@ impl WorldGenConfig {
         }
     }
 
-    /// Seçili gezegen yarıçapı (metre): en az `100 km` -> `100 / 250 / 500 / 1000 / 1737.4 km`.
+    /// Seçili gezegen yarıçapı (metre): ada modunda düz doğal ufuk için standart Ay yarıçapı kullanılır.
     #[inline]
     pub const fn planet_radius_m(self) -> f32 {
         match self.size_idx {
-            0 => 100_000.0,   // R = 100 km
-            1 => 250_000.0,   // R = 250 km
-            2 => 500_000.0,   // R = 500 km
-            3 => 1_000_000.0, // R = 1,000 km
+            0 => crate::planet_sim::PLANET_RADIUS_M, // 1 KM ADA (düzgün ufuk eğriliği)
+            1 => 250_000.0,                          // R = 250 km
+            2 => 500_000.0,                          // R = 500 km
+            3 => 1_000_000.0,                        // R = 1,000 km
             _ => crate::planet_sim::PLANET_RADIUS_M, // R = 1,737.4 km (Ay)
         }
     }
@@ -101,7 +107,7 @@ impl WorldGenConfig {
     #[inline]
     pub const fn size_label(self) -> &'static str {
         match self.size_idx {
-            0 => "R=100 KM (KUCUK)",
+            0 => "1 KM ADA (R=500M)",
             1 => "R=250 KM (ORTA)",
             2 => "R=500 KM (GENIS)",
             3 => "R=1000 KM (DEV)",
@@ -141,9 +147,9 @@ impl WorldGenConfig {
 }
 
 static ACTIVE_WORLD_GEN_CONFIG: AtomicU64 = AtomicU64::new(WorldGenConfig {
-    size_idx: 4,
+    size_idx: 0,
     sea_idx: 1,
-    biome_idx: 0,
+    biome_idx: 1,
     mountain_idx: 1,
 }
 .pack());
@@ -347,8 +353,14 @@ pub fn sample_planet_climate(wx: f32, wz: f32, h_m: f32, seed: u64) -> (f32, f32
         let temp = (0.76 - alt_above / 2600.0).clamp(0.0, 1.0);
         return (0.20, temp, 0.55, 0.20);
     }
-    let s = sample_planet_atlas_fast(wx, wz, seed);
     let cfg = active_world_gen_config();
+    if cfg.is_island_mode() {
+        // Tek biyomlu 1 km ada: ılıman yeşil çayır + orman kuşağı (çöl/volkan/tundra yok)
+        let m_var = fbm2(wx * 0.0045 + 3.1, wz * 0.0045 - 2.7, seed ^ 0x151A, 2);
+        let moisture = (0.46 + m_var * 0.20).clamp(0.42, 0.68);
+        return (0.34, 0.56, moisture, 0.34);
+    }
+    let s = sample_planet_atlas_fast(wx, wz, seed);
     let planet_r = cfg.planet_radius_m();
     let eq_z = cfg.planet_equator_z_m();
     let raw_lat = ((eq_z - wz) / planet_r).sin();
@@ -785,10 +797,142 @@ fn sample_mountain_lake_at(wx: f32, wz: f32, seed: u64) -> Option<(f32, f32, f32
     Some((lake_y, r_norm, (lake_depth * bed_var).clamp(1.8, 18.5)))
 }
 
+/// 2B Worley hücresel kaya çıkıntısı üreteci: `(f1, f2 - f1, cell_rnd)`.
+/// Düz Perlin konisi yerine üst üste binmiş, girintili çıkıntılı, kümeli taşlık dağ kütleleri üretir.
+#[inline]
+fn worley_crag_2d(wx: f32, wz: f32, cell_m: f32, seed: u64) -> (f32, f32, f32) {
+    let px = wx / cell_m;
+    let pz = wz / cell_m;
+    let cx = px.floor() as i32;
+    let cz = pz.floor() as i32;
+    let mut f1 = 1e9f32;
+    let mut f2 = 1e9f32;
+    let mut best_rnd = 0.5f32;
+    for dz in -1..=1 {
+        for dx in -1..=1 {
+            let nx = cx + dx;
+            let nz = cz + dz;
+            let jx = 0.16 + 0.68 * hash2_seed(nx, nz, seed ^ 0xC4A9_0001);
+            let jz = 0.16 + 0.68 * hash2_seed(nx, nz, seed ^ 0xC4A9_0002);
+            let rx = (nx as f32 + jx) - px;
+            let rz = (nz as f32 + jz) - pz;
+            let d = (rx * rx + rz * rz).sqrt();
+            if d < f1 {
+                f2 = f1;
+                f1 = d;
+                best_rnd = hash2_seed(nx, nz, seed ^ 0xC4A9_0003);
+            } else if d < f2 {
+                f2 = d;
+            }
+        }
+    }
+    (f1, (f2 - f1).max(0.0), best_rnd)
+}
+
+/// Tam 1 km çapında (`R = 500 m`) denizle çevrili tek biyomlu ada üreteci:
+/// - Dışı sakin açık turkuaz deniz (`y = 48..54 m`, su = `64 m`)
+/// - Güney/orta bölümde yemyeşil çayır, orman tepeleri ve kıvrımlı berrak dere
+/// - Kuzey-merkez sırtta üst üste binmiş çıkıntılı, kümeli, basamaklı taşlık dağ kütlesi (`y = 145..185 m`)
+#[inline]
+fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
+    let cfg = active_world_gen_config();
+    let r = (wx * wx + wz * wz).sqrt();
+
+    // Hızlı çıkış: adanın dışındaki açık okyanus (sıfır ağır gürültü)
+    if r > 590.0 {
+        let deep_n = vnoise2(wx * 0.012, wz * 0.012, seed ^ 0x0CEA);
+        return (47.5 + deep_n * 3.5, 0.0, LANDSCAPE_WATER_Y_M);
+    }
+
+    // 1. Organik kıyı şeridi (koylar ve burunlar, ortalama yarıçap ~485 m -> ~1 km çap)
+    let coast_n = fbm2(wx * 0.0029 + 4.2, wz * 0.0029 - 6.1, seed ^ 0xA1D4, 3);
+    let coast_r = 468.0 + (coast_n - 0.5) * 108.0;
+    let island_mask = smoothstep_f32(coast_r + 44.0, coast_r - 52.0, r);
+    let inner_mask = smoothstep_f32(coast_r - 12.0, coast_r - 120.0, r);
+
+    // 2. Taban çayır & orman vadisi + kıyı kayalık tepeleri
+    let rolling = fbm2(wx * 0.0052 + 1.7, wz * 0.0052 - 3.3, seed ^ 0x1510, 3);
+    let detail = fbm2(wx * 0.016 - 5.4, wz * 0.016 + 2.8, seed ^ 0x1511, 2);
+    let sea_floor = 48.0 + detail * 4.5;
+    let mut land_h = 66.2 + rolling * 16.5 + detail * 6.5 + inner_mask * 5.0;
+
+    // Doğu ve batı burunlarında hafif kayalık kıyı tepeleri
+    let d_west = ((wx + 265.0).powi(2) + (wz - 25.0).powi(2)).sqrt();
+    let d_east = ((wx - 255.0).powi(2) + (wz - 65.0).powi(2)).sqrt();
+    let coastal_hill = smoothstep_f32(145.0, 20.0, d_west) * 19.0
+        + smoothstep_f32(135.0, 20.0, d_east) * 17.0;
+    if coastal_hill > 0.1 {
+        let (f1_c, _, rnd_c) = worley_crag_2d(wx, wz, 16.0, seed ^ 0xC0A5);
+        let crag_c = smoothstep_f32(0.85, 0.22, f1_c) * (0.60 + 0.40 * rnd_c);
+        land_h += coastal_hill * (0.55 + 0.55 * crag_c);
+    }
+
+    // 3. Kuzey-merkez taşlık/kümeli dağ kütlesi (düz yükselme yok: Worley kaya kuleleri + basamaklı yarıklar)
+    let m_warp_x = (fbm2(wx * 0.006, wz * 0.006, seed ^ 0xD461, 2) - 0.5) * 62.0;
+    let m_warp_z = (fbm2(wx * 0.006 + 9.3, wz * 0.006 - 4.7, seed ^ 0xD462, 2) - 0.5) * 62.0;
+    let mx = wx + m_warp_x;
+    let mz = wz + m_warp_z;
+    let d_main = ((mx - 20.0).powi(2) * 0.78 + (mz + 155.0).powi(2) * 1.15).sqrt();
+    let d_shoulder = ((mx + 125.0).powi(2) + (mz + 110.0).powi(2)).sqrt();
+    let mtn_env = (smoothstep_f32(235.0, 28.0, d_main)
+        .max(smoothstep_f32(145.0, 22.0, d_shoulder) * 0.68))
+        * smoothstep_f32(coast_r - 10.0, coast_r - 95.0, r);
+
+    if mtn_env > 0.002 {
+        let (f1_big, edge_big, rnd_big) = worley_crag_2d(wx, wz, 22.0, seed ^ 0xA0C1);
+        let (f1_med, edge_med, rnd_med) = worley_crag_2d(wx, wz, 9.5, seed ^ 0xA0C2);
+
+        // Üstü hafif yassılaşmış, dik kenarlı bağımsız kaya kuleleri/kütleleri
+        let tower_big = smoothstep_f32(0.90, 0.16, f1_big) * (0.48 + 0.52 * rnd_big);
+        let tower_med = smoothstep_f32(0.84, 0.18, f1_med) * (0.42 + 0.58 * rnd_med);
+        let crevice = smoothstep_f32(0.14, 0.0, edge_big) * 0.72
+            + smoothstep_f32(0.11, 0.0, edge_med) * 0.28;
+
+        // Kademeli taşlık teraslama (basamaklı kaya çıkıntısı hissi)
+        let raw_profile = (mtn_env * 0.68 + mtn_env * tower_big * 0.52).clamp(0.0, 1.35);
+        let stepped = (raw_profile * 5.0).floor() / 5.0;
+        let tiered = raw_profile * 0.58 + stepped * 0.42;
+
+        let mtn_lift = (tiered * 72.0 + mtn_env * (tower_big * 32.0 + tower_med * 15.0 - crevice * 11.0))
+            .max(0.0)
+            * cfg.mountain_scale();
+        land_h += mtn_lift;
+    }
+
+    let mut h = sea_floor * (1.0 - island_mask) + land_h * island_mask;
+
+    // 4. Dağ eteğinden güney-batı koyuna inen tek kıvrımlı berrak dere
+    let mut river_factor = 0.0f32;
+    if wz > -75.0 && island_mask > 0.08 && mtn_env < 0.22 {
+        let phase = (seed & 0xFF) as f32 * 0.024;
+        let stream_cx = -32.0
+            + (wz * 0.0105 + phase).sin() * 68.0
+            + (fbm2(wx * 0.008, wz * 0.008, seed ^ 0x57AE, 2) - 0.5) * 34.0;
+        let dist_s = (wx - stream_cx).abs();
+        let half_w = 10.5 + smoothstep_f32(120.0, 380.0, wz) * 9.0;
+        if dist_s < half_w * 1.45 {
+            let carve = smoothstep_f32(half_w * 1.45, half_w * 0.25, dist_s)
+                * smoothstep_f32(-75.0, 10.0, wz)
+                * smoothstep_f32(0.22, 0.05, mtn_env);
+            let bed = 60.2 + detail * 1.6;
+            h = h * (1.0 - carve) + bed * carve;
+            river_factor = carve.clamp(0.0, 1.0);
+        }
+    }
+
+    let sea_off = cfg.terrain_sea_offset_m();
+    h += sea_off;
+
+    (h.clamp(4.0, LANDSCAPE_WATER_Y_M + 220.0), river_factor, LANDSCAPE_WATER_Y_M)
+}
+
 /// Arazi yüksekliği (m), nehir kanalı faktörü (`0.0..1.0`) ve yerel su seviyesi (`64..240 m`) döndürür.
 pub(crate) fn sample_landscape_full_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
     if is_water_test_scene(seed) {
         return sample_water_test_scene_m(wx, wz);
+    }
+    if active_world_gen_config().is_island_mode() {
+        return sample_island_1km_m(wx, wz, seed);
     }
     let (mut h, h_macro, s, land_mask, rolling, erosion) =
         sample_unmodified_terrain_m(wx, wz, seed, true);
