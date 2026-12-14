@@ -199,7 +199,7 @@ vec3 compute_rayleigh_mie_sky(
     float phase_R = 0.059683 * (1.0 + mu * mu);
     float g2 = G_MIE * G_MIE;
     float phase_M = (1.0 - g2) / (4.0 * 3.14159265 * pow(max(1.0 + g2 - 2.0 * G_MIE * mu, 0.001), 1.5));
-    phase_M = min(phase_M, 2.4);
+    phase_M = min(phase_M, 0.95);
 
     vec3 scatter_coeff = (TAU_R * phase_R + vec3(TAU_M * phase_M)) / ext_total;
     vec3 single_scatter = 20.0 * T_sun * (1.0 - T_view) * scatter_coeff;
@@ -295,18 +295,20 @@ void main() {
             col += (stars + milky_way) * star_vis;
         }
 
-        // Güneş diski + korona (lineer HDR: disk ~10.0 -> Bloom tetikler!)
+        // Net, okunaklı Güneş diski + sıkı altın korona (30° beyaz patlama yapmadan belirgin güneş!)
         float sun_vis = smoothstep(-0.08, 0.04, sun_dir.y) * smoothstep(-0.02, 0.02, rd.y);
         if (sun_vis > 0.001) {
             float sdot = max(dot(rd, sun_dir), 0.0);
             float halo_att = mix(1.0, 0.18, precip_overcast);
-            float disk_att = mix(1.0, 0.04, smoothstep(0.12, 0.88, precip_overcast));
-            vec3 sun_halo = mix(vec3(1.0, 0.76, 0.44), vec3(1.0, 0.40, 0.14), sunset_t);
-            col += sun_halo * pow(sdot, 6.0) * 0.42 * sun_vis * halo_att;
-            col += vec3(1.0, 0.86, 0.62) * pow(sdot, 48.0) * 0.85 * sun_vis * disk_att;
-            float sun_disk = smoothstep(0.9990, 0.99945, sdot);
-            vec3 disk_col = mix(vec3(11.0, 10.2, 8.8), vec3(10.5, 5.2, 2.0), sunset_t);
-            col += disk_col * sun_disk * sun_vis * disk_att;
+            float disk_att = mix(1.0, 0.06, smoothstep(0.12, 0.88, precip_overcast));
+            vec3 sun_halo = mix(vec3(1.0, 0.78, 0.44), vec3(1.0, 0.42, 0.14), sunset_t);
+            col += sun_halo * pow(sdot, 12.0) * 0.16 * sun_vis * halo_att;
+            col += vec3(1.0, 0.86, 0.58) * pow(sdot, 96.0) * 0.36 * sun_vis * disk_att;
+            float sun_disk = smoothstep(0.9986, 0.99915, sdot);
+            float sun_core = smoothstep(0.9992, 0.99965, sdot);
+            vec3 limb_col = mix(vec3(4.8, 3.6, 1.9), vec3(5.6, 2.1, 0.65), sunset_t);
+            vec3 core_col = mix(vec3(7.5, 6.8, 5.2), vec3(7.2, 3.8, 1.4), sunset_t);
+            col += mix(limb_col, core_col, sun_core) * sun_disk * sun_vis * disk_att;
         }
 
         // Kraterli, kabartmalı & hâleli Ay diski (lineer HDR: disk ~2.2 -> yumuşak ay halesi)

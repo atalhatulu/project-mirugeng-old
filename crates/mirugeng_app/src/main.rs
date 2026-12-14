@@ -253,7 +253,7 @@ impl MirugengApp {
             forest_mist_mult: 1.0,
             chunk_drain_per_frame: 12,
             forward_shift_ratio: 0.0, // Simetrik kamera merkezi: saga sola donuste 0 chunk evict / 0 FPS dususu!
-            fps_cap: 0, // Sinirsiz (MAILBOX ile yirtilmasiz yuksek FPS)
+            fps_cap: 60, // Varsayilan 60 FPS kilidi (F6 ile 60 / 120 / MAX degistirilebilir)
             frozen_cull_vp: None,
             last_vp: Mat4::IDENTITY,
             menu_open: false,
