@@ -75,12 +75,12 @@ pub fn generate_island_trees(
         std::array::from_fn(|_| Vec::new());
     let bp = IslandBlueprint::from_seed(seed);
 
-    const CELL_M: f32 = 14.8;
-    const HALF_CELLS: i32 = 75;
+    const CELL_M: f32 = 9.2;
+    const HALF_CELLS: i32 = 122;
     // Yarıçap-tabanlı çarpışma ızgarası: komşu ağaçların taçları ve gövdeleri asla iç içe girmez!
-    const SPATIAL_CELL_M: f32 = 16.0;
+    const SPATIAL_CELL_M: f32 = 12.0;
     let mut placed_grid: std::collections::HashMap<(i32, i32), Vec<(f32, f32, f32)>> =
-        std::collections::HashMap::with_capacity(2048);
+        std::collections::HashMap::with_capacity(4096);
 
     let mut total_trees = 0usize;
     for gz in -HALF_CELLS..=HALF_CELLS {
@@ -119,23 +119,23 @@ pub fn generate_island_trees(
                 continue;
             }
 
-            // Doğal koru + çayır açıklığı (clearing) gürültüsü
-            let forest_n = fbm2(wx * 0.0040 + 4.3, wz * 0.0040 - 6.1, seed ^ 0xF0AE);
-            let grove_n = smooth_noise2(wx * 0.015 - 2.1, wz * 0.015 + 8.4, seed ^ 0x6A0E);
-            let density_v = forest_n * 0.72 + grove_n * 0.28;
+            // Doğal sık orman koruları + açık çayır boşlukları (her yerde tekdüze değil!)
+            let forest_n = fbm2(wx * 0.0036 + 4.3, wz * 0.0036 - 6.1, seed ^ 0xF0AE);
+            let grove_n = smooth_noise2(wx * 0.014 - 2.1, wz * 0.014 + 8.4, seed ^ 0x6A0E);
+            let density_v = forest_n * 0.76 + grove_n * 0.24;
 
             let (lx, lz) = bp.to_local(wx, wz);
             let d_lake = ((lx - bp.lake.0).powi(2) + (lz - bp.lake.1).powi(2)).sqrt();
             let near_lake = d_lake < bp.lake.2 + 52.0 && h < LANDSCAPE_WATER_Y_M + 7.5;
 
             let min_density = if near_lake {
-                0.36
+                0.42
             } else if h < LANDSCAPE_WATER_Y_M + 3.0 {
                 0.62
             } else if h > 118.0 {
-                0.44 + ((h - 118.0) / 52.0) * 0.30
+                0.46 + ((h - 118.0) / 52.0) * 0.30
             } else {
-                0.45
+                0.49
             };
             if density_v < min_density {
                 continue;
