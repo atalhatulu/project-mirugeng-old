@@ -6,10 +6,10 @@
 
 use bytemuck::{Pod, Zeroable};
 
-/// Tek büyük `GpuOnly` Vertex Mega-Buffer kapasitesi: 48M köşe × 8 B = 384 MB saf VRAM.
-pub(super) const ARENA_VERTEX_CAP: u32 = 48 * 1024 * 1024;
-/// Tek büyük `GpuOnly` Index Mega-Buffer kapasitesi: 72M indeks × 4 B = 288 MB saf VRAM.
-pub(super) const ARENA_INDEX_CAP: u32 = 72 * 1024 * 1024;
+/// Tek büyük `GpuOnly` Vertex Mega-Buffer kapasitesi: 64M köşe × 8 B = 512 MB saf VRAM.
+pub(super) const ARENA_VERTEX_CAP: u32 = 64 * 1024 * 1024;
+/// Tek büyük `GpuOnly` Index Mega-Buffer kapasitesi: 96M indeks × 4 B = 384 MB saf VRAM.
+pub(super) const ARENA_INDEX_CAP: u32 = 96 * 1024 * 1024;
 /// Kare başı zero-stall Ring Staging Buffer boyutu: 64 MB (`CpuToGpu`, `TRANSFER_SRC`).
 pub(super) const STAGING_RING_BYTES: u64 = 64 * 1024 * 1024;
 /// Tek çizim geçişinde maksimum Multi-Draw Indirect komutu (`16,384` görünür chunk).
