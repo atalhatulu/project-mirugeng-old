@@ -86,14 +86,14 @@ pub fn greedy_mesh_chunk(chunk: &PaddedChunk, voxel_m: f32) -> ChunkMesh {
         return out;
     }
 
-    // 6 yön: (dir_idx, axis, sign, u_axis, v_axis)
+    // 6 yön: (dir_idx, axis, sign, u_axis, v_axis) — arşivdeki doğrulanmış CCW sarımla birebir aynı
     const DIRS: [(usize, usize, i32, usize, usize); 6] = [
-        (0, 0, 1, 2, 1),  // +X
-        (1, 0, -1, 2, 1), // -X
-        (2, 1, 1, 0, 2),  // +Y
-        (3, 1, -1, 0, 2), // -Y
-        (4, 2, 1, 0, 1),  // +Z
-        (5, 2, -1, 0, 1), // -Z
+        (0, 0, 1, 1, 2),  // +X: u=Y, v=Z
+        (1, 0, -1, 1, 2), // -X: u=Y, v=Z
+        (2, 1, 1, 0, 2),  // +Y: u=X, v=Z
+        (3, 1, -1, 0, 2), // -Y: u=X, v=Z
+        (4, 2, 1, 0, 1),  // +Z: u=X, v=Y
+        (5, 2, -1, 0, 1), // -Z: u=X, v=Y
     ];
 
     // Maske hücresi: (mat_id, ao00, ao10, ao11, ao01)
@@ -219,10 +219,10 @@ pub fn greedy_mesh_chunk(chunk: &PaddedChunk, voxel_m: f32) -> ChunkMesh {
                             });
                         }
 
-                        // Doğru CCW sarım + AO diyagonal çevirme (anizotropik gölge bozulmasını önler)
+                        // Arşivdeki doğrulanmış CCW sarım + AO diyagonal çevirme
                         let flip_winding = match dir_idx {
-                            0 | 3 | 5 => true,
-                            _ => false,
+                            0 | 3 | 4 => false, // +X, -Y, +Z
+                            _ => true,          // -X, +Y, -Z
                         };
                         let flip_ao = (ao00 as u16 + ao11 as u16) < (ao10 as u16 + ao01 as u16);
                         let quad = match (flip_winding, flip_ao) {
@@ -325,5 +325,36 @@ mod tests {
         let ch = generate_island_chunk(25, 1, 0, 1.0, DEFAULT_SEED);
         let mesh = greedy_mesh_chunk(&ch, 1.0);
         assert_eq!(mesh.water_indices.len(), 6, "Düz deniz yüzeyi 2 üçgen (6 indeks) olmalı");
+    }
+
+    #[test]
+    fn test_all_six_faces_have_outward_ccw_winding() {
+        let mut ch = PaddedChunk::empty();
+        ch.set(5, 5, 5, material::GRASS);
+        let mesh = greedy_mesh_chunk(&ch, 1.0);
+        assert_eq!(mesh.indices.len(), 36, "Tek vokselde 6 yüz (36 indeks) olmalı");
+        const EXPECTED_N: [[f32; 3]; 6] = [
+            [1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, -1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, -1.0],
+        ];
+        for tri in mesh.indices.chunks_exact(3) {
+            let v0 = mesh.vertices[tri[0] as usize];
+            let v1 = mesh.vertices[tri[1] as usize];
+            let v2 = mesh.vertices[tri[2] as usize];
+            let p0 = glam::Vec3::new(v0.pos[0] as f32, v0.pos[1] as f32, v0.pos[2] as f32);
+            let p1 = glam::Vec3::new(v1.pos[0] as f32, v1.pos[1] as f32, v1.pos[2] as f32);
+            let p2 = glam::Vec3::new(v2.pos[0] as f32, v2.pos[1] as f32, v2.pos[2] as f32);
+            let n = (p1 - p0).cross(p2 - p0);
+            let en = glam::Vec3::from(EXPECTED_N[v0.normal_idx as usize]);
+            assert!(
+                n.dot(en) > 0.0,
+                "Yüz {} ters sarımlı! cross={n:?}, expected={en:?}",
+                v0.normal_idx
+            );
+        }
     }
 }
