@@ -88,25 +88,34 @@ impl FreeListArena {
         self.free_list.push((0, self.capacity));
     }
 
-    /// `count` elemanlık ardışık dilim ayırır (first-fit).
+    /// `count` elemanlık ardışık dilim ayırır (best-fit -> uçuş sırasında arena parçalanmasını en aza indirir).
     pub(super) fn alloc(&mut self, count: u32) -> Option<ArenaSlice> {
         if count == 0 {
             return Some(ArenaSlice { offset: 0, len: 0 });
         }
-        for i in 0..self.free_list.len() {
-            let (off, len) = self.free_list[i];
-            if len >= count {
+        let mut best_idx: Option<usize> = None;
+        let mut best_len = u32::MAX;
+        for (i, &(_, len)) in self.free_list.iter().enumerate() {
+            if len >= count && len < best_len {
+                best_len = len;
+                best_idx = Some(i);
                 if len == count {
-                    self.free_list.remove(i);
-                } else {
-                    self.free_list[i] = (off + count, len - count);
+                    break;
                 }
-                self.used += count;
-                return Some(ArenaSlice {
-                    offset: off,
-                    len: count,
-                });
             }
+        }
+        if let Some(i) = best_idx {
+            let (off, len) = self.free_list[i];
+            if len == count {
+                self.free_list.remove(i);
+            } else {
+                self.free_list[i] = (off + count, len - count);
+            }
+            self.used += count;
+            return Some(ArenaSlice {
+                offset: off,
+                len: count,
+            });
         }
         None
     }

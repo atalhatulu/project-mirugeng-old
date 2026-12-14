@@ -17,12 +17,11 @@ Neon/plastik doygun renkler yasaktır; tüm tonlar güneş altında doğal, göl
 | **Kaya / Kireçtaşı (`STONE`)** | `156, 146, 128` .. `126, 120, 110` | Sıcak kumtaşı-bej ve eskitilmiş gri taş bantları |
 | **Koyu Kaya (`BASALT`)** | `74, 72, 70` | Sıcak koyu arduvaz/dağ kayası (kömür siyahı değil) |
 | **Kumsal (`SAND`)** | `194, 176, 136` | Sıcak krem-altın kumsal, su kenarında koyulaşıp ıslanır |
-| **Ağaç Gövdesi (`WOOD`)** | `88, 60, 38` | Zengin koyu ceviz/meşe kabuğu |
-| **Huş Gövdesi (`BIRCH_WOOD`)** | `214, 208, 196` | Sıcak krem-beyaz kabuk |
-| **Meşe Yaprağı (`LEAVES`)** | `70, 102, 38` | Derin zeytin-orman yeşili (güneş vurunca sıcak zeytin-altın) |
-| **Huş Yaprağı (`BIRCH_LEAVES`)** | `98, 128, 48` | Aydınlık taze bahar-zeytin yeşili |
-| **Çam Yaprağı (`TAIGA_GRASS` / Çam)** | `44, 78, 42` | Derin soğuk ladin/çam yeşili (meşeden net kontrast) |
-| **Su (`WATER`)** | Sığ turkuaz -> zümrüt -> derin safir | Beer-Lambert derinlik soğurması, kristal sığ kıyılar |
+| **Ladin Gövdesi (`WOOD`)** | `74, 50, 34` .. `66, 44, 30` | Zengin koyu Alp ladini kabuğu |
+| **Derin Orman Ladini** | `38, 68, 34` / `54, 88, 42` | Ana vadi ve yamaç iğne yaprak tonu |
+| **Sıcak Alp Çamı** | `52, 82, 36` / `72, 104, 44` | Güneş gören sıcak zeytin-çam tonu |
+| **Mavi Ladin (Blue Spruce)** | `42, 70, 58` / `58, 88, 74` | Serin mavi-yeşil Alp ladini vurgusu |
+| **Su (`WATER`)** | Buzul zümrüt-turkuaz -> derin safir | Berrak sığ kıyılar, güneş altında canlı zümrüt |
 
 ## 3. Işık, Gölge ve Kontrast İlkesi
 - **Güneş ışığı:** Sıcak altın-bal tonu (`1.00, 0.90, 0.72`); yapraklardan arkadan süzülen sıcak backlit ışık.

@@ -21,9 +21,9 @@ pub const LOD_VOXEL_M: [f32; LOD_COUNT] = [MICRO_VOXEL_M, 0.125, 0.25, 0.50, 1.0
 pub const fn lod_preset_radii(quality: u8) -> [i32; LOD_COUNT] {
     match quality {
         0 => [2, 2, 2, 3, 8],   // KISA   (L0:10m, L1:20m, L2:40m, L3:112m, L4:544m)
-        1 => [3, 3, 3, 4, 12],  // ORTA   (L0:14m, L1:28m, L2:56m, L3:144m, L4:800m)
-        2 => [4, 4, 4, 5, 16],  // YUKSEK (L0:18m, L1:36m, L2:72m, L3:176m, L4:1056m)
-        _ => [5, 5, 5, 6, 18],  // ULTRA  (L0:22m, L1:44m, L2:88m, L3:208m, L4:1184m)
+        1 => [2, 3, 3, 4, 12],  // ORTA   (L0:10m, L1:28m, L2:56m, L3:144m, L4:800m)
+        2 => [3, 4, 4, 5, 16],  // YUKSEK (L0:14m, L1:36m, L2:72m, L3:176m, L4:1056m -> arena taşması 0!)
+        _ => [4, 5, 5, 6, 18],  // ULTRA  (L0:18m, L1:44m, L2:88m, L3:208m, L4:1184m)
     }
 }
 

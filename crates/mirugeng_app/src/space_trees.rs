@@ -44,10 +44,8 @@ enum TreeArchetype {
 struct BranchNode {
     pos: Vec3,
     parent: Option<usize>,
-    dir: Vec3,
     radius: f32,
     depth: u16,
-    is_leaf_tip: bool,
 }
 
 struct LeafCluster {
@@ -103,463 +101,188 @@ fn hash3_f32(x: i32, y: i32, z: i32, seed: u64) -> f32 {
 
 #[inline]
 fn mat_srgb_and_flags(m: u8) -> ([f32; 3], bool) {
-    // GORSEL_DIL.md renk kartelası (sRGB 0..1, is_wood)
+    // Voxelbit Alp Ladini / Çam renk kartelası (4 doğal iğne yaprak tonu + koyu ladin kabuğu)
     match m {
-        VOX_OAK_WOOD => ([88.0 / 255.0, 60.0 / 255.0, 38.0 / 255.0], true),
-        VOX_OAK_LEAF_A => ([70.0 / 255.0, 102.0 / 255.0, 38.0 / 255.0], false),
-        VOX_OAK_LEAF_B => ([84.0 / 255.0, 114.0 / 255.0, 42.0 / 255.0], false),
-        VOX_PINE_WOOD => ([76.0 / 255.0, 50.0 / 255.0, 34.0 / 255.0], true),
-        VOX_PINE_LEAF_A => ([44.0 / 255.0, 78.0 / 255.0, 42.0 / 255.0], false),
-        VOX_PINE_LEAF_B => ([54.0 / 255.0, 90.0 / 255.0, 46.0 / 255.0], false),
-        VOX_BIRCH_WOOD => ([214.0 / 255.0, 208.0 / 255.0, 196.0 / 255.0], true),
-        VOX_BIRCH_MARK => ([64.0 / 255.0, 58.0 / 255.0, 52.0 / 255.0], true),
-        VOX_BIRCH_LEAF_A => ([96.0 / 255.0, 128.0 / 255.0, 46.0 / 255.0], false),
-        VOX_BIRCH_LEAF_B => ([112.0 / 255.0, 140.0 / 255.0, 52.0 / 255.0], false),
-        VOX_WILLOW_WOOD => ([82.0 / 255.0, 60.0 / 255.0, 40.0 / 255.0], true),
-        VOX_WILLOW_LEAF_A => ([80.0 / 255.0, 112.0 / 255.0, 50.0 / 255.0], false),
-        VOX_WILLOW_LEAF_B => ([94.0 / 255.0, 124.0 / 255.0, 56.0 / 255.0], false),
+        VOX_OAK_WOOD => ([74.0 / 255.0, 50.0 / 255.0, 34.0 / 255.0], true),
+        VOX_OAK_LEAF_A => ([38.0 / 255.0, 68.0 / 255.0, 34.0 / 255.0], false), // Derin Orman Ladini
+        VOX_OAK_LEAF_B => ([54.0 / 255.0, 88.0 / 255.0, 42.0 / 255.0], false),
+        VOX_PINE_WOOD => ([80.0 / 255.0, 54.0 / 255.0, 36.0 / 255.0], true),
+        VOX_PINE_LEAF_A => ([52.0 / 255.0, 82.0 / 255.0, 36.0 / 255.0], false), // Sıcak Alp Çamı
+        VOX_PINE_LEAF_B => ([72.0 / 255.0, 104.0 / 255.0, 44.0 / 255.0], false),
+        VOX_BIRCH_WOOD => ([68.0 / 255.0, 48.0 / 255.0, 36.0 / 255.0], true),
+        VOX_BIRCH_MARK => ([54.0 / 255.0, 38.0 / 255.0, 28.0 / 255.0], true),
+        VOX_BIRCH_LEAF_A => ([42.0 / 255.0, 70.0 / 255.0, 58.0 / 255.0], false), // Mavi Ladin (Blue Spruce)
+        VOX_BIRCH_LEAF_B => ([58.0 / 255.0, 88.0 / 255.0, 74.0 / 255.0], false),
+        VOX_WILLOW_WOOD => ([66.0 / 255.0, 44.0 / 255.0, 30.0 / 255.0], true),
+        VOX_WILLOW_LEAF_A => ([34.0 / 255.0, 60.0 / 255.0, 32.0 / 255.0], false), // Yaşlı Dev Ladin
+        VOX_WILLOW_LEAF_B => ([48.0 / 255.0, 78.0 / 255.0, 38.0 / 255.0], false),
         _ => ([0.0; 3], true),
     }
 }
 
-/// Space Colonization + Pipe Model ile tek bir benzersiz ağaç iskeleti büyütür.
+/// Voxelbit ilhamlı 10 benzersiz prosedürel Alp Ladini / Çam ağacı iskeleti büyütür:
+/// Uzun, ince, sivri tepeli konik siluet + aşağı süpüren doğal dal çelenkleri + katmanlı iğne yaprak öbekleri.
 fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
     let archetype = match variant_idx {
-        0..=2 => TreeArchetype::Oak,
-        3..=5 => TreeArchetype::Pine,
-        6..=7 => TreeArchetype::Birch,
-        _ => TreeArchetype::Willow,
+        0..=2 => TreeArchetype::Oak,    // Derin Orman Ladini
+        3..=5 => TreeArchetype::Pine,   // Sıcak Alp Çamı
+        6..=7 => TreeArchetype::Birch,  // Mavi Ladin
+        _ => TreeArchetype::Willow,     // Yaşlı Dev Ladin
     };
-    let mut rng = 0x50AC_E7AE_0000_0001u64
+    let mut rng = 0xA1B2_C3D4_0000_0001u64
         .wrapping_add((variant_idx as u64 + 1).wrapping_mul(0xD1B5_4A32_D192_ED03));
 
-    // 1. Tür & varyasyona göre yükseklik, kalın gövde ve dışa açılan dal hacmi
-    let (trunk_h, crown_y0, crown_y1, crown_r, attractor_cnt, step_len, influence_d, kill_d) =
-        match archetype {
-            TreeArchetype::Oak => {
-                // Lay of the Land tarzı: yüksek kalın gövde + geniş dışa açılan dallar + katmanlı kanopi
-                let h_var = match variant_idx {
-                    0 => (4.6f32, 4.8f32, 12.8f32, 5.6f32),
-                    1 => (5.4, 5.5, 14.0, 5.2),
-                    _ => (4.0, 4.2, 11.2, 4.9),
-                };
-                (h_var.0, h_var.1, h_var.2, h_var.3, 140usize, 0.62f32, 5.2f32, 1.15f32)
-            }
-            TreeArchetype::Pine => {
-                // Yüksek kalın gövdeli ladin/çam, belirgin dal katmanları
-                let h_var = match variant_idx {
-                    3 => (3.0f32, 3.0f32, 15.2f32, 4.1f32),
-                    4 => (3.6, 3.4, 16.8, 4.5),
-                    _ => (2.6, 2.6, 13.0, 3.6),
-                };
-                (h_var.0, h_var.1, h_var.2, h_var.3, 150usize, 0.58f32, 4.2f32, 0.95f32)
-            }
-            TreeArchetype::Birch => {
-                // İnce yüksek zarif huş (11.5..13.5m)
-                let h_var = if variant_idx == 6 {
-                    (5.4f32, 5.4f32, 13.0f32, 3.8f32)
-                } else {
-                    (4.8, 4.8, 11.6, 3.4)
-                };
-                (h_var.0, h_var.1, h_var.2, h_var.3, 110usize, 0.56f32, 4.4f32, 1.00f32)
-            }
-            TreeArchetype::Willow => {
-                // Göl/dere kenarı geniş şemsiye söğüt
-                let h_var = if variant_idx == 8 {
-                    (4.0f32, 4.2f32, 10.6f32, 5.2f32)
-                } else {
-                    (3.6, 3.8, 9.6, 4.7)
-                };
-                (h_var.0, h_var.1, h_var.2, h_var.3, 125usize, 0.58f32, 4.8f32, 1.05f32)
-            }
-        };
-
-    // Çekim noktalarını türün dışa açılan taç zarfına dağıt (içi boş -> dallar dışa uzanır, top olmaz!)
-    let mut attractors: Vec<Vec3> = Vec::with_capacity(attractor_cnt);
-    let mut attempts = 0usize;
-    while attractors.len() < attractor_cnt && attempts < attractor_cnt * 12 {
-        attempts += 1;
-        let y = rng_range(&mut rng, crown_y0, crown_y1);
-        let t = ((y - crown_y0) / (crown_y1 - crown_y0).max(0.1)).clamp(0.0, 1.0);
-        let max_rad_y = match archetype {
-            TreeArchetype::Oak => {
-                let profile = (1.0 - ((t - 0.52) / 0.58).powi(2)).max(0.0).sqrt();
-                crown_r * (0.48 + 0.62 * profile)
-            }
-            TreeArchetype::Pine => {
-                let tier = 0.68 + 0.32 * (1.0 - (t * 5.0).fract());
-                crown_r * (1.0 - t * 0.88).max(0.14) * tier
-            }
-            TreeArchetype::Birch => {
-                let profile = (1.0 - ((t - 0.56) / 0.54).powi(2)).max(0.0).sqrt();
-                crown_r * (0.38 + 0.68 * profile)
-            }
-            TreeArchetype::Willow => {
-                let profile = (1.0 - ((t - 0.52) / 0.56).powi(2)).max(0.0).sqrt();
-                crown_r * (0.55 + 0.55 * profile)
-            }
-        };
-        let ang = rng_range(&mut rng, 0.0, std::f32::consts::TAU);
-        // Dış kabuk ağırlıklı dağılım (0.45..1.0): dallar merkeze yığılmak yerine dışa kol atar!
-        let shell_r = rng_range(&mut rng, 0.42, 1.0);
-        let rad = max_rad_y * shell_r;
-        let asym_x = (variant_idx as f32 * 1.7).sin() * 0.55 * t;
-        let asym_z = (variant_idx as f32 * 2.3).cos() * 0.55 * t;
-        attractors.push(Vec3::new(ang.cos() * rad + asym_x, y, ang.sin() * rad + asym_z));
-    }
-
-    // 2. Başlangıç gövde zinciri (y = -0.35 m -> trunk_h, hafif organik kıvrımlı)
-    let mut nodes: Vec<BranchNode> = Vec::with_capacity(280);
-    let lean_ang = rng_range(&mut rng, 0.0, std::f32::consts::TAU);
-    let lean_amp = match archetype {
-        TreeArchetype::Pine => rng_range(&mut rng, 0.015, 0.045),
-        TreeArchetype::Willow => rng_range(&mut rng, 0.08, 0.14),
-        _ => rng_range(&mut rng, 0.04, 0.095),
+    // 10 farklı boy, genişlik, etek başlangıcı ve eğim profili (sabit klon yok!)
+    let (tree_h, crown_y0, base_r, trunk_base_r) = match variant_idx {
+        0 => (14.2f32, 1.4f32, 2.25f32, 0.28f32),
+        1 => (16.4, 1.8, 2.45, 0.31),
+        2 => (12.6, 1.2, 2.05, 0.25),
+        3 => (15.0, 2.0, 2.40, 0.29),
+        4 => (17.2, 2.4, 2.55, 0.33),
+        5 => (13.4, 1.5, 2.15, 0.26),
+        6 => (14.8, 1.6, 2.10, 0.27),
+        7 => (12.2, 1.3, 1.90, 0.24),
+        8 => (18.8, 2.6, 2.65, 0.36),
+        _ => (17.6, 2.2, 2.50, 0.34),
     };
-    let mut cur_pos = Vec3::new(0.0, -0.35, 0.0);
+
+    let mut nodes: Vec<BranchNode> = Vec::with_capacity(260);
+    let mut clusters: Vec<LeafCluster> = Vec::with_capacity(180);
+
+    // 1. Hafif organik eğimli merkezi ladin gövdesi (-0.45 m -> tree_h)
+    let lean_ang = rng_range(&mut rng, 0.0, std::f32::consts::TAU);
+    let lean_amp = rng_range(&mut rng, 0.014, 0.038);
+    let trunk_step = 0.65f32;
+    let trunk_steps = ((tree_h + 0.45) / trunk_step).ceil() as usize;
+    let mut cur_pos = Vec3::new(0.0, -0.45, 0.0);
     nodes.push(BranchNode {
         pos: cur_pos,
         parent: None,
-        dir: Vec3::Y,
-        radius: 0.20,
+        radius: trunk_base_r * 1.22,
         depth: 0,
-        is_leaf_tip: false,
     });
 
-    let trunk_steps = ((trunk_h + 0.35) / step_len).ceil() as usize;
+    let mut trunk_indices: Vec<usize> = Vec::with_capacity(trunk_steps + 1);
+    trunk_indices.push(0);
     for s in 1..=trunk_steps {
         let tf = s as f32 / trunk_steps.max(1) as f32;
-        let curve_x = lean_ang.cos() * lean_amp * (tf * 2.2).sin() + rng_range(&mut rng, -0.04, 0.04);
-        let curve_z = lean_ang.sin() * lean_amp * (tf * 2.2).sin() + rng_range(&mut rng, -0.04, 0.04);
-        let dir = Vec3::new(curve_x, 1.0, curve_z).normalize();
-        cur_pos += dir * step_len;
+        let cx = lean_ang.cos() * lean_amp * (tf * 1.8).sin() + rng_range(&mut rng, -0.015, 0.015);
+        let cz = lean_ang.sin() * lean_amp * (tf * 1.8).sin() + rng_range(&mut rng, -0.015, 0.015);
+        let dir = Vec3::new(cx, 1.0, cz).normalize();
+        cur_pos += dir * trunk_step;
         let parent = nodes.len() - 1;
+        let mut r = trunk_base_r * (1.0 - tf * 0.84).max(0.14);
+        if cur_pos.y < 1.1 {
+            let flare = (1.0 - ((cur_pos.y + 0.45) / 1.55).clamp(0.0, 1.0)).powi(2);
+            r *= 1.0 + flare * 0.28;
+        }
         nodes.push(BranchNode {
             pos: cur_pos,
             parent: Some(parent),
-            dir,
-            radius: 0.16,
+            radius: r.max(0.048),
             depth: s as u16,
-            is_leaf_tip: false,
         });
+        trunk_indices.push(nodes.len() - 1);
     }
 
-    // Çam için ana merkez gövdeyi zirveye kadar uzat (çamlar dik merkezi gövdeden yan dallanır)
-    if archetype == TreeArchetype::Pine {
-        let top_steps = ((crown_y1 - 0.8 - cur_pos.y).max(1.0) / step_len).ceil() as usize;
-        for _ in 0..top_steps {
-            let dir = Vec3::new(
-                rng_range(&mut rng, -0.03, 0.03),
-                1.0,
-                rng_range(&mut rng, -0.03, 0.03),
-            )
-            .normalize();
-            cur_pos += dir * step_len;
-            let parent = nodes.len() - 1;
-            let d = nodes[parent].depth + 1;
-            nodes.push(BranchNode {
-                pos: cur_pos,
-                parent: Some(parent),
-                dir,
-                radius: 0.12,
-                depth: d,
-                is_leaf_tip: false,
-            });
-        }
-    }
+    // 2. Doğal dal çelenkleri (whorls): aşağıdan sivri tepeye doğru altın açılı dönen aşağı süpüren ladin dalları
+    let golden_angle = 2.399_963_2f32;
+    let mut whorl_phase = rng_range(&mut rng, 0.0, std::f32::consts::TAU);
+    let mut y_cur = crown_y0;
+    let crown_span = (tree_h - 0.55 - crown_y0).max(2.0);
+    let mut tier_i = 0usize;
+    while y_cur < tree_h - 0.55 {
+        let t = ((y_cur - crown_y0) / crown_span).clamp(0.0, 1.0);
+        // En yakın gövde düğümünü bul
+        let trunk_i = trunk_indices
+            .iter()
+            .copied()
+            .min_by(|&a, &b| {
+                (nodes[a].pos.y - y_cur)
+                    .abs()
+                    .partial_cmp(&(nodes[b].pos.y - y_cur).abs())
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .unwrap_or(0);
+        let origin = Vec3::new(nodes[trunk_i].pos.x, y_cur, nodes[trunk_i].pos.z);
 
-    // 3. Space Colonization büyüme döngüsü
-    let inf_d2 = influence_d * influence_d;
-    let kill_d2 = kill_d * kill_d;
-    let max_nodes = 260usize;
-    for _iter in 0..38 {
-        if attractors.is_empty() || nodes.len() >= max_nodes {
-            break;
-        }
-        let n_len = nodes.len();
-        let mut pull_sum = vec![Vec3::ZERO; n_len];
-        let mut pull_cnt = vec![0u32; n_len];
-
-        for &att in &attractors {
-            let mut best_i = None;
-            let mut best_d2 = inf_d2;
-            for (i, nd) in nodes.iter().enumerate() {
-                // Alt gövdeden (y < crown_y0 - 0.8) dal çıkmasın
-                if nd.pos.y < crown_y0 - 0.8 {
-                    continue;
-                }
-                let d2 = (att - nd.pos).length_squared();
-                if d2 < best_d2 {
-                    best_d2 = d2;
-                    best_i = Some(i);
-                }
-            }
-            if let Some(bi) = best_i {
-                let d = (att - nodes[bi].pos).normalize_or_zero();
-                pull_sum[bi] += d;
-                pull_cnt[bi] += 1;
-            }
-        }
-
-        let mut grew = false;
-        for i in 0..n_len {
-            if pull_cnt[i] == 0 || nodes.len() >= max_nodes {
-                continue;
-            }
-            let mut avg_dir = (pull_sum[i] / pull_cnt[i] as f32).normalize_or_zero();
-            // Çam dalları hafif dışa/aşağı, meşe/huş hafif yukarı yönelimli
-            let tropism = match archetype {
-                TreeArchetype::Pine => Vec3::new(0.0, -0.18, 0.0),
-                TreeArchetype::Willow => Vec3::new(0.0, -0.06, 0.0),
-                _ => Vec3::new(0.0, 0.10, 0.0),
-            };
-            avg_dir = (avg_dir + tropism + Vec3::new(
-                rng_range(&mut rng, -0.08, 0.08),
-                rng_range(&mut rng, -0.05, 0.05),
-                rng_range(&mut rng, -0.08, 0.08),
-            ))
-            .normalize_or_zero();
-            if avg_dir.length_squared() < 0.01 {
-                continue;
-            }
-            let new_pos = nodes[i].pos + avg_dir * step_len;
-            let new_depth = nodes[i].depth + 1;
-            nodes.push(BranchNode {
-                pos: new_pos,
-                parent: Some(i),
-                dir: avg_dir,
-                radius: 0.12,
-                depth: new_depth,
-                is_leaf_tip: false,
-            });
-            grew = true;
-        }
-
-        if !grew {
-            break;
-        }
-
-        // Ulaşılan çekim noktalarını temizle
-        attractors.retain(|&att| {
-            nodes
-                .iter()
-                .all(|nd| (att - nd.pos).length_squared() > kill_d2)
-        });
-    }
-
-    // 4. Gerçek Pipe Model (Da Vinci kuralı: r^2 = sum(child r^2), sönümsüz!) + güçlü gövde tabanı + yüzey kökleri
-    let mut child_cnt = vec![0u32; nodes.len()];
-    for nd in &nodes {
-        if let Some(p) = nd.parent {
-            child_cnt[p] += 1;
-        }
-    }
-    let tip_r = match archetype {
-        TreeArchetype::Birch => 0.13f32,
-        TreeArchetype::Pine => 0.14,
-        _ => 0.17,
-    };
-    let mut area = vec![0.0f32; nodes.len()];
-    for i in (0..nodes.len()).rev() {
-        let is_tip = child_cnt[i] == 0 && nodes[i].pos.y >= crown_y0 - 0.3;
-        nodes[i].is_leaf_tip = is_tip;
-        if child_cnt[i] == 0 {
-            area[i] = tip_r * tip_r;
+        // Konik ladin zarfı: altta dolgun geniş, yukarıda jilet gibi daralan sivri uç!
+        let profile = (1.0 - t).powf(0.86);
+        let tier_jitter = rng_range(&mut rng, 0.84, 1.16);
+        let bough_len = (base_r * profile * tier_jitter).max(0.28);
+        let n_boughs: usize = if t > 0.78 {
+            3
+        } else if t > 0.42 {
+            4
         } else {
-            area[i] = area[i].max(tip_r * tip_r);
-        }
-        if let Some(p) = nodes[i].parent {
-            // Sönümsüz Da Vinci kesit toplamı -> gövde köke indikçe gerçekten güçlü kalınlaşır!
-            area[p] += area[i];
-        }
-    }
-    let (min_base_r, max_trunk_r) = match archetype {
-        TreeArchetype::Oak => (0.44f32, 0.56f32),
-        TreeArchetype::Willow => (0.42, 0.54),
-        TreeArchetype::Pine => (0.34, 0.44),
-        TreeArchetype::Birch => (0.22, 0.30),
-    };
-    for nd_i in 0..nodes.len() {
-        let mut r = (area[nd_i].sqrt() * 0.46).min(max_trunk_r);
-        // Ana gövde boyunca (y <= trunk_h) dengeli gövde kalınlığı (ne tığ gibi ne aşırı şişkin!)
-        if nodes[nd_i].pos.y <= trunk_h + 0.5 && (nodes[nd_i].pos.x.hypot(nodes[nd_i].pos.z)) < 1.2 {
-            let h_t = ((nodes[nd_i].pos.y + 0.35) / (trunk_h + 0.85)).clamp(0.0, 1.0);
-            let trunk_floor = min_base_r * (1.0 - h_t * 0.28);
-            r = r.max(trunk_floor);
-        }
-        // Kök tabanında (y < 1.4 m) doğal kök genişlemesi (root flare)
-        if nodes[nd_i].pos.y < 1.4 {
-            let flare = (1.0 - ((nodes[nd_i].pos.y + 0.35) / 1.75).clamp(0.0, 1.0)).powi(2);
-            r *= 1.0 + flare * 0.28;
-        }
-        nodes[nd_i].radius = r.max(0.065);
-    }
+            5
+        };
 
-    // 4b. Meşe ve Söğüt tabanına 4 belirgin yüzey kökü (buttress roots) ekle
-    if matches!(archetype, TreeArchetype::Oak | TreeArchetype::Willow) {
-        let root_base_idx = 0usize;
-        for ri in 0..4 {
-            let ang = (ri as f32) * std::f32::consts::FRAC_PI_2 + rng_range(&mut rng, -0.35, 0.35);
-            let root_len = rng_range(&mut rng, 1.15, 1.75);
-            let mid = Vec3::new(ang.cos() * root_len * 0.55, 0.45, ang.sin() * root_len * 0.55);
-            let tip = Vec3::new(ang.cos() * root_len, -0.35, ang.sin() * root_len);
+        for bi in 0..n_boughs {
+            let ang = whorl_phase
+                + (bi as f32 / n_boughs as f32) * std::f32::consts::TAU
+                + rng_range(&mut rng, -0.26, 0.26);
+            let len_b = bough_len * rng_range(&mut rng, 0.82, 1.18);
+            // Alt dallar zarifçe aşağı sarkar, üst dallar yatay/hafif yukarı açılır
+            let droop = -0.34 * (1.0 - t * 1.15);
+            let dir1 = Vec3::new(ang.cos(), droop, ang.sin()).normalize();
+            let mid_pos = origin + dir1 * (len_b * 0.56);
+            let dir2 = Vec3::new(ang.cos(), droop * 0.35 + 0.10, ang.sin()).normalize();
+            let tip_pos = mid_pos + dir2 * (len_b * 0.46);
+
+            let br_r = (0.095 * (1.0 - t * 0.55)).max(0.048);
             let mid_idx = nodes.len();
             nodes.push(BranchNode {
-                pos: mid,
-                parent: Some(root_base_idx),
-                dir: (mid - nodes[root_base_idx].pos).normalize_or_zero(),
-                radius: min_base_r * 0.52,
-                depth: 1,
-                is_leaf_tip: false,
+                pos: mid_pos,
+                parent: Some(trunk_i),
+                radius: br_r,
+                depth: nodes[trunk_i].depth + 1,
             });
-            nodes.push(BranchNode {
-                pos: tip,
-                parent: Some(mid_idx),
-                dir: (tip - mid).normalize_or_zero(),
-                radius: min_base_r * 0.30,
-                depth: 2,
-                is_leaf_tip: false,
-            });
-        }
-    }
-
-    // 4c. 6.25 cm ölçeğine uygun gerçek ince dalcıklar (twigs):
-    //     Her uç daldan dışa/yana/yukarı yayılan 3-4 ince dalcık üretir (yaprakların arasından dallar görünür!).
-    let base_node_count = nodes.len();
-    let mut twig_tips: Vec<(Vec3, Vec3, f32)> = Vec::with_capacity(260);
-    for i in 0..base_node_count {
-        if i >= child_cnt.len() || nodes[i].pos.y < crown_y0 - 0.1 {
-            continue;
-        }
-        let is_tip = nodes[i].is_leaf_tip;
-        // Ana uçlar + taç içindeki orta düğümlerin bir kısmından yan dalcık çıkar
-        let spawn_here = is_tip || (child_cnt[i] == 1 && nodes[i].pos.y > crown_y0 + 0.8 && rng_f32(&mut rng) < 0.32);
-        if !spawn_here {
-            continue;
-        }
-        let p_pos = nodes[i].pos;
-        let p_dir = nodes[i].dir;
-        let p_rad = nodes[i].radius;
-        let p_depth = nodes[i].depth;
-        let t_h = ((p_pos.y - crown_y0) / (crown_y1 - crown_y0).max(0.5)).clamp(0.0, 1.0);
-        let twig_count = match archetype {
-            TreeArchetype::Oak => if is_tip { 2 } else { 1 },
-            TreeArchetype::Pine => if is_tip { 2 } else { 1 },
-            TreeArchetype::Birch => if is_tip { 2 } else { 1 },
-            TreeArchetype::Willow => if is_tip { 2 } else { 1 },
-        };
-        for ti in 0..twig_count {
-            let az = (ti as f32 / twig_count as f32) * std::f32::consts::TAU + rng_range(&mut rng, -0.55, 0.55);
-            let out_xz = Vec3::new(p_pos.x, 0.0, p_pos.z).normalize_or_zero();
-            let spread_dir = Vec3::new(az.cos(), 0.0, az.sin());
-            let dir = match archetype {
-                TreeArchetype::Pine => {
-                    // Çam: yatay ve hafif aşağı sarkan iğne yapraklı dal katmanları
-                    (out_xz * 0.65 + spread_dir * 0.55 + Vec3::new(0.0, rng_range(&mut rng, -0.22, 0.12), 0.0))
-                        .normalize_or_zero()
-                }
-                TreeArchetype::Willow => {
-                    // Söğüt: dışa açılıp aşağı kemerlenen dallar
-                    (out_xz * 0.55 + spread_dir * 0.55 + Vec3::new(0.0, rng_range(&mut rng, -0.45, 0.15), 0.0))
-                        .normalize_or_zero()
-                }
-                TreeArchetype::Birch => {
-                    // Huş: zarif yukarı-dışa açılan ince dallar
-                    (p_dir * 0.45 + spread_dir * 0.65 + Vec3::new(0.0, rng_range(&mut rng, 0.15, 0.55), 0.0))
-                        .normalize_or_zero()
-                }
-                TreeArchetype::Oak => {
-                    // Meşe: dışa ve yukarı yayılan kırık-organik dalcıklar
-                    (p_dir * 0.38 + out_xz * 0.35 + spread_dir * 0.62 + Vec3::new(0.0, rng_range(&mut rng, -0.05, 0.42), 0.0))
-                        .normalize_or_zero()
-                }
-            };
-            let twig_len = match archetype {
-                TreeArchetype::Oak => rng_range(&mut rng, 0.65, 1.35),
-                TreeArchetype::Pine => (1.15 - t_h * 0.55).max(0.42) * rng_range(&mut rng, 0.85, 1.20),
-                TreeArchetype::Birch => rng_range(&mut rng, 0.55, 1.10),
-                TreeArchetype::Willow => rng_range(&mut rng, 0.75, 1.40),
-            };
-            let tip_pos = p_pos + dir * twig_len;
-            let twig_r = (p_rad * 0.52).clamp(0.048, 0.095);
             nodes.push(BranchNode {
                 pos: tip_pos,
-                parent: Some(i),
-                dir,
-                radius: twig_r,
-                depth: p_depth + 1,
-                is_leaf_tip: true,
+                parent: Some(mid_idx),
+                radius: (br_r * 0.65).max(0.045),
+                depth: nodes[trunk_i].depth + 2,
             });
-            twig_tips.push((tip_pos, dir, t_h));
-            // Uzun dalcıkların ortasına da küçük bir yan yaprak tutamı ekle
-            if twig_len > 0.85 {
-                let mid_pos = p_pos + dir * (twig_len * 0.58) + Vec3::new(0.0, 0.08, 0.0);
-                twig_tips.push((mid_pos, dir, t_h));
-            }
+
+            // Dal boyunca 2 katmanlı iğne yaprak öbeği (gövdeye yakın dolgun + uçta sivri dal ucu)
+            let rad_mid = (0.34 + 0.42 * profile) * rng_range(&mut rng, 0.88, 1.14);
+            let rad_tip = (0.26 + 0.32 * profile) * rng_range(&mut rng, 0.86, 1.14);
+            clusters.push(LeafCluster {
+                center: mid_pos + Vec3::new(0.0, 0.08, 0.0),
+                rad: Vec3::new(rad_mid, rad_mid * 0.50, rad_mid),
+                alt_tone: t > 0.52,
+                hang_len: 0.0,
+            });
+            clusters.push(LeafCluster {
+                center: tip_pos + Vec3::new(dir2.x * 0.10, 0.04, dir2.z * 0.10),
+                rad: Vec3::new(rad_tip, rad_tip * 0.44, rad_tip),
+                alt_tone: t > 0.38 || (bi % 2 == 0 && t > 0.22),
+                hang_len: 0.0,
+            });
         }
+
+        whorl_phase += golden_angle;
+        tier_i += 1;
+        let _ = tier_i;
+        let dy_step = (0.72 - t * 0.18) * rng_range(&mut rng, 0.88, 1.12);
+        y_cur += dy_step;
     }
 
-    // 5. Dev küreler YERİNE ince dal uçlarına oturan küçük, yassı, parçalı yaprak öbekleri (sprigs/tufts):
-    //    Öbekler arasında hava boşlukları ve ince dallar görünür; üst taç güneşli (leaf_b), alt taç gölgeli (leaf_a)!
-    let mut clusters: Vec<LeafCluster> = Vec::with_capacity(twig_tips.len() + 8);
-    for &(tip_pos, tip_dir, t) in &twig_tips {
-        let off_ang = rng_range(&mut rng, 0.0, std::f32::consts::TAU);
-        let off_r = rng_range(&mut rng, 0.08, 0.34);
-        let off_y = rng_range(&mut rng, -0.10, 0.22);
-        let center = tip_pos
-            + Vec3::new(
-                off_ang.cos() * off_r + tip_dir.x * 0.16,
-                off_y,
-                off_ang.sin() * off_r + tip_dir.z * 0.16,
-            );
-        let (rx, ry, rz, hang) = match archetype {
-            TreeArchetype::Oak => {
-                let sx = rng_range(&mut rng, 0.68, 1.12);
-                let sz = sx * rng_range(&mut rng, 0.78, 1.22);
-                let sy = sx * rng_range(&mut rng, 0.36, 0.52);
-                (sx, sy, sz, 0.0)
-            }
-            TreeArchetype::Pine => {
-                let sx = (0.95 - t * 0.44).max(0.42) * rng_range(&mut rng, 0.85, 1.18);
-                let sz = sx * rng_range(&mut rng, 0.80, 1.20);
-                let sy = sx * rng_range(&mut rng, 0.28, 0.42);
-                (sx, sy, sz, 0.0)
-            }
-            TreeArchetype::Birch => {
-                let sx = rng_range(&mut rng, 0.56, 0.92);
-                let sz = sx * rng_range(&mut rng, 0.78, 1.20);
-                let sy = sx * rng_range(&mut rng, 0.38, 0.54);
-                (sx, sy, sz, 0.0)
-            }
-            TreeArchetype::Willow => {
-                let sx = rng_range(&mut rng, 0.62, 0.98);
-                let sz = sx * rng_range(&mut rng, 0.78, 1.18);
-                let sy = sx * rng_range(&mut rng, 0.36, 0.50);
-                let h_len = if rng_f32(&mut rng) < 0.70 {
-                    rng_range(&mut rng, 1.4, 3.0)
-                } else {
-                    0.0
-                };
-                (sx, sy, sz, h_len)
-            }
-        };
-        clusters.push(LeafCluster {
-            center,
-            rad: Vec3::new(rx, ry, rz),
-            alt_tone: t > 0.52,
-            hang_len: hang,
-        });
-    }
-
-    // Çam tepesine sivri lider tepe iğne kümesi
-    if archetype == TreeArchetype::Pine {
-        clusters.push(LeafCluster {
-            center: Vec3::new(0.0, crown_y1 - 0.1, 0.0),
-            rad: Vec3::new(0.42, 0.95, 0.42),
-            alt_tone: true,
-            hang_len: 0.0,
-        });
-    }
+    // 3. Sivri Alp ladini zirve iğnesi (üst dal çelengine kesintisiz kaynaşan konik tepe)
+    let top_pos = nodes[*trunk_indices.last().unwrap_or(&0)].pos;
+    clusters.push(LeafCluster {
+        center: top_pos - Vec3::new(0.0, 0.15, 0.0),
+        rad: Vec3::new(0.32, 0.58, 0.32),
+        alt_tone: true,
+        hang_len: 0.0,
+    });
+    clusters.push(LeafCluster {
+        center: top_pos + Vec3::new(0.0, 0.32, 0.0),
+        rad: Vec3::new(0.16, 0.48, 0.16),
+        alt_tone: true,
+        hang_len: 0.0,
+    });
 
     let mut max_r = 2.0f32;
     let mut max_y = 6.0f32;
@@ -578,8 +301,8 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
         archetype,
         nodes,
         clusters,
-        max_r: max_r + 0.5,
-        max_y: max_y + 0.5,
+        max_r: max_r + 0.4,
+        max_y: max_y + 0.4,
     }
 }
 

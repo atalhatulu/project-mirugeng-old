@@ -92,7 +92,8 @@ float sample_cloud_density(vec3 pos, float min_y, float max_y, float time, float
         return 0.0;
     }
 
-    vec2 wind_vel = vec2(28.0, 13.0) + scene.wind_params.xy * 1.4;
+    // Sabit akış hızı (değişken rüzgar*t çarpımı yüzünden bulutların geri-ileri zıplamasını kalıcı engeller!)
+    const vec2 wind_vel = vec2(22.0, 10.0);
     vec3 wind = vec3(wind_vel.x * time, 0.0, wind_vel.y * time);
     vec3 pw = pos + wind;
 
@@ -154,7 +155,8 @@ float sample_cloud_occ(vec3 pos, float min_y, float max_y, float time, float cov
     if (pos.y <= min_y || pos.y >= max_y) {
         return 0.0;
     }
-    vec2 wind_vel = vec2(28.0, 13.0) + scene.wind_params.xy * 1.4;
+    // Sabit akış hızı (değişken rüzgar*t çarpımı yüzünden bulutların geri-ileri zıplamasını kalıcı engeller!)
+    const vec2 wind_vel = vec2(22.0, 10.0);
     vec3 pw = pos + vec3(wind_vel.x * time, 0.0, wind_vel.y * time);
     float macro = noise2(pw.xz * 0.00195) * 0.65
                 + noise2(pw.xz * 0.00440 + vec2(17.3, -9.1)) * 0.35;
@@ -211,7 +213,8 @@ float sample_cloud_shadow_at(vec3 pos, vec3 sun_dir, float time, float min_y, fl
     }
     float cloud_mid_y = 0.5 * (min_y + max_y);
     float t_up = max(cloud_mid_y - pos.y, 0.0) / max(sun_dir.y, 0.14);
-    vec2 wind_vel = vec2(28.0, 13.0) + scene.wind_params.xy * 1.4;
+    // Sabit akış hızı (değişken rüzgar*t çarpımı yüzünden bulutların geri-ileri zıplamasını kalıcı engeller!)
+    const vec2 wind_vel = vec2(22.0, 10.0);
     vec2 hit_xz = pos.xz + sun_dir.xz * t_up + wind_vel * time;
     float macro = cloud_macro_2d(hit_xz);
     float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
@@ -259,8 +262,8 @@ void main() {
     vec3 cam_pos = scene.cam_pos_time.xyz;
     float time = scene.cam_pos_time.w;
     vec3 sun_dir = normalize(scene.sun_dir_intensity.xyz);
-    // Çapraz 4x4 Bayer dilimlemesini ortadan kaldıran mavi-gürültü benzeri uzaysal IGN titreşimi
-    float dither = interleaved_gradient_noise(gl_FragCoord.xy);
+    // Çapraz 45 derece IGN çizgilenmesini kıran yumuşak uzaysal titreşim
+    float dither = fract(interleaved_gradient_noise(gl_FragCoord.xy) + hash21(floor(gl_FragCoord.xy)) * 0.65);
 
     float min_y = pc.params.y;
     float max_y = pc.params.z;
@@ -524,7 +527,7 @@ void main() {
 
                     float near_fade = smoothstep(3.0, 16.0, t);
                     float far_fade = (1.0 - smoothstep(13500.0, 22500.0, t)) * smoothstep(0.0, 0.035, max(rd.y, 0.0) + 0.014);
-                    float step_ext = min(dens * near_fade * far_fade * dt * 0.024, 1.15);
+                    float step_ext = min(dens * near_fade * far_fade * dt * 0.020, 0.72);
                     float step_trans = exp(-step_ext);
                     accum_light += transmittance * scatter * (1.0 - step_trans);
                     transmittance *= step_trans;

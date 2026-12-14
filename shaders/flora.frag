@@ -86,7 +86,7 @@ float compute_cloud_shadow(vec3 world_pos, vec3 light_dir, float time) {
     float height_fade = smoothstep(fade_hi, fade_lo, world_pos.y);
     if (height_fade <= 0.001) return 1.0;
     float t_up = max(cloud_mid_y - world_pos.y, 0.0) / max(light_dir.y, 0.14);
-    vec2 wind_vel = vec2(28.0, 13.0) + scene.wind_params.xy * 1.4;
+    const vec2 wind_vel = vec2(22.0, 10.0);
     vec2 hit_xz = world_pos.xz + light_dir.xz * t_up + wind_vel * time;
     vec2 w = vec2(
         noise2(hit_xz * 0.00145 + vec2(5.2, -3.7)) - 0.5,

@@ -136,9 +136,9 @@ pub fn generate_island_trees(
                 continue;
             }
 
-            // Tür bazlı koru alanları (ayrı huş koruları, çam yamaçları, meşe ormanları, göl kenarı söğüt şeridi)
-            let birch_grove = smooth_noise2(wx * 0.0058 + 19.2, wz * 0.0058 - 11.4, seed ^ 0xB1AC);
-            let pine_grove = smooth_noise2(wx * 0.0052 - 14.7, wz * 0.0052 + 7.9, seed ^ 0x91AE);
+            // 10 benzersiz prosedürel Alp Ladini/Çamı varyasyonu (0..2 derin ladin, 3..5 sıcak Alp çamı, 6..7 mavi ladin, 8..9 dev ladin)
+            let blue_grove = smooth_noise2(wx * 0.0058 + 19.2, wz * 0.0058 - 11.4, seed ^ 0xB1AC);
+            let tall_grove = smooth_noise2(wx * 0.0052 - 14.7, wz * 0.0052 + 7.9, seed ^ 0x91AE);
 
             let r_kind = (((h0 >> 32) & 0xFFFF) as f32) / 65535.0;
             let r_var = ((h0 >> 48) as usize) % 6;
@@ -146,34 +146,26 @@ pub fn generate_island_trees(
             let yaw = ((h1 & 0xFFFF) as f32 / 65535.0) * std::f32::consts::TAU;
             let r_class = (((h1 >> 16) & 0xFFFF) as f32) / 65535.0;
             let r_fine = (((h1 >> 32) & 0xFF) as f32) / 255.0;
-            let tint_r = 0.91 + (((h1 >> 40) & 0xFF) as f32 / 255.0) * 0.16;
-            let tint_g = 0.93 + (((h1 >> 48) & 0xFF) as f32 / 255.0) * 0.14;
-            let tint_b = 0.89 + (((h1 >> 56) & 0xFF) as f32 / 255.0) * 0.15;
+            let tint_r = 0.90 + (((h1 >> 40) & 0xFF) as f32 / 255.0) * 0.18;
+            let tint_g = 0.92 + (((h1 >> 48) & 0xFF) as f32 / 255.0) * 0.16;
+            let tint_b = 0.88 + (((h1 >> 56) & 0xFF) as f32 / 255.0) * 0.18;
 
-            let variant_idx = if near_lake && r_kind < 0.64 {
-                8 + (r_var % 2) // Söğüt (2 varyasyon)
-            } else if h > 90.0 || (h > 75.0 && pine_grove > 0.62) {
-                if r_kind < 0.78 {
-                    3 + (r_var % 3) // Çam (3 varyasyon)
-                } else {
-                    r_var % 3 // Meşe (3 varyasyon)
-                }
-            } else if birch_grove > 0.64 && r_kind < 0.70 {
-                6 + (r_var % 2) // Huş korusu (2 varyasyon)
-            } else if r_kind < 0.64 {
-                r_var % 3 // Meşe (3 varyasyon)
-            } else if r_kind < 0.84 {
-                6 + (r_var % 2) // Huş (2 varyasyon)
+            let variant_idx = if blue_grove > 0.60 && r_kind < 0.55 {
+                6 + (r_var % 2) // Mavi Ladin (2 varyasyon)
+            } else if (tall_grove > 0.58 || near_lake) && r_kind < 0.36 {
+                8 + (r_var % 2) // Uzun Yaşlı Ladin (2 varyasyon)
+            } else if r_kind < 0.55 {
+                r_var % 3 // Derin Orman Ladini (3 varyasyon)
             } else {
-                3 + (r_var % 3) // Çam (3 varyasyon)
+                3 + (r_var % 3) // Sıcak Alp Çamı (3 varyasyon)
             };
 
             let scale = pick_size_class_scale(r_class, r_fine);
             let base_crown_r = match variant_idx {
-                0..=2 => 5.4f32, // Meşe
-                3..=5 => 4.2,    // Çam
-                6..=7 => 3.7,    // Huş
-                _ => 5.0,        // Söğüt
+                8..=9 => 2.75f32,
+                6..=7 => 2.25,
+                3..=5 => 2.45,
+                _ => 2.35,
             };
             let my_r = base_crown_r * scale;
             let sx = (wx / SPATIAL_CELL_M).floor() as i32;
@@ -183,7 +175,7 @@ pub fn generate_island_trees(
                 for dx in -1..=1 {
                     if let Some(bucket) = placed_grid.get(&(sx + dx, sz + dz)) {
                         for &(ox, oz, orad) in bucket {
-                            let min_d = ((my_r + orad) * 0.88).max(6.8);
+                            let min_d = ((my_r + orad) * 0.84).max(3.8);
                             let ddx = wx - ox;
                             let ddz = wz - oz;
                             if ddx * ddx + ddz * ddz < min_d * min_d {

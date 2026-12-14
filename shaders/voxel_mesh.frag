@@ -122,7 +122,7 @@ float compute_cloud_shadow(vec3 world_pos, vec3 light_dir, float time) {
         return 1.0;
     }
     float t_up = max(cloud_mid_y - world_pos.y, 0.0) / max(light_dir.y, 0.14);
-    vec2 wind_vel = vec2(28.0, 13.0) + scene.wind_params.xy * 1.4;
+    const vec2 wind_vel = vec2(22.0, 10.0);
     vec2 hit_xz = world_pos.xz + light_dir.xz * t_up + wind_vel * time;
     vec2 w = vec2(
         noise2(hit_xz * 0.00145 + vec2(5.2, -3.7)) - 0.5,
@@ -1044,7 +1044,7 @@ void main() {
             if (refl_dir.y > 0.02 && scene.cloud_params.x > 0.5) {
                 float r_mid_y = max(0.5 * (scene.cloud_params.y + scene.cloud_params.z), v_world_pos.y + 80.0);
                 float t_rc = max(r_mid_y - v_world_pos.y, 120.0) / max(refl_dir.y, 0.06);
-                vec2 r_wind = vec2(28.0, 13.0) + scene.wind_params.xy * 1.4;
+                const vec2 r_wind = vec2(22.0, 10.0);
                 vec2 r_xz = v_world_pos.xz + refl_dir.xz * t_rc + r_wind * time;
                 vec2 rw = vec2(
                     noise2(r_xz * 0.00145 + vec2(5.2, -3.7)) - 0.5,
