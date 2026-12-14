@@ -250,13 +250,23 @@ void main() {
         float snow_mask = 0.0;
         float alt_snow = smoothstep(126.0, 148.0, v_world_pos.y);
         float eff_snow = max(scene.weather_params.w, alt_snow);
-        if (eff_snow > 0.01 && n.y > 0.08) {
+        if (eff_snow > 0.01) {
             float sn_n = noise2(v_world_pos.xz * 0.45) * 0.6 + noise2(v_world_pos.xz * 1.8) * 0.4;
-            // Yalnızca yaprak/dal üst yüzeyleri (gövde kabuğu temiz kalır, alt dallar koyu ladin yeşili kalır!)
+            // Yalnızca yaprak/dal yüzeyleri (gövde kabuğu temiz koyu kahverengi kalır)
             float foliage_gate = is_atomic_tree_f ? smoothstep(0.10, 0.35, v_translucency) : 1.0;
-            snow_mask = smoothstep(1.0 - eff_snow * 1.15, 1.10 - eff_snow * 0.85, sn_n)
-                      * smoothstep(0.08, 0.50, n.y)
-                      * smoothstep(0.40, 0.82, v_ao)
+            // Uzak LOD'larda (yatay bakışta yan yüzler baskındır) karlı dağ ağaçları yeşil kalmasın:
+            // yakında üst yüzler karlı + alt yüzler koyu yeşil, uzakta ise tüm yaprak konisi karlı görünür.
+            float far_snow_wrap = is_atomic_tree_f ? (smoothstep(45.0, 165.0, dist) * alt_snow * 0.78) : 0.0;
+            float side_frost = alt_snow * 0.28 * smoothstep(0.42, 0.80, sn_n);
+            float face_snow = max(smoothstep(0.08, 0.48, n.y), max(side_frost, far_snow_wrap));
+            float patch_snow = mix(
+                smoothstep(1.0 - eff_snow * 1.15, 1.10 - eff_snow * 0.85, sn_n),
+                1.0,
+                far_snow_wrap
+            );
+            snow_mask = patch_snow
+                      * face_snow
+                      * mix(smoothstep(0.40, 0.82, v_ao), 1.0, far_snow_wrap)
                       * foliage_gate;
             grounded_col = mix(grounded_col, vec3(0.91, 0.95, 1.00), snow_mask * 0.92);
         }
