@@ -735,13 +735,136 @@ fn worley_crag_2d(wx: f32, wz: f32, cell_m: f32, seed: u64) -> (f32, f32, f32) {
 }
 
 /// Tam 1 km çapında (`R = 500 m`) denizle çevrili tek biyomlu ada üreteci:
+/// Her seed için benzersiz 1 km ada yerleşim planı (yarımadalar, koylar, dağ zirveleri, iç göl, adacıklar).
+#[derive(Clone, Copy, Debug)]
+pub struct IslandBlueprint {
+    pub cos_a: f32,
+    pub sin_a: f32,
+    pub core_sx: f32,
+    pub core_sz: f32,
+    pub pen1: (f32, f32, f32), // (lx, lz, radius)
+    pub pen2: (f32, f32, f32),
+    pub bay1: (f32, f32, f32, f32), // (lx, lz, radius, depth)
+    pub bay2: (f32, f32, f32, f32),
+    pub islet1: (f32, f32, f32),
+    pub islet2: (f32, f32, f32),
+    pub mtn_main: (f32, f32, f32, f32), // (lx, lz, radius, height_mult)
+    pub mtn_sub1: (f32, f32, f32, f32),
+    pub mtn_sub2: (f32, f32, f32, f32),
+    pub lake: (f32, f32, f32), // (lx, lz, radius)
+    pub stream_phase: f32,
+    pub stream_amp: f32,
+}
+
+impl IslandBlueprint {
+    #[inline]
+    pub fn from_seed(seed: u64) -> Self {
+        let mut s = seed ^ 0x9E37_79B9_7F4A_7C15;
+        let mut next = || -> f32 {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (((s >> 40) & 0xFFFFFF) as f32) / 16_777_216.0
+        };
+        let range = |u: f32, lo: f32, hi: f32| lo + u * (hi - lo);
+
+        let angle = next() * std::f32::consts::TAU;
+        let core_sx = range(next(), 0.84, 1.12);
+        let core_sz = range(next(), 0.86, 1.14);
+
+        let pen1 = (
+            range(next(), 155.0, 265.0),
+            range(next(), -70.0, 145.0),
+            range(next(), 195.0, 265.0),
+        );
+        let pen2 = (
+            -range(next(), 150.0, 260.0),
+            range(next(), -125.0, 115.0),
+            range(next(), 185.0, 255.0),
+        );
+
+        let bay1 = (
+            range(next(), -115.0, 95.0),
+            range(next(), 295.0, 365.0),
+            range(next(), 155.0, 220.0),
+            range(next(), 0.34, 0.50),
+        );
+        let bay2_side = if next() > 0.5 { 1.0 } else { -1.0 };
+        let bay2 = (
+            bay2_side * range(next(), 275.0, 355.0),
+            range(next(), -195.0, 45.0),
+            range(next(), 110.0, 165.0),
+            range(next(), 0.22, 0.36),
+        );
+
+        let i1_ang = range(next(), -0.9, 0.8);
+        let i1_r = range(next(), 410.0, 465.0);
+        let islet1 = (i1_ang.cos() * i1_r, i1_ang.sin() * i1_r, range(next(), 44.0, 68.0));
+        let i2_ang = i1_ang + range(next(), 2.2, 4.1);
+        let i2_r = range(next(), 405.0, 460.0);
+        let islet2 = (i2_ang.cos() * i2_r, i2_ang.sin() * i2_r, range(next(), 38.0, 60.0));
+
+        let mtn_main = (
+            range(next(), -95.0, 105.0),
+            -range(next(), 115.0, 195.0),
+            range(next(), 215.0, 275.0),
+            range(next(), 0.88, 1.18),
+        );
+        let mtn_sub1 = (
+            mtn_main.0 - range(next(), 105.0, 185.0),
+            mtn_main.1 + range(next(), -35.0, 85.0),
+            range(next(), 135.0, 185.0),
+            range(next(), 0.62, 0.86),
+        );
+        let mtn_sub2 = (
+            mtn_main.0 + range(next(), 100.0, 180.0),
+            mtn_main.1 + range(next(), -25.0, 95.0),
+            range(next(), 125.0, 175.0),
+            range(next(), 0.52, 0.78),
+        );
+
+        let lake = (
+            range(next(), -95.0, 85.0),
+            range(next(), 45.0, 115.0),
+            range(next(), 56.0, 88.0),
+        );
+        let stream_phase = next() * std::f32::consts::TAU;
+        let stream_amp = range(next(), 32.0, 68.0);
+
+        Self {
+            cos_a: angle.cos(),
+            sin_a: angle.sin(),
+            core_sx,
+            core_sz,
+            pen1,
+            pen2,
+            bay1,
+            bay2,
+            islet1,
+            islet2,
+            mtn_main,
+            mtn_sub1,
+            mtn_sub2,
+            lake,
+            stream_phase,
+            stream_amp,
+        }
+    }
+
+    #[inline]
+    pub fn to_world(&self, lx: f32, lz: f32) -> (f32, f32) {
+        (lx * self.cos_a + lz * self.sin_a, -lx * self.sin_a + lz * self.cos_a)
+    }
+
+    #[inline]
+    pub fn to_local(&self, wx: f32, wz: f32) -> (f32, f32) {
+        (wx * self.cos_a - wz * self.sin_a, wx * self.sin_a + wz * self.cos_a)
+    }
+}
+
 /// Seed'e göre 1 km ada yerel koordinat dönüşümü (her seed'de farklı pusula yönü ve koy/dağ yerleşimi).
 #[inline]
 pub fn island_seed_basis(seed: u64) -> (f32, f32) {
-    let angle = (((seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) & 0xFFFFFF) as f32
-        / 16_777_216.0)
-        * std::f32::consts::TAU;
-    (angle.cos(), angle.sin())
+    let bp = IslandBlueprint::from_seed(seed);
+    (bp.cos_a, bp.sin_a)
 }
 
 /// Yumuşak kenarlı jeolojik teras fonksiyonu (keskin yapay merdiven yerine doğal kaya katmanı).
@@ -780,73 +903,80 @@ fn ridged_fbm2(x: f32, z: f32, seed: u64, octaves: u32) -> f32 {
 }
 
 /// 1 km Çapında (`R ≈ 500 m`) Prosedürel Ada v2 (Lay of the Land standardı):
-/// - Seed'e göre dönen organik çok-loblu kıyı şeridi, derin güney koyu, kıyı falezleri ve 2 küçük kıyı adacığı
-/// - Dışı berrak açık deniz (`y = 44..54 m`, su = `64 m`)
-/// - Ridged erozyonlu + Worley kayalık çıkıntılı + yumuşak teraslı taşlık dağ ve plato sırtı (`y = 145..195 m`)
-/// - Dağ eteğinde doğal derinlikli iç göl/lagün ve oradan ana koya genişleyerek inen kıvrımlı berrak dere
+/// - Her seed için `IslandBlueprint` ile farklı yarımada, 2 koy, 2 adacık, dağ yerleşimi ve iç göl
+/// - Sığ koylarda doğal kum bankaları (sandbar) ve su altı kayalık resif kümeleri
+/// - Ridged erozyonlu + Worley kayalık çıkıntılı + yumuşak teraslı taşlık dağ ve plato sırtı (`y = 135..205 m`)
 #[inline]
 fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
     let cfg = active_world_gen_config();
     let r = (wx * wx + wz * wz).sqrt();
 
     // Hızlı çıkış: adanın dışındaki açık okyanus (sıfır ağır gürültü)
-    if r > 600.0 {
+    if r > 610.0 {
         let deep_n = vnoise2(wx * 0.011, wz * 0.011, seed ^ 0x0CEA);
-        return (46.0 + deep_n * 4.0, 0.0, LANDSCAPE_WATER_Y_M);
+        return (44.0 + deep_n * 4.5, 0.0, LANDSCAPE_WATER_Y_M);
     }
 
-    // Seed-bazlı dönüş: her yeni seed'de adanın koyu, yarımadaları ve dağ sırtı farklı yöne bakar
-    let (ca, sa) = island_seed_basis(seed);
-    let lx = wx * ca - wz * sa;
-    let lz = wx * sa + wz * ca;
+    let bp = IslandBlueprint::from_seed(seed);
+    let (lx, lz) = bp.to_local(wx, wz);
 
-    // 1. Organik çok-loblu ada silüeti + derin güney koyu + 2 kıyı adacığı
-    let warp_x = (fbm2(wx * 0.0036 + 3.1, wz * 0.0036 - 5.2, seed ^ 0xA1D1, 3) - 0.5) * 115.0;
-    let warp_z = (fbm2(wx * 0.0036 - 7.4, wz * 0.0036 + 4.8, seed ^ 0xA1D2, 3) - 0.5) * 115.0;
+    // 1. Seed'e özel organik çok-loblu ada silüeti + 2 koy + 2 kıyı adacığı
+    let warp_x = (fbm2(wx * 0.0036 + 3.1, wz * 0.0036 - 5.2, seed ^ 0xA1D1, 3) - 0.5) * 120.0;
+    let warp_z = (fbm2(wx * 0.0036 - 7.4, wz * 0.0036 + 4.8, seed ^ 0xA1D2, 3) - 0.5) * 120.0;
     let bx = lx + warp_x;
     let bz = lz + warp_z;
 
-    // 3 birleşik kara lobu (ana gövde + doğu yarımadası + batı kayalık burnu)
-    let d_core = ((bx * 0.94).powi(2) + (bz * 1.04).powi(2)).sqrt() / 435.0;
-    let d_east_pen = (((bx - 215.0) * 1.08).powi(2) + ((bz - 95.0) * 1.28).powi(2)).sqrt() / 245.0;
-    let d_west_pen = (((bx + 210.0) * 1.12).powi(2) + ((bz + 65.0) * 1.22).powi(2)).sqrt() / 235.0;
-    let lobe_d = d_core.min(d_east_pen).min(d_west_pen);
+    let d_core = ((bx * bp.core_sx).powi(2) + (bz * bp.core_sz).powi(2)).sqrt() / 435.0;
+    let d_pen1 = (((bx - bp.pen1.0) * 1.06).powi(2) + ((bz - bp.pen1.1) * 1.24).powi(2)).sqrt()
+        / bp.pen1.2;
+    let d_pen2 = (((bx - bp.pen2.0) * 1.10).powi(2) + ((bz - bp.pen2.1) * 1.20).powi(2)).sqrt()
+        / bp.pen2.2;
+    let lobe_d = d_core.min(d_pen1).min(d_pen2);
 
-    // Güneyde hilal biçimli derin ana koy (turkuaz sığ su + altın kumsal)
-    let d_bay = (((bx + 35.0) * 1.15).powi(2) + ((bz - 335.0) * 0.95).powi(2)).sqrt();
-    let bay_cut = smoothstep_f32(185.0, 48.0, d_bay) * 0.42;
+    let d_bay1 = (((bx - bp.bay1.0) * 1.12).powi(2) + ((bz - bp.bay1.1) * 0.95).powi(2)).sqrt();
+    let d_bay2 = (((bx - bp.bay2.0) * 1.05).powi(2) + ((bz - bp.bay2.1) * 1.05).powi(2)).sqrt();
+    let bay_cut = smoothstep_f32(bp.bay1.2, 42.0, d_bay1) * bp.bay1.3
+        + smoothstep_f32(bp.bay2.2, 34.0, d_bay2) * bp.bay2.3;
 
-    // 2 küçük kıyı adacığı (ana adadan ~45-65 m açıkta kayalık odak noktaları)
-    let d_islet1 = ((lx - 395.0).powi(2) + (lz + 215.0).powi(2)).sqrt();
-    let d_islet2 = ((lx + 385.0).powi(2) + (lz - 245.0).powi(2)).sqrt();
-    let islet_lift = smoothstep_f32(62.0, 14.0, d_islet1) * 0.55
-        + smoothstep_f32(52.0, 12.0, d_islet2) * 0.48;
+    let d_islet1 = ((lx - bp.islet1.0).powi(2) + (lz - bp.islet1.1).powi(2)).sqrt();
+    let d_islet2 = ((lx - bp.islet2.0).powi(2) + (lz - bp.islet2.1).powi(2)).sqrt();
+    let islet_lift = smoothstep_f32(bp.islet1.2, 12.0, d_islet1) * 0.56
+        + smoothstep_f32(bp.islet2.2, 10.0, d_islet2) * 0.48;
 
-    // Kıyı karakteri: koylarda yumuşak kumsal rampası, dış burunlarda keskin falez
     let cliff_n = fbm2(wx * 0.0055 + 11.2, wz * 0.0055 - 8.7, seed ^ 0xC11F, 2);
-    let bay_soft = smoothstep_f32(240.0, 110.0, d_bay);
-    let cliff_strength = (smoothstep_f32(0.46, 0.72, cliff_n) * (1.0 - bay_soft * 0.92)).clamp(0.0, 1.0);
+    let bay_soft = smoothstep_f32(bp.bay1.2 + 55.0, 95.0, d_bay1)
+        .max(smoothstep_f32(bp.bay2.2 + 45.0, 80.0, d_bay2) * 0.85);
+    let cliff_strength =
+        (smoothstep_f32(0.46, 0.72, cliff_n) * (1.0 - bay_soft * 0.92)).clamp(0.0, 1.0);
 
-    // Dış sınır kalkanı (r > 560 m kesinlikle açık deniz)
-    let outer_cap = smoothstep_f32(580.0, 470.0, r);
+    let outer_cap = smoothstep_f32(590.0, 475.0, r);
     let signed_land = ((1.0 - lobe_d - bay_cut + islet_lift) * outer_cap).clamp(-0.6, 1.0);
-    let edge_lo = -0.05 - (1.0 - cliff_strength) * 0.09;
+    let edge_lo = -0.06 - (1.0 - cliff_strength) * 0.11;
     let edge_hi = 0.09 + (1.0 - cliff_strength) * 0.14;
     let island_mask = smoothstep_f32(edge_lo, edge_hi, signed_land);
     let inner_mask = smoothstep_f32(0.08, 0.42, signed_land);
 
-    // 2. Deniz tabanı + dalgalı çayır/orman platosu + kıyı falez yükseltisi
+    // 2. Zengin deniz tabanı (sığ kum bankaları + resif kayalıkları) + dalgalı çayır platosu + falezler
     let rolling = fbm2(wx * 0.0048 + 1.7, wz * 0.0048 - 3.3, seed ^ 0x1510, 3);
     let detail = fbm2(wx * 0.0155 - 5.4, wz * 0.0155 + 2.8, seed ^ 0x1511, 2);
     let micro = vnoise2(wx * 0.042, wz * 0.042, seed ^ 0x1512);
-    let sea_floor = 45.5 + rolling * 6.5 + detail * 4.5 + smoothstep_f32(0.02, -0.25, signed_land) * -3.5;
 
-    // Yumuşak çayır tepeleri + doğal plato basamakları
+    // Kıyıya yakın sığ sularda turkuaz parıltıyı artıran doğal kum bankaları + kayalık resif kümeleri
+    let shoal_ring = smoothstep_f32(-0.34, -0.02, signed_land) * smoothstep_f32(0.05, -0.06, signed_land);
+    let sandbar = fbm2(wx * 0.014 + 7.1, wz * 0.014 - 2.3, seed ^ 0x5A4D, 2);
+    let (reef_f1, _, reef_rnd) = worley_crag_2d(wx, wz, 13.0, seed ^ 0xAEEF);
+    let reef_bump = smoothstep_f32(0.55, 0.12, reef_f1) * reef_rnd * shoal_ring * 4.8;
+    let sea_floor = 44.5
+        + rolling * 5.5
+        + detail * 3.8
+        + shoal_ring * (6.8 + sandbar * 5.2)
+        + reef_bump
+        + smoothstep_f32(-0.08, -0.38, signed_land) * -4.0;
+
     let raw_meadow = rolling * 0.75 + detail * 0.25;
     let meadow_terraced = raw_meadow * 0.68 + smooth_terrace(raw_meadow, 4.0, 0.24) * 0.32;
     let mut land_h = 65.4 + meadow_terraced * 21.0 + micro * 1.8 + inner_mask * 7.5;
 
-    // Dış burunlarda dramatik kıyı falezleri (+10..18 m dik taşlık burun)
     let coast_rim = smoothstep_f32(0.02, 0.14, signed_land) * smoothstep_f32(0.45, 0.12, signed_land);
     if cliff_strength > 0.05 && coast_rim > 0.02 {
         let (f1_cl, _, rnd_cl) = worley_crag_2d(wx, wz, 14.0, seed ^ 0xC0A5);
@@ -854,18 +984,19 @@ fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
         land_h += cliff_strength * coast_rim * (12.0 + crag_cl * 11.0);
     }
 
-    // 3. Kuzey-merkez ridged + Worley + katmanlı taşlık dağ kütlesi (y = 145..195 m)
+    // 3. Seed'e özel konumlu ridged + Worley + katmanlı taşlık dağ kütlesi
     let m_warp_x = (fbm2(wx * 0.0055, wz * 0.0055, seed ^ 0xD461, 2) - 0.5) * 68.0;
     let m_warp_z = (fbm2(wx * 0.0055 + 9.3, wz * 0.0055 - 4.7, seed ^ 0xD462, 2) - 0.5) * 68.0;
     let mx = lx + m_warp_x;
     let mz = lz + m_warp_z;
 
-    let d_main = (((mx - 25.0) * 0.78).powi(2) + ((mz + 155.0) * 1.12).powi(2)).sqrt();
-    let d_west_ridge = (((mx + 145.0) * 0.92).powi(2) + ((mz + 105.0) * 1.15).powi(2)).sqrt();
-    let d_east_spur = (((mx - 155.0) * 1.05).powi(2) + ((mz + 65.0) * 0.95).powi(2)).sqrt();
-    let mtn_env = smoothstep_f32(255.0, 26.0, d_main)
-        .max(smoothstep_f32(165.0, 22.0, d_west_ridge) * 0.74)
-        .max(smoothstep_f32(145.0, 24.0, d_east_spur) * 0.62)
+    let d_main = (((mx - bp.mtn_main.0) * 0.82).powi(2) + ((mz - bp.mtn_main.1) * 1.08).powi(2)).sqrt();
+    let d_sub1 = (((mx - bp.mtn_sub1.0) * 0.94).powi(2) + ((mz - bp.mtn_sub1.1) * 1.12).powi(2)).sqrt();
+    let d_sub2 = (((mx - bp.mtn_sub2.0) * 1.02).powi(2) + ((mz - bp.mtn_sub2.1) * 0.96).powi(2)).sqrt();
+    let mtn_env = (smoothstep_f32(bp.mtn_main.2, 26.0, d_main) * bp.mtn_main.3)
+        .max(smoothstep_f32(bp.mtn_sub1.2, 22.0, d_sub1) * bp.mtn_sub1.3)
+        .max(smoothstep_f32(bp.mtn_sub2.2, 24.0, d_sub2) * bp.mtn_sub2.3)
+        .min(1.18)
         * smoothstep_f32(0.05, 0.34, signed_land);
 
     if mtn_env > 0.002 {
@@ -879,7 +1010,6 @@ fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
         let crevice = smoothstep_f32(0.13, 0.0, edge_big) * 0.70
             + smoothstep_f32(0.10, 0.0, edge_med) * 0.30;
 
-        // Ridged sırtlar + kaya kuleleri + yumuşak katmanlı teraslama
         let raw_profile =
             (mtn_env * (0.56 + 0.44 * ridge_macro) + mtn_env * tower_big * 0.36).clamp(0.0, 1.38);
         let tiered = raw_profile * 0.60 + smooth_terrace(raw_profile, 6.0, 0.20) * 0.40;
@@ -893,31 +1023,33 @@ fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
 
     let mut h = sea_floor * (1.0 - island_mask) + land_h * island_mask;
 
-    // 4. Dağ eteğinde doğal derinlikli iç göl/lagün + güney ana koyuna genişleyerek inen kıvrımlı dere
+    // 4. Seed'e özel iç göl/lagün + ana koya genişleyerek inen kıvrımlı dere
     let mut river_factor = 0.0f32;
-    let lake_wx = lx + 42.0 + (fbm2(wx * 0.012, wz * 0.012, seed ^ 0x1A6E, 2) - 0.5) * 28.0;
-    let lake_wz = lz - 28.0 + (fbm2(wx * 0.012 + 5.7, wz * 0.012 - 3.9, seed ^ 0x1A6F, 2) - 0.5) * 28.0;
+    let lake_wx = lx - bp.lake.0 + (fbm2(wx * 0.012, wz * 0.012, seed ^ 0x1A6E, 2) - 0.5) * 28.0;
+    let lake_wz = lz - bp.lake.1 + (fbm2(wx * 0.012 + 5.7, wz * 0.012 - 3.9, seed ^ 0x1A6F, 2) - 0.5) * 28.0;
     let d_lake = ((lake_wx * 0.88).powi(2) + (lake_wz * 1.14).powi(2)).sqrt();
-    if d_lake < 78.0 && island_mask > 0.25 && mtn_env < 0.28 {
-        let lake_carve = smoothstep_f32(78.0, 26.0, d_lake) * smoothstep_f32(0.28, 0.06, mtn_env);
-        let lake_bed = 53.5 + smoothstep_f32(18.0, 62.0, d_lake) * 6.5 + detail * 2.2;
+    if d_lake < bp.lake.2 && island_mask > 0.20 {
+        let lake_carve =
+            smoothstep_f32(bp.lake.2, bp.lake.2 * 0.30, d_lake) * smoothstep_f32(0.75, 0.15, mtn_env);
+        let lake_bed =
+            52.5 + smoothstep_f32(bp.lake.2 * 0.22, bp.lake.2 * 0.82, d_lake) * 7.5 + detail * 2.2;
         h = h * (1.0 - lake_carve) + lake_bed * lake_carve;
         river_factor = river_factor.max(lake_carve);
     }
 
-    if lz > 18.0 && island_mask > 0.06 && mtn_env < 0.22 {
-        let phase = (seed & 0xFF) as f32 * 0.024;
-        let stream_cx = -38.0
-            + (lz * 0.0125 + phase).sin() * 54.0
-            + (fbm2(wx * 0.009, wz * 0.009, seed ^ 0x57AE, 2) - 0.5) * 30.0;
+    if lz > bp.lake.1 - 8.0 && island_mask > 0.06 && mtn_env < 0.22 {
+        let t_bay = ((lz - bp.lake.1) / (bp.bay1.1 - bp.lake.1).max(80.0)).clamp(0.0, 1.0);
+        let base_cx = bp.lake.0 + (bp.bay1.0 - bp.lake.0) * t_bay;
+        let stream_cx = base_cx
+            + (lz * 0.0125 + bp.stream_phase).sin() * bp.stream_amp * (1.0 - t_bay * 0.45)
+            + (fbm2(wx * 0.009, wz * 0.009, seed ^ 0x57AE, 2) - 0.5) * 28.0;
         let dist_s = (lx - stream_cx).abs();
-        // Koya yaklaştıkça genişleyen doğal dere ağzı (estuary: 11 m -> 24 m)
-        let half_w = 11.0 + smoothstep_f32(110.0, 320.0, lz) * 13.0;
+        let half_w = 11.0 + smoothstep_f32(bp.lake.1 + 60.0, bp.bay1.1 - 20.0, lz) * 14.0;
         if dist_s < half_w * 1.55 {
             let carve = smoothstep_f32(half_w * 1.55, half_w * 0.22, dist_s)
-                * smoothstep_f32(18.0, 68.0, lz)
+                * smoothstep_f32(bp.lake.1 - 8.0, bp.lake.1 + 42.0, lz)
                 * smoothstep_f32(0.22, 0.05, mtn_env);
-            let bed = 58.2 - smoothstep_f32(160.0, 320.0, lz) * 3.5 + detail * 1.8;
+            let bed = 57.8 - t_bay * 4.2 + detail * 1.8;
             h = h * (1.0 - carve) + bed * carve;
             river_factor = river_factor.max(carve.clamp(0.0, 1.0));
         }

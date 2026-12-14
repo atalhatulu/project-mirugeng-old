@@ -237,15 +237,19 @@
         assert!(active_world_gen_config().is_island_mode());
 
         let seed = 421337u64;
-        let (ca, sa) = island_seed_basis(seed);
-        let to_world = |lx: f32, lz: f32| -> (f32, f32) { (lx * ca + lz * sa, -lx * sa + lz * ca) };
-        // 1. Adanın içi kara olmalı (güney-doğu çayır bölgesi)
-        let (cx, cz) = to_world(80.0, 120.0);
-        let center_h = sample_landscape_height_m(cx, cz, seed);
-        assert!(
-            center_h > LANDSCAPE_WATER_Y_M + 2.0,
-            "1 km ada güney/orta alanı su üstünde olmalı: h={center_h}"
-        );
+        let bp = IslandBlueprint::from_seed(seed);
+        // 1. Adanın içi kara olmalı
+        let mut land_found = false;
+        for lz in (80..=200).step_by(20) {
+            for lx in (-120..=120).step_by(20) {
+                let (cx, cz) = bp.to_world(lx as f32, lz as f32);
+                if sample_landscape_height_m(cx, cz, seed) > LANDSCAPE_WATER_Y_M + 2.0 {
+                    land_found = true;
+                    break;
+                }
+            }
+        }
+        assert!(land_found, "1 km ada güney/orta alanı su üstünde olmalı");
 
         // 2. Taşlık dağ kütlesi belirgin yükselmeli (>115 m) ve iç göl su altında olmalı
         let mut max_mtn = 0.0f32;
@@ -259,7 +263,7 @@
             max_mtn > 115.0,
             "1 km ada taşlık dağı 115 m üstüne çıkmalı: max_mtn={max_mtn}"
         );
-        let (lx_lake, lz_lake) = to_world(-42.0, 28.0);
+        let (lx_lake, lz_lake) = bp.to_world(bp.lake.0, bp.lake.1);
         let lake_h = sample_landscape_height_m(lx_lake, lz_lake, seed);
         assert!(
             lake_h < LANDSCAPE_WATER_Y_M - 2.0,

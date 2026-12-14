@@ -2,24 +2,23 @@
 
 use glam::Vec3;
 use mirugeng_voxel::{
-    island_seed_basis, sample_landscape_height_m, EditableMicroWorld, LANDSCAPE_WATER_Y_M,
+    sample_landscape_height_m, EditableMicroWorld, IslandBlueprint, LANDSCAPE_WATER_Y_M,
 };
 
-/// 1 km Ada üzerinde seed-dönüşlü güney çayırında düz ve güvenli bir nokta seçip
-/// kuzeydeki taşlık dağa bakan başlangıç `(feet, target)` ikilisini döndürür.
+/// 1 km Ada üzerinde seed'e özel güney koyu/çayır kenarında düz ve güvenli bir nokta seçip
+/// o seed'in ana taşlık dağına ve suyuna bakan `(feet, target)` ikilisini döndürür.
 pub fn find_scenic_spawn(seed: u64) -> (Vec3, Vec3) {
-    let (ca, sa) = island_seed_basis(seed);
-    let to_world = |lx: f32, lz: f32| -> (f32, f32) { (lx * ca + lz * sa, -lx * sa + lz * ca) };
+    let bp = IslandBlueprint::from_seed(seed);
     let mut best_score = f32::NEG_INFINITY;
-    let (def_x, def_z) = to_world(45.0, 155.0);
+    let (def_x, def_z) = bp.to_world(45.0, 155.0);
     let mut best_pos = Vec3::new(def_x, LANDSCAPE_WATER_Y_M + 12.0, def_z);
-    for gz in 6..=17 {
-        for gx in -11..=11 {
+    for gz in 4..=18 {
+        for gx in -12..=12 {
             let lx = gx as f32 * 14.0;
             let lz = gz as f32 * 14.0;
-            let (cx, cz) = to_world(lx, lz);
+            let (cx, cz) = bp.to_world(lx, lz);
             let h = sample_landscape_height_m(cx, cz, seed);
-            if !(LANDSCAPE_WATER_Y_M + 3.5..=LANDSCAPE_WATER_Y_M + 28.0).contains(&h) {
+            if !(LANDSCAPE_WATER_Y_M + 2.5..=LANDSCAPE_WATER_Y_M + 28.0).contains(&h) {
                 continue;
             }
             let hx1 = sample_landscape_height_m(cx + 2.5, cz, seed);
@@ -30,18 +29,21 @@ pub fn find_scenic_spawn(seed: u64) -> (Vec3, Vec3) {
             if slope > 0.45 {
                 continue;
             }
+            // İç göle ve koya yakın, düz ve manzaralı bir nokta seç
+            let d_lake = ((lx - bp.lake.0).powi(2) + (lz - bp.lake.1).powi(2)).sqrt();
+            let lake_bonus = (1.0 - ((d_lake - (bp.lake.2 + 35.0)).abs() / 110.0)).clamp(0.0, 1.0) * 14.0;
             let score = 20.0
                 - slope * 35.0
-                - ((lx - 35.0).abs() * 0.04)
-                - ((lz - 160.0).abs() * 0.05)
-                + (h - LANDSCAPE_WATER_Y_M).min(16.0) * 0.45;
+                - ((lz - 150.0).abs() * 0.04)
+                + (h - LANDSCAPE_WATER_Y_M).min(16.0) * 0.40
+                + lake_bonus;
             if score > best_score {
                 best_score = score;
                 best_pos = Vec3::new(cx, h + 1.6, cz);
             }
         }
     }
-    let (mx, mz) = to_world(25.0, -155.0);
+    let (mx, mz) = bp.to_world(bp.mtn_main.0, bp.mtn_main.1);
     let mtn_y = sample_landscape_height_m(mx, mz, seed).max(LANDSCAPE_WATER_Y_M + 40.0);
     (best_pos, Vec3::new(mx, mtn_y * 0.72, mz))
 }

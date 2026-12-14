@@ -34,7 +34,7 @@ pub use planet_sim::{
 
 pub use terrain_noise::{
     active_world_gen_config, island_seed_basis, is_water_test_scene, set_active_world_gen_config,
-    WorldGenConfig, WATER_TEST_SCENE_SEED,
+    IslandBlueprint, WorldGenConfig, WATER_TEST_SCENE_SEED,
 };
 
 pub const DEFAULT_WORLD_SEED: u64 = 42_1337;
