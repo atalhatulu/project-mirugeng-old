@@ -1298,8 +1298,7 @@ void main() {
     if (eff_fog_t > 0.0005) {
         // sky_hud.frag ile uyumlu Rayleigh + Mie atmosfer gökyüzü ve güneş in-scattering
         vec3 rd_sky = -view_dir;
-        float space_t = smoothstep(8000.0, 55000.0, cam_pos.y);
-        float atmo_vis = 1.0 - space_t;
+        float atmo_vis = 1.0;
         vec3 fog_lin = clamp(scene.fog_color_density.xyz, 0.0, 1.0);
         float sdot_sky_raw = dot(rd_sky, sun_dir);
         float sdot_sky = max(sdot_sky_raw, 0.0);
@@ -1328,25 +1327,23 @@ void main() {
         float hor_band_sky = pow(1.0 - up_sky, 5.0) * atmo_vis;
         vec3 mie_band_sky = mix(vec3(0.45, 0.68, 0.96), vec3(1.0, 0.56, 0.26), sunset_t);
         sky_exact += mie_band_sky * hor_band_sky * (0.14 + 0.38 * pow(sdot_sky, 2.2)) * day_t;
-        float planet_r_sky = max(scene.planet_seed_params.x, 1000.0);
-        float hor_dip_sky = -sqrt(2.0 * max(cam_pos.y - 64.0, 0.0) / planet_r_sky);
-        if (rd_sky.y < hor_dip_sky) {
-            vec3 ground_fog = mix(vec3(0.0018, 0.0035, 0.009), vec3(0.24, 0.28, 0.36), day_t * atmo_vis);
-            sky_exact = mix(sky_exact, ground_fog, smoothstep(hor_dip_sky, hor_dip_sky - 0.35, rd_sky.y));
+        if (rd_sky.y < 0.0) {
+            vec3 ground_fog = mix(vec3(0.0018, 0.0035, 0.009), vec3(0.24, 0.28, 0.36), day_t);
+            sky_exact = mix(sky_exact, ground_fog, smoothstep(0.0, -0.35, rd_sky.y));
         }
-        float precip_overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0) * atmo_vis;
+        float precip_overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
         if (precip_overcast > 0.01) {
             vec3 storm_sky = mix(vec3(0.022, 0.028, 0.042), vec3(0.26, 0.29, 0.34), day_t);
             sky_exact = mix(sky_exact, storm_sky, precip_overcast * 0.68);
         }
         if (scene.wind_params.w > 0.001) {
-            sky_exact += vec3(0.55, 0.72, 1.0) * scene.wind_params.w * 0.75 * atmo_vis;
+            sky_exact += vec3(0.55, 0.72, 1.0) * scene.wind_params.w * 0.75;
         }
-        float sky_sun_vis = max(smoothstep(-0.08, 0.04, sun_dir.y) * smoothstep(hor_dip_sky - 0.02, hor_dip_sky + 0.02, rd_sky.y), space_t);
+        float sky_sun_vis = smoothstep(-0.08, 0.04, sun_dir.y) * smoothstep(-0.02, 0.02, rd_sky.y);
         if (sky_sun_vis > 0.001) {
             float halo_att = mix(1.0, 0.20, precip_overcast);
             vec3 sun_halo = mix(vec3(1.0, 0.76, 0.46), vec3(1.0, 0.46, 0.20), sunset_t);
-            sky_exact += sun_halo * (pow(sdot_sky, 5.5) * 0.42 + clamp(hg_mie * 0.14, 0.0, 1.1)) * mix(0.50, 0.05, space_t) * sky_sun_vis * halo_att;
+            sky_exact += sun_halo * (pow(sdot_sky, 5.5) * 0.42 + clamp(hg_mie * 0.14, 0.0, 1.1)) * 0.50 * sky_sun_vis * halo_att;
         }
 
         float sun_lit_gate = clamp(shadow * smoothstep(-0.02, 0.28, ndotl), 0.0, 1.0);

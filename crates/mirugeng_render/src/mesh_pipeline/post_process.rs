@@ -387,7 +387,7 @@ impl PostProcessResources {
         &mut self,
         sun_y: f32,
         cam_depth: f32,
-        cam_y: f32,
+        _cam_y: f32,
         overcast: f32,
         wireframe: bool,
     ) -> f32 {
@@ -401,9 +401,6 @@ impl PostProcessResources {
             let sunset_t = ((sun_y + 0.16) / 0.24).clamp(0.0, 1.0)
                 * (1.0 - ((sun_y - 0.14) / 0.32).clamp(0.0, 1.0));
             let mut exp_t = 1.56 * (1.0 - day_t) + 0.88 * day_t + sunset_t * 0.16 + overcast * 0.10 * day_t;
-
-            let space_t = smoothstep01((cam_y - 8000.0) / 47000.0);
-            exp_t = exp_t * (1.0 - space_t) + 0.96 * space_t;
 
             if cam_depth > 0.5 {
                 let cave_s = smoothstep01((cam_depth - 1.5) / 18.0);

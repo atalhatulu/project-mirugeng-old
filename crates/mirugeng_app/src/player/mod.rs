@@ -90,7 +90,7 @@ impl PlayerController {
     }
 
     pub fn adjust_fly_speed(&mut self, notches: f32) {
-        self.fly_speed_mult = (self.fly_speed_mult * 1.45f32.powf(notches)).clamp(0.1, 50_000.0);
+        self.fly_speed_mult = (self.fly_speed_mult * 1.25f32.powf(notches)).clamp(0.25, 4.0);
     }
 
     pub fn toggle_glide(&mut self) {
@@ -377,20 +377,19 @@ impl PlayerController {
             }
             let boost =
                 keys.contains(&KeyCode::ShiftLeft) || keys.contains(&KeyCode::ShiftRight);
-            // İrtifaya uyarlanan + uçtukça ivmelenen + fare tekerleğiyle ayarlanan yörünge uçuş sistemi!
-            let alt_above = (self.feet_pos.y as f32 - 600.0).max(0.0);
-            let alt_mult = (1.0 + alt_above / 180.0).min(25_000.0);
-            let base_speed = if boost { 240.0 } else { 60.0 };
+            // 1 km ada ölçeğine uygun akıcı uçuş hızı (uzay/yörünge hızı kaldırıldı)
+            let base_speed = if boost { 85.0 } else { 28.0 };
             if m.length_squared() > 0.0 {
-                self.fly_ramp = (self.fly_ramp + dt * 1.65 * self.fly_ramp.sqrt()).min(16.0);
-                let speed = (base_speed * self.fly_speed_mult * self.fly_ramp * alt_mult)
-                    .min(2_500_000.0);
+                self.fly_ramp = (self.fly_ramp + dt * 1.2).min(1.6);
+                let speed = (base_speed * self.fly_speed_mult * self.fly_ramp).min(180.0);
                 self.last_fly_speed_mps = speed;
                 self.feet_pos += m.normalize().as_dvec3() * (speed as f64 * dt as f64);
+                self.feet_pos.x = self.feet_pos.x.clamp(-1400.0, 1400.0);
+                self.feet_pos.z = self.feet_pos.z.clamp(-1400.0, 1400.0);
+                self.feet_pos.y = self.feet_pos.y.clamp(8.0, 650.0);
             } else {
                 self.fly_ramp = 1.0;
-                self.last_fly_speed_mps =
-                    (base_speed * self.fly_speed_mult * alt_mult).min(2_500_000.0);
+                self.last_fly_speed_mps = (base_speed * self.fly_speed_mult).min(180.0);
             }
             self.vel_y = 0.0;
             self.grounded = false;

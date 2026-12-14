@@ -169,142 +169,6 @@ float shared_soft_ridged2(vec2 p, int octaves) {
     return sum / norm;
 }
 
-// Gerçek 3B küre-sürekli gürültü (küre kenarlarında ve kutuplarda 0 uzama / 0 dikiş!)
-float shared_hash3(ivec3 p) {
-    int h = p.x * 374761393 + p.y * 668265263 + p.z * 2147483647;
-    h = (h ^ (h >> 13)) * 1274126177;
-    return float((h ^ (h >> 16)) & 0x00FFFFFF) / 16777215.0;
-}
-
-float shared_noise3(vec3 p) {
-    ivec3 i = ivec3(floor(p));
-    vec3 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float c000 = shared_hash3(i + ivec3(0, 0, 0));
-    float c100 = shared_hash3(i + ivec3(1, 0, 0));
-    float c010 = shared_hash3(i + ivec3(0, 1, 0));
-    float c110 = shared_hash3(i + ivec3(1, 1, 0));
-    float c001 = shared_hash3(i + ivec3(0, 0, 1));
-    float c101 = shared_hash3(i + ivec3(1, 0, 1));
-    float c011 = shared_hash3(i + ivec3(0, 1, 1));
-    float c111 = shared_hash3(i + ivec3(1, 1, 1));
-    float x00 = mix(c000, c100, f.x);
-    float x10 = mix(c010, c110, f.x);
-    float x01 = mix(c001, c101, f.x);
-    float x11 = mix(c011, c111, f.x);
-    return mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z);
-}
-
-float shared_fbm3(vec3 p, int octaves) {
-    float sum = 0.0;
-    float amp = 0.5;
-    float norm = 0.0;
-    for (int i = 0; i < octaves; ++i) {
-        sum += shared_noise3(p) * amp;
-        norm += amp;
-        p = p * 2.03 + vec3(13.7, -9.4, 5.3);
-        amp *= 0.5;
-    }
-    return sum / norm;
-}
-
-float shared_ridged3(vec3 p, int octaves) {
-    float sum = 0.0;
-    float amp = 0.5;
-    float norm = 0.0;
-    for (int i = 0; i < octaves; ++i) {
-        float v = shared_noise3(p) * 2.0 - 1.0;
-        float n = clamp(1.0 - sqrt(v * v + 0.05), 0.0, 1.0);
-        sum += n * amp;
-        norm += amp;
-        p = p * 2.04 + vec3(-7.3, 11.9, -4.1);
-        amp *= 0.48;
-    }
-    return sum / norm;
-}
-
-// Gerçekçi çok-ölçekli 3B gezegen bulut sistemi (siklon kıvrımları, cephe hatları, iklim nemi uyumu ve ülke/kıta ölçeği detayı!)
-float sample_orbital_cloud(vec3 p_cl, float abs_lat, float moisture, float detail_vis, float fine_vis) {
-    // 3B alan bükümü: alize/batı rüzgarları ve siklonik cephe kıvrımları oluşturur
-    vec3 w = vec3(
-        shared_fbm3(p_cl * 3.1 + vec3(4.1, -2.3, 1.7), 3) - 0.5,
-        shared_fbm3(p_cl * 3.1 + vec3(-3.7, 5.2, -1.9), 3) - 0.5,
-        shared_fbm3(p_cl * 3.1 + vec3(1.5, -4.8, 3.3), 3) - 0.5
-    ) * 0.42;
-    vec3 pw = p_cl + w;
-
-    // Makro kıta/okyanus cephe bulutları (uzaydan net siklon ve cephe şeritleri)
-    float macro = shared_fbm3(pw * 5.2 + vec3(2.3, -1.7, 5.1), 4);
-    // Kıta / ülke ölçeği (15..400 km) kırıklı kümülüs kümeleri
-    float mid = (detail_vis > 0.01)
-        ? shared_fbm3(pw * 19.0 + vec3(-6.2, 3.4, 8.1), 3)
-        : 0.5;
-    float fine = (fine_vis > 0.01)
-        ? shared_fbm3(pw * 56.0 + vec3(11.3, -7.5, 2.9), 2)
-        : 0.5;
-
-    // Gerçek Dünya iklim kuşakları: Ekvator (ITCZ) ve orta enlem fırtına kuşağı daha bulutlu, kurak çöller daha açık!
-    float itcz = exp(-pow(abs_lat / 0.16, 2.0)) * 0.06;
-    float storm_belt = exp(-pow((abs_lat - 0.68) / 0.18, 2.0)) * 0.07;
-    float humid_bias = (moisture - 0.48) * 0.12;
-
-    float d = macro + (mid - 0.52) * 0.38 * detail_vis + (fine - 0.52) * 0.28 * fine_vis + itcz + storm_belt + humid_bias;
-    return smoothstep(0.52, 0.77, d);
-}
-
-// 512x256 3B Birim-Küre Gezegen Atlası bilinear örneklemesi (0 kutup şeridi, 0 dikiş!)
-vec4 sample_planet_atlas_3d(vec3 p_world) {
-    const float PI = 3.14159265;
-    const float TWO_PI = 6.2831853;
-    float lon = atan(p_world.z, p_world.x);
-    float lat = asin(clamp(p_world.y, -1.0, 1.0));
-    float u = fract(lon / TWO_PI + 0.5);
-    float v = clamp(0.5 - lat / PI, 0.0, 1.0);
-    float fx = u * 512.0 - 0.5;
-    float fy = v * 256.0 - 0.5;
-    int x0 = int(floor(fx)) & 511;
-    int x1 = (x0 + 1) & 511;
-    int y0 = clamp(int(floor(fy)), 0, 255);
-    int y1 = min(y0 + 1, 255);
-    float tx = fract(fx);
-    float ty = clamp(fy - floor(fy), 0.0, 1.0);
-    vec4 a00 = atlas_data[y0 * 512 + x0];
-    vec4 a10 = atlas_data[y0 * 512 + x1];
-    vec4 a01 = atlas_data[y1 * 512 + x0];
-    vec4 a11 = atlas_data[y1 * 512 + x1];
-    return mix(mix(a00, a10, tx), mix(a01, a11, tx), ty);
-}
-
-// 3B birim-küre noktası `p_world` için iklim (abs_lat, temp, moisture, raw_lat)
-vec4 sample_planet_climate_3d(vec3 p_world, vec4 at, float h_m) {
-    float raw_lat = clamp(p_world.y, -1.0, 1.0); // +1 Kuzey Kutbu, 0 Ekvator, -1 Güney Kutbu
-    float abs_lat = abs(raw_lat);
-    float alt_above = max(h_m - 64.0, 0.0);
-    // Yerdeki `424 m` tavanı ve `terrain_gen` irtifa soğumasıyla uyumlu
-    float temp = clamp(at.z - max(alt_above - 140.0, 0.0) / 1100.0, 0.0, 1.0);
-    return vec4(abs_lat, temp, at.w, raw_lat);
-}
-
-// 3B birim-küre noktası `p_world` için tektonik yükseklik + sıradağ detayı (yerdeki 424 m tavanıyla hizalı!)
-vec2 sample_unified_planet_3d(vec3 p_world, out vec4 out_at) {
-    out_at = sample_planet_atlas_3d(p_world);
-    float close_vis = smoothstep(550000.0, 45000.0, scene.cam_pos_time.y);
-    float coast_break = (shared_fbm3(p_world * 22.0 + vec3(3.1, -5.7, 1.9), 3) - 0.5) * 14.0 * mix(0.45, 1.0, close_vis);
-    float base_e = out_at.x + coast_break;
-    float land_mask = clamp((base_e - 62.0) / 18.0, 0.0, 1.0);
-    float alpine_h = 0.0;
-    if (out_at.y > 0.01 && land_mask > 0.001) {
-        float mid_vis = smoothstep(1200000.0, 180000.0, scene.cam_pos_time.y);
-        float macro_mtn = clamp((shared_fbm3(p_world * 28.0 + vec3(1.7, -2.3, 4.1), 3) - 0.25) / 0.50, 0.0, 1.0);
-        float fine_mtn = (mid_vis > 0.01)
-            ? clamp((shared_ridged3(p_world * 85.0 + vec3(4.1, -2.7, -3.5), 3) - 0.22) / 0.56, 0.0, 1.0)
-            : macro_mtn;
-        float m_blend = mix(macro_mtn, fine_mtn, mid_vis);
-        alpine_h = (pow(macro_mtn, 1.15) * 165.0 + pow(m_blend, 1.3) * 195.0) * out_at.y * land_mask;
-    }
-    return vec2(clamp(base_e + alpine_h, 4.0, 424.0), out_at.y);
-}
-
 // Fiziksel Rayleigh + Mie atmosfer saçılımı (lineer HDR çıkış)
 vec3 compute_rayleigh_mie_sky(
     vec3 rd,
@@ -390,12 +254,10 @@ void main() {
         float sunset_t = smoothstep(-0.18, 0.08, sun_dir.y) * (1.0 - smoothstep(0.14, 0.45, sun_dir.y));
         float twilight_t = smoothstep(-0.22, -0.02, sun_dir.y) * (1.0 - smoothstep(0.02, 0.24, sun_dir.y));
         float night_t = smoothstep(0.12, -0.14, sun_dir.y);
-        // İrtifa arttıkça atmosfer incelir, gökyüzü derin uzaya döner (8 km -> 55 km)
-        float space_t = smoothstep(8000.0, 55000.0, cam_y);
-        float atmo_vis = 1.0 - space_t;
+        float atmo_vis = 1.0;
 
         vec3 fog_lin = clamp(scene.fog_color_density.xyz, 0.0, 1.0);
-        float precip_overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0) * atmo_vis;
+        float precip_overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
         vec3 col = compute_rayleigh_mie_sky(
             rd,
             sun_dir,
@@ -407,10 +269,9 @@ void main() {
             precip_overcast,
             scene.wind_params.w
         );
-        vec3 horizon = mix(fog_lin * atmo_vis, col, 0.45);
 
-        // Çok katmanlı yıldız alanı + eğik Samanyolu kuşağı (gezegen diski arkasında kalır!)
-        float star_vis = max(night_t * smoothstep(-0.02, 0.22, rd.y) * (1.0 - precip_overcast * 0.85), space_t);
+        // Çok katmanlı yıldız alanı + eğik Samanyolu kuşağı (gece gökyüzü)
+        float star_vis = night_t * smoothstep(-0.02, 0.22, rd.y) * (1.0 - precip_overcast * 0.85);
         if (star_vis > 0.01) {
             vec3 gal_z = normalize(vec3(0.42, 0.36, 0.83));
             vec3 gal_x = normalize(cross(vec3(0.0, 1.0, 0.0), gal_z));
@@ -434,31 +295,26 @@ void main() {
             col += (stars + milky_way) * star_vis;
         }
 
-        // Dinamik küresel gezegen ufuk eğimi (`planet_seed_params.x = R`, 2 km .. 1,737.4 km)
-        float PLANET_R = max(scene.planet_seed_params.x, 1000.0);
-        float EQUATOR_Z = scene.planet_seed_params.y;
-        float hor_dip = -sqrt(2.0 * max(cam_y - 64.0, 0.0) / PLANET_R);
-
         // Güneş diski + korona (lineer HDR: disk ~10.0 -> Bloom tetikler!)
-        float sun_vis = max(smoothstep(-0.08, 0.04, sun_dir.y) * smoothstep(hor_dip - 0.02, hor_dip + 0.02, rd.y), space_t);
+        float sun_vis = smoothstep(-0.08, 0.04, sun_dir.y) * smoothstep(-0.02, 0.02, rd.y);
         if (sun_vis > 0.001) {
             float sdot = max(dot(rd, sun_dir), 0.0);
             float halo_att = mix(1.0, 0.18, precip_overcast);
             float disk_att = mix(1.0, 0.04, smoothstep(0.12, 0.88, precip_overcast));
             vec3 sun_halo = mix(vec3(1.0, 0.76, 0.44), vec3(1.0, 0.40, 0.14), sunset_t);
-            col += sun_halo * pow(sdot, 6.0) * mix(0.42, 0.04, space_t) * sun_vis * halo_att;
-            col += vec3(1.0, 0.86, 0.62) * pow(sdot, 48.0) * mix(0.85, 0.35, space_t) * sun_vis * disk_att;
+            col += sun_halo * pow(sdot, 6.0) * 0.42 * sun_vis * halo_att;
+            col += vec3(1.0, 0.86, 0.62) * pow(sdot, 48.0) * 0.85 * sun_vis * disk_att;
             float sun_disk = smoothstep(0.9990, 0.99945, sdot);
             vec3 disk_col = mix(vec3(11.0, 10.2, 8.8), vec3(10.5, 5.2, 2.0), sunset_t);
             col += disk_col * sun_disk * sun_vis * disk_att;
         }
 
         // Kraterli, kabartmalı & hâleli Ay diski (lineer HDR: disk ~2.2 -> yumuşak ay halesi)
-        float moon_vis = max(smoothstep(-0.06, 0.06, moon_dir.y) * smoothstep(hor_dip - 0.02, hor_dip + 0.02, rd.y), space_t);
+        float moon_vis = smoothstep(-0.06, 0.06, moon_dir.y) * smoothstep(-0.02, 0.02, rd.y);
         if (moon_vis > 0.001) {
             float mdot = max(dot(rd, moon_dir), 0.0);
             float moon_att = mix(1.0, 0.12, smoothstep(0.15, 0.88, precip_overcast));
-            col += vec3(0.16, 0.28, 0.52) * pow(mdot, 10.0) * mix(0.24, 0.03, space_t) * moon_vis * moon_att;
+            col += vec3(0.16, 0.28, 0.52) * pow(mdot, 10.0) * 0.24 * moon_vis * moon_att;
             col += vec3(0.55, 0.68, 0.90) * pow(mdot, 96.0) * 0.42 * moon_vis * moon_att;
             if (mdot > 0.99920) {
                 vec3 m_ref = (abs(moon_dir.y) < 0.95) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
@@ -483,166 +339,7 @@ void main() {
             }
         }
 
-        // Dinamik yarıçaplı küre gezegen ufku & yörünge görünümü (`PLANET_R = 2 km .. 1,737.4 km`)
-        float INV_R = 1.0 / PLANET_R;
-        const float OCEAN_ALT = 64.0;
-        float ATMO_ALT = min(48000.0, PLANET_R * 0.14);
-        float r_cam = 1.0 + cam_y * INV_R;
-        float b_p = r_cam * rd.y;
-        float c_atmo = ((cam_y - ATMO_ALT) * INV_R) * (2.0 + (cam_y + ATMO_ALT) * INV_R);
-        float disc_atmo = b_p * b_p - c_atmo;
-        float c_surf = ((cam_y - OCEAN_ALT) * INV_R) * (2.0 + (cam_y + OCEAN_ALT) * INV_R);
-        float disc_surf = b_p * b_p - c_surf;
-
-        float orb_min_y = min(450.0, PLANET_R * 0.12);
-        float orb_full_y = min(4200.0, PLANET_R * 0.55);
-        if (cam_y > orb_min_y && disc_atmo > 0.0) {
-            float t_a0_u = max(0.0, -b_p - sqrt(disc_atmo));
-            float t_a1_u = -b_p + sqrt(disc_atmo);
-            if (t_a1_u > 0.0) {
-                float orb_vis = smoothstep(orb_min_y, orb_full_y, cam_y);
-                if (disc_surf > 0.0) {
-                    float t_hit_u = -b_p - sqrt(disc_surf);
-                    if (t_hit_u > 0.0) {
-                        float t_hit = t_hit_u * PLANET_R;
-                        // GERÇEK 3B BİRİM-KÜRE PROJEKSİYONU (P_cam, East, South):
-                        // Kutup noktaları tek bir 3B nokta (0, ±1, 0) olduğu için yatay beyaz şerit ve kutup büzülmesi 0!
-                        vec3 hit_unit = vec3(0.0, r_cam, 0.0) + rd * t_hit_u;
-                        vec3 n_p = normalize(hit_unit);
-                        float ndotl_p = dot(n_p, sun_dir);
-                        float lit_p = smoothstep(-0.08, 0.22, ndotl_p);
-
-                        float theta_c = (EQUATOR_Z - scene.cam_pos_time.z) * INV_R;
-                        float lon_c = scene.cam_pos_time.x * INV_R + ((cos(theta_c) < 0.0) ? 3.14159265 : 0.0);
-                        float lat_c = asin(clamp(sin(theta_c), -0.9999, 0.9999));
-                        float c_lat = cos(lat_c);
-                        float s_lat = sin(lat_c);
-                        float c_lon = cos(lon_c);
-                        float s_lon = sin(lon_c);
-                        vec3 p_cam = vec3(c_lat * c_lon, s_lat, c_lat * s_lon);
-                        vec3 east_v = vec3(-s_lon, 0.0, c_lon);
-                        vec3 south_v = vec3(s_lat * c_lon, -c_lat, s_lat * s_lon);
-
-                        vec3 p_world = normalize(n_p.y * p_cam + n_p.x * east_v + n_p.z * south_v);
-                        vec4 at_c;
-                        vec2 hc = sample_unified_planet_3d(p_world, at_c);
-                        float h_m = hc.x;
-
-                        // Küre üzerinde 3B teğet rölyef türevi (ekvatorda da kutupta da aynı temiz dağ gölgesi!)
-                        float ang_eps = clamp(t_hit * 0.0032 * INV_R, 0.00012, 0.0038);
-                        vec3 ref_axis = (abs(n_p.z) < 0.9) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
-                        vec3 loc_t1 = normalize(cross(ref_axis, n_p));
-                        vec3 loc_t2 = cross(n_p, loc_t1);
-                        vec3 w_t1 = normalize(loc_t1.y * p_cam + loc_t1.x * east_v + loc_t1.z * south_v);
-                        vec3 w_t2 = normalize(loc_t2.y * p_cam + loc_t2.x * east_v + loc_t2.z * south_v);
-                        vec4 dummy_at;
-                        float h_t1 = sample_unified_planet_3d(normalize(p_world + w_t1 * ang_eps), dummy_at).x;
-                        float h_t2 = sample_unified_planet_3d(normalize(p_world + w_t2 * ang_eps), dummy_at).x;
-                        float eps_m = ang_eps * PLANET_R;
-                        float dh1 = (h_t1 - h_m) / eps_m;
-                        float dh2 = (h_t2 - h_m) / eps_m;
-                        float relief_boost = mix(1.6, 5.2, smoothstep(50000.0, 1400000.0, cam_y));
-                        vec3 n_mtn = normalize(n_p - loc_t1 * (dh1 * relief_boost) - loc_t2 * (dh2 * relief_boost));
-                        float ndotl_mtn = max(dot(n_mtn, sun_dir), 0.0);
-
-                        // Dünya benzeri 3B enlem, iklim ve biyomlar (dairesel kutup buzulları, deniz buzu, tundra, tayga, ılıman, savan, çöl, yağmur ormanı!)
-                        vec4 clim = sample_planet_climate_3d(p_world, at_c, h_m);
-                        float abs_lat = clim.x;
-                        float temp = clim.y;
-                        float moisture = clim.z;
-
-                        float is_land = smoothstep(62.5, 64.8, h_m);
-                        // Okyanuslar: ekvatorda turkuaz-zümrüt resif sığlıkları, orta enlemlerde derin petrol-safir, kutuplarda deniz buzu!
-                        float trop_ocean = smoothstep(0.45, 0.12, abs_lat);
-                        vec3 ocean_deep = mix(vec3(0.008, 0.048, 0.135), vec3(0.010, 0.082, 0.145), trop_ocean);
-                        vec3 ocean_shal = mix(vec3(0.024, 0.22, 0.28), vec3(0.038, 0.44, 0.39), trop_ocean);
-                        vec3 ocean_col = mix(ocean_deep, ocean_shal, smoothstep(32.0, 63.0, h_m));
-                        float sea_ice = smoothstep(0.945, 0.980, abs_lat);
-                        ocean_col = mix(ocean_col, vec3(0.84, 0.90, 0.96), sea_ice);
-
-                        float desert_t = smoothstep(0.42, 0.22, moisture) * smoothstep(0.36, 0.56, temp);
-                        float savanna_t = smoothstep(0.50, 0.32, moisture) * smoothstep(0.40, 0.62, temp);
-                        float jungle_t = smoothstep(0.48, 0.68, moisture) * smoothstep(0.58, 0.78, temp);
-                        float taiga_t = smoothstep(0.36, 0.20, temp);
-                        float tundra_t = smoothstep(0.22, 0.13, temp);
-                        float snow_t = smoothstep(0.15, 0.08, temp);
-
-                        vec3 land_col = vec3(0.16, 0.32, 0.10); // ılıman yeşil ova
-                        land_col = mix(land_col, vec3(0.06, 0.24, 0.07), jungle_t); // ekvator yağmur ormanı
-                        land_col = mix(land_col, vec3(0.46, 0.43, 0.20), savanna_t * 0.75); // savan / step
-                        land_col = mix(land_col, vec3(0.78, 0.66, 0.42), desert_t); // Sahra altın çölü
-                        land_col = mix(land_col, vec3(0.11, 0.21, 0.12), taiga_t); // kuzey tayga
-                        land_col = mix(land_col, vec3(0.34, 0.31, 0.24), tundra_t); // arktik tundra
-
-                        // Kıyı kumsalı (kutup dışı)
-                        float beach_t = smoothstep(71.0, 64.5, h_m) * smoothstep(0.72, 0.58, abs_lat);
-                        land_col = mix(land_col, vec3(0.76, 0.68, 0.49), beach_t);
-
-                        // Dağ kayaları (çöl kuşağında kızıl kumtaşı, diğer yerlerde Alp graniti — yerdeki 424 m tavanıyla uyumlu!)
-                        vec3 rock_col = mix(vec3(0.35, 0.32, 0.28), vec3(0.58, 0.36, 0.24), desert_t);
-                        land_col = mix(land_col, rock_col, smoothstep(210.0, 340.0, h_m));
-                        // Kutup buzulları + yüksek Alp kar zirveleri
-                        land_col = mix(land_col, vec3(0.91, 0.94, 0.98), snow_t);
-                        vec3 surf_albedo = mix(ocean_col, land_col, is_land);
-
-                        // Gerçekçi çok-ölçekli 3B gezegen bulut örtüsü + kıta/ülke üzerine düşen gerçek bulut gölgesi!
-                        // 12 km (ülke) -> 200 km (kıta) -> 2.600 km (tam küre) kesintisiz görünür!
-                        float orb_cl_vis = max(
-                            smoothstep(9000.0, 32000.0, cam_y),
-                            smoothstep(18000.0, 48000.0, t_hit) * smoothstep(2500.0, 12000.0, cam_y)
-                        );
-                        float cl_mask = 0.0;
-                        vec3 cl_col = vec3(0.0);
-                        if (orb_cl_vis > 0.005) {
-                            float c_ang = time * 0.0014;
-                            float cc = cos(c_ang), cs = sin(c_ang);
-                            vec3 p_cl = vec3(p_world.x * cc - p_world.z * cs, p_world.y, p_world.x * cs + p_world.z * cc);
-
-                            float detail_vis = smoothstep(2200000.0, 180000.0, cam_y);
-                            float fine_vis = smoothstep(320000.0, 35000.0, cam_y);
-                            float raw_cl = sample_orbital_cloud(p_cl, abs_lat, moisture, detail_vis, fine_vis);
-                            cl_mask = clamp(raw_cl * 0.86, 0.0, 0.90) * orb_cl_vis;
-
-                            // Bulutun kıta/okyanus yüzeyine düşürdüğü 3B gölge (ISS fotoğraflarındaki derinlik hissi!)
-                            vec3 sun_w = normalize(sun_dir.y * p_cam + sun_dir.x * east_v + sun_dir.z * south_v);
-                            vec3 sun_w_rot = vec3(sun_w.x * cc - sun_w.z * cs, sun_w.y, sun_w.x * cs + sun_w.z * cc);
-                            float sh_off = mix(0.0022, 0.0046, smoothstep(50000.0, 1200000.0, cam_y));
-                            float sh_cl = sample_orbital_cloud(normalize(p_cl + sun_w_rot * sh_off), abs_lat, moisture, detail_vis * 0.5, 0.0);
-                            float ground_sh = mix(1.0, 0.44, clamp(sh_cl * 0.85, 0.0, 1.0) * orb_cl_vis * lit_p);
-                            surf_albedo *= ground_sh;
-
-                            // Bulutun kendi güneş/günbatımı aydınlatması (dağ normalinden bağımsız pürüzsüz küre ışığı!)
-                            float cl_ndotl = max(ndotl_p, 0.0);
-                            vec3 cl_tint = mix(vec3(1.0, 0.99, 0.98), vec3(1.0, 0.62, 0.36), smoothstep(0.24, -0.02, ndotl_p));
-                            cl_col = cl_tint * (0.04 + 1.06 * pow(cl_ndotl, 0.85));
-                        }
-
-                        vec3 h_vec = normalize(sun_dir - rd);
-                        float is_ocean = (1.0 - is_land) * (1.0 - sea_ice);
-                        float spec_o = pow(max(dot(n_p, h_vec), 0.0), 42.0) * is_ocean * (1.0 - cl_mask) * lit_p;
-                        float rim = pow(1.0 - max(dot(n_p, -rd), 0.0), 2.8);
-                        vec3 atmo_limb = mix(vec3(0.20, 0.50, 1.0), vec3(0.98, 0.50, 0.22), smoothstep(0.20, -0.06, ndotl_p)) * rim * lit_p;
-
-                        vec3 ground_lit = surf_albedo * (0.03 + 1.08 * ndotl_mtn) + vec3(0.88, 0.92, 1.0) * spec_o * 0.55;
-                        vec3 planet_col = mix(ground_lit, cl_col, cl_mask) + atmo_limb * 1.25;
-                        float dist_haze = (1.0 - exp(-t_hit * 0.000012)) * atmo_vis * (1.0 - smoothstep(4000.0, 24000.0, cam_y));
-                        planet_col = mix(planet_col, horizon, clamp(dist_haze, 0.0, 0.52));
-                        col = mix(col, planet_col, orb_vis);
-                    }
-                } else if (t_a1_u > t_a0_u) {
-                    // Gezegen kenarını saran parlayan mavi atmosfer halesi
-                    vec3 mid_unit = vec3(0.0, r_cam, 0.0) + rd * (0.5 * (t_a0_u + t_a1_u));
-                    float alt_mid = max(length(mid_unit) - 1.0, 0.0) * PLANET_R;
-                    float halo = exp(-alt_mid / 14000.0) * smoothstep(0.0, 220000.0, (t_a1_u - t_a0_u) * PLANET_R);
-                    vec3 n_m = normalize(mid_unit);
-                    float sun_lit = smoothstep(-0.20, 0.28, dot(n_m, sun_dir));
-                    col += vec3(0.24, 0.58, 1.0) * halo * sun_lit * orb_vis * 1.10;
-                }
-            }
-        }
-
-        // Yüksek İrtifa Gerçek Troposfer Üstü Sirüs Bulutları: 9.2 km (sirrostratus) & 10.6 km (buz kristali sirüs)!
-        // Bulut modu kapalıyken veya BULUT sekmesinden sirüs kapatıldığında çizilmez.
+        // Yüksek İrtifa Sirüs Bulutları (bulut modu kapalıyken çizilmez)
         if (pc.mode_pad.y > 0.5 && cam_y < 28000.0) {
             float hi_vis = 1.0 - smoothstep(14000.0, 28000.0, cam_y);
             float sun_fwd = clamp(dot(rd, sun_dir) * 0.5 + 0.5, 0.0, 1.0);
