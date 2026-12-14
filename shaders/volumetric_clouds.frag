@@ -577,12 +577,12 @@ void main() {
             god_rays = (uw_accum / 56.0) * uw_phase * sun_vis * day_boost * sub_t;
             god_rays = clamp(god_rays, vec3(0.0), vec3(0.34));
         }
-    } else {
-        // Bulut aralıklarından vadiye ve gökyüzüne uzanan hacimsel ışık süzmeleri (God Rays / Crepuscular Rays!)
+    } else if (is_day && mode >= 3) {
+        // Yalnızca gündüz ve çok dar yumuşak üstel koni (gece ay etrafında dairesel halka/şerit oluşmaz!)
         float shaft_end = min(t_scene, 2400.0);
-        float sun_cone = smoothstep(0.25, 0.92, cos_th);
-        if (mode >= 2 && shaft_end > 8.0 && light_dir.y > 0.04 && sun_cone > 0.005) {
-            int ray_steps = (mode >= 3) ? 6 : 4;
+        float sun_cone = pow(max(cos_th, 0.0), 4.5);
+        if (shaft_end > 8.0 && light_dir.y > 0.08 && sun_cone > 0.01) {
+            int ray_steps = 5;
             float r_dt = (shaft_end - 6.0) / float(ray_steps);
             float shaft_phase = sun_cone * (0.20 + hg_phase(cos_th, 0.72) * 1.65);
             float shaft_accum = 0.0;
