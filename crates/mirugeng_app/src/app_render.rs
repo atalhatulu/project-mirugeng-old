@@ -248,9 +248,9 @@ impl MirugengApp {
             1.0
         };
         let base_lod_fog = match self.lod_quality {
-            0 => 0.00085,
-            1 => 0.00072,
-            _ => 0.00062, // 2 km Alp Adası için zengin 3-katmanlı atmosferik derinlik
+            0 => 0.00068,
+            1 => 0.00056,
+            _ => 0.00044, // 2 km Alp Adası için berrak ama derin 3-katmanlı atmosferik sis (sütlü beyazlama yok)
         };
         let chunk_fog = if self.render_chunks < 256 {
             let view_m = (self.render_chunks as f32 * 16.0).max(32.0);

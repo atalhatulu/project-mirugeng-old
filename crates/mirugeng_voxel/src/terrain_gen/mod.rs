@@ -348,14 +348,14 @@ pub fn generate_landscape_chunk_ex(
                             }
                         } else if slope
                             > if crate::terrain_noise::active_world_gen_config().is_island_mode() {
-                                0.78
+                                0.74 + (hash2_seed(wx.floor() as i32, wz.floor() as i32, seed ^ 0x510E) - 0.5) * 0.16
                             } else {
                                 1.48
                             }
                             || surf_h
                                 > if crate::terrain_noise::active_world_gen_config().is_island_mode()
                                 {
-                                    100.0
+                                    108.0 + (hash2_seed((wx * 0.25).floor() as i32, (wz * 0.25).floor() as i32, seed ^ 0x510F) - 0.5) * 14.0
                                 } else {
                                     440.0
                                 }
@@ -363,51 +363,57 @@ pub fn generate_landscape_chunk_ex(
                         {
                             let is_island =
                                 crate::terrain_noise::active_world_gen_config().is_island_mode();
-                            let strata = (wy * 0.11 + (wx * 0.021 - wz * 0.017) + rock_moss_patch * 2.1).sin()
-                                * 0.65
-                                + rock_moss_patch * 0.55;
-                            if is_island
-                                && surf_h > 162.0
-                                && slope < 1.25
-                                && depth < 1.6
-                                && rock_moss_patch > -0.15
-                            {
-                                material::SNOW
-                            } else if biome_c == BiomeId::Badlands && surf_h < 420.0 && depth < 24.0 {
-                                let band = (wy * 0.36 + (wx * 0.014 + wz * 0.014).sin() * 1.1).sin()
-                                    * 2.4
-                                    + (wy * 0.12).cos() * 1.4;
-                                if band < -1.8 {
-                                    material::DIRT
+                            if is_island {
+                                // Doğal Alp dağı katmanlaşması (0 zebra/kamuflaj şeridi!):
+                                // Yüksek + az eğimli sırtlarda kar, dik yamaçlarda temiz Alp graniti, çok dik uçurumda koyu bazalt.
+                                let snow_jitter = (hash2_seed(
+                                    (wx * 0.2).floor() as i32,
+                                    (wz * 0.2).floor() as i32,
+                                    seed ^ 0x5A0A,
+                                ) - 0.5)
+                                    * 10.0;
+                                let snow_h = 138.0 + snow_jitter + slope * 14.0;
+                                if surf_h > snow_h && slope < 1.05 && depth < 1.8 {
+                                    material::SNOW
+                                } else if wy < 46.0 || slope > 1.55 {
+                                    material::BASALT
                                 } else {
-                                    material::RED_SANDSTONE
+                                    material::STONE
                                 }
-                            } else if biome_c == BiomeId::Desert && surf_h < 340.0 && depth < 16.0 {
-                                material::RED_SANDSTONE
-                            } else if wy < 46.0
-                                || (surf_h > 400.0 && strata > 0.25)
-                                || (is_island
-                                    && ((surf_h > 108.0 && strata > 0.52)
-                                        || (slope > 1.35 && wy < 72.0 && rock_moss_patch > -0.10)
-                                        || (slope > 1.65 && strata > 0.42)))
-                            {
-                                material::BASALT
-                            } else if matches!(
-                                biome_c,
-                                BiomeId::TemperateForest
-                                    | BiomeId::Taiga
-                                    | BiomeId::Jungle
-                                    | BiomeId::Swamp
-                            ) && depth < 0.90
-                                && slope < 2.30
-                                && surf_h < 280.0
-                                && (rock_moss_patch > 0.08
-                                    || (matches!(biome_c, BiomeId::Jungle | BiomeId::Swamp)
-                                        && rock_moss_patch > -0.12))
-                            {
-                                material::MOSS_STONE
                             } else {
-                                material::STONE
+                                let strata = (wy * 0.11 + (wx * 0.021 - wz * 0.017) + rock_moss_patch * 2.1).sin()
+                                    * 0.65
+                                    + rock_moss_patch * 0.55;
+                                if biome_c == BiomeId::Badlands && surf_h < 420.0 && depth < 24.0 {
+                                    let band = (wy * 0.36 + (wx * 0.014 + wz * 0.014).sin() * 1.1).sin()
+                                        * 2.4
+                                        + (wy * 0.12).cos() * 1.4;
+                                    if band < -1.8 {
+                                        material::DIRT
+                                    } else {
+                                        material::RED_SANDSTONE
+                                    }
+                                } else if biome_c == BiomeId::Desert && surf_h < 340.0 && depth < 16.0 {
+                                    material::RED_SANDSTONE
+                                } else if wy < 46.0 || (surf_h > 400.0 && strata > 0.25) {
+                                    material::BASALT
+                                } else if matches!(
+                                    biome_c,
+                                    BiomeId::TemperateForest
+                                        | BiomeId::Taiga
+                                        | BiomeId::Jungle
+                                        | BiomeId::Swamp
+                                ) && depth < 0.90
+                                    && slope < 2.30
+                                    && surf_h < 280.0
+                                    && (rock_moss_patch > 0.08
+                                        || (matches!(biome_c, BiomeId::Jungle | BiomeId::Swamp)
+                                            && rock_moss_patch > -0.12))
+                                {
+                                    material::MOSS_STONE
+                                } else {
+                                    material::STONE
+                                }
                             }
                         } else if depth < surf_thick {
                             match biome_c {
