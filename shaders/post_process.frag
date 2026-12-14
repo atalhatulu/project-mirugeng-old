@@ -209,18 +209,29 @@ void main() {
         if (!sky0 && pc.params.y > 0.5 && d0 < 0.99995) {
             discard;
         }
-        vec2 off = ts * 0.55;
-        vec2 uvs[5] = vec2[5](
+        // Derinlik-duyarlı (bilateral) 3x3 Gauss yarım-çözünürlüklü bulut harmanlama:
+        // Gökyüzünde IGN titreşimini tamamen ipeksi eritir (0 kumlanma, 0 dilim),
+        // ağaç/dağ kenarlarında ise tam-çözünürlük derinlik maskesiyle sıfır hare bırakır.
+        vec2 off = ts * 1.15;
+        vec2 uvs[9] = vec2[9](
             v_uv,
+            v_uv + vec2(-off.x,  0.0),
+            v_uv + vec2( off.x,  0.0),
+            v_uv + vec2( 0.0,   -off.y),
+            v_uv + vec2( 0.0,    off.y),
             v_uv + vec2(-off.x, -off.y),
             v_uv + vec2( off.x, -off.y),
             v_uv + vec2(-off.x,  off.y),
             v_uv + vec2( off.x,  off.y)
         );
-        float base_w[5] = float[5](0.40, 0.15, 0.15, 0.15, 0.15);
+        float base_w[9] = float[9](
+            0.22,
+            0.12, 0.12, 0.12, 0.12,
+            0.075, 0.075, 0.075, 0.075
+        );
         vec4 sum = vec4(0.0);
         float w_sum = 0.0;
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < 9; ++i) {
             vec2 u = clamp(uvs[i], vec2(0.0), vec2(1.0));
             float di = texture(aux_tex, u).r;
             bool skyi = (di >= 0.9999995);

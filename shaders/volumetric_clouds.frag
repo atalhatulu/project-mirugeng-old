@@ -262,8 +262,8 @@ void main() {
     vec3 cam_pos = scene.cam_pos_time.xyz;
     float time = scene.cam_pos_time.w;
     vec3 sun_dir = normalize(scene.sun_dir_intensity.xyz);
-    // Çapraz 45 derece IGN çizgilenmesini kıran yumuşak uzaysal titreşim
-    float dither = fract(interleaved_gradient_noise(gl_FragCoord.xy) + hash21(floor(gl_FragCoord.xy)) * 0.65);
+    // Saf mavi-gürültü benzeri IGN titreşimi (beyaz gürültü kumlanması 0; post_process 3x3 bilateral ile ipeksi erir!)
+    float dither = interleaved_gradient_noise(gl_FragCoord.xy);
 
     float min_y = pc.params.y;
     float max_y = pc.params.z;
@@ -484,8 +484,8 @@ void main() {
         } else {
             if (!hit_lo) continue;
             float march_len = min(t1_lo - t0_lo, 2200.0);
-            int max_steps = (mode >= 3) ? 38 : ((mode == 2) ? 28 : 18);
-            int steps = max(14, int(ceil(float(max_steps) * clamp(march_len / 1350.0, 0.55, 1.0))));
+            int max_steps = (mode >= 3) ? 40 : ((mode == 2) ? 32 : 20);
+            int steps = max(16, int(ceil(float(max_steps) * clamp(march_len / 1350.0, 0.58, 1.0))));
             float base_dt = march_len / float(steps);
             bool fine_det = (mode >= 2);
             for (int i = 0; i < steps; ++i) {
