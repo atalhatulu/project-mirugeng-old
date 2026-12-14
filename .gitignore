@@ -25,6 +25,9 @@ saves/*.miru.vox.tmp
 dist/
 *.pak
 
+# Yerel gezegen v1 arsiv kopyasi (git tag planet-v1 ile korunur)
+/arsiv/planet_v1/
+
 # IDE ve isletim sistemi dosyalari
 .DS_Store
 Thumbs.db

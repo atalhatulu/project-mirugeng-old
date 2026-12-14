@@ -1,59 +1,32 @@
-//! Mirugeng 0.4 — Sonsuz Akışlı Binary Greedy-Meshed Micro-Voxel Motoru.
-//!
-//! Modüller:
-//! - [`player`]: yürüme, 3B çarpışma, klasik uçuş (`FLY`), Elytra süzülme (`GLIDE`) ve `Z` zoom
-//! - [`ui_menu`]: `Esc` ayarlar menüsü ve Debug HUD çizimi
-//! - [`world_gen`]: paralel başlangıç arazi üretimi ve texel-hizalı 2-kademeli CSM matrisleri
+//! Mirugeng — Sade 1 km Ada Çekirdeği (`12.5 cm .. 1.0 m` mikro-voksel, yüksek FPS).
 
-mod app_input;
-mod app_render;
-mod app_ui;
-mod app_world;
-mod audio;
-mod console;
-mod creatures;
-mod drops;
-mod inventory;
-mod player;
-mod spawn;
-mod start_menu;
-mod tree_harvest;
-mod ui_menu;
-mod weather;
-mod world_gen;
-mod world_save;
+mod telemetry;
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicU32, AtomicU8};
-use std::sync::{mpsc::Receiver, Arc};
+use std::sync::Arc;
 use std::time::Instant;
 
 use glam::{DVec3, Mat4, Vec3};
-use mirugeng_render::{DebugHudCanvas, MeshFrameStats, VoxelMeshPipeline, VulkanContext};
+use mirugeng_render::{
+    ChunkUpload, DebugHudCanvas, FrameStats, IslandPipeline, VulkanContext, HUD_BG, HUD_CYAN,
+    HUD_GOLD, HUD_GREEN, HUD_RED,
+};
 use mirugeng_voxel::{
-    get_or_build_atlas, parse_world_seed, sample_landscape_height_m, ChunkKey, EditableMicroWorld,
-    InfiniteChunkStreamer, VoxelVertex, DEFAULT_WORLD_SEED, LANDSCAPE_WATER_Y_M,
+    sample_island_height_m, ChunkKey, IslandStreamer, DEFAULT_SEED, WATER_Y_M,
 };
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalPosition};
-use winit::event::{DeviceEvent, DeviceId, WindowEvent};
+use winit::dpi::LogicalSize;
+use winit::event::{DeviceEvent, ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::KeyCode;
+use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
-use player::PlayerController;
-use spawn::{ensure_safe_spawn_above_world, find_scenic_spawn, next_random_seed};
-use start_menu::{LandingHit, NewWorldField, StartScreen};
-use weather::WeatherSystem;
-use world_gen::{build_landscape_parallel, BuiltLandscape};
-use world_save::{list_saved_worlds, SavedWorld};
+use telemetry::SystemMonitor;
 
-const DOUBLE_TAP_WINDOW_SECS: f32 = 0.30;
-// KRİTİK: `ctx`, `window` yok edilmeden önce düşmelidir (Wayland/X11).
-pub(crate) struct RenderState {
-    pub(crate) pipeline: VoxelMeshPipeline,
-    pub(crate) ctx: VulkanContext,
-    pub(crate) window: Arc<Window>,
+struct RenderState {
+    window: Arc<Window>,
+    ctx: VulkanContext,
+    pipeline: IslandPipeline,
 }
 
 impl Drop for RenderState {
@@ -62,451 +35,370 @@ impl Drop for RenderState {
     }
 }
 
-pub(crate) struct WorldBuildResult {
-    pub(crate) seed: u64,
-    pub(crate) built: BuiltLandscape,
-    pub(crate) atlas_gpu: Vec<[f32; 4]>,
-    pub(crate) spawn_override: Option<(Vec3, f32, f32)>,
-    pub(crate) elapsed_ms: f32,
+struct IslandApp {
+    render: Option<RenderState>,
+    streamer: IslandStreamer,
+    covered_parents: HashSet<ChunkKey>,
+    hud_canvas: DebugHudCanvas,
+    sys_mon: SystemMonitor,
+    show_hud: bool,
+    cursor_locked: bool,
+    // Oyuncu durumu
+    pos: DVec3,
+    vel_y: f32,
+    yaw: f32,
+    pitch: f32,
+    fly_mode: bool,
+    keys: HashSet<KeyCode>,
+    // Zamanlama
+    start_instant: Instant,
+    last_frame: Instant,
+    fps_timer: Instant,
+    fps_frames: u32,
+    current_fps: f32,
+    current_ms: f32,
+    last_stats: FrameStats,
+    last_hud_refresh: Instant,
 }
 
-pub(crate) struct PendingWorldLoad {
-    pub(crate) seed: u64,
-    pub(crate) save_after_load: bool,
-    pub(crate) stage: Arc<AtomicU8>,
-    pub(crate) done_chunks: Arc<AtomicU32>,
-    pub(crate) total_chunks: Arc<AtomicU32>,
-    pub(crate) rx: Receiver<WorldBuildResult>,
-}
-
-pub(crate) struct MirugengApp {
-    pub(crate) seed: u64,
-    pub(crate) world: EditableMicroWorld,
-    pub(crate) streamer: InfiniteChunkStreamer,
-    pub(crate) covered_parents: HashSet<ChunkKey>,
-    pub(crate) stream_loaded: usize,
-    pub(crate) stream_pending: usize,
-    pub(crate) stream_vis_loaded: usize,
-    pub(crate) stream_vis_pending: usize,
-    pub(crate) stream_unseen_loaded: usize,
-    pub(crate) stream_unseen_pending: usize,
-    pub(crate) initial_landscape: Option<BuiltLandscape>,
-    pub(crate) vram_mb: f32,
-    pub(crate) greedy_ratio: f32,
-    pub(crate) total_naive_quads: u64,
-    pub(crate) total_greedy_quads: u64,
-    pub(crate) last_stats: MeshFrameStats,
-    pub(crate) render: Option<RenderState>,
-    pub(crate) hud_canvas: DebugHudCanvas,
-    pub(crate) sys_mon: crate::app_ui::SystemMonitor,
-    pub(crate) show_hud: bool,
-    pub(crate) profiler_open: bool,
-    pub(crate) wireframe: bool,
-    pub(crate) debug_lod_colors: bool,
-    pub(crate) random_face_colors: bool,
-    pub(crate) show_chunk_borders: bool,
-    pub(crate) view_mode: u8,
-    pub(crate) shadows_enabled: bool,
-    pub(crate) cloud_mode: u32,
-    pub(crate) cloud_min_y: f32,
-    pub(crate) cloud_max_y: f32,
-    pub(crate) cloud_coverage: f32,
-    pub(crate) hiz_cull_enabled: bool,
-    pub(crate) cirrus_enabled: bool,
-    pub(crate) trees_enabled: bool,
-    pub(crate) plants_enabled: bool,
-    pub(crate) props_enabled: bool,
-    pub(crate) creatures_enabled: bool,
-    pub(crate) water_enabled: bool,
-    pub(crate) lod_quality: u8,
-    pub(crate) render_chunks: u16,
-    pub(crate) menu_tab: u8,
-    pub(crate) fog_density_mult: f32,
-    pub(crate) forest_mist_mult: f32,
-    pub(crate) chunk_drain_per_frame: usize,
-    pub(crate) forward_shift_ratio: f32,
-    pub(crate) fps_cap: u32,
-    pub(crate) frozen_cull_vp: Option<(Mat4, DVec3)>,
-    pub(crate) last_vp: Mat4,
-    pub(crate) menu_open: bool,
-    pub(crate) menu_dirty: bool,
-    pub(crate) start_screen: Option<StartScreen>,
-    pub(crate) world_name: String,
-    pub(crate) world_slug: String,
-    pub(crate) new_name_buf: String,
-    pub(crate) new_seed_buf: String,
-    pub(crate) new_world_cfg: mirugeng_voxel::WorldGenConfig,
-    pub(crate) active_field: NewWorldField,
-    pub(crate) saved_worlds: Vec<SavedWorld>,
-    pub(crate) landing_target_xz: (f32, f32),
-    pub(crate) hovered_landing: Option<LandingHit>,
-    pub(crate) map_open: bool,
-    pub(crate) map_dirty: bool,
-    pub(crate) map_layer: u8,
-    pub(crate) genesis_active: bool,
-    pub(crate) genesis_timer: Instant,
-    pub(crate) pending_world_rebuild: bool,
-    pub(crate) pending_world_load: Option<PendingWorldLoad>,
-    pub(crate) last_flora_key: Option<(i32, i32, u64, u8)>,
-    pub(crate) flora_rx: Option<
-        Receiver<(
-            u64,
-            DVec3,
-            [Vec<mirugeng_voxel::flora_gen::FloraInstanceRaw>;
-                mirugeng_render::flora::FLORA_SPECIES_COUNT],
-        )>,
-    >,
-    pub(crate) cached_flora_anchor: DVec3,
-    pub(crate) cached_base_flora: [Vec<mirugeng_render::flora::FloraInstance>;
-        mirugeng_render::flora::FLORA_SPECIES_COUNT],
-    pub(crate) merged_flora_scratch: [Vec<mirugeng_render::flora::FloraInstance>;
-        mirugeng_render::flora::FLORA_SPECIES_COUNT],
-    pub(crate) flora_static_dirty: bool,
-    pub(crate) last_chopped_count: usize,
-    pub(crate) creatures: creatures::CreatureSystem,
-    pub(crate) trees: tree_harvest::TreeHarvestState,
-    pub(crate) inventory: inventory::InventoryState,
-    pub(crate) effects: drops::WorldEffects,
-    pub(crate) last_vm_state: (Option<inventory::ItemKind>, bool),
-    pub(crate) look_label: Option<(String, u8)>,
-    pub(crate) console: console::ConsoleState,
-    pub(crate) cursor_pos: (f32, f32),
-    pub(crate) hovered_menu_idx: Option<usize>,
-    pub(crate) weather: WeatherSystem,
-    pub(crate) audio: audio::AudioSystem,
-    pub(crate) prev_in_water: bool,
-    pub(crate) prev_grounded: bool,
-    pub(crate) prev_bob_step: i32,
-    pub(crate) discovery_idx: usize,
-    pub(crate) discovery_notice: Option<(String, Instant)>,
-    pub(crate) player: PlayerController,
-    pub(crate) pressed_keys: HashSet<KeyCode>,
-    pub(crate) last_space_press: Option<Instant>,
-    pub(crate) right_mouse_looking: bool,
-    pub(crate) left_mouse_held: bool,
-    pub(crate) hold_chop_cooldown: f32,
-    pub(crate) cursor_locked: bool,
-    pub(crate) saw_raw_motion: bool,
-    pub(crate) ignore_next_warp: bool,
-    pub(crate) sun_angle: f32,
-    pub(crate) auto_sun: bool,
-    pub(crate) world_time: f32,
-    pub(crate) start_time: Instant,
-    pub(crate) last_frame_time: Instant,
-    pub(crate) fps_timer: Instant,
-    pub(crate) fps_frames: u32,
-    pub(crate) current_fps: f32,
-    pub(crate) current_frame_ms: f32,
-    pub(crate) hud_timer: Instant,
-    pub(crate) total_frames: u64,
-    pub(crate) max_frames: Option<u64>,
-    pub(crate) screenshot_path: Option<String>,
-}
-
-impl MirugengApp {
+impl IslandApp {
     fn new() -> Self {
-        let max_frames = std::env::var("MIRUGENG_MAX_FRAMES")
-            .ok()
-            .and_then(|v| v.parse::<u64>().ok());
-        let screenshot_path = std::env::var("MIRUGENG_SCREENSHOT").ok();
-        let wireframe = std::env::var("MIRUGENG_WIREFRAME").is_ok();
-        let random_face_colors = std::env::var("MIRUGENG_RANDOM_COLORS").is_ok();
-        let far_fly = std::env::var("MIRUGENG_FAR_FLY").is_ok();
-        let orbit_test = std::env::var("MIRUGENG_ORBIT_TEST").is_ok();
-        let mid_orbit_test = std::env::var("MIRUGENG_MID_ORBIT_TEST").is_ok();
-        let seed = match std::env::var("MIRUGENG_SEED") {
-            Ok(raw) if !raw.trim().is_empty() && !raw.trim().eq_ignore_ascii_case("random") => {
-                parse_world_seed(&raw)
-            }
-            _ => {
-                let mut z = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_nanos() as u64)
-                    .unwrap_or(DEFAULT_WORLD_SEED);
-                z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-                z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-                z = z ^ (z >> 31);
-                100_000_000 + (z % 900_000_000)
-            }
-        };
-
-        let (scenic_feet, scenic_target) = find_scenic_spawn(seed);
-        let (spawn_x, spawn_z) = if far_fly {
-            (600.0f32, -450.0f32)
-        } else {
-            (scenic_feet.x, scenic_feet.z)
-        };
-        let spawn_y =
-            sample_landscape_height_m(spawn_x, spawn_z, seed).max(LANDSCAPE_WATER_Y_M + 1.5);
-        let mut feet = if orbit_test {
-            Vec3::new(0.0, 2_600_000.0, 0.0)
-        } else if mid_orbit_test {
-            Vec3::new(0.0, 68_000.0, 0.0)
-        } else if far_fly {
-            Vec3::new(spawn_x, spawn_y + 28.0, spawn_z)
-        } else {
-            scenic_feet
-        };
-
-        let map_test = std::env::var("MIRUGENG_MAP_TEST").is_ok();
-        let map_layer_env = std::env::var("MIRUGENG_MAP_LAYER")
-            .ok()
-            .and_then(|s| s.parse::<u8>().ok())
-            .map(|v| v.min(3));
-        let start_screen = if max_frames.is_none()
-            && screenshot_path.is_none()
-            && !orbit_test
-            && !mid_orbit_test
-            && !far_fly
-            && !map_test
-        {
-            Some(StartScreen::Home)
-        } else {
-            None
-        };
-        if start_screen.is_some() {
-            feet = Vec3::new(0.0, 68_000.0, 0.0);
-        }
-        let t0 = Instant::now();
-        let mut built = if start_screen.is_none() {
-            build_landscape_parallel(seed, feet)
-        } else {
-            BuiltLandscape {
-                vertices: Vec::new(),
-                indices: Vec::new(),
-                chunks: Vec::new(),
-                initial_keys: Vec::new(),
-                near_chunks: std::collections::HashMap::new(),
-                total_naive_quads: 0,
-                total_greedy_quads: 0,
-            }
-        };
-        let near_chunks = std::mem::take(&mut built.near_chunks);
-        let initial_keys = std::mem::take(&mut built.initial_keys);
-        let world = EditableMicroWorld::new_from_chunks(seed, near_chunks);
-        if start_screen.is_none() && !far_fly && !orbit_test && !mid_orbit_test {
-            feet = ensure_safe_spawn_above_world(&world, feet);
-        }
-        let mut streamer = InfiniteChunkStreamer::new(seed, initial_keys);
-        streamer.set_render_chunks(128);
-        let saved_worlds = list_saved_worlds();
-        let gen_ms = t0.elapsed().as_secs_f32() * 1000.0;
-        let vram_bytes = built.vertices.len() * std::mem::size_of::<VoxelVertex>()
-            + built.indices.len() * std::mem::size_of::<u32>();
-        let vram_mb = vram_bytes as f32 / (1024.0 * 1024.0);
-        let greedy_ratio =
-            built.total_naive_quads as f32 / built.total_greedy_quads.max(1) as f32;
-
-        println!(
-            "[Mirugeng 0.4] Sonsuz Akisli Greedy Micro-Voxel Motoru hazir ({:.0} ms, SEED: {}): {} chunk, {}K greedy quad ({:.1}x sikistirma), {:.1} MB VRAM.",
-            gen_ms,
-            seed,
-            built.chunks.len(),
-            built.total_greedy_quads / 1000,
-            greedy_ratio,
-            vram_mb,
-        );
-        println!(
-            "[Mirugeng 0.4] Kontroller: Esc = Ayarlar Menusu | G = Suzul | 2x Space = Ucus | Z = Zoom | T = Gun/Gece"
-        );
-
-        let target = if orbit_test {
-            Vec3::new(1_200_000.0, -400_000.0, -900_000.0)
-        } else if mid_orbit_test || start_screen.is_some() {
-            Vec3::new(140_000.0, 0.0, -140_000.0)
-        } else if far_fly {
-            Vec3::new(spawn_x + 90.0, spawn_y + 20.0, spawn_z - 120.0)
-        } else {
-            scenic_target
-        };
-        let mut player = PlayerController::new(feet, target);
-        player.fly_mode = wireframe || far_fly || orbit_test || mid_orbit_test || start_screen.is_some();
-
-        let genesis_active = false;
-        let map_open = map_test;
-        let map_layer = map_layer_env.unwrap_or(3);
-        let now = Instant::now();
+        let spawn = find_island_spawn(DEFAULT_SEED);
+        let to_mtn = Vec3::new(20.0 - spawn.x as f32, 0.0, -155.0 - spawn.z as f32);
+        let yaw = to_mtn.x.atan2(-to_mtn.z);
         Self {
-            seed,
-            world,
-            streamer,
-            covered_parents: HashSet::new(),
-            stream_loaded: built.initial_keys.len(),
-            stream_pending: 0,
-            stream_vis_loaded: built.initial_keys.len(),
-            stream_vis_pending: 0,
-            stream_unseen_loaded: 0,
-            stream_unseen_pending: 0,
-            total_naive_quads: built.total_naive_quads,
-            total_greedy_quads: built.total_greedy_quads,
-            initial_landscape: Some(built),
-            vram_mb,
-            greedy_ratio,
-            last_stats: MeshFrameStats::default(),
             render: None,
+            streamer: IslandStreamer::new(DEFAULT_SEED),
+            covered_parents: HashSet::new(),
             hud_canvas: DebugHudCanvas::new(),
-            sys_mon: crate::app_ui::SystemMonitor::new(),
+            sys_mon: SystemMonitor::new(),
             show_hud: true,
-            profiler_open: false,
-            wireframe,
-            debug_lod_colors: false,
-            random_face_colors,
-            show_chunk_borders: false,
-            view_mode: 0,
-            shadows_enabled: true,
-            cloud_mode: 1,  // Varsayilan ORTA (yarim cozunurlukte hafif, ESC'den ULTRA/KAPALI)
-            cloud_min_y: 335.0,
-            cloud_max_y: 520.0,
-            cloud_coverage: 0.56,
-            hiz_cull_enabled: true,
-            cirrus_enabled: true,
-            trees_enabled: true,
-            plants_enabled: true,
-            props_enabled: true,
-            creatures_enabled: true,
-            water_enabled: true,
-            lod_quality: 0, // Varsayilan 128 chunk (~2 km, yuksek FPS + sessiz fan)
-            render_chunks: 128,
-            menu_tab: 0,
-            fog_density_mult: 1.0,
-            forest_mist_mult: 1.0,
-            chunk_drain_per_frame: 8,
-            forward_shift_ratio: 0.35,
-            fps_cap: 60,    // Varsayilan 60 FPS kilit
-            frozen_cull_vp: None,
-            last_vp: Mat4::IDENTITY,
-            menu_open: false,
-            menu_dirty: true,
-            start_screen,
-            world_name: "MIRUGENG-1".to_string(),
-            world_slug: "mirugeng-1".to_string(),
-            new_name_buf: format!("MIRUGENG-{}", saved_worlds.len() + 1),
-            new_seed_buf: String::new(),
-            new_world_cfg: mirugeng_voxel::WorldGenConfig::default(),
-            active_field: NewWorldField::Name,
-            saved_worlds,
-            landing_target_xz: (scenic_feet.x, scenic_feet.z),
-            hovered_landing: None,
-            map_open,
-            map_dirty: true,
-            map_layer,
-            genesis_active,
-            genesis_timer: now,
-            pending_world_rebuild: false,
-            pending_world_load: None,
-            last_flora_key: None,
-            flora_rx: None,
-            cached_flora_anchor: DVec3::ZERO,
-            cached_base_flora: std::array::from_fn(|_| Vec::new()),
-            merged_flora_scratch: std::array::from_fn(|_| Vec::new()),
-            flora_static_dirty: true,
-            last_chopped_count: 0,
-            creatures: creatures::CreatureSystem::new(seed),
-            trees: tree_harvest::TreeHarvestState::new(),
-            inventory: inventory::InventoryState::new(),
-            effects: drops::WorldEffects::new(),
-            last_vm_state: (None, false),
-            look_label: None,
-            console: console::ConsoleState::new(),
-            cursor_pos: (0.0, 0.0),
-            hovered_menu_idx: None,
-            weather: WeatherSystem::default(),
-            audio: audio::AudioSystem::new(),
-            prev_in_water: false,
-            prev_grounded: true,
-            prev_bob_step: 0,
-            discovery_idx: 0,
-            discovery_notice: None,
-            player,
-            pressed_keys: HashSet::new(),
-            last_space_press: None,
-            right_mouse_looking: false,
-            left_mouse_held: false,
-            hold_chop_cooldown: 0.0,
             cursor_locked: false,
-            saw_raw_motion: false,
-            ignore_next_warp: false,
-            sun_angle: 0.26,
-            auto_sun: true,
-            world_time: 0.0,
-            start_time: now,
-            last_frame_time: now,
-            fps_timer: now,
+            pos: spawn,
+            vel_y: 0.0,
+            yaw,
+            pitch: -0.06,
+            fly_mode: false,
+            keys: HashSet::new(),
+            start_instant: Instant::now(),
+            last_frame: Instant::now(),
+            fps_timer: Instant::now(),
             fps_frames: 0,
             current_fps: 0.0,
-            current_frame_ms: 0.0,
-            hud_timer: now,
-            total_frames: 0,
-            max_frames,
-            screenshot_path,
+            current_ms: 0.0,
+            last_stats: FrameStats::default(),
+            last_hud_refresh: Instant::now(),
         }
     }
 
-    pub(crate) fn set_cursor_lock(&mut self, lock: bool) {
-        let Some(state) = self.render.as_ref() else {
+    fn set_cursor_lock(&mut self, locked: bool) {
+        self.cursor_locked = locked;
+        if let Some(st) = self.render.as_ref() {
+            if locked {
+                let _ = st
+                    .window
+                    .set_cursor_grab(CursorGrabMode::Locked)
+                    .or_else(|_| st.window.set_cursor_grab(CursorGrabMode::Confined));
+                st.window.set_cursor_visible(false);
+            } else {
+                let _ = st.window.set_cursor_grab(CursorGrabMode::None);
+                st.window.set_cursor_visible(true);
+            }
+        }
+    }
+
+    fn update_movement(&mut self, dt: f32) {
+        let dt = dt.clamp(0.0, 0.05);
+        let fwd_xz = Vec3::new(self.yaw.sin(), 0.0, -self.yaw.cos());
+        let right_xz = Vec3::new(self.yaw.cos(), 0.0, self.yaw.sin());
+        let fwd_3d = Vec3::new(
+            self.yaw.sin() * self.pitch.cos(),
+            self.pitch.sin(),
+            -self.yaw.cos() * self.pitch.cos(),
+        );
+
+        let mut move_dir = Vec3::ZERO;
+        if self.keys.contains(&KeyCode::KeyW) {
+            move_dir += if self.fly_mode { fwd_3d } else { fwd_xz };
+        }
+        if self.keys.contains(&KeyCode::KeyS) {
+            move_dir -= if self.fly_mode { fwd_3d } else { fwd_xz };
+        }
+        if self.keys.contains(&KeyCode::KeyD) {
+            move_dir += right_xz;
+        }
+        if self.keys.contains(&KeyCode::KeyA) {
+            move_dir -= right_xz;
+        }
+        if self.fly_mode {
+            if self.keys.contains(&KeyCode::Space) {
+                move_dir.y += 1.0;
+            }
+            if self.keys.contains(&KeyCode::ControlLeft) || self.keys.contains(&KeyCode::KeyC) {
+                move_dir.y -= 1.0;
+            }
+            let speed = if self.keys.contains(&KeyCode::ShiftLeft) {
+                85.0
+            } else {
+                26.0
+            };
+            if move_dir.length_squared() > 1e-4 {
+                let d = move_dir.normalize() * speed * dt;
+                self.pos += d.as_dvec3();
+            }
+            self.vel_y = 0.0;
+        } else {
+            let in_water = self.pos.y < WATER_Y_M as f64 - 0.4;
+            let speed = if in_water {
+                5.8
+            } else if self.keys.contains(&KeyCode::ShiftLeft) {
+                10.5
+            } else {
+                6.2
+            };
+            if move_dir.length_squared() > 1e-4 {
+                let d = move_dir.normalize() * speed * dt;
+                self.pos.x += d.x as f64;
+                self.pos.z += d.z as f64;
+            }
+
+            let ground_y =
+                sample_island_height_m(self.pos.x as f32, self.pos.z as f32, DEFAULT_SEED) as f64;
+            let on_ground = self.pos.y <= ground_y + 0.05;
+
+            if in_water {
+                if self.keys.contains(&KeyCode::Space) {
+                    self.vel_y = 4.6;
+                } else {
+                    self.vel_y = (self.vel_y - 6.0 * dt).clamp(-3.5, 4.6);
+                }
+            } else if on_ground && self.keys.contains(&KeyCode::Space) {
+                self.vel_y = 8.4;
+            } else {
+                self.vel_y -= 24.0 * dt;
+            }
+            self.pos.y += (self.vel_y * dt) as f64;
+            if self.pos.y < ground_y {
+                self.pos.y = ground_y;
+                self.vel_y = 0.0;
+            }
+        }
+    }
+
+    fn view_proj(&self, aspect: f32) -> (Mat4, Mat4) {
+        let dir = Vec3::new(
+            self.yaw.sin() * self.pitch.cos(),
+            self.pitch.sin(),
+            -self.yaw.cos() * self.pitch.cos(),
+        )
+        .normalize();
+        let view = Mat4::look_to_rh(Vec3::ZERO, dir, Vec3::Y);
+        let mut proj = Mat4::perspective_rh(70.0_f32.to_radians(), aspect.max(0.1), 0.1, 1800.0);
+        proj.y_axis.y *= -1.0; // Vulkan NDC Y-down
+        let vp = proj * view;
+        (vp, vp.inverse())
+    }
+
+    fn refresh_hud(&mut self) {
+        self.sys_mon.poll();
+        self.hud_canvas.clear();
+        let gpu_s = self
+            .sys_mon
+            .gpu_pct
+            .map(|g| format!("{g}%"))
+            .unwrap_or_else(|| "N/A".to_string());
+        let vram_s = self
+            .sys_mon
+            .vram_mb
+            .map(|v| format!("{v:.0}MB"))
+            .unwrap_or_else(|| "-".to_string());
+        let mode_s = if self.fly_mode { "FLY" } else { "WALK" };
+        let l0 = format!(
+            "FPS:{:.0} ({:.1}MS) | CPU:{:.0}% GPU:{} RAM:{:.0}MB VRAM:{}",
+            self.current_fps, self.current_ms, self.sys_mon.cpu_pct, gpu_s, self.sys_mon.ram_mb, vram_s
+        );
+        let l1 = format!(
+            "CHK:{}/{} TRI:{}K POS:{:+.0},{:+.0},{:+.0} {} [F:UC F3:HUD]",
+            self.last_stats.rendered_chunks,
+            self.last_stats.total_chunks,
+            self.last_stats.rendered_triangles / 1000,
+            self.pos.x,
+            self.pos.y - WATER_Y_M as f64,
+            self.pos.z,
+            mode_s
+        );
+        let max_load = self
+            .sys_mon
+            .cpu_pct
+            .max(self.sys_mon.gpu_pct.unwrap_or(0) as f32);
+        let c0 = if max_load >= 85.0 {
+            HUD_RED
+        } else if max_load >= 65.0 {
+            HUD_GOLD
+        } else {
+            HUD_GREEN
+        };
+        self.hud_canvas.fill_rect(6, 6, 496, 16, HUD_BG);
+        self.hud_canvas.draw_text_at(10, 10, &l0, c0, 1);
+        self.hud_canvas.fill_rect(6, 24, 496, 16, HUD_BG);
+        self.hud_canvas.draw_text_at(10, 28, &l1, HUD_CYAN, 1);
+
+        if let Some(st) = self.render.as_mut() {
+            st.pipeline.update_hud(self.hud_canvas.as_bytes());
+        }
+    }
+
+    fn render_frame(&mut self, event_loop: &ActiveEventLoop) {
+        let dt = self.last_frame.elapsed().as_secs_f32();
+        self.last_frame = Instant::now();
+        self.update_movement(dt);
+
+        // Arka plan chunk akışından yeni chunk'ları GPU'ya yükle (kare başına maks 16)
+        let tick = self.streamer.update(self.pos.as_vec3(), 16);
+        if let Some(cov) = tick.covered_parents {
+            self.covered_parents = cov;
+        }
+        if let Some(st) = self.render.as_mut() {
+            for k in tick.removed {
+                st.pipeline.remove_chunk(&st.ctx, k);
+            }
+            for ch in tick.added {
+                let aabb_min = [
+                    ch.origin[0] + ch.mesh.local_aabb_min[0],
+                    ch.origin[1] + ch.mesh.local_aabb_min[1],
+                    ch.origin[2] + ch.mesh.local_aabb_min[2],
+                ];
+                let aabb_max = [
+                    ch.origin[0] + ch.mesh.local_aabb_max[0],
+                    ch.origin[1] + ch.mesh.local_aabb_max[1],
+                    ch.origin[2] + ch.mesh.local_aabb_max[2],
+                ];
+                let _ = st.pipeline.upsert_chunk(
+                    &st.ctx,
+                    ChunkUpload {
+                        key: ch.key,
+                        origin: ch.origin,
+                        voxel_m: ch.voxel_m,
+                        aabb_min,
+                        aabb_max,
+                        vertex_bytes: bytemuck::cast_slice(&ch.mesh.vertices),
+                        index_bytes: bytemuck::cast_slice(&ch.mesh.indices),
+                        index_count: ch.mesh.indices.len() as u32,
+                        dir_index_counts: ch.mesh.dir_index_counts,
+                        water_vertex_bytes: bytemuck::cast_slice(&ch.mesh.water_vertices),
+                        water_index_bytes: bytemuck::cast_slice(&ch.mesh.water_indices),
+                        water_index_count: ch.mesh.water_indices.len() as u32,
+                        voxel_count: ch.mesh.voxel_count,
+                    },
+                );
+            }
+        }
+
+        if self.show_hud && self.last_hud_refresh.elapsed().as_secs_f32() >= 0.25 {
+            self.last_hud_refresh = Instant::now();
+            self.refresh_hud();
+        }
+
+        let Some(st) = self.render.as_mut() else {
             return;
         };
-        if lock == self.cursor_locked {
+        let size = st.window.inner_size();
+        if size.width == 0 || size.height == 0 {
             return;
         }
-        if lock {
-            let locked_ok = state
-                .window
-                .set_cursor_grab(CursorGrabMode::Locked)
-                .or_else(|_| state.window.set_cursor_grab(CursorGrabMode::Confined))
-                .is_ok();
-            state.window.set_cursor_visible(false);
-            let size = state.window.inner_size();
-            let center = PhysicalPosition::new(size.width as f64 * 0.5, size.height as f64 * 0.5);
-            self.ignore_next_warp = true;
-            let _ = state.window.set_cursor_position(center);
-            self.cursor_locked = true;
-            if !locked_ok {
-                self.saw_raw_motion = false;
+        let frame = match st.ctx.begin_frame(size.width, size.height) {
+            Ok(Some(f)) => f,
+            Ok(None) => return,
+            Err(e) => {
+                eprintln!("[Mirugeng] begin_frame hatasi: {e}");
+                event_loop.exit();
+                return;
             }
-        } else {
-            let _ = state.window.set_cursor_grab(CursorGrabMode::None);
-            state.window.set_cursor_visible(true);
-            self.cursor_locked = false;
-            self.left_mouse_held = false;
+        };
+        if let Err(e) = st.pipeline.ensure_extent(&st.ctx) {
+            eprintln!("[Mirugeng] ensure_extent hatasi: {e}");
+            event_loop.exit();
+            return;
+        }
+
+        let (image_index, cmd) = frame;
+        let ext = st.ctx.swapchain.extent;
+        let aspect = ext.width as f32 / ext.height.max(1) as f32;
+        let (vp, inv_vp) = self.view_proj(aspect);
+        let eye = DVec3::new(self.pos.x, self.pos.y + 1.65, self.pos.z);
+        let sun_dir = Vec3::new(0.45, 0.72, -0.52).normalize();
+        let time_s = self.start_instant.elapsed().as_secs_f32();
+
+        let st = self.render.as_mut().unwrap();
+        self.last_stats = st.pipeline.record_frame(
+            &st.ctx,
+            cmd,
+            image_index,
+            eye,
+            vp,
+            inv_vp,
+            sun_dir,
+            time_s,
+            self.show_hud,
+            &self.covered_parents,
+        );
+
+        if let Err(e) = st.ctx.end_frame(image_index, cmd, size.width, size.height) {
+            eprintln!("[Mirugeng] end_frame hatasi: {e}");
+            event_loop.exit();
+            return;
+        }
+
+        self.fps_frames += 1;
+        let elapsed = self.fps_timer.elapsed().as_secs_f32();
+        if elapsed >= 0.35 {
+            self.current_fps = self.fps_frames as f32 / elapsed;
+            self.current_ms = (elapsed / self.fps_frames as f32) * 1000.0;
+            self.fps_frames = 0;
+            self.fps_timer = Instant::now();
         }
     }
-
-    pub(crate) fn sun_direction(&self) -> Vec3 {
-        let elev = self.sun_angle.sin();
-        let horiz = self.sun_angle.cos();
-        Vec3::new(horiz * 0.86, elev * 0.84, -horiz * 0.51).normalize()
-    }
-
-    pub(crate) fn sun_phase_label(&self) -> &'static str {
-        let sy = self.sun_direction().y;
-        if sy > 0.45 {
-            "OGLE"
-        } else if sy > 0.05 {
-            "GUN BATIMI"
-        } else if sy > -0.15 {
-            "ALACAKARANLIK"
-        } else {
-            "GECE"
-        }
-    }
-
-    fn next_random_seed(&self) -> u64 {
-        next_random_seed(self.seed)
-    }
-
 }
 
-impl ApplicationHandler for MirugengApp {
+fn find_island_spawn(seed: u64) -> DVec3 {
+    let mut best_score = f32::NEG_INFINITY;
+    let mut best = DVec3::new(0.0, WATER_Y_M as f64 + 10.0, 145.0);
+    for gz in 6..=16 {
+        for gx in -10..=10 {
+            let cx = gx as f32 * 14.0;
+            let cz = gz as f32 * 14.0;
+            let h = sample_island_height_m(cx, cz, seed);
+            if !(WATER_Y_M + 3.5..=WATER_Y_M + 24.0).contains(&h) {
+                continue;
+            }
+            let slope = ((sample_island_height_m(cx + 2.5, cz, seed)
+                - sample_island_height_m(cx - 2.5, cz, seed))
+            .abs()
+                + (sample_island_height_m(cx, cz + 2.5, seed)
+                    - sample_island_height_m(cx, cz - 2.5, seed))
+                .abs())
+                / 5.0;
+            if slope > 0.40 {
+                continue;
+            }
+            let score = 20.0 - slope * 35.0 - cx.abs() * 0.04 - (cz - 150.0).abs() * 0.05;
+            if score > best_score {
+                best_score = score;
+                best = DVec3::new(cx as f64, h as f64 + 0.5, cz as f64);
+            }
+        }
+    }
+    best
+}
+
+impl ApplicationHandler for IslandApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.render.is_some() {
             return;
         }
         let attrs = Window::default_attributes()
-            .with_title("Mirugeng 0.4 — Greedy-Meshed Micro-Voxel Engine (Vulkan 1.3)")
-            .with_inner_size(LogicalSize::new(1920, 1080))
-            .with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
-
+            .with_title("Mirugeng — 1 km Ada")
+            .with_inner_size(LogicalSize::new(1280.0, 720.0));
         let window = Arc::new(
             event_loop
                 .create_window(attrs)
@@ -515,72 +407,91 @@ impl ApplicationHandler for MirugengApp {
         let size = window.inner_size();
         let ctx = VulkanContext::new(window.as_ref(), size.width, size.height)
             .expect("VulkanContext baslatilamadi");
-
-        let built = self
-            .initial_landscape
-            .take()
-            .expect("Landscape zaten yuklendi");
-        let mut pipeline = VoxelMeshPipeline::new(
-            &ctx,
-            bytemuck::cast_slice(&built.vertices),
-            bytemuck::cast_slice(&built.indices),
-            built.chunks,
-        )
-        .expect("VoxelMeshPipeline olusturulamadi");
-        let atlas = get_or_build_atlas(self.seed);
-        pipeline.update_planet_atlas(&atlas.to_gpu_rgba32f());
-        // Bağımsız 7 tür × 3 atomik voksel LOD ağaç mesh atlasını (20/40/80 cm) tek seferde GPU'ya yükle
-        let baked_trees = mirugeng_voxel::procedural_trees::bake_procedural_tree_lod_meshes();
-        let tree_verts: Vec<mirugeng_render::flora::FloraVertex> = baked_trees
-            .vertices
-            .iter()
-            .map(|v| mirugeng_render::flora::FloraVertex {
-                pos_wind: v.pos_wind,
-                norm_ao: v.norm_ao,
-                color_tint: v.color_tint,
-            })
-            .collect();
-        let tree_ranges: [mirugeng_render::flora::FloraMeshRange;
-            mirugeng_render::flora::TREE_ATLAS_SLOTS] = std::array::from_fn(|i| {
-            let r = baked_trees.ranges[i];
-            mirugeng_render::flora::FloraMeshRange {
-                index_offset: r.index_offset,
-                index_count: r.index_count,
-                vertex_offset: r.vertex_offset,
-            }
-        });
-        pipeline
-            .set_extra_flora_tree_meshes(&ctx, &tree_verts, &baked_trees.indices, &tree_ranges)
-            .expect("Bagimsiz agac LOD atlasi yuklenemedi");
-        self.genesis_timer = Instant::now();
-
+        let pipeline = IslandPipeline::new(&ctx).expect("IslandPipeline baslatilamadi");
         self.render = Some(RenderState {
-            pipeline,
-            ctx,
             window,
+            ctx,
+            pipeline,
         });
+        self.set_cursor_lock(true);
+        self.refresh_hud();
     }
 
-    fn window_event(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        _window_id: WindowId,
-        event: WindowEvent,
-    ) {
-        self.handle_window_event(event_loop, event);
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(sz) => {
+                if let Some(st) = self.render.as_mut() {
+                    if sz.width > 0 && sz.height > 0 {
+                        let _ = st.ctx.recreate_swapchain(sz.width, sz.height);
+                    }
+                }
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } => {
+                if !self.cursor_locked {
+                    self.set_cursor_lock(true);
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                if let PhysicalKey::Code(code) = event.physical_key {
+                    match event.state {
+                        ElementState::Pressed => {
+                            if !event.repeat {
+                                match code {
+                                    KeyCode::Escape => {
+                                        if self.cursor_locked {
+                                            self.set_cursor_lock(false);
+                                        } else {
+                                            event_loop.exit();
+                                        }
+                                    }
+                                    KeyCode::KeyF => self.fly_mode = !self.fly_mode,
+                                    KeyCode::F3 => {
+                                        self.show_hud = !self.show_hud;
+                                        if self.show_hud {
+                                            self.refresh_hud();
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            self.keys.insert(code);
+                        }
+                        ElementState::Released => {
+                            self.keys.remove(&code);
+                        }
+                    }
+                }
+            }
+            WindowEvent::RedrawRequested => {
+                self.render_frame(event_loop);
+            }
+            _ => {}
+        }
     }
 
     fn device_event(
         &mut self,
         _event_loop: &ActiveEventLoop,
-        _device_id: DeviceId,
+        _device_id: winit::event::DeviceId,
         event: DeviceEvent,
     ) {
-        self.handle_device_event(event);
+        if self.cursor_locked {
+            if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
+                const SENS: f32 = 0.0022;
+                self.yaw += dx as f32 * SENS;
+                self.pitch = (self.pitch - dy as f32 * SENS).clamp(-1.52, 1.52);
+            }
+        }
     }
+
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
-        if let Some(state) = self.render.as_ref() {
-            state.window.request_redraw();
+        if let Some(st) = self.render.as_ref() {
+            st.window.request_redraw();
         }
     }
 }
@@ -588,8 +499,7 @@ impl ApplicationHandler for MirugengApp {
 fn main() {
     let event_loop = EventLoop::new().expect("EventLoop olusturulamadi");
     event_loop.set_control_flow(ControlFlow::Poll);
-    let mut app = MirugengApp::new();
-    app.apply_saved_settings();
+    let mut app = IslandApp::new();
     event_loop
         .run_app(&mut app)
         .expect("Uygulama dongusu hatayla sonlandi");

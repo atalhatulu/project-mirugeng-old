@@ -1,147 +1,52 @@
-//! Mirugeng 12.5 cm Hibrit Mikro-Voksel & 3B Gezegen Motoru Çekirdeği.
-//!
-//! - Tek standart voksel ölçeği: `MICRO_VOXEL_M = 0.125` (12.5 cm).
-//! - 10 kademeli LOD piramidi: `LOD 0..1` Binary Greedy Meshing, `LOD 2..9` pürüzsüz arazi ağı.
-//! - 3B Birim-Küre 4 aşamalı tektonik & iklim simülatörü (`planet_sim`).
-//! - Biyom-uyumlu deterministik bitki örtüsü / orman dağıtıcısı (`flora_gen`).
+//! Mirugeng — 1 km Ada Mikro-Voksel Çekirdeği (`12.5 cm .. 1.0 m`, 4 kademeli LOD).
 
-pub mod biome_gen;
-pub mod chunk_streamer;
-pub mod editable_world;
-pub mod flora_gen;
-pub mod greedy_mesher;
-pub mod hydrology;
-pub mod planet_sim;
-pub mod procedural_trees;
-pub mod smooth_mesher;
-pub mod terrain_gen;
-pub mod terrain_noise;
+pub mod island;
+pub mod mesher;
+pub mod streamer;
 
-pub use editable_world::{
-    lod_aligned_xz_range, lod_aligned_xz_range_q, lod_cy_range, ChunkKey, ChunkVoxelDelta,
-    EditableMicroWorld, InfiniteChunkStreamer, StreamTick, StreamedChunkResult, LOD_COUNT,
-    LOD_VOXEL_M,
-};
-pub use greedy_mesher::{
-    generate_landscape_chunk, generate_landscape_chunk_ex, greedy_mesh_chunk,
-    sample_landscape_height_m, sample_planet_climate, seed_planet_offset, smooth_mesh_chunk,
-    smooth_terrain_enabled, use_smooth_for_lod, GreedyChunkMesh, PaddedChunk, VoxelVertex,
-    GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M, MICRO_VOXEL_M,
-};
-pub use planet_sim::{
-    atlas_uv_to_world_xz, get_or_build_atlas, get_or_build_planet_atlas, world_xz_to_atlas_uv,
-    PlanetAtlas, PlanetSample, TectonicPlate, ATLAS_H, ATLAS_W, PLANET_EQUATOR_Z_M,
-    PLANET_HALF_CIRC_M, PLANET_QUARTER_CIRC_M, PLANET_RADIUS_M,
-};
+pub use island::{generate_island_chunk, sample_island_height_m, PaddedChunk, PADDED_SIZE};
+pub use mesher::{greedy_mesh_chunk, ChunkMesh, VoxelVertex};
+pub use streamer::{ChunkKey, IslandStreamer, StreamTick, StreamedChunk};
 
-pub use terrain_noise::{
-    active_world_gen_config, is_water_test_scene, set_active_world_gen_config, WorldGenConfig,
-    WATER_TEST_SCENE_SEED,
-};
+/// Varsayılan ada tohumu.
+pub const DEFAULT_SEED: u64 = 421_337;
+/// Deniz seviyesi yüksekliği (metre).
+pub const WATER_Y_M: f32 = 64.0;
+/// Ada yarıçapı (metre): `R = 500 m` -> tam `1 km` çap.
+pub const ISLAND_RADIUS_M: f32 = 500.0;
+/// Bir chunk kenarındaki voksel sayısı (`32 × 32 × 32`).
+pub const CHUNK_SIZE: usize = 32;
+/// 4 iç içe tam `2×` hizalı LOD kademesi (`12.5 cm`, `25 cm`, `50 cm`, `1.0 m`).
+pub const LOD_COUNT: usize = 4;
+pub const LOD_VOXEL_M: [f32; LOD_COUNT] = [0.125, 0.25, 0.5, 1.0];
 
-pub const DEFAULT_WORLD_SEED: u64 = 42_1337;
-
-/// Metin veya sayısal seed dizesini deterministik `u64` tohumuna çevirir.
-pub fn parse_world_seed(raw: &str) -> u64 {
-    let trimmed = raw.trim();
-    if let Ok(num) = trimmed.parse::<u64>() {
-        return num;
-    }
-    if let Ok(signed) = trimmed.parse::<i64>() {
-        return signed as u64;
-    }
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in trimmed.as_bytes() {
-        h ^= *b as u64;
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    h
-}
-
-/// Temel voksel malzeme kimlikleri (`0` = hava).
+/// Saf mikro-voksel malzeme kimlikleri.
 pub mod material {
     pub const AIR: u8 = 0;
     pub const GRASS: u8 = 1;
-    pub const DIRT: u8 = 2;
-    pub const STONE: u8 = 3;
-    pub const BASALT: u8 = 4;
-    pub const SAND: u8 = 5;
-    pub const WOOD: u8 = 6;
-    pub const LEAVES: u8 = 7;
-    pub const CRYSTAL: u8 = 8;
+    pub const LIGHT_GRASS: u8 = 2;
+    pub const DIRT: u8 = 3;
+    pub const STONE: u8 = 4;
+    pub const BASALT: u8 = 5;
+    pub const MOSS_STONE: u8 = 6;
+    pub const SAND: u8 = 7;
+    pub const WET_GRAVEL: u8 = 8;
     pub const WATER: u8 = 9;
-    pub const SNOW: u8 = 10;
-    pub const LIGHT_GRASS: u8 = 11;
-    pub const RED_FLOWER: u8 = 12;
-    pub const YELLOW_FLOWER: u8 = 13;
-    pub const PURPLE_FLOWER: u8 = 14;
-    pub const REED_LILY: u8 = 15;
-    pub const MOSS_TURF: u8 = 16;
-    pub const VOLCANIC_SAND: u8 = 17;
-    pub const WET_GRAVEL: u8 = 18;
-    pub const BIRCH_WOOD: u8 = 19;
-    pub const BIRCH_LEAVES: u8 = 20;
-    pub const AUTUMN_LEAVES: u8 = 21;
-    pub const MOSS_STONE: u8 = 22;
-    pub const MUSHROOM_CAP: u8 = 23;
-    pub const CAMPFIRE_EMBER: u8 = 24;
-    pub const SAVANNA_GRASS: u8 = 25;
-    pub const TAIGA_GRASS: u8 = 26;
-    pub const TUNDRA_GROUND: u8 = 27;
-    pub const JUNGLE_GRASS: u8 = 28;
-    pub const RED_SANDSTONE: u8 = 29;
-    pub const CACTUS: u8 = 30;
-    pub const ICE_CORE: u8 = 31;
-    pub const PACKED_ICE: u8 = 32;
-    pub const CHERRY_LEAVES: u8 = 33;
-
-    pub const fn name(mat: u8) -> &'static str {
-        match mat {
-            AIR => "AIR",
-            GRASS => "GRASS",
-            DIRT => "DIRT",
-            STONE => "STONE",
-            BASALT => "BASALT",
-            SAND => "SAND",
-            WOOD => "WOOD",
-            LEAVES => "LEAVES",
-            CRYSTAL => "CRYSTAL",
-            WATER => "WATER",
-            SNOW => "SNOW",
-            LIGHT_GRASS => "LIGHT_GRASS",
-            RED_FLOWER => "RED_FLOWER",
-            YELLOW_FLOWER => "YELLOW_FLOWER",
-            PURPLE_FLOWER => "PURPLE_FLOWER",
-            REED_LILY => "REED_LILY",
-            MOSS_TURF => "MOSS_TURF",
-            VOLCANIC_SAND => "VOLCANIC_SAND",
-            WET_GRAVEL => "WET_GRAVEL",
-            BIRCH_WOOD => "BIRCH_WOOD",
-            BIRCH_LEAVES => "BIRCH_LEAVES",
-            AUTUMN_LEAVES => "AUTUMN_LEAVES",
-            MOSS_STONE => "MOSS_STONE",
-            MUSHROOM_CAP => "MUSHROOM_CAP",
-            CAMPFIRE_EMBER => "CAMPFIRE_EMBER",
-            SAVANNA_GRASS => "SAVANNA_GRASS",
-            TAIGA_GRASS => "TAIGA_GRASS",
-            TUNDRA_GROUND => "TUNDRA_GROUND",
-            JUNGLE_GRASS => "JUNGLE_GRASS",
-            RED_SANDSTONE => "RED_SANDSTONE",
-            CACTUS => "CACTUS",
-            ICE_CORE => "ICE_CORE",
-            PACKED_ICE => "PACKED_ICE",
-            CHERRY_LEAVES => "CHERRY_LEAVES",
-            _ => "UNKNOWN",
-        }
-    }
 }
 
-pub(crate) fn hash3_f32(x: i32, y: i32, z: i32) -> f32 {
-    let mut n = (x as u32)
-        .wrapping_mul(374_761_393)
-        .wrapping_add((y as u32).wrapping_mul(668_265_263))
-        .wrapping_add((z as u32).wrapping_mul(2_147_483_647));
-    n = (n ^ (n >> 13)).wrapping_mul(1_274_126_177);
-    n ^= n >> 16;
-    (n & 0xFFFF) as f32 / 65535.0
+/// Malzeme -> `[R, G, B, flags]` (`bit 0 = water`).
+#[inline]
+pub const fn material_color_rgba(mat: u8) -> [u8; 4] {
+    match mat {
+        material::GRASS => [78, 126, 46, 0],
+        material::LIGHT_GRASS => [98, 144, 56, 0],
+        material::DIRT => [114, 82, 54, 0],
+        material::STONE => [116, 114, 108, 0],
+        material::BASALT => [68, 69, 72, 0],
+        material::MOSS_STONE => [86, 108, 72, 0],
+        material::SAND => [206, 186, 140, 0],
+        material::WET_GRAVEL => [96, 94, 86, 0],
+        material::WATER => [36, 162, 178, 1],
+        _ => [0, 0, 0, 0],
+    }
 }

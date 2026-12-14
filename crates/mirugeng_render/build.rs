@@ -2,78 +2,31 @@ use std::env;
 use std::path::PathBuf;
 use std::process::Command;
 
-fn compile_shader_ex(
-    manifest_dir: &PathBuf,
-    out_dir: &PathBuf,
-    src_name: &str,
-    out_name: &str,
-    defines: &[&str],
-) {
-    let shader_src = manifest_dir.join("../../shaders").join(src_name);
-    let shader_spv = out_dir.join(out_name);
+fn compile_shader(manifest_dir: &PathBuf, out_dir: &PathBuf, name: &str) {
+    let shader_src = manifest_dir.join("../../shaders").join(name);
+    let shader_spv = out_dir.join(format!("{name}.spv"));
 
     println!("cargo:rerun-if-changed={}", shader_src.display());
 
-    let mut cmd = Command::new("glslc");
-    cmd.args(["--target-env=vulkan1.3", "-O"]);
-    for d in defines {
-        cmd.arg(d);
-    }
-    let status = cmd
+    let status = Command::new("glslc")
         .args([
+            "--target-env=vulkan1.3",
+            "-O",
             shader_src.to_str().expect("Gecersiz shader yolu"),
             "-o",
             shader_spv.to_str().expect("Gecersiz cikti yolu"),
         ])
         .status()
-        .expect("glslc calistirilamadi (sistemde glslc kurulu mu?)");
+        .expect("glslc calistirilamadi");
 
-    assert!(
-        status.success(),
-        "Shader derleme basarisiz: {} ({out_name})",
-        shader_src.display()
-    );
-}
-
-fn compile_shader(manifest_dir: &PathBuf, out_dir: &PathBuf, name: &str) {
-    compile_shader_ex(manifest_dir, out_dir, name, &format!("{name}.spv"), &[]);
+    assert!(status.success(), "Shader derleme basarisiz: {name}");
 }
 
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
 
-    // Opak arazi (su kodsuz) ve su (opak arazi kodsuz) ayri SPIR-V olarak derlenir -> dusuk register baskisi!
-    compile_shader_ex(
-        &manifest_dir,
-        &out_dir,
-        "voxel_mesh.frag",
-        "voxel_mesh.frag.spv",
-        &["-DWATER_PASS=0"],
-    );
-    compile_shader_ex(
-        &manifest_dir,
-        &out_dir,
-        "voxel_mesh.frag",
-        "water_mesh.frag.spv",
-        &["-DWATER_PASS=1"],
-    );
-
-    for shader in [
-        "voxel_mesh.vert",
-        "sky_hud.vert",
-        "sky_hud.frag",
-        "shadow_depth.vert",
-        "volumetric_clouds.frag",
-        "flora.vert",
-        "flora.frag",
-        "flora_shadow.vert",
-        "weather.vert",
-        "weather.frag",
-        "post_process.frag",
-        "hiz_build.comp",
-        "chunk_cull.comp",
-    ] {
+    for shader in ["island.vert", "island.frag", "sky.vert", "sky.frag"] {
         compile_shader(&manifest_dir, &out_dir, shader);
     }
 }
