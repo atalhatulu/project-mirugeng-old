@@ -237,51 +237,51 @@ pub(crate) fn material_color_rgba(mat: u8, world_y_m: f32, normal_id: u32) -> [u
     match mat {
         material::GRASS => {
             if normal_id == 2 {
-                [92, 118, 46, 0] // GORSEL_DIL: olgun zeytin-yosun yeşili (neon değil)
+                [54, 76, 36, 0] // GORSEL_DIL: koyu Alp ormanı yosun-çimen yeşili (parlak/neon değil)
             } else {
-                [74, 96, 38, 0]
+                [42, 60, 28, 0]
             }
         }
-        material::DIRT => [96, 72, 48, 0], // sıcak koyu orman toprağı
+        material::DIRT => [72, 54, 38, 0], // koyu nemli orman humusu
         material::STONE => {
-            // GORSEL_DIL: sıcak kumtaşı-bej / eskitilmiş gri taş katmanları (6 bant)
+            // GORSEL_DIL: koyu Alp graniti / serin dağ kayası katmanları (6 bant)
             let band = ((world_y_m * 0.09).floor() as i32).rem_euclid(6);
             match band {
-                0 => [156, 146, 128, 0], // sıcak açık kireçtaşı
-                1 => [138, 132, 122, 0], // yumuşak kaya grisi
-                2 => [166, 154, 134, 0], // güneşli kumlu kireçtaşı
-                3 => [126, 120, 110, 0], // gölgeli orta kaya
-                4 => [158, 144, 124, 0], // sıcak eskitilmiş kumtaşı
-                _ => [146, 138, 126, 0], // doğal nötr kireçtaşı
+                0 => [130, 128, 124, 0], // açık Alp graniti
+                1 => [120, 120, 118, 0], // serin dağ kayası
+                2 => [140, 138, 134, 0], // güneşli kireçli granit
+                3 => [118, 118, 116, 0], // gölgeli koyu granit
+                4 => [128, 126, 122, 0], // eskitilmiş kaya bandı
+                _ => [124, 124, 122, 0], // nötr Alp kayası
             }
         }
-        material::BASALT => [84, 82, 80, 0],    // sıcak koyu arduvaz/dağ kayası
-        material::SAND => [194, 176, 136, 0],   // sıcak doğal krem-altın kumsal
-        material::WOOD => [88, 60, 38, 0],      // zengin koyu ceviz/meşe kabuğu
-        material::LEAVES => [70, 102, 38, 4],   // derin zeytin-orman yaprağı (bit2 = foliage)
+        material::BASALT => [82, 82, 84, 0],    // serin koyu arduvaz/dağ kayası
+        material::SAND => [162, 150, 122, 0],   // doğal mat çakıl-kum kıyısı
+        material::WOOD => [74, 50, 34, 0],      // koyu Alp ladini kabuğu
+        material::LEAVES => [44, 68, 34, 4],    // derin koyu orman yaprağı (bit2 = foliage)
         material::CRYSTAL => [255, 194, 72, 2], // bit1 = emissive
-        material::WATER => [30, 142, 148, 1],   // bit0 = water (berrak turkuaz nehir/kıyı suyu)
-        material::SNOW => [236, 242, 248, 0],
+        material::WATER => [26, 134, 138, 1],   // bit0 = water (derin buzul zümrüt-turkuaz)
+        material::SNOW => [232, 238, 246, 0],
         // Ek bitki/çiçek ve biyom zemin kimlikleri (11..18)
-        material::LIGHT_GRASS => [102, 128, 52, 4],   // zeminle uyumlu olgun çimen tutamı
-        material::RED_FLOWER => [210, 58, 52, 4],     // kırmızı çiçek
-        material::YELLOW_FLOWER => [222, 178, 52, 4], // sarı çiçek
-        material::PURPLE_FLOWER => [156, 86, 204, 4], // mor çiçek
-        material::REED_LILY => [66, 116, 48, 4],      // gölet nilüferi / sazlık
+        material::LIGHT_GRASS => [60, 82, 40, 4],     // koyu zeminle uyumlu çimen tutamı
+        material::RED_FLOWER => [192, 54, 48, 4],     // kırmızı çiçek
+        material::YELLOW_FLOWER => [204, 162, 48, 4], // sarı çiçek
+        material::PURPLE_FLOWER => [142, 78, 186, 4], // mor çiçek
+        material::REED_LILY => [46, 78, 38, 4],       // koyu gölet sazlığı
         material::MOSS_TURF => {
             if normal_id == 2 {
-                [88, 112, 42, 0]
+                [48, 68, 34, 0]
             } else {
-                [66, 84, 34, 0]
+                [38, 54, 26, 0]
             }
         }
         material::VOLCANIC_SAND => [34, 38, 44, 0], // siyah volkanik kum
-        material::WET_GRAVEL => [82, 84, 86, 0],    // ıslak kıyı/nehir çakılı
-        material::BIRCH_WOOD => [214, 208, 196, 0], // sıcak krem-beyaz huş gövdesi
-        material::BIRCH_LEAVES => [98, 128, 48, 4], // aydınlık bahar-zeytin huş yaprağı
-        material::AUTUMN_LEAVES => [186, 108, 34, 4], // sıcak sonbahar kehribar yaprağı
+        material::WET_GRAVEL => [72, 74, 76, 0],    // ıslak kıyı/nehir çakılı
+        material::BIRCH_WOOD => [206, 200, 188, 0], // sıcak krem-beyaz huş gövdesi
+        material::BIRCH_LEAVES => [78, 104, 42, 4], // olgun huş yaprağı
+        material::AUTUMN_LEAVES => [172, 98, 32, 4], // sıcak sonbahar kehribar yaprağı
         material::CHERRY_LEAVES => [238, 152, 184, 4], // kiraz çiçeği pembe yaprağı (bit2 = foliage)
-        material::MOSS_STONE => [88, 118, 62, 0],      // yosunlu orman taşı/kütüğü
+        material::MOSS_STONE => [64, 82, 48, 0],       // koyu yosunlu orman taşı/kütüğü
         material::MUSHROOM_CAP => [182, 56, 48, 0],   // doğal kırmızı orman mantarı şapkası
         material::CAMPFIRE_EMBER => [255, 118, 28, 2], // parlayan kamp ateşi koru (emissive)
         material::SAVANNA_GRASS => {

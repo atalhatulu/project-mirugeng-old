@@ -12,11 +12,11 @@ Neon/plastik doygun renkler yasaktır; tüm tonlar güneş altında doğal, göl
 
 | Malzeme | Temel sRGB (`R, G, B`) | Karakter & Kullanım |
 |---|---|---|
-| **Çayır Çimeni (`GRASS`)** | `92, 118, 46` (üst) / `74, 96, 38` (yan) | Olgun zeytin-yosun yeşili; komşu küplerde sıcak/serin ton kırılımı |
-| **Orman Toprağı (`DIRT`)** | `96, 72, 48` | Sıcak koyu humus toprağı |
-| **Kaya / Kireçtaşı (`STONE`)** | `156, 146, 128` .. `126, 120, 110` | Sıcak kumtaşı-bej ve eskitilmiş gri taş bantları |
-| **Koyu Kaya (`BASALT`)** | `74, 72, 70` | Sıcak koyu arduvaz/dağ kayası (kömür siyahı değil) |
-| **Kumsal (`SAND`)** | `194, 176, 136` | Sıcak krem-altın kumsal, su kenarında koyulaşıp ıslanır |
+| **Orman Çimeni (`GRASS`)** | `54, 76, 36` (üst) / `42, 60, 28` (yan) | Koyu Alp ormanı yosun-çimen yeşili (parlak/neon yok) |
+| **Orman Toprağı (`DIRT`)** | `72, 54, 38` | Koyu nemli orman humusu |
+| **Kaya / Alp Graniti (`STONE`)** | `128, 124, 118` .. `92, 92, 90` | Serin koyu Alp graniti kaya katmanları |
+| **Koyu Kaya (`BASALT`)** | `82, 82, 84` | Serin koyu arduvaz/dağ kayası |
+| **Kumsal (`SAND`)** | `162, 150, 122` | Mat doğal çakıl-kum kıyısı |
 | **Ladin Gövdesi (`WOOD`)** | `74, 50, 34` .. `66, 44, 30` | Zengin koyu Alp ladini kabuğu |
 | **Derin Orman Ladini** | `38, 68, 34` / `54, 88, 42` | Ana vadi ve yamaç iğne yaprak tonu |
 | **Sıcak Alp Çamı** | `52, 82, 36` / `72, 104, 44` | Güneş gören sıcak zeytin-çam tonu |
