@@ -241,6 +241,53 @@ impl VoxelMeshPipeline {
             not_ready_parents.contains(&p_key)
         };
 
+        // Dalgalı Bayer 4x4 LOD Cross-Fade: yeni örtülen ebeveynler ~0.45 sn boyunca erirken çocuklar tamamlayıcı biçimde belirir.
+        let mut newly_covered: Vec<(u8, i32, i32, i32)> = Vec::new();
+        for &p_key in covered_parents {
+            if !not_ready_parents.contains(&p_key) && !self.prev_covered_parents.contains(&p_key) {
+                newly_covered.push(p_key);
+            }
+        }
+        for p_key in newly_covered {
+            self.lod_fade_parents.entry(p_key).or_insert(0.02);
+        }
+        self.lod_fade_parents.retain(|p_key, t| {
+            if !covered_parents.contains(p_key) || not_ready_parents.contains(p_key) {
+                return false;
+            }
+            *t += fade_dt * 2.2;
+            *t < 1.0
+        });
+        self.prev_covered_parents.clear();
+        for &p_key in covered_parents {
+            if !not_ready_parents.contains(&p_key) {
+                self.prev_covered_parents.insert(p_key);
+            }
+        }
+        let is_hidden_main = |key: (u8, i32, i32, i32)| -> bool {
+            if self.lod_fade_parents.contains_key(&key) {
+                return false;
+            }
+            is_covered(key)
+        };
+        let fade_raw_for = |key: (u8, i32, i32, i32)| -> u32 {
+            if let Some(&t) = self.lod_fade_parents.get(&key) {
+                let u = (t.clamp(0.01, 0.999) * 65535.0).round() as u32;
+                return 0x10000u32 | u.clamp(1, 65535);
+            }
+            let p_key = (
+                key.0 + 1,
+                key.1.div_euclid(2),
+                key.2.div_euclid(2),
+                key.3.div_euclid(2),
+            );
+            if let Some(&t) = self.lod_fade_parents.get(&p_key) {
+                let u = (t.clamp(0.01, 0.999) * 65535.0).round() as u32;
+                return u.clamp(1, 65535);
+            }
+            0
+        };
+
         // 0-B. Tüm Geçişler İçin Multi-Draw Indirect (MDI) Komutlarını + ChunkMeta SSBO'yu Tek Seferde Hazırla!
         let planes = extract_frustum_planes(view_proj);
         let mut stats = MeshFrameStats {
@@ -369,7 +416,7 @@ impl VoxelMeshPipeline {
             }
 
             for ch in &self.chunks {
-                if ch.disabled || is_covered(ch.key) {
+                if ch.disabled || is_hidden_main(ch.key) {
                     continue;
                 }
                 let (rmin, rmax) = rel_aabb(ch.aabb_min, ch.aabb_max, cull_cam_pos);
@@ -398,10 +445,11 @@ impl VoxelMeshPipeline {
                 stats.lod_voxels[(ch.key.0 as usize).min(9)] += ch.voxel_count as u64;
                 let ro = rel_origin(ch.origin);
                 let flash_u32 = (self.chunk_flash.get(&ch.key).copied().unwrap_or(0.0).clamp(0.0, 1.0) * 65535.0).round() as u32;
+                let fade_raw = fade_raw_for(ch.key);
                 let meta_idx = chunk_metas.len() as u32;
                 chunk_metas.push(GpuChunkMeta {
                     origin_scale: [ro[0], ro[1], ro[2], ch.voxel_m],
-                    flags: [0, flash_u32, 0, chunk_key_hash(ch.key)],
+                    flags: [fade_raw, flash_u32, 0, chunk_key_hash(ch.key)],
                     aabb_min: [cmin[0], cmin[1], cmin[2], 0.0],
                     aabb_max: [cmax[0], cmax[1], cmax[2], 0.0],
                 });
@@ -435,7 +483,7 @@ impl VoxelMeshPipeline {
             }
 
             for dch in self.dynamic_chunks.values() {
-                if is_covered(dch.key) {
+                if is_hidden_main(dch.key) {
                     continue;
                 }
                 let (rmin, rmax) = rel_aabb(dch.aabb_min, dch.aabb_max, cull_cam_pos);
@@ -477,11 +525,12 @@ impl VoxelMeshPipeline {
                 stats.lod_voxels[(dch.key.0 as usize).min(9)] += dch.voxel_count as u64;
                 let ro = rel_origin(dch.origin);
                 let flash_u32 = (self.chunk_flash.get(&dch.key).copied().unwrap_or(0.0).clamp(0.0, 1.0) * 65535.0).round() as u32;
+                let fade_raw = fade_raw_for(dch.key);
                 let meta_idx = chunk_metas.len() as u32;
                 let is_phys = if dch.key.1 <= -900_000 { 1u32 } else { 0u32 };
                 chunk_metas.push(GpuChunkMeta {
                     origin_scale: [ro[0], ro[1], ro[2], dch.voxel_m],
-                    flags: [0, flash_u32, is_phys, chunk_key_hash(dch.key)],
+                    flags: [fade_raw, flash_u32, is_phys, chunk_key_hash(dch.key)],
                     aabb_min: [cmin[0], cmin[1], cmin[2], 0.0],
                     aabb_max: [cmax[0], cmax[1], cmax[2], 0.0],
                 });

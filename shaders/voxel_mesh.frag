@@ -366,6 +366,25 @@ void main() {
     }
     // Kare chunk sınırı yerine pürüzsüz dairesel gezegen ufku eritmesi
     float horiz_d = length(v_rel_pos.xz);
+    // Dalgalı Bayer 4x4 LOD Cross-Fade: kamera ilerledikçe küpler pat diye değil, tamamlayıcı dalga halinde yumuşakça dönüşür
+    if (v_fade_raw != 0u) {
+        float t_fade = float(v_fade_raw & 0xFFFFu) / 65535.0;
+        bool is_fade_out = (v_fade_raw & 0x10000u) != 0u;
+        // Çocuk ve ebeveynde birebir aynı parent_span (ebeveyn = 2x çocuk) -> sıfır delik, tam tamamlayıcı dalga
+        float parent_span = max(v_voxel_m * (is_fade_out ? 32.0 : 64.0), 8.0);
+        float wave_band = fract(horiz_d / (parent_span * 1.5));
+        float t_wave = clamp(t_fade * 1.40 - wave_band * 0.40, 0.0, 1.0);
+        float b_lod = bayer4x4_lod(ivec2(gl_FragCoord.xy));
+        if (is_fade_out) {
+            if (b_lod < t_wave) {
+                discard;
+            }
+        } else {
+            if (b_lod >= t_wave) {
+                discard;
+            }
+        }
+    }
     float high_alt_t = smoothstep(orb_fade_start * 0.65, orb_fade_end, cam_pos.y);
     if (high_alt_t > 0.001) {
         float r_fade = 1.0 - smoothstep(3600.0, 5800.0, horiz_d);

@@ -271,34 +271,40 @@ pub(super) fn finish_species(
     };
 }
 
-/// 8 biyom bitki/ağaç/kaya türünü tek statik GPU Vertex+Index atlasında üretir.
+/// 8 biyom bitki/ağaç/kaya türünü tek statik GPU Vertex+Index atlasında üretir (diskten yalnızca 1 kez okunur).
 pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange; FLORA_SPECIES_COUNT]) {
-    let mut verts = Vec::with_capacity(4096);
-    let mut idxs = Vec::with_capacity(8192);
-    let mut ranges = [FloraMeshRange::default(); FLORA_SPECIES_COUNT];
-    let mut vox_loaded_count = 0usize;
-    let mut sprite_loaded_count = 0usize;
+    use std::sync::OnceLock;
+    static CACHED_ATLAS: OnceLock<(Vec<FloraVertex>, Vec<u32>, [FloraMeshRange; FLORA_SPECIES_COUNT])> =
+        OnceLock::new();
+    let cached = CACHED_ATLAS.get_or_init(|| {
+        let mut verts = Vec::with_capacity(4096);
+        let mut idxs = Vec::with_capacity(8192);
+        let mut ranges = [FloraMeshRange::default(); FLORA_SPECIES_COUNT];
+        let mut vox_loaded_count = 0usize;
+        let mut sprite_loaded_count = 0usize;
 
-    plants::append_plants_and_trees(&mut verts, &mut idxs, &mut ranges);
-    props_objects::append_props_and_objects(&mut verts, &mut idxs, &mut ranges, &mut vox_loaded_count);
-    creatures_vm::append_creatures_and_viewmodel(
-        &mut verts,
-        &mut idxs,
-        &mut ranges,
-        &mut vox_loaded_count,
-        &mut sprite_loaded_count,
-    );
-
-    if vox_loaded_count > 0 {
-        println!("[Mirugeng] {} adet .vox modeli yuklendi (assets/models/)", vox_loaded_count);
-    }
-    if sprite_loaded_count > 0 {
-        println!(
-            "[Mirugeng] {} adet 2B->3B kabartmali sprite yuklendi (assets/sprites/)",
-            sprite_loaded_count
+        plants::append_plants_and_trees(&mut verts, &mut idxs, &mut ranges);
+        props_objects::append_props_and_objects(&mut verts, &mut idxs, &mut ranges, &mut vox_loaded_count);
+        creatures_vm::append_creatures_and_viewmodel(
+            &mut verts,
+            &mut idxs,
+            &mut ranges,
+            &mut vox_loaded_count,
+            &mut sprite_loaded_count,
         );
-    }
 
-    (verts, idxs, ranges)
+        if vox_loaded_count > 0 {
+            println!("[Mirugeng] {} adet .vox modeli yuklendi (assets/models/)", vox_loaded_count);
+        }
+        if sprite_loaded_count > 0 {
+            println!(
+                "[Mirugeng] {} adet 2B->3B kabartmali sprite yuklendi (assets/sprites/)",
+                sprite_loaded_count
+            );
+        }
+
+        (verts, idxs, ranges)
+    });
+    cached.clone()
 }
 

@@ -372,7 +372,7 @@ impl MirugengApp {
             menu_tab: 0,
             fog_density_mult: 1.0,
             forest_mist_mult: 1.0,
-            chunk_drain_per_frame: 8,
+            chunk_drain_per_frame: 12,
             forward_shift_ratio: 0.35,
             fps_cap: 0, // Sinirsiz (MAILBOX ile yirtilmasiz yuksek FPS)
             frozen_cull_vp: None,
@@ -531,29 +531,31 @@ impl ApplicationHandler for MirugengApp {
         .expect("VoxelMeshPipeline olusturulamadi");
         let atlas = get_or_build_atlas(self.seed);
         pipeline.update_planet_atlas(&atlas.to_gpu_rgba32f());
-        // Bağımsız 7 tür × 3 atomik voksel LOD ağaç mesh atlasını (20/40/80 cm) tek seferde GPU'ya yükle
-        let baked_trees = mirugeng_voxel::procedural_trees::bake_procedural_tree_lod_meshes();
-        let tree_verts: Vec<mirugeng_render::flora::FloraVertex> = baked_trees
-            .vertices
-            .iter()
-            .map(|v| mirugeng_render::flora::FloraVertex {
-                pos_wind: v.pos_wind,
-                norm_ao: v.norm_ao,
-                color_tint: v.color_tint,
-            })
-            .collect();
-        let tree_ranges: [mirugeng_render::flora::FloraMeshRange;
-            mirugeng_render::flora::TREE_ATLAS_SLOTS] = std::array::from_fn(|i| {
-            let r = baked_trees.ranges[i];
-            mirugeng_render::flora::FloraMeshRange {
-                index_offset: r.index_offset,
-                index_count: r.index_count,
-                vertex_offset: r.vertex_offset,
-            }
-        });
-        pipeline
-            .set_extra_flora_tree_meshes(&ctx, &tree_verts, &baked_trees.indices, &tree_ranges)
-            .expect("Bagimsiz agac LOD atlasi yuklenemedi");
+        // Bağımsız 7 tür × 3 atomik voksel LOD ağaç mesh atlasını yalnızca ağaçlar açıkken yükle
+        if self.trees_enabled {
+            let baked_trees = mirugeng_voxel::procedural_trees::bake_procedural_tree_lod_meshes();
+            let tree_verts: Vec<mirugeng_render::flora::FloraVertex> = baked_trees
+                .vertices
+                .iter()
+                .map(|v| mirugeng_render::flora::FloraVertex {
+                    pos_wind: v.pos_wind,
+                    norm_ao: v.norm_ao,
+                    color_tint: v.color_tint,
+                })
+                .collect();
+            let tree_ranges: [mirugeng_render::flora::FloraMeshRange;
+                mirugeng_render::flora::TREE_ATLAS_SLOTS] = std::array::from_fn(|i| {
+                let r = baked_trees.ranges[i];
+                mirugeng_render::flora::FloraMeshRange {
+                    index_offset: r.index_offset,
+                    index_count: r.index_count,
+                    vertex_offset: r.vertex_offset,
+                }
+            });
+            pipeline
+                .set_extra_flora_tree_meshes(&ctx, &tree_verts, &baked_trees.indices, &tree_ranges)
+                .expect("Bagimsiz agac LOD atlasi yuklenemedi");
+        }
         self.genesis_timer = Instant::now();
 
         self.render = Some(RenderState {

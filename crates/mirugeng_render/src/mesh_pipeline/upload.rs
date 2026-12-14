@@ -539,6 +539,8 @@ impl VoxelMeshPipeline {
             self.retired_ib_slices[fi].clear();
         }
         self.chunk_flash.clear();
+        self.lod_fade_parents.clear();
+        self.prev_covered_parents.clear();
         self.flora_counts = [0; FLORA_SPECIES_COUNT];
         for c in &mut self.flora_static_cells {
             c.clear();

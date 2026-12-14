@@ -213,7 +213,7 @@ impl InfiniteChunkStreamer {
         let max_r = if lod == 9 {
             16
         } else if lod == 3 {
-            12
+            16
         } else {
             6
         };

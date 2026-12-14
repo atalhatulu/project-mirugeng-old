@@ -34,10 +34,10 @@ pub const LOD_VOXEL_M: [f32; LOD_COUNT] = [
 #[inline]
 pub const fn lod_preset_radii(quality: u8) -> [i32; LOD_COUNT] {
     match quality {
-        0 => [2, 1, 2, 3, 2, 3, 3, 2, 2, 2], // KISA (~224 m, maks. 1 m küp)
-        1 => [3, 2, 2, 4, 2, 2, 2, 3, 3, 4], // ORTA (~288 m, maks. 1 m küp, 60+ FPS)
-        2 => [3, 2, 3, 6, 3, 3, 3, 3, 4, 6], // YUKSEK (~416 m, maks. 1 m küp, 60+ FPS)
-        _ => [4, 3, 3, 7, 3, 3, 3, 4, 4, 12], // ULTRA (~480 m, maks. 1 m küp)
+        0 => [2, 1, 2, 5, 2, 3, 3, 2, 2, 2],  // KISA (~352 m, maks. 1 m küp)
+        1 => [3, 2, 2, 8, 2, 2, 2, 3, 3, 4],  // ORTA (~544 m, maks. 1 m küp)
+        2 => [3, 2, 3, 12, 3, 3, 3, 3, 4, 6], // YUKSEK (~800 m yarıçap / 1.6 km çap -> 1 km Ada tam görünür)
+        _ => [4, 3, 4, 15, 3, 3, 3, 4, 4, 12], // ULTRA (~992 m yarıçap / ~2 km çap)
     }
 }
 
@@ -46,7 +46,7 @@ pub const fn lod_preset_radii(quality: u8) -> [i32; LOD_COUNT] {
 pub fn lod_aligned_xz_range_r(lod: usize, center_c: i32, r: i32) -> (i32, i32) {
     if lod < 9 {
         let p = center_c.div_euclid(2);
-        let max_r = if lod == 3 { 12 } else { 6 };
+        let max_r = if lod == 3 { 16 } else { 6 };
         let rad = r.clamp(1, max_r);
         ((p - rad) * 2, (p + rad + 1) * 2 - 1)
     } else {

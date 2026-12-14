@@ -480,10 +480,10 @@ impl MirugengApp {
             1.0
         };
         let base_lod_fog = match self.lod_quality {
-            0 => 0.00088, // DUSUK
-            1 => 0.00056, // ORTA
-            2 => 0.00042, // YUKSEK
-            _ => 0.00032, // COK YUKSEK
+            0 => 0.00062, // DUSUK
+            1 => 0.00038, // ORTA
+            2 => 0.00020, // YUKSEK (1 km Ada'nin tamami berrak gorunur)
+            _ => 0.00014, // ULTRA
         };
         let chunk_fog = if self.render_chunks < 256 {
             let view_m = (self.render_chunks as f32 * 16.0).max(32.0);
