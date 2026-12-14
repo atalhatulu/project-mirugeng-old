@@ -32,24 +32,23 @@ float luma_srgb(vec3 c) {
 vec3 apply_stylized_grade(vec3 srgb) {
     float day_t = pc.sun_screen.w;
     float luma = dot(srgb, vec3(0.2126, 0.7152, 0.0722));
-    // Aşırı doygun ham RGB (neon yeşil/turuncu) uçlarını yumuşatan akıllı canlılık (vibrance)
+    // Aşırı doygun ham RGB (neon yeşil/turuncu) uçlarını yumuşatan olgun Lay of the Land canlılığı
     float max_c = max(srgb.r, max(srgb.g, srgb.b));
     float min_c = min(srgb.r, min(srgb.g, srgb.b));
     float sat = max_c - min_c;
-    float sat_scale = mix(1.06, 0.86, smoothstep(0.30, 0.75, sat));
+    float sat_scale = mix(1.02, 0.82, smoothstep(0.26, 0.72, sat));
     vec3 c = max(mix(vec3(luma), srgb, sat_scale), vec3(0.0));
 
-    // Gölge / parlak alan ayrımı (split-toning, perceptual sRGB eşikleriyle):
-    // gölgelere serin gökyüzü, parlaklara sıcak altın saat
-    float sh_w = (1.0 - smoothstep(0.04, 0.40, luma)) * day_t;
-    float hi_w = smoothstep(0.55, 0.95, luma) * day_t;
-    c *= mix(vec3(1.0), vec3(0.95, 0.98, 1.04), sh_w * 0.42);
-    c *= mix(vec3(1.0), vec3(1.06, 1.01, 0.94), hi_w * 0.46);
+    // Gölge / parlak alan ayrımı (split-toning): derin serin gölgeler + sıcak altın-bal güneş vurgusu
+    float sh_w = (1.0 - smoothstep(0.04, 0.42, luma)) * day_t;
+    float hi_w = smoothstep(0.52, 0.95, luma) * day_t;
+    c *= mix(vec3(1.0), vec3(0.93, 0.97, 1.04), sh_w * 0.46);
+    c *= mix(vec3(1.0), vec3(1.07, 1.01, 0.92), hi_w * 0.48);
 
     // Hafif filmik S-eğrisi kontrastı (gece gölge ezilmesini önlemek için day_t ile sönümlenir)
     vec3 cc = clamp(c, 0.0, 1.0);
     vec3 s_curve = cc * cc * (3.0 - 2.0 * cc);
-    float s_amt = mix(0.04, 0.16, day_t);
+    float s_amt = mix(0.04, 0.20, day_t);
     return clamp(mix(cc, s_curve, s_amt), 0.0, 1.0);
 }
 

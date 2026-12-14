@@ -118,7 +118,13 @@ pub fn bake_procedural_tree_lod_meshes_for_mask(kind_mask: u32) -> BakedTreeAtla
                                  h: usize| {
                 let is_wood = mat == skel.trunk_mat;
                 let tint_mask = if is_wood { 0.0 } else { 1.0 };
-                let rgba = crate::greedy_mesher::material_color_rgba(mat, 80.0, face_id);
+                let rgba = if !is_wood && kind == super::ProcTreeKind::Pine {
+                    [44, 78, 42, 4] // GORSEL_DIL: derin soğuk çam/ladin yeşili (meşeden net kontrast)
+                } else if !is_wood && kind == super::ProcTreeKind::WeepingWillow {
+                    [82, 114, 52, 4] // GORSEL_DIL: yumuşak su-kenarı söğüt yeşili
+                } else {
+                    crate::greedy_mesher::material_color_rgba(mat, 80.0, face_id)
+                };
                 let col = [
                     rgba[0] as f32 / 255.0,
                     rgba[1] as f32 / 255.0,

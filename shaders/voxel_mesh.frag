@@ -579,26 +579,29 @@ void main() {
             mat_f0 = 0.035;
             mat_env_refl = 0.48;
         } else if (is_grass_mat) {
-            // Doğal çayır kırılımı: biyom rengini koruyarak yumuşak makro çayır tonları ve ince voksel kırılımı.
+            // GORSEL_DIL: saf 12.5 cm küp ton kırılımı (±11% değer + sıcak/serin zeytin-yosun nüansı)
             vec2 gp = v_world_pos.xz;
             float macro_g = noise2(gp * 0.055) * 0.65 + noise2(gp * 0.18) * 0.35;
             float soil_n = noise2(gp * 0.12 + vec2(17.3, -9.1)) * 0.62
                          + noise2(gp * 0.34 - vec2(4.7, 13.2)) * 0.38;
-            vec3 meadow_deep = tex_col * vec3(0.86, 0.90, 0.76);
-            vec3 meadow_warm = tex_col * vec3(1.04, 0.96, 0.78);
+            vec3 meadow_deep = tex_col * vec3(0.84, 0.89, 0.78);
+            vec3 meadow_warm = tex_col * vec3(1.06, 0.97, 0.76);
             tex_col = mix(meadow_deep, tex_col, smoothstep(0.22, 0.72, macro_g));
-            tex_col = mix(tex_col, meadow_warm, smoothstep(0.66, 0.92, macro_g) * 0.34);
-            // Seyrek doğal toprak yamaları (yalnızca yüksek eşikte ve yumuşak geçişle)
-            float dirt_mask = smoothstep(0.72, 0.86, soil_n + (v_rnd - 0.5) * 0.08) * smoothstep(0.55, 0.85, n.y);
-            vec3 forest_soil = mix(vec3(0.32, 0.21, 0.12), vec3(0.42, 0.28, 0.16), v_rnd);
-            tex_col = mix(tex_col, forest_soil, dirt_mask * 0.32);
-            tex_col *= (0.94 + 0.12 * v_rnd);
+            tex_col = mix(tex_col, meadow_warm, smoothstep(0.64, 0.92, macro_g) * 0.32);
+            // Seyrek doğal toprak yamaları
+            float dirt_mask = smoothstep(0.73, 0.87, soil_n + (v_rnd - 0.5) * 0.08) * smoothstep(0.55, 0.85, n.y);
+            vec3 forest_soil = mix(vec3(0.30, 0.21, 0.13), vec3(0.39, 0.27, 0.16), v_rnd);
+            tex_col = mix(tex_col, forest_soil, dirt_mask * 0.28);
+            // Her 12.5 cm voksel küpüne net ama yumuşak renk kırılımı (2. referans görsel stili)
+            float v_hue = fract(v_rnd * 7.31);
+            vec3 vox_tint = mix(vec3(0.95, 1.00, 0.95), vec3(1.05, 1.00, 0.91), v_hue);
+            tex_col *= (0.89 + 0.22 * v_rnd) * vox_tint;
         } else if (is_dirt_mat) {
             float soil_g = noise2(v_world_pos.xz * 0.22 + vec2(5.2, -3.8)) * 0.65
                          + noise2(v_world_pos.xz * 0.75) * 0.35;
-            tex_col *= (0.89 + 0.14 * soil_g + (v_rnd - 0.5) * 0.10);
+            tex_col *= (0.87 + 0.14 * soil_g + (v_rnd - 0.5) * 0.16);
         } else if (is_rock_mat) {
-            // Dik kayalıklarda jeolojik tabakalanma (strata) + voksel ton kırılımı
+            // GORSEL_DIL: sıcak kumtaşı-bej / gri taş 12.5 cm küp kırılımı + yumuşak jeolojik bantlar
             float strata_warp = (n_macro - 0.5) * 1.9 + sin(v_world_pos.x * 0.042 + v_world_pos.z * 0.036) * 1.3;
             float strata_coord = v_world_pos.y * 0.44 + strata_warp;
             float strata_band = sin(strata_coord * 1.9) * 0.62 + sin(strata_coord * 4.7 + 1.3) * 0.38;
@@ -607,16 +610,15 @@ void main() {
             float grain_fine = (noise2(cliff_uv * 5.8 + vec2(-11.3, 7.9)) - 0.5) * detail_near;
             float vox_w = is_smooth ? 0.0 : (1.0 - smoothstep(0.4, 1.5, v_voxel_m));
 
-            // Aşırı koyu bazalt/kaya tonunun dik yüzeylerde kömür siyaha ezilmesini yumuşakça önle (parlak taşlara dokunma)
             float rock_luma = dot(tex_col, vec3(0.299, 0.587, 0.114));
             float dark_rock_lift = (1.0 - smoothstep(0.16, 0.34, rock_luma)) * steep_cliff;
-            tex_col = mix(tex_col, max(tex_col, vec3(0.24, 0.25, 0.27)), dark_rock_lift * 0.70);
+            tex_col = mix(tex_col, max(tex_col, vec3(0.24, 0.24, 0.25)), dark_rock_lift * 0.70);
 
-            vec3 warm_mineral = tex_col * vec3(1.06, 1.01, 0.94);
-            vec3 cool_mineral = tex_col * vec3(0.93, 0.97, 1.05);
-            tex_col = mix(cool_mineral, warm_mineral, clamp(0.5 + strata_band * 0.48, 0.0, 1.0));
-            float rock_var = steep_cliff * (strata_band * 0.11 + grain_med * 0.13 + grain_fine * 0.09 + (v_rnd - 0.5) * 0.13 * vox_w)
-                           + (1.0 - steep_cliff) * (grain_med * 0.07 + (v_rnd - 0.5) * 0.08 * vox_w);
+            vec3 warm_mineral = tex_col * vec3(1.07, 1.01, 0.92);
+            vec3 cool_mineral = tex_col * vec3(0.93, 0.96, 1.03);
+            tex_col = mix(cool_mineral, warm_mineral, clamp(0.5 + strata_band * 0.44 + (v_rnd - 0.5) * 0.32 * vox_w, 0.0, 1.0));
+            float rock_var = steep_cliff * (strata_band * 0.09 + grain_med * 0.10 + grain_fine * 0.06 + (v_rnd - 0.5) * 0.20 * vox_w)
+                           + (1.0 - steep_cliff) * (grain_med * 0.06 + (v_rnd - 0.5) * 0.18 * vox_w);
             tex_col *= (1.0 + rock_var);
 
             float strata_deriv = cos(strata_coord * 1.9) * 0.62 + cos(strata_coord * 4.7 + 1.3) * 0.38;
@@ -790,8 +792,8 @@ void main() {
 
     // Per-vertex Voxel AO temas gölgeleri + yakın mesafe 12.5 cm mikro-voksel kenar pahı
     float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
-    float ao_floor = mix(0.34, mix(0.44, 0.56, overcast), steep_cliff);
-    float ao_pow = mix(1.38, mix(1.14, 0.96, overcast), steep_cliff);
+    float ao_floor = mix(0.28, mix(0.40, 0.52, overcast), steep_cliff);
+    float ao_pow = mix(1.48, mix(1.18, 0.98, overcast), steep_cliff);
     float ao_lin = pow(clamp(v_ao, ao_floor, 1.0), ao_pow);
     float bevel_fade = (1.0 - smoothstep(10.0, 26.0, dist)) * (1.0 - smoothstep(0.18, 0.40, v_voxel_m));
     float bevel_edge = 0.0;
