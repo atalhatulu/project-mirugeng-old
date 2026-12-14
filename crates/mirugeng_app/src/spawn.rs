@@ -93,15 +93,20 @@ pub fn find_scenic_spawn(seed: u64) -> (Vec3, Vec3) {
         return (Vec3::new(sx, sy, sz), Vec3::new(-6.0, 64.0, -2.0));
     }
     if mirugeng_voxel::active_world_gen_config().is_island_mode() {
-        // 1 km Ada modu: güney çayırında (z = 90..260) düz ve güvenli bir nokta seç, kuzeydeki taşlık dağa bak!
+        // 1 km Ada v2: seed-dönüşlü güney çayırında (yerel lz = 90..260) düz ve yüksekçe bir nokta seç,
+        // kuzeydeki taşlık dağa ve iç göle baksın!
+        let (ca, sa) = mirugeng_voxel::island_seed_basis(seed);
+        let to_world = |lx: f32, lz: f32| -> (f32, f32) { (lx * ca + lz * sa, -lx * sa + lz * ca) };
         let mut best_score = f32::NEG_INFINITY;
-        let mut best_pos = Vec3::new(0.0, LANDSCAPE_WATER_Y_M + 12.0, 140.0);
+        let (def_x, def_z) = to_world(45.0, 155.0);
+        let mut best_pos = Vec3::new(def_x, LANDSCAPE_WATER_Y_M + 12.0, def_z);
         for gz in 6..=17 {
             for gx in -11..=11 {
-                let cx = gx as f32 * 14.0;
-                let cz = gz as f32 * 14.0;
+                let lx = gx as f32 * 14.0;
+                let lz = gz as f32 * 14.0;
+                let (cx, cz) = to_world(lx, lz);
                 let h = sample_landscape_height_m(cx, cz, seed);
-                if !(LANDSCAPE_WATER_Y_M + 3.5..=LANDSCAPE_WATER_Y_M + 26.0).contains(&h) {
+                if !(LANDSCAPE_WATER_Y_M + 3.5..=LANDSCAPE_WATER_Y_M + 28.0).contains(&h) {
                     continue;
                 }
                 let hx1 = sample_landscape_height_m(cx + 2.5, cz, seed);
@@ -112,16 +117,17 @@ pub fn find_scenic_spawn(seed: u64) -> (Vec3, Vec3) {
                 if slope > 0.45 {
                     continue;
                 }
-                let score = 20.0 - slope * 35.0 - (cx.abs() * 0.04) - ((cz - 155.0).abs() * 0.05)
-                    + (h - LANDSCAPE_WATER_Y_M).min(14.0) * 0.4;
+                let score = 20.0 - slope * 35.0 - ((lx - 35.0).abs() * 0.04) - ((lz - 160.0).abs() * 0.05)
+                    + (h - LANDSCAPE_WATER_Y_M).min(16.0) * 0.45;
                 if score > best_score {
                     best_score = score;
                     best_pos = Vec3::new(cx, h + 1.6, cz);
                 }
             }
         }
-        let mtn_y = sample_landscape_height_m(20.0, -155.0, seed).max(LANDSCAPE_WATER_Y_M + 40.0);
-        return (best_pos, Vec3::new(20.0, mtn_y * 0.72, -155.0));
+        let (mx, mz) = to_world(25.0, -155.0);
+        let mtn_y = sample_landscape_height_m(mx, mz, seed).max(LANDSCAPE_WATER_Y_M + 40.0);
+        return (best_pos, Vec3::new(mx, mtn_y * 0.72, mz));
     }
     let mut best_score = f32::NEG_INFINITY;
     let mut best_pos = Vec3::new(-8.0, LANDSCAPE_WATER_Y_M + 4.0, 8.0);

@@ -348,14 +348,14 @@ pub fn generate_landscape_chunk_ex(
                             }
                         } else if slope
                             > if crate::terrain_noise::active_world_gen_config().is_island_mode() {
-                                0.82
+                                0.78
                             } else {
                                 1.48
                             }
                             || surf_h
                                 > if crate::terrain_noise::active_world_gen_config().is_island_mode()
                                 {
-                                    104.0
+                                    100.0
                                 } else {
                                     440.0
                                 }
@@ -363,8 +363,17 @@ pub fn generate_landscape_chunk_ex(
                         {
                             let is_island =
                                 crate::terrain_noise::active_world_gen_config().is_island_mode();
-                            let strata = (wy * 0.18 + (wx + wz) * 0.012).sin();
-                            if biome_c == BiomeId::Badlands && surf_h < 420.0 && depth < 24.0 {
+                            let strata = (wy * 0.11 + (wx * 0.021 - wz * 0.017) + rock_moss_patch * 2.1).sin()
+                                * 0.65
+                                + rock_moss_patch * 0.55;
+                            if is_island
+                                && surf_h > 162.0
+                                && slope < 1.25
+                                && depth < 1.6
+                                && rock_moss_patch > -0.15
+                            {
+                                material::SNOW
+                            } else if biome_c == BiomeId::Badlands && surf_h < 420.0 && depth < 24.0 {
                                 let band = (wy * 0.36 + (wx * 0.014 + wz * 0.014).sin() * 1.1).sin()
                                     * 2.4
                                     + (wy * 0.12).cos() * 1.4;
@@ -378,8 +387,9 @@ pub fn generate_landscape_chunk_ex(
                             } else if wy < 46.0
                                 || (surf_h > 400.0 && strata > 0.25)
                                 || (is_island
-                                    && (surf_h > 112.0 || slope > 1.35)
-                                    && strata > 0.05)
+                                    && ((surf_h > 108.0 && strata > 0.52)
+                                        || (slope > 1.35 && wy < 72.0 && rock_moss_patch > -0.10)
+                                        || (slope > 1.65 && strata > 0.42)))
                             {
                                 material::BASALT
                             } else if matches!(
@@ -402,21 +412,21 @@ pub fn generate_landscape_chunk_ex(
                         } else if depth < surf_thick {
                             match biome_c {
                                 BiomeId::Plains => {
-                                    if slope > 0.92 && rock_moss_patch > 0.15 {
-                                        material::STONE
-                                    } else if rock_moss_patch > 0.02 {
+                                    if slope > 0.62 && rock_moss_patch < -0.05 {
+                                        material::DIRT
+                                    } else if rock_moss_patch > 0.08 {
                                         material::LIGHT_GRASS
                                     } else {
                                         material::GRASS
                                     }
                                 }
                                 BiomeId::TemperateForest => {
-                                    if slope > 0.90 && rock_moss_patch > 0.05 {
-                                        material::MOSS_STONE
-                                    } else if (moist_c > 0.58 && surf_h > 110.0)
-                                        || rock_moss_patch > 0.35
-                                    {
+                                    if slope > 0.62 && rock_moss_patch < -0.08 {
+                                        material::DIRT
+                                    } else if rock_moss_patch > 0.24 {
                                         material::MOSS_TURF
+                                    } else if rock_moss_patch < -0.18 && surf_h > 70.0 {
+                                        material::LIGHT_GRASS
                                     } else {
                                         material::GRASS
                                     }

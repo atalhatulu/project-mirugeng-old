@@ -237,23 +237,20 @@
         assert!(active_world_gen_config().is_island_mode());
 
         let seed = 421337u64;
-        // 1. Adanın içi kara olmalı
-        let center_h = sample_landscape_height_m(0.0, 120.0, seed);
+        let (ca, sa) = island_seed_basis(seed);
+        let to_world = |lx: f32, lz: f32| -> (f32, f32) { (lx * ca + lz * sa, -lx * sa + lz * ca) };
+        // 1. Adanın içi kara olmalı (güney-doğu çayır bölgesi)
+        let (cx, cz) = to_world(80.0, 120.0);
+        let center_h = sample_landscape_height_m(cx, cz, seed);
         assert!(
             center_h > LANDSCAPE_WATER_Y_M + 2.0,
             "1 km ada güney/orta alanı su üstünde olmalı: h={center_h}"
         );
 
-        // 2. Kuzey taşlık dağ kütlesi belirgin yükselmeli (>115 m)
+        // 2. Taşlık dağ kütlesi belirgin yükselmeli (>115 m) ve iç göl su altında olmalı
         let mut max_mtn = 0.0f32;
-        for iz in -220..=-80 {
-            if iz % 10 != 0 {
-                continue;
-            }
-            for ix in -80..=100 {
-                if ix % 10 != 0 {
-                    continue;
-                }
+        for iz in (-260..=260).step_by(20) {
+            for ix in (-260..=260).step_by(20) {
                 let h = sample_landscape_height_m(ix as f32, iz as f32, seed);
                 max_mtn = max_mtn.max(h);
             }
@@ -261,6 +258,12 @@
         assert!(
             max_mtn > 115.0,
             "1 km ada taşlık dağı 115 m üstüne çıkmalı: max_mtn={max_mtn}"
+        );
+        let (lx_lake, lz_lake) = to_world(-42.0, 28.0);
+        let lake_h = sample_landscape_height_m(lx_lake, lz_lake, seed);
+        assert!(
+            lake_h < LANDSCAPE_WATER_Y_M - 2.0,
+            "1 km ada iç gölü su altında olmalı: lake_h={lake_h}"
         );
 
         // 3. R = 620 m dışında her yönde tamamen açık deniz olmalı (h < 64 m)
