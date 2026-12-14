@@ -153,18 +153,18 @@ void main() {
             float grid_line = mix(0.62, 1.0, smoothstep(0.0, 0.08, min_ed));
             base_col = clamp(base_col * (0.92 + 0.16 * dbg_rnd) * grid_line, 0.0, 1.0);
         } else {
-            // GORSEL_DIL: saf 12.5 cm küp ton kırılımı (yapay siyah ızgara/bevel çizgisi yok!)
+            // GORSEL_DIL: zengin 6.25 cm dokunsal küp kırılımı (kabuk çizgileri + yaprak ton derinliği)
             if (v_translucency < 0.20) {
-                vec3 bark_cell = vec3(vox_cell.x, floor(vox_cell.y * 0.5), vox_cell.z);
+                vec3 bark_cell = vec3(vox_cell.x, floor(vox_cell.y * 0.35), vox_cell.z);
                 float h_grain = fract(sin(dot(bark_cell, vec3(127.1, 311.7, 74.7))) * 43758.5453) * 2.0 - 1.0;
-                float bark_val = 1.0 + h_grain * 0.11;
-                vec3 bark_hue = mix(vec3(0.95, 0.96, 1.00), vec3(1.05, 0.98, 0.90), h_grain * 0.5 + 0.5);
+                float bark_val = 1.0 + h_grain * 0.20;
+                vec3 bark_hue = mix(vec3(0.90, 0.92, 0.98), vec3(1.10, 0.96, 0.84), h_grain * 0.5 + 0.5);
                 base_col = clamp(base_col * bark_val * bark_hue, 0.01, 1.0);
             } else {
                 float h_val = fract(sin(dot(vox_cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 2.0 - 1.0;
                 float h_hue = fract(sin(dot(vox_cell, vec3(93.989, 67.345, 41.231))) * 43758.5453);
-                vec3 leaf_shift = mix(vec3(0.93, 0.97, 1.01), vec3(1.06, 1.02, 0.90), h_hue);
-                base_col = clamp(base_col * (1.0 + h_val * 0.11) * leaf_shift, 0.01, 1.0);
+                vec3 leaf_shift = mix(vec3(0.88, 0.96, 1.04), vec3(1.12, 1.03, 0.84), h_hue);
+                base_col = clamp(base_col * (1.0 + h_val * 0.18) * leaf_shift, 0.01, 1.0);
             }
         }
     } else if (v_uv_kind.z >= 0.5 && v_uv_kind.z < 2.5) {
@@ -242,7 +242,7 @@ void main() {
     bool use_root_soil = (v_uv_kind.z > 0.5 && v_uv_kind.z < 1.5 && v_world_pos.y >= 63.8 && !in_underwater_flora);
     float root_h = use_root_soil ? clamp(v_uv_kind.y, 0.0, 1.0) : 1.0;
     vec3 grounded_col = mix(root_soil, base_col, smoothstep(0.0, 0.45, root_h));
-    float root_ao = mix(0.58, 1.0, smoothstep(0.0, 0.60, root_h)) * max(v_ao, 0.52);
+    float root_ao = mix(0.58, 1.0, smoothstep(0.0, 0.60, root_h)) * max(v_ao, 0.26);
 
     // Dinamik hava karı + yüksek Alp dağ yamacı kar örtüsü (126 m üstünde ladin dallarının üstü karla kaplanır!)
     float dyn_wet = 0.0;

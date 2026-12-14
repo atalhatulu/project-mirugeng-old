@@ -578,27 +578,27 @@ void main() {
             mat_f0 = 0.035;
             mat_env_refl = 0.48;
         } else if (is_grass_mat) {
-            // GORSEL_DIL: saf 12.5 cm küp ton kırılımı (±11% değer + sıcak/serin zeytin-yosun nüansı)
+            // Dokunsal orman tabanı: serin gölgeli yosun + sıcak çam iğnesi yamaları + doğal humus benekleri + güçlü küp kontrastı
             vec2 gp = v_world_pos.xz;
-            float macro_g = noise2(gp * 0.055) * 0.65 + noise2(gp * 0.18) * 0.35;
-            float soil_n = noise2(gp * 0.12 + vec2(17.3, -9.1)) * 0.62
-                         + noise2(gp * 0.34 - vec2(4.7, 13.2)) * 0.38;
-            vec3 meadow_deep = tex_col * vec3(0.84, 0.89, 0.78);
-            vec3 meadow_warm = tex_col * vec3(1.06, 0.97, 0.76);
-            tex_col = mix(meadow_deep, tex_col, smoothstep(0.22, 0.72, macro_g));
-            tex_col = mix(tex_col, meadow_warm, smoothstep(0.64, 0.92, macro_g) * 0.32);
-            // Seyrek doğal toprak yamaları
-            float dirt_mask = smoothstep(0.73, 0.87, soil_n + (v_rnd - 0.5) * 0.08) * smoothstep(0.55, 0.85, n.y);
-            vec3 forest_soil = mix(vec3(0.30, 0.21, 0.13), vec3(0.39, 0.27, 0.16), v_rnd);
-            tex_col = mix(tex_col, forest_soil, dirt_mask * 0.28);
-            // Her 12.5 cm voksel küpüne net ama yumuşak renk kırılımı (2. referans görsel stili)
+            float macro_g = noise2(gp * 0.048) * 0.62 + noise2(gp * 0.16) * 0.38;
+            float soil_n = noise2(gp * 0.11 + vec2(17.3, -9.1)) * 0.58
+                         + noise2(gp * 0.36 - vec2(4.7, 13.2)) * 0.42;
+            vec3 meadow_deep = tex_col * vec3(0.70, 0.78, 0.68);
+            vec3 meadow_warm = tex_col * vec3(1.18, 1.02, 0.66);
+            tex_col = mix(meadow_deep, tex_col, smoothstep(0.24, 0.70, macro_g));
+            tex_col = mix(tex_col, meadow_warm, smoothstep(0.60, 0.90, macro_g) * 0.48);
+            // Orman tabanında doğal kahverengi çam iğnesi / nemli toprak yamaları (düz yeşil halı hissini kırar!)
+            float dirt_mask = smoothstep(0.65, 0.84, soil_n + (v_rnd - 0.5) * 0.12) * smoothstep(0.50, 0.85, n.y);
+            vec3 forest_soil = mix(vec3(0.22, 0.15, 0.09), vec3(0.32, 0.22, 0.13), v_rnd);
+            tex_col = mix(tex_col, forest_soil, dirt_mask * 0.52);
+            // Güçlü, okunaklı 6.25 cm voksel küp ton & renk kırılımı (Lay of the Land dokunsallığı!)
             float v_hue = fract(v_rnd * 7.31);
-            vec3 vox_tint = mix(vec3(0.95, 1.00, 0.95), vec3(1.05, 1.00, 0.91), v_hue);
-            tex_col *= (0.89 + 0.22 * v_rnd) * vox_tint;
+            vec3 vox_tint = mix(vec3(0.90, 0.98, 0.96), vec3(1.10, 1.02, 0.86), v_hue);
+            tex_col *= (0.82 + 0.36 * v_rnd) * vox_tint;
         } else if (is_dirt_mat) {
             float soil_g = noise2(v_world_pos.xz * 0.22 + vec2(5.2, -3.8)) * 0.65
                          + noise2(v_world_pos.xz * 0.75) * 0.35;
-            tex_col *= (0.87 + 0.14 * soil_g + (v_rnd - 0.5) * 0.16);
+            tex_col *= (0.82 + 0.18 * soil_g + (v_rnd - 0.5) * 0.24);
         } else if (is_rock_mat) {
             // GORSEL_DIL: sıcak kumtaşı-bej / gri taş 12.5 cm küp kırılımı + yumuşak jeolojik bantlar
             float strata_warp = (n_macro - 0.5) * 1.9 + sin(v_world_pos.x * 0.042 + v_world_pos.z * 0.036) * 1.3;
@@ -801,8 +801,8 @@ void main() {
         vec3 ed = min(fv, 1.0 - fv);
         float min_e = abs(raw_n.y) > 0.5 ? min(ed.x, ed.z) : (abs(raw_n.x) > 0.5 ? min(ed.y, ed.z) : min(ed.x, ed.y));
         // İnce kenar pahı: üst/güneş gören kenarda hafif sıcak parıltı, gölgede ince mikro-derz derinliği
-        bevel_edge = (1.0 - smoothstep(0.0, 0.11, min_e)) * bevel_fade;
-        ao_lin *= mix(1.0, 0.90, bevel_edge * (1.0 - shadow * 0.65));
+        bevel_edge = (1.0 - smoothstep(0.0, 0.13, min_e)) * bevel_fade;
+        ao_lin *= mix(1.0, 0.82, bevel_edge * (1.0 - shadow * 0.55));
     }
 
     float cave_dark = smoothstep(2.0, 22.0, scene.planet_seed_params.w);

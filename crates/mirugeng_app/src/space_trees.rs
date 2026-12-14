@@ -622,7 +622,28 @@ pub fn bake_space_colonization_atlas() -> SpaceTreeAtlas {
                                                     (col[2] * (0.84 + 0.10 * crown_sun)).clamp(0.0, 1.0),
                                                 ]
                                             };
-                                            let ao = (dir_ao * (0.68 + 0.32 * h_frac)).clamp(0.42, 1.0);
+                                            // Gerçek 3B taç-içi öz-gölgeleme (radial + üst dal kapanımı):
+                                            // İç dallar ve alt katmanlar kadife koyuluğa düşerken dış güneşli uçlar parlar!
+                                            let x_mid = 0.25 * (c0[0] + c1[0] + c2[0] + c3[0]);
+                                            let z_mid = 0.25 * (c0[2] + c1[2] + c2[2] + c3[2]);
+                                            let radial_t = (x_mid.hypot(z_mid) / (skel.max_r * 0.68).max(0.8)).clamp(0.0, 1.0);
+                                            let above_ix = to_ix(x_mid);
+                                            let above_iz = to_iz(z_mid);
+                                            let above_iy1 = to_iy(y_mid + vox_m * 1.4);
+                                            let above_iy2 = to_iy(y_mid + vox_m * 3.0);
+                                            let mut sky_occ = 0.0f32;
+                                            if grid[above_ix + (above_iy1 * nz + above_iz) * nx] != VOX_AIR {
+                                                sky_occ += 0.30;
+                                            }
+                                            if grid[above_ix + (above_iy2 * nz + above_iz) * nx] != VOX_AIR {
+                                                sky_occ += 0.22;
+                                            }
+                                            let crown_occ = if is_wood {
+                                                (0.55 + 0.45 * h_frac) * (1.0 - sky_occ * 0.65)
+                                            } else {
+                                                (0.42 + 0.34 * radial_t + 0.24 * h_frac) * (1.0 - sky_occ)
+                                            };
+                                            let ao = (dir_ao * crown_occ).clamp(0.24, 1.0);
                                             let tint = if is_wood { 0.0 } else { 1.0 };
                                             let vb = (verts.len() as u32) - base_v;
                                             for c in [c0, c1, c2, c3] {
