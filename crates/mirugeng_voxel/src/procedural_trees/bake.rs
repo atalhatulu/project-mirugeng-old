@@ -6,9 +6,15 @@ use super::{
     TREE_ATLAS_SLOTS, TREE_LOD_COUNT, TREE_LOD_VOXEL_M,
 };
 
-/// 10 ağaç türünün tamamını 3 atomik voksel LOD kademesinde (`0.125 m`, `0.35 m`, `0.85 m`) paralel pişirir.
+/// 10 ağaç türünün tamamını 3 atomik voksel LOD kademesinde (`0.125 m`, `0.38 m`, `1.05 m`) paralel pişirir.
 /// Her türün 3 LOD'u aynı iskeletten üretildiği için geçişlerde şekil bozulmaz ve ağaçlar chunk sınırında bölünmez.
 pub fn bake_procedural_tree_lod_meshes() -> BakedTreeAtlas {
+    bake_procedural_tree_lod_meshes_for_mask(u32::MAX)
+}
+
+/// Yalnızca `kind_mask` bitleri seçili ağaç türlerini paralel pişirir (2 km adada kullanılmayan
+/// 6 biyom türünü atlayarak açılış süresini ~4x hızlandırır).
+pub fn bake_procedural_tree_lod_meshes_for_mask(kind_mask: u32) -> BakedTreeAtlas {
     const FACE_DIRS: [([i32; 3], [f32; 3], [[f32; 3]; 4], u32); 6] = [
         ([1, 0, 0], [1.0, 0.0, 0.0], [[1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [1.0, 1.0, 1.0], [1.0, 0.0, 1.0]], 0),
         ([-1, 0, 0], [-1.0, 0.0, 0.0], [[0.0, 0.0, 1.0], [0.0, 1.0, 1.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0]], 1),
@@ -26,6 +32,13 @@ pub fn bake_procedural_tree_lod_meshes() -> BakedTreeAtlas {
                 .enumerate()
                 .map(|(ki, &kind)| {
                     scope.spawn(move || {
+                        if (kind_mask & (1u32 << ki)) == 0 {
+                            return (
+                                Vec::new(),
+                                Vec::new(),
+                                [BakedTreeRange::default(); TREE_LOD_COUNT],
+                            );
+                        }
                         let mut vertices = Vec::with_capacity(48_000);
                         let mut indices = Vec::with_capacity(72_000);
                         let mut kind_ranges = [BakedTreeRange::default(); TREE_LOD_COUNT];

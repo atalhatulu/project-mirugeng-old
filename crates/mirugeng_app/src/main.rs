@@ -365,20 +365,40 @@ impl ApplicationHandler for MirugengApp {
             built.chunks,
         )
         .expect("VoxelMeshPipeline olusturulamadi");
-        // Sıfırdan ultra-hafif 4 tür × 3 LOD (25/50/100 cm) ada ağaç atlası + yerleşimi (< 30 ms!)
+        // İlk 12.5 cm mikro-voksel prosedürel ağaç atlası (yalnızca 4 ada türü paralel pişirilir -> hızlı açılış!)
         if self.trees_enabled {
             let t_tree = Instant::now();
-            let atlas = island_trees::bake_island_tree_atlas();
+            let baked_trees =
+                mirugeng_voxel::procedural_trees::bake_procedural_tree_lod_meshes_for_mask(
+                    island_trees::ISLAND_TREE_KIND_MASK,
+                );
+            let tree_verts: Vec<mirugeng_render::flora::FloraVertex> = baked_trees
+                .vertices
+                .iter()
+                .map(|v| mirugeng_render::flora::FloraVertex {
+                    pos_wind: v.pos_wind,
+                    norm_ao: v.norm_ao,
+                    color_tint: v.color_tint,
+                })
+                .collect();
+            let tree_ranges: [mirugeng_render::flora::FloraMeshRange;
+                mirugeng_render::flora::TREE_ATLAS_SLOTS] = std::array::from_fn(|i| {
+                let r = baked_trees.ranges[i];
+                mirugeng_render::flora::FloraMeshRange {
+                    index_offset: r.index_offset,
+                    index_count: r.index_count,
+                    vertex_offset: r.vertex_offset,
+                }
+            });
             pipeline
-                .set_extra_flora_tree_meshes(&ctx, &atlas.vertices, &atlas.indices, &atlas.ranges)
+                .set_extra_flora_tree_meshes(&ctx, &tree_verts, &baked_trees.indices, &tree_ranges)
                 .expect("Ada agac LOD atlasi yuklenemedi");
             let (tree_lists, tree_count) =
                 island_trees::generate_island_trees(self.seed, self.player.feet_position_f32());
             pipeline.update_static_flora_instances(DVec3::ZERO, &tree_lists);
             println!(
-                "[Mirugeng] 2 km Ada ormani hazir: {} agac (4 tur x 3 LOD, LOD0/1/2 ucgen={:?}, {:.0} ms).",
+                "[Mirugeng] 2 km Ada ormani hazir: {} agac (12.5 cm 3-LOD GPU instanced, {:.0} ms).",
                 tree_count,
-                atlas.tri_counts[0],
                 t_tree.elapsed().as_secs_f32() * 1000.0
             );
         }

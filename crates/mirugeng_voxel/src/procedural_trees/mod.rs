@@ -11,7 +11,7 @@ mod skeleton;
 #[cfg(test)]
 mod tests;
 
-pub use bake::bake_procedural_tree_lod_meshes;
+pub use bake::{bake_procedural_tree_lod_meshes, bake_procedural_tree_lod_meshes_for_mask};
 pub use skeleton::build_tree_skeleton;
 use skeleton::sample_tree_voxel;
 
