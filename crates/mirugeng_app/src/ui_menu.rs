@@ -79,6 +79,8 @@ pub struct HudViewState<'a> {
     pub gpu_pct: Option<u32>,
     pub ram_mb: f32,
     pub hw_vram_mb: Option<f32>,
+    pub sun_angle: f32,
+    pub time_scale: f32,
 }
 
 pub fn menu_hit_test(px: f32, py: f32, ext_w: u32, ext_h: u32) -> Option<usize> {
@@ -373,6 +375,7 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
 
 pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     let _ = (
+        h.seed,
         h.wireframe,
         h.cursor_locked,
         h.fps_cap,
@@ -433,9 +436,20 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     );
 
     let alt_msl = h.pos.y - mirugeng_voxel::LANDSCAPE_WATER_Y_M;
+    let total_hours = ((h.sun_angle / std::f32::consts::TAU) * 24.0 + 6.0).rem_euclid(24.0);
+    let hh = total_hours.floor() as u32 % 24;
+    let mm = ((total_hours.fract()) * 60.0).floor() as u32 % 60;
+    let period = match hh {
+        5..=7 => "SAFAK",
+        8..=11 => "SABAH",
+        12..=15 => "OGLE",
+        16..=18 => "IKINDI",
+        19..=20 => "AKSAM",
+        _ => "GECE",
+    };
     let l4 = format!(
-        "POS:{:+.0} {:+.0} {:+.0}  S:{}",
-        h.pos.x, alt_msl, h.pos.z, h.seed
+        "{:02}:{:02} {} ({:.0}X)  POS:{:+.0} {:+.0}",
+        hh, mm, period, h.time_scale, h.pos.x, alt_msl
     );
 
     canvas.clear();
@@ -446,8 +460,8 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     canvas.draw_line(4, &l4, HUD_GREEN);
 
     // Tek sade alt kontrol ipucu şeridi
-    canvas.fill_rect(6, 112, 420, 14, HUD_BG);
-    canvas.draw_text_at(10, 116, "F1:PROFIL  R:YENI ADA  V:LOD  ESC:MENU", HUD_MUTED, 1);
+    canvas.fill_rect(6, 112, 460, 14, HUD_BG);
+    canvas.draw_text_at(10, 116, "T:HIZ(1/2/5/10X) F5:BULUT F1:PROFIL R:ADA ESC:MENU", HUD_MUTED, 1);
 }
 
 /// `F1` tuşuyla açılan canlı GPU zamanlama (ms & %) + sistem bazlı VRAM/RAM (MB) profil paneli.

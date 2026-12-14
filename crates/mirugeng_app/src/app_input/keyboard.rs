@@ -80,7 +80,20 @@ impl MirugengApp {
                                 self.menu_dirty = true;
                             }
                             KeyCode::KeyR => self.regenerate_random_island(),
-                            KeyCode::KeyT => self.auto_sun = !self.auto_sun,
+                            KeyCode::KeyT => {
+                                self.auto_sun = true;
+                                self.time_scale = if self.time_scale < 1.5 {
+                                    2.0
+                                } else if self.time_scale < 4.5 {
+                                    5.0
+                                } else if self.time_scale < 9.5 {
+                                    10.0
+                                } else {
+                                    1.0
+                                };
+                                self.menu_dirty = true;
+                                println!("[Mirugeng] Zaman hizi: {:.0}x (1 gun = 48 dk)", self.time_scale);
+                            }
                             KeyCode::KeyV => self.debug_lod_colors = !self.debug_lod_colors,
                             KeyCode::KeyC => {
                                 self.random_face_colors = !self.random_face_colors

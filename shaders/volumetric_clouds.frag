@@ -262,23 +262,34 @@ void main() {
     // Çapraz 4x4 Bayer dilimlemesini ortadan kaldıran mavi-gürültü benzeri uzaysal IGN titreşimi
     float dither = interleaved_gradient_noise(gl_FragCoord.xy);
 
-    // 1. Derinlik tamponundan kamera-merkezli (RTE) ışın yönü ve arazi mesafesini çöz (0 kayan nokta titremesi!)
-    float depth = texture(depth_tex, v_uv).r;
+    float min_y = pc.params.y;
+    float max_y = pc.params.z;
+    float coverage = pc.params.w;
+
+    // 1. Derinlik tamponundan kamera-merkezli (RTE) ışın yönü ve arazi mesafesini çöz.
+    //    Kamera bulutların altındayken 2x2 tam-çözünürlük derinliğin maksimumunu al:
+    //    böylece ağaç/kuş kenarındaki gökyüzü pikselleri asla boş kalmaz (0 mavi hare!)
+    //    ve tamamen ön-plan olan piksellerde ışın yürütme hiç çalışmaz (~%60 daha hızlı!).
+    vec4 d4 = textureGather(depth_tex, v_uv, 0);
+    float depth_max = max(max(d4.x, d4.y), max(d4.z, d4.w));
+    bool cam_in_water_early = (scene.planet_seed_params.w < -0.5);
+    bool below_clouds_early = (cam_pos.y < min_y - 12.0);
+    float depth = below_clouds_early ? depth_max : texture(depth_tex, v_uv).r;
+    if (below_clouds_early && !cam_in_water_early && depth < 0.9999995) {
+        out_color = vec4(0.0);
+        return;
+    }
+
     vec4 p_mid = scene.inv_view_proj * vec4(ndc, 0.5, 1.0);
     vec3 rd = normalize(p_mid.xyz / p_mid.w);
 
     float max_dist = 26000.0;
     float t_scene = max_dist;
-    // D32_SFLOAT gökyüzünde tam 1.0'dır; 0.9999995 eşiği 12+ km uzaktaki dağları bile doğru keser!
     if (depth < 0.9999995) {
         vec4 p_hit = scene.inv_view_proj * vec4(ndc, depth, 1.0);
         vec3 hit_rel = p_hit.xyz / p_hit.w;
         t_scene = min(length(hit_rel), max_dist);
     }
-
-    float min_y = pc.params.y;
-    float max_y = pc.params.z;
-    float coverage = pc.params.w;
 
     bool is_day = (sun_dir.y >= 0.0);
     vec3 light_dir = is_day ? sun_dir : -sun_dir;
@@ -427,9 +438,9 @@ void main() {
         }
         bool do_mid = (pass == 0) ? mid_first : !mid_first;
         if (do_mid) {
-            if (!hit_mid) continue;
+            if (!hit_mid || mode <= 1) continue;
             float march_len = min(t1_mid - t0_mid, 6800.0);
-            int steps = (mode >= 3) ? 12 : ((mode == 2) ? 10 : 8);
+            int steps = (mode >= 3) ? 8 : 6;
             float base_dt = march_len / float(steps);
             for (int i = 0; i < steps; ++i) {
                 if (transmittance < 0.02) break;
@@ -469,10 +480,10 @@ void main() {
         } else {
             if (!hit_lo) continue;
             float march_len = min(t1_lo - t0_lo, 2200.0);
-            int max_steps = (mode >= 3) ? 44 : ((mode == 2) ? 34 : 22);
-            int steps = max(12, int(ceil(float(max_steps) * clamp(march_len / 1350.0, 0.48, 1.0))));
+            int max_steps = (mode >= 3) ? 38 : ((mode == 2) ? 28 : 18);
+            int steps = max(14, int(ceil(float(max_steps) * clamp(march_len / 1350.0, 0.55, 1.0))));
             float base_dt = march_len / float(steps);
-            bool fine_det = (mode >= 3);
+            bool fine_det = (mode >= 2);
             for (int i = 0; i < steps; ++i) {
                 if (transmittance < 0.02) break;
                 float t_start = t0_lo + float(i) * base_dt;
@@ -487,14 +498,11 @@ void main() {
                 vec3 pos = vec3(pos_raw.x, sph_alt, pos_raw.z);
                 float dens = sample_cloud_density(pos, min_y, max_y, time, coverage, overcast, fine_det);
                 if (dens > 0.004) {
-                    float occ_near = sample_cloud_occ(pos + light_dir * 16.0, min_y, max_y, time, coverage, overcast, true);
-                    float occ_mid = (transmittance > 0.14)
-                        ? sample_cloud_occ(pos + light_dir * 64.0, min_y, max_y, time, coverage, overcast, false)
-                        : occ_near;
+                    float occ_near = sample_cloud_occ(pos + light_dir * 20.0, min_y, max_y, time, coverage, overcast, true);
                     float occ_far = (transmittance > 0.14)
-                        ? sample_cloud_occ(pos + light_dir * 170.0, min_y, max_y, time, coverage, overcast, false)
-                        : occ_mid;
-                    float sun_occ = occ_near * 0.78 + occ_mid * 1.05 + occ_far * 1.20;
+                        ? sample_cloud_occ(pos + light_dir * 135.0, min_y, max_y, time, coverage, overcast, false)
+                        : occ_near;
+                    float sun_occ = occ_near * 1.15 + occ_far * 1.65;
 
                     // Güneşe dönük lob yüzeyi (gradient) + Beer-Lambert + powder kenar parıltısı
                     float sun_face = clamp((dens - occ_near) * 2.4 + 0.35, 0.0, 1.0);
@@ -569,8 +577,8 @@ void main() {
         // Bulut aralıklarından vadiye ve gökyüzüne uzanan hacimsel ışık süzmeleri (God Rays / Crepuscular Rays!)
         float shaft_end = min(t_scene, 2400.0);
         float sun_cone = smoothstep(0.25, 0.92, cos_th);
-        if (shaft_end > 8.0 && light_dir.y > 0.04 && sun_cone > 0.005) {
-            int ray_steps = (mode >= 3) ? 8 : ((mode == 2) ? 5 : 2);
+        if (mode >= 2 && shaft_end > 8.0 && light_dir.y > 0.04 && sun_cone > 0.005) {
+            int ray_steps = (mode >= 3) ? 6 : 4;
             float r_dt = (shaft_end - 6.0) / float(ray_steps);
             float shaft_phase = sun_cone * (0.20 + hg_phase(cos_th, 0.72) * 1.65);
             float shaft_accum = 0.0;

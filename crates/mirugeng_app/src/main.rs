@@ -118,6 +118,7 @@ pub(crate) struct MirugengApp {
     pub(crate) ignore_next_warp: bool,
     pub(crate) sun_angle: f32,
     pub(crate) auto_sun: bool,
+    pub(crate) time_scale: f32,
     pub(crate) world_time: f32,
     pub(crate) start_time: Instant,
     pub(crate) last_frame_time: Instant,
@@ -234,7 +235,7 @@ impl MirugengApp {
             show_chunk_borders: false,
             view_mode: 0,
             shadows_enabled: true,
-            cloud_mode: 0, // Sade 1 km Ada varsayilani (ESC -> BULUT'tan acilabilir)
+            cloud_mode: 2, // Yumuşak hacimsel bulutlar (Orta — optimize edilmiş, F5 ile değiştirilebilir)
             cloud_min_y: 335.0,
             cloud_max_y: 520.0,
             cloud_coverage: 0.56,
@@ -271,8 +272,13 @@ impl MirugengApp {
             cursor_locked: false,
             saw_raw_motion: false,
             ignore_next_warp: false,
-            sun_angle: 0.26,
+            sun_angle: std::env::var("MIRUGENG_HOUR")
+                .ok()
+                .and_then(|v| v.parse::<f32>().ok())
+                .map(|hr| (((hr - 6.0).rem_euclid(24.0)) / 24.0) * std::f32::consts::TAU)
+                .unwrap_or(0.26),
             auto_sun: true,
+            time_scale: 1.0,
             world_time: 0.0,
             start_time: now,
             last_frame_time: now,

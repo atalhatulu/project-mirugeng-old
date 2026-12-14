@@ -442,6 +442,8 @@ impl MirugengApp {
             gpu_pct: self.sys_mon.gpu_pct,
             ram_mb: self.sys_mon.ram_mb,
             hw_vram_mb: self.sys_mon.hw_vram_mb,
+            sun_angle: self.sun_angle,
+            time_scale: self.time_scale,
         };
         draw_debug_hud(&mut self.hud_canvas, &view);
         if let Some(state) = self.render.as_mut() {
@@ -481,6 +483,8 @@ impl MirugengApp {
             gpu_pct: self.sys_mon.gpu_pct,
             ram_mb: self.sys_mon.ram_mb,
             hw_vram_mb: self.sys_mon.hw_vram_mb,
+            sun_angle: self.sun_angle,
+            time_scale: self.time_scale,
         };
         crate::ui_menu::draw_profiler_overlay(&mut self.hud_canvas, &view);
         if let Some(state) = self.render.as_mut() {

@@ -113,13 +113,14 @@ impl MirugengApp {
         }
         self.pump_infinite_streaming();
 
-        // 1 tam gün-gece döngüsü = 48 dakika (2880 saniye)
+        // 1 tam gün-gece döngüsü = 48 dakika (2880 saniye), T tuşuyla 1x / 2x / 5x / 10x hızlanır
         const DAY_CYCLE_SECONDS: f32 = 48.0 * 60.0;
         const SUN_RAD_PER_SEC: f32 = std::f32::consts::TAU / DAY_CYCLE_SECONDS;
         if self.auto_sun {
-            self.sun_angle = (self.sun_angle + dt * SUN_RAD_PER_SEC).rem_euclid(std::f32::consts::TAU);
+            self.sun_angle =
+                (self.sun_angle + dt * SUN_RAD_PER_SEC * self.time_scale).rem_euclid(std::f32::consts::TAU);
         }
-        self.world_time += dt;
+        self.world_time += dt * self.time_scale;
         if !ui_blocking && self.pressed_keys.contains(&KeyCode::BracketLeft) {
             self.sun_angle -= dt * 0.9;
             self.world_time -= dt * 55.0;
