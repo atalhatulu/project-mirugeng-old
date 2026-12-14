@@ -374,23 +374,23 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
         }
     }
     let (min_base_r, max_trunk_r) = match archetype {
-        TreeArchetype::Oak => (0.68f32, 0.96f32),
-        TreeArchetype::Willow => (0.62, 0.88),
-        TreeArchetype::Pine => (0.48, 0.70),
-        TreeArchetype::Birch => (0.28, 0.42),
+        TreeArchetype::Oak => (0.44f32, 0.56f32),
+        TreeArchetype::Willow => (0.42, 0.54),
+        TreeArchetype::Pine => (0.34, 0.44),
+        TreeArchetype::Birch => (0.22, 0.30),
     };
     for nd_i in 0..nodes.len() {
-        let mut r = (area[nd_i].sqrt() * 0.65).min(max_trunk_r);
-        // Ana gövde boyunca (y <= trunk_h) en az doğal gövde kalınlığını garantile (asla tığ gibi incelmez!)
+        let mut r = (area[nd_i].sqrt() * 0.46).min(max_trunk_r);
+        // Ana gövde boyunca (y <= trunk_h) dengeli gövde kalınlığı (ne tığ gibi ne aşırı şişkin!)
         if nodes[nd_i].pos.y <= trunk_h + 0.5 && (nodes[nd_i].pos.x.hypot(nodes[nd_i].pos.z)) < 1.2 {
             let h_t = ((nodes[nd_i].pos.y + 0.35) / (trunk_h + 0.85)).clamp(0.0, 1.0);
-            let trunk_floor = min_base_r * (1.0 - h_t * 0.32);
+            let trunk_floor = min_base_r * (1.0 - h_t * 0.28);
             r = r.max(trunk_floor);
         }
-        // Kök tabanında (y < 1.8 m) belirgin kök genişlemesi (root flare)
-        if nodes[nd_i].pos.y < 1.8 {
-            let flare = (1.0 - ((nodes[nd_i].pos.y + 0.35) / 2.15).clamp(0.0, 1.0)).powi(2);
-            r *= 1.0 + flare * 0.36;
+        // Kök tabanında (y < 1.4 m) doğal kök genişlemesi (root flare)
+        if nodes[nd_i].pos.y < 1.4 {
+            let flare = (1.0 - ((nodes[nd_i].pos.y + 0.35) / 1.75).clamp(0.0, 1.0)).powi(2);
+            r *= 1.0 + flare * 0.28;
         }
         nodes[nd_i].radius = r.max(0.13);
     }
@@ -435,23 +435,22 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
         let t = ((nd.pos.y - crown_y0) / (crown_y1 - crown_y0).max(0.5)).clamp(0.0, 1.0);
         let (rx, ry, rz, hang) = match archetype {
             TreeArchetype::Oak => {
-                // Geniş ama alçak kanopi bulutu (top gibi yuvarlak değil -> katmanlı Lay of the Land tacı!)
-                let s = rng_range(&mut rng, 1.05, 1.55);
-                (s, s * rng_range(&mut rng, 0.48, 0.64), s * rng_range(&mut rng, 0.85, 1.15), 0.0)
+                // Birbiriyle kaynaşan dolgun kanopi bulutları (ayrık küçük mantarlar yerine bütünleşik taç!)
+                let s = rng_range(&mut rng, 1.45, 2.05);
+                (s, s * rng_range(&mut rng, 0.56, 0.72), s * rng_range(&mut rng, 0.88, 1.12), 0.0)
             }
             TreeArchetype::Pine => {
-                // Yassı dal kolu iğne yaprak öbekleri -> aralarında koyu gövde ve gökyüzü seçilir
-                let s = (1.35 - t * 0.72).max(0.55) * rng_range(&mut rng, 0.88, 1.12);
-                (s, s * 0.42, s, 0.0)
+                let s = (1.60 - t * 0.82).max(0.62) * rng_range(&mut rng, 0.90, 1.14);
+                (s, s * 0.48, s, 0.0)
             }
             TreeArchetype::Birch => {
-                let s = rng_range(&mut rng, 0.85, 1.25);
-                (s, s * 0.58, s, 0.0)
+                let s = rng_range(&mut rng, 1.15, 1.58);
+                (s, s * 0.64, s, 0.0)
             }
             TreeArchetype::Willow => {
-                let s = rng_range(&mut rng, 1.05, 1.45);
+                let s = rng_range(&mut rng, 1.35, 1.80);
                 let h_len = rng_range(&mut rng, 1.6, 3.2);
-                (s, s * 0.56, s, h_len)
+                (s, s * 0.62, s, h_len)
             }
         };
         clusters.push(LeafCluster {

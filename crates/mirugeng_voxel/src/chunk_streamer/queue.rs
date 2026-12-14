@@ -21,10 +21,10 @@ pub const LOD_VOXEL_M: [f32; LOD_COUNT] = [MICRO_VOXEL_M, 0.25, 0.50, 1.0];
 #[inline]
 pub const fn lod_preset_radii(quality: u8) -> [i32; LOD_COUNT] {
     match quality {
-        0 => [2, 2, 3, 7],   // KISA   (L0:20m, L1:40m, L2:112m, L3:480m)
-        1 => [3, 3, 4, 10],  // ORTA   (L0:28m, L1:56m, L2:144m, L3:672m)
-        2 => [4, 4, 5, 13],  // YUKSEK (L0:36m, L1:72m, L2:176m, L3:864m -> 1.73 km çap, 2 km Ada için yüksek FPS)
-        _ => [5, 5, 6, 15],  // ULTRA  (L0:44m, L1:88m, L2:208m, L3:992m -> 2.0 km çap)
+        0 => [2, 2, 3, 8],   // KISA   (L0:20m, L1:40m, L2:112m, L3:544m)
+        1 => [3, 3, 4, 12],  // ORTA   (L0:28m, L1:56m, L2:144m, L3:800m)
+        2 => [4, 4, 5, 16],  // YUKSEK (L0:36m, L1:72m, L2:176m, L3:1056m -> 2.1 km çap, 2 km Ada tam görünür!)
+        _ => [5, 5, 6, 18],  // ULTRA  (L0:44m, L1:88m, L2:208m, L3:1184m -> 2.36 km çap)
     }
 }
 
@@ -33,7 +33,7 @@ pub const fn lod_preset_radii(quality: u8) -> [i32; LOD_COUNT] {
 pub fn lod_aligned_xz_range_r(lod: usize, center_c: i32, r: i32) -> (i32, i32) {
     let p = center_c.div_euclid(2);
     let max_r = match lod {
-        3 => 16,
+        3 => 20,
         2 => 12,
         _ => 8,
     };

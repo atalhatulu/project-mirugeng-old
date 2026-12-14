@@ -77,6 +77,10 @@ pub fn generate_island_trees(
 
     const CELL_M: f32 = 14.8;
     const HALF_CELLS: i32 = 75;
+    // Yarıçap-tabanlı çarpışma ızgarası: komşu ağaçların taçları ve gövdeleri asla iç içe girmez!
+    const SPATIAL_CELL_M: f32 = 16.0;
+    let mut placed_grid: std::collections::HashMap<(i32, i32), Vec<(f32, f32, f32)>> =
+        std::collections::HashMap::with_capacity(2048);
 
     let mut total_trees = 0usize;
     for gz in -HALF_CELLS..=HALF_CELLS {
@@ -165,6 +169,36 @@ pub fn generate_island_trees(
             };
 
             let scale = pick_size_class_scale(r_class, r_fine);
+            let base_crown_r = match variant_idx {
+                0..=2 => 5.4f32, // Meşe
+                3..=5 => 4.2,    // Çam
+                6..=7 => 3.7,    // Huş
+                _ => 5.0,        // Söğüt
+            };
+            let my_r = base_crown_r * scale;
+            let sx = (wx / SPATIAL_CELL_M).floor() as i32;
+            let sz = (wz / SPATIAL_CELL_M).floor() as i32;
+            let mut overlaps = false;
+            'check_nb: for dz in -1..=1 {
+                for dx in -1..=1 {
+                    if let Some(bucket) = placed_grid.get(&(sx + dx, sz + dz)) {
+                        for &(ox, oz, orad) in bucket {
+                            let min_d = ((my_r + orad) * 0.88).max(6.8);
+                            let ddx = wx - ox;
+                            let ddz = wz - oz;
+                            if ddx * ddx + ddz * ddz < min_d * min_d {
+                                overlaps = true;
+                                break 'check_nb;
+                            }
+                        }
+                    }
+                }
+            }
+            if overlaps {
+                continue;
+            }
+            placed_grid.entry((sx, sz)).or_default().push((wx, wz, my_r));
+
             let kind_base = SPECIES_TREE_BASE + variant_idx * TREE_LOD_COUNT;
             let inst = FloraInstance {
                 pos_scale: [wx, h - 0.35, wz, scale],
