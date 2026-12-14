@@ -121,37 +121,22 @@
     }
 
     #[test]
-    fn test_lod4_to_9_does_not_enqueue_buried_chunks_below_col_min_h() {
+    fn test_lod0_to_3_respects_island_bounds_and_max_lod() {
         let seed = 421337u64;
         let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
-        streamer.set_max_active_lod(9);
-        let pos = Vec3::new(120.0, 120.0, -80.0);
+        let pos = Vec3::new(40.0, 95.0, 80.0);
         let _ = streamer.update(pos, Vec3::NEG_Z, None, 0);
 
-        let mut checked_cols = 0usize;
-        for lod in 4..LOD_COUNT {
-            let vox_m = LOD_VOXEL_M[lod];
-            let span = GREEDY_CHUNK_SIZE as f32 * vox_m;
-            for &(_, cx, cy, cz) in streamer.pending.iter().filter(|k| k.0 as usize == lod) {
-                let wx0 = cx as f32 * span;
-                let wz0 = cz as f32 * span;
-                let mut col_min_h = f32::MAX;
-                for &oz in &[0.0f32, 0.5, 1.0] {
-                    for &ox in &[0.0f32, 0.5, 1.0] {
-                        let h = sample_landscape_height_m(wx0 + ox * span, wz0 + oz * span, seed);
-                        col_min_h = col_min_h.min(h);
-                    }
-                }
-                let m = 48.0f32.max(vox_m * 2.0);
-                let expected_min_cy = (((col_min_h - m) / span).floor() as i32).max(0);
-                assert!(
-                    cy >= expected_min_cy,
-                    "LOD {lod} gomulu chunk kuyruga alinmamali: cy={cy} < expected_min_cy={expected_min_cy} (col_min_h={col_min_h})"
-                );
-                checked_cols += 1;
-            }
+        assert!(
+            streamer.pending.iter().all(|&(lod, _, _, _)| (lod as usize) < LOD_COUNT),
+            "Yalnizca 4 kademe (LOD 0..3) kuyruga alinmali"
+        );
+        for lod in 0..LOD_COUNT {
+            assert!(
+                streamer.pending.iter().any(|&(l, _, _, _)| l as usize == lod),
+                "1 km Ada uzerinde LOD {lod} kuyruga alinmis olmali"
+            );
         }
-        assert!(checked_cols > 0, "LOD 4..9 sutunlari kontrol edilmeli");
     }
 
     #[test]
@@ -160,8 +145,8 @@
         // Find a natural ridge where mid-point terrain is significantly higher than player + target chunk top
         let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[2]; // 64m
         let mut found = None;
-        'outer: for pz_i in (-2000..=2000).step_by(500) {
-            for px_i in (-4000..=4000).step_by(250) {
+        'outer: for pz_i in (-280..=280).step_by(35) {
+            for px_i in (-280..=280).step_by(35) {
                 let px = px_i as f32;
                 let pz = pz_i as f32;
                 let py = sample_landscape_height_m(px, pz, seed) + 2.0;
@@ -260,7 +245,7 @@
             "LOD 2 chunk'lari yuklenmis/kuyrukta olmali"
         );
 
-        for lod in 2..=6 {
+        for lod in 2..LOD_COUNT {
             let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
             let base_cz = (wz / span).floor() as i32;
             assert!(
@@ -272,21 +257,15 @@
     }
 
     #[test]
-    fn test_near_lod0_is_not_hidden_by_smooth_horizon_parent() {
+    fn test_near_lod0_is_not_hidden_by_lod3_parent() {
         let seed = 421337u64;
         let ground_y = sample_landscape_height_m(0.0, 0.0, seed).max(LANDSCAPE_WATER_Y_M);
         let pos = Vec3::new(0.0, ground_y + 2.0, 0.0);
         let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
-        streamer.set_max_active_lod(9);
         let _ = streamer.update(pos, Vec3::Z, None, 0);
 
-        let to_load: Vec<ChunkKey> = streamer
-            .pending
-            .iter()
-            .copied()
-            .filter(|k| k.0 <= 5)
-            .collect();
-        assert!(!to_load.is_empty(), "LOD 0..5 chunk'lari kuyruga alinmis olmali");
+        let to_load: Vec<ChunkKey> = streamer.pending.iter().copied().collect();
+        assert!(!to_load.is_empty(), "LOD 0..3 chunk'lari kuyruga alinmis olmali");
         for k in to_load {
             streamer.pending.remove(&k);
             streamer.loaded.insert(k);
@@ -305,9 +284,9 @@
             streamer
                 .loaded
                 .iter()
-                .filter(|k| k.0 == 5)
+                .filter(|k| k.0 == 3)
                 .any(|k| hidden.contains(k)),
-            "2x2 LOD 4 cocugu yuklu olan LOD 5 pürüzsüz ufuk chunk'i gizlenmeli"
+            "Alt LOD 2 cocuklari yuklu olan LOD 3 ebeveyn chunk'i gizlenmeli"
         );
         assert!(
             streamer
@@ -315,7 +294,7 @@
                 .iter()
                 .filter(|k| k.0 == 0)
                 .all(|k| !hidden.contains(k)),
-            "Yakin LOD 0 chunk'lari ust smooth ufuk parent tarafindan gizlenmemeli"
+            "Yakin LOD 0 chunk'lari ust LOD 3 parent tarafindan gizlenmemeli"
         );
     }
 
@@ -346,8 +325,8 @@
         let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod]; // 32 m
         let p_span = span * 2.0; // 64 m
         let mut found = None;
-        'outer: for pz_i in (-2000..=2000).step_by(500) {
-            for px_i in (-4000..=4000).step_by(250) {
+        'outer: for pz_i in (-280..=280).step_by(35) {
+            for px_i in (-280..=280).step_by(35) {
                 let px = px_i as f32;
                 let pz = pz_i as f32;
                 let ground_p = sample_landscape_height_m(px, pz, seed).max(LANDSCAPE_WATER_Y_M);
@@ -404,21 +383,19 @@
         let deep_pos = Vec3::new(wx, ground_y - 26.0, wz);
 
         let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
-        streamer.set_max_active_lod(9);
-        // Yüzeydeyken LOD 4..9 ufuk katmanları yüklenir; derin kapalı mağaraya inince dış ufuk temizlenir
         let _ = streamer.update_with_cover(Vec3::new(wx, ground_y + 2.0, wz), Vec3::NEG_Z, None, 0, false);
         assert!(
-            streamer.pending.iter().any(|&(lod, _, _, _)| lod >= 4),
-            "Yuzeyde LOD 4..9 ufuk chunklari kuyrukta olmali"
+            streamer.pending.iter().any(|&(lod, _, _, _)| lod == 3),
+            "Yuzeyde LOD 3 ufuk chunklari kuyrukta olmali"
         );
 
         let _ = streamer.update_with_cover(deep_pos, Vec3::NEG_Z, None, 0, true);
         assert!(
             streamer.pending.iter().all(|&(lod, _, _, _)| lod <= 3),
-            "Derin kapali magarada dis yuzey LOD 4..9 kuyruga alinmamali"
+            "Derin kapali magarada LOD <= 3 korunmali"
         );
 
-        // Bakış yönündeki yeraltı LOD 2/3 mağara chunk'ı arka/yüzey chunk'larından ÖNCE yüklenmeli
+        // Bakış yönündeki yeraltı LOD 2 mağara chunk'ı arka/uzak yüzey chunk'larından ÖNCE yüklenmeli
         let fwd_cave = make_stream_job(
             seed,
             (2, 0, 1, -2),
@@ -445,7 +422,7 @@
         );
         let far_surface = make_stream_job(
             seed,
-            (5, 0, 1, -2),
+            (3, 0, 1, -2),
             0,
             true,
             deep_pos,

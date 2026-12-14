@@ -152,24 +152,20 @@ impl MirugengApp {
 
         if self.menu_tab == 5 {
             match idx {
-                0 => self.trees_enabled = !self.trees_enabled,
-                1 => self.plants_enabled = !self.plants_enabled,
-                2 => self.props_enabled = !self.props_enabled,
-                3 => self.creatures_enabled = !self.creatures_enabled,
-                4 => self.water_enabled = !self.water_enabled,
-                5 => {
+                0 => self.water_enabled = !self.water_enabled,
+                1 => {
                     let next = !mirugeng_voxel::greedy_mesher::greedy_meshing_enabled();
                     mirugeng_voxel::greedy_mesher::set_greedy_meshing_enabled(next);
                 }
-                6 => self.hiz_cull_enabled = !self.hiz_cull_enabled,
-                7 => {
+                2 => self.hiz_cull_enabled = !self.hiz_cull_enabled,
+                3 => {
                     if self.frozen_cull_vp.is_some() {
                         self.frozen_cull_vp = None;
                     } else {
                         self.frozen_cull_vp = Some((self.last_vp, self.player.eye_position_f64()));
                     }
                 }
-                8 => {
+                4 => {
                     if self.random_face_colors {
                         self.random_face_colors = false;
                         self.debug_lod_colors = false;
@@ -180,12 +176,8 @@ impl MirugengApp {
                         self.debug_lod_colors = true;
                     }
                 }
-                9 => self.show_chunk_borders = !self.show_chunk_borders,
-                10 => {
-                    self.trees_enabled = true;
-                    self.plants_enabled = true;
-                    self.props_enabled = true;
-                    self.creatures_enabled = true;
+                5 => self.show_chunk_borders = !self.show_chunk_borders,
+                6 => {
                     self.water_enabled = true;
                     self.hiz_cull_enabled = true;
                     self.frozen_cull_vp = None;
@@ -246,14 +238,14 @@ impl MirugengApp {
         }
 
         if self.menu_tab == 1 {
-            // LOD 0..9 sınırları (Sol tık: +1, Sağ tık: -1)
-            if idx < 10 {
+            // 4-kademeli LOD 0..3 sınırları (Sol tık: +1, Sağ tık: -1)
+            if idx < 4 {
                 let cur = self.streamer.lod_radii()[idx];
                 self.streamer.set_lod_radius(idx, cur + delta);
-            } else if idx == 10 {
-                self.render_chunks = 512;
-                self.lod_quality = 1;
-                self.streamer.set_render_chunks(512);
+            } else if idx == 4 {
+                self.lod_quality = 2;
+                self.render_chunks = 256;
+                self.streamer.set_lod_quality(2);
             }
             self.menu_dirty = true;
             return;
@@ -295,24 +287,23 @@ impl MirugengApp {
                 4 => {
                     self.weather.cycle_mode();
                 }
-                5 => {}
-                6 => self.wireframe = !self.wireframe,
-                7 => {
-                    self.render_chunks = 512;
-                    self.lod_quality = 1;
-                    self.streamer.set_render_chunks(512);
+                5 => self.wireframe = !self.wireframe,
+                6 => {
+                    self.lod_quality = 2;
+                    self.render_chunks = 256;
+                    self.streamer.set_lod_quality(2);
                     self.fog_density_mult = 1.0;
                     self.forest_mist_mult = 1.0;
-                    self.chunk_drain_per_frame = 16;
+                    self.chunk_drain_per_frame = 12;
                     self.forward_shift_ratio = 0.35;
                     self.streamer.set_forward_shift_ratio(0.35);
                     settings_changed = true;
                 }
-                8 => {
+                7 => {
                     self.menu_open = false;
                     self.set_cursor_lock(true);
                 }
-                9 => {
+                8 => {
                     event_loop.exit();
                 }
                 _ => {}
@@ -334,12 +325,12 @@ impl MirugengApp {
                 let next_q = (self.lod_quality as i32 + delta).rem_euclid(4) as u8;
                 self.lod_quality = next_q;
                 self.render_chunks = match next_q {
-                    0 => 128,
-                    1 => 384,
-                    2 => 768,
-                    _ => 1536,
+                    0 => 32,
+                    1 => 128,
+                    2 => 256,
+                    _ => 512,
                 };
-                self.streamer.set_render_chunks(self.render_chunks);
+                self.streamer.set_lod_quality(next_q);
                 settings_changed = true;
             }
             2 => {

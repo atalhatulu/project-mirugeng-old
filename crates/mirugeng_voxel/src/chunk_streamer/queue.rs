@@ -12,46 +12,33 @@ use crate::greedy_mesher::{
 /// Evrensel chunk kimliği: `(lod, cx, cy, cz)`.
 pub type ChunkKey = (u8, i32, i32, i32);
 
-/// 10 iç içe pürüzsüz `2x` kademe (`12.5 cm .. 64.0 m` -> ~75 km gerçek 3B küresel gezegen ufku!):
-/// Her kademe üstündekinin tam `2x2` (veya vokselde `2x2x2`) çocuğu olduğu için geçişler atomik ve Bayer eritmeli!
-pub const LOD_COUNT: usize = 10;
-pub const LOD_VOXEL_M: [f32; LOD_COUNT] = [
-    MICRO_VOXEL_M,
-    0.25,
-    0.50,
-    1.0,
-    2.0,
-    4.0,
-    8.0,
-    16.0,
-    32.0,
-    64.0,
-];
+/// 4 iç içe pürüzsüz `2x` kademe (`12.5 cm -> 25 cm -> 50 cm -> 1.0 m` — 1 km Ada için):
+/// Her kademe üstündekinin tam `2x2x2` çocuğu olduğu için geçişler deliksiz ve dalgalı Bayer 4x4 eritmelidir.
+pub const LOD_COUNT: usize = 4;
+pub const LOD_VOXEL_M: [f32; LOD_COUNT] = [MICRO_VOXEL_M, 0.25, 0.50, 1.0];
 
-/// Kalite profiline göre (`0=KISA, 1=ORTA, 2=YUKSEK, 3=ULTRA`) varsayılan LOD yarıçap tablosu.
-/// Varsayılan aktif kademeler `LOD 0..3` (`12.5 cm -> 25 cm -> 50 cm -> 1.0 m` maks. küp).
+/// Kalite profiline göre (`0=KISA, 1=ORTA, 2=YUKSEK, 3=ULTRA`) varsayılan 4-kademeli LOD yarıçap tablosu.
 #[inline]
 pub const fn lod_preset_radii(quality: u8) -> [i32; LOD_COUNT] {
     match quality {
-        0 => [2, 1, 2, 5, 2, 3, 3, 2, 2, 2],  // KISA (~352 m, maks. 1 m küp)
-        1 => [3, 2, 2, 8, 2, 2, 2, 3, 3, 4],  // ORTA (~544 m, maks. 1 m küp)
-        2 => [3, 2, 3, 12, 3, 3, 3, 3, 4, 6], // YUKSEK (~800 m yarıçap / 1.6 km çap -> 1 km Ada tam görünür)
-        _ => [4, 3, 4, 15, 3, 3, 3, 4, 4, 12], // ULTRA (~992 m yarıçap / ~2 km çap)
+        0 => [3, 2, 4, 6],   // KISA   (L0:28m, L1:40m, L2:144m, L3:416m)
+        1 => [4, 4, 6, 9],   // ORTA   (L0:36m, L1:72m, L2:208m, L3:608m)
+        2 => [5, 5, 8, 12],  // YUKSEK (L0:44m, L1:88m, L2:272m, L3:800m -> 1 km Ada tam görünür)
+        _ => [6, 6, 10, 15], // ULTRA  (L0:52m, L1:104m, L2:336m, L3:992m)
     }
 }
 
 /// Verilen özel yarıçap değeriyle (`r`) üst kademeye tam `2x` hizalı X/Z aralığı.
 #[inline]
 pub fn lod_aligned_xz_range_r(lod: usize, center_c: i32, r: i32) -> (i32, i32) {
-    if lod < 9 {
-        let p = center_c.div_euclid(2);
-        let max_r = if lod == 3 { 16 } else { 6 };
-        let rad = r.clamp(1, max_r);
-        ((p - rad) * 2, (p + rad + 1) * 2 - 1)
-    } else {
-        let rad = r.clamp(1, 16);
-        (center_c - rad, center_c + rad)
-    }
+    let p = center_c.div_euclid(2);
+    let max_r = match lod {
+        3 => 16,
+        2 => 12,
+        _ => 8,
+    };
+    let rad = r.clamp(1, max_r);
+    ((p - rad) * 2, (p + rad + 1) * 2 - 1)
 }
 
 /// Kalite profiline göre (`0=DUSUK, 1=ORTA, 2=YUKSEK, 3=ULTRA`) üst kademeye tam `2x` hizalı X/Z aralığı.
@@ -73,7 +60,7 @@ pub const MIN_WORLD_Y_M: f32 = -1000.0;
 /// Verilen LOD ve zemin-çıpalı merkez `ccy` için üst kademe sınırına tam `2x` hizalı dikey `(cy_min, cy_max)`.
 #[inline]
 pub fn lod_cy_range(lod: usize, ccy: i32) -> (i32, i32) {
-    let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
+    let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod.min(LOD_COUNT - 1)];
     let min_p = ((MIN_WORLD_Y_M / span).floor() as i32).div_euclid(2);
     match lod {
         0 => {
@@ -83,7 +70,6 @@ pub fn lod_cy_range(lod: usize, ccy: i32) -> (i32, i32) {
             (pmin * 2, (pmax + 1) * 2 - 1)
         }
         1 => {
-            // LOD 1 (8 m chunk): kamera/zemin çevresinde 96 m dikey bant (12 katman)
             let p = ccy.div_euclid(2);
             let pmin = (p - 2).max(min_p);
             let pmax = pmin + 5;
@@ -95,18 +81,12 @@ pub fn lod_cy_range(lod: usize, ccy: i32) -> (i32, i32) {
             let pmax = pmin + 3;
             (pmin * 2, (pmax + 1) * 2 - 1)
         }
-        3 => {
+        _ => {
             let p = ccy.div_euclid(2);
             let pmin = (p - 1).max(min_p);
             let pmax = pmin + 2;
             (pmin * 2, (pmax + 1) * 2 - 1)
         }
-        4 => (min_p * 2, 63), // 64 m/chunk -> MIN_WORLD_Y_M..4,096 m
-        5 => (min_p * 2, 31), // 128 m/chunk -> MIN_WORLD_Y_M..4,096 m (LOD 4 ile tam 2x hizalı)
-        6 => (min_p * 2, 15), // 256 m/chunk -> MIN_WORLD_Y_M..4,096 m (LOD 5 ile tam 2x hizalı)
-        7 => (min_p * 2, 7),  // 512 m/chunk -> MIN_WORLD_Y_M..4,096 m
-        8 => (min_p * 2, 3),  // 1,024 m/chunk -> MIN_WORLD_Y_M..4,096 m
-        _ => (min_p * 2, 1),  // 2,048 m/chunk -> MIN_WORLD_Y_M..4,096 m
     }
 }
 

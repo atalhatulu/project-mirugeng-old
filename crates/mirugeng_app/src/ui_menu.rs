@@ -16,7 +16,7 @@ pub const MENU_TAB_DEBUG: usize = 105;
 pub struct MenuViewState<'a> {
     pub tab: u8,
     pub lod_quality: u8,
-    pub lod_radii: [i32; 10],
+    pub lod_radii: [i32; 4],
     pub fog_density_mult: f32,
     pub forest_mist_mult: f32,
     pub chunk_drain_per_frame: usize,
@@ -110,13 +110,9 @@ pub fn menu_hit_test(px: f32, py: f32, ext_w: u32, ext_h: u32) -> Option<usize> 
 }
 
 fn format_lod_range_label(lod: usize, r: i32) -> String {
-    let vox_m = mirugeng_voxel::LOD_VOXEL_M[lod];
+    let vox_m = mirugeng_voxel::LOD_VOXEL_M[lod.min(mirugeng_voxel::LOD_COUNT - 1)];
     let span = 32.0 * vox_m;
-    let meters = if lod < 9 {
-        (r as f32 + 0.5) * 2.0 * span
-    } else {
-        r as f32 * span
-    };
+    let meters = (r as f32 + 0.5) * 2.0 * span;
     if meters >= 1000.0 {
         format!("R:{} (~{:.1}KM)", r, meters / 1000.0)
     } else {
@@ -162,24 +158,18 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
     };
 
     if st.tab == 1 {
-        const VOX_TAGS: [&str; 10] = [
-            "L0 (12.5CM)",
-            "L1 (25CM)",
-            "L2 (50CM)",
-            "L3 (1.0M)",
-            "L4 (2.0M)",
-            "L5 (4.0M)",
-            "L6 (8.0M)",
-            "L7 (16M)",
-            "L8 (32M)",
-            "L9 (64M)",
+        const VOX_TAGS: [&str; 4] = [
+            "L0 (12.5CM MIKRO)",
+            "L1 (25CM YAKIN)",
+            "L2 (50CM ORTA)",
+            "L3 (1.0M UZAK UFUK)",
         ];
-        for lod in 0..10usize {
+        for lod in 0..4usize {
             let y0 = 88 + lod * 32;
             let val_s = format_lod_range_label(lod, st.lod_radii[lod]);
             let val_col = if lod == 0 {
                 HUD_CYAN
-            } else if lod <= 3 {
+            } else if lod <= 2 {
                 HUD_GREEN
             } else {
                 HUD_GOLD
@@ -197,12 +187,12 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
         }
         canvas.draw_button(
             24,
-            88 + 10 * 32,
+            88 + 4 * 32,
             464,
             28,
-            "VARSAYILANA SIFIRLA (ORTA)",
+            "VARSAYILANA SIFIRLA (YUKSEK)",
             None,
-            st.hovered_idx == Some(10),
+            st.hovered_idx == Some(4),
             HUD_GOLD,
         );
     } else if st.tab == 3 {
@@ -245,7 +235,7 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
         let chunk_spd = format!("{} / KARE", st.chunk_drain_per_frame);
         let shift_pct = format!("{}%", (st.forward_shift_ratio * 100.0).round() as i32);
         let wire_val = on_off(st.wireframe, HUD_GOLD, HUD_WHITE);
-        let rows: [(&str, Option<(&str, u8)>, u8); 10] = [
+        let rows: [(&str, Option<(&str, u8)>, u8); 9] = [
             (
                 "SIS YOGUNLUGU",
                 Some((&fog_pct, if st.fog_density_mult > 0.01 { HUD_CYAN } else { HUD_RED })),
@@ -259,7 +249,6 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
             ("CHUNK HIZI", Some((&chunk_spd, HUD_GOLD)), HUD_WHITE),
             ("CHUNK ON KAYDIRMA", Some((&shift_pct, HUD_CYAN)), HUD_WHITE),
             ("HAVA DURUMU (F8)", Some((st.weather_label, HUD_GOLD)), HUD_WHITE),
-            ("HARITA / ATLAS (M)", Some(("AC", HUD_CYAN)), HUD_WHITE),
             ("TELKAFES (WIREFRAME)", Some(wire_val), HUD_WHITE),
             ("VARSAYILANA SIFIRLA", None, HUD_GOLD),
             ("DEVAM ET (ESC)", None, HUD_GREEN),
@@ -297,27 +286,19 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
             canvas.draw_button(24, y0, 464, 28, label, *val, st.hovered_idx == Some(i), *col);
         }
     } else if st.tab == 5 {
-        let tree_val = on_off(st.trees_enabled, HUD_GREEN, HUD_RED);
-        let plant_val = on_off(st.plants_enabled, HUD_GREEN, HUD_RED);
-        let prop_val = on_off(st.props_enabled, HUD_GREEN, HUD_RED);
-        let creat_val = on_off(st.creatures_enabled, HUD_GREEN, HUD_RED);
         let water_val = on_off(st.water_enabled, HUD_GREEN, HUD_RED);
         let greedy_val = on_off(st.greedy_meshing_enabled, HUD_GREEN, HUD_RED);
         let hiz_val = on_off(st.hiz_cull_enabled, HUD_GREEN, HUD_RED);
         let frz_val = on_off(st.frustum_frozen, HUD_GOLD, HUD_WHITE);
         let chk_val = on_off(st.show_chunk_borders, HUD_CYAN, HUD_WHITE);
-        let rows: [(&str, Option<(&str, u8)>, u8); 11] = [
-            ("AGACLAR", Some(tree_val), HUD_WHITE),
-            ("BITKILER (CIM/CICEK)", Some(plant_val), HUD_WHITE),
-            ("NESNELER (KAYA/MANTAR)", Some(prop_val), HUD_WHITE),
-            ("HAYVANLAR / CANLILAR", Some(creat_val), HUD_WHITE),
+        let rows: [(&str, Option<(&str, u8)>, u8); 7] = [
             ("SU YUZEYI", Some(water_val), HUD_WHITE),
             ("GREEDY MESHING", Some(greedy_val), HUD_WHITE),
             ("GPU HI-Z CULLING", Some(hiz_val), HUD_WHITE),
             ("FRUSTUM DONDUR (F7)", Some(frz_val), HUD_WHITE),
-            ("GORUNUM (V / C)", Some((st.view_mode_label, HUD_GOLD)), HUD_WHITE),
+            ("GORUNUM (V:LOD / C:BLOK)", Some((st.view_mode_label, HUD_GOLD)), HUD_WHITE),
             ("CHUNK SINIRI (F10)", Some(chk_val), HUD_WHITE),
-            ("HEPSINI AC / SIFIRLA", None, HUD_GOLD),
+            ("VARSAYILANA SIFIRLA", None, HUD_GOLD),
         ];
         for (i, (label, val, col)) in rows.iter().enumerate() {
             let y0 = 88 + i * 32;
@@ -521,54 +502,31 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     );
 
     let gpu_row = format!(
-        "GPU:{:.1} SH:{:.1} TR:{:.1} FL:{:.1} WT:{:.1} CL:{:.1} PT:{:.1}",
+        "GPU:{:.1}MS  SH:{:.1}  TR:{:.1}  WT:{:.1}  CL:{:.1}  PT:{:.1}",
         h.stats.gpu_ms_total,
         h.stats.gpu_ms_shadow,
         h.stats.gpu_ms_terrain,
-        h.stats.gpu_ms_flora,
         h.stats.gpu_ms_water,
         h.stats.gpu_ms_clouds,
         h.stats.gpu_ms_post,
     );
 
-    if let Some(hint) = h.starter_hint {
-        canvas.fill_rect(6, 100, 500, 13, HUD_BG);
-        canvas.draw_text_at(10, 103, &lod_row0, HUD_WHITE, 1);
-        canvas.fill_rect(6, 115, 500, 13, HUD_BG);
-        canvas.draw_text_at(10, 118, &sys_row, sys_col, 1);
-        canvas.fill_rect(6, 130, 500, 13, HUD_BG);
-        canvas.draw_text_at(10, 133, &gpu_row, HUD_GOLD, 1);
-        canvas.fill_rect(6, 145, 500, 13, HUD_BG);
-        canvas.draw_text_at(
-            10,
-            148,
-            "F1:PROFIL F8:HAVA F9:KESIF G:SUZUL T:ZAMAN M:HARITA ESC:MENU",
-            HUD_WHITE,
-            1,
-        );
-        // 5-adimli hayatta kalma baslangic rehberi (y = 160..174, sky_hud.frag 512x176 siniri icinde)
-        let box_w = (hint.chars().count() * 6 + 16).min(500);
-        canvas.fill_rect(6, 160, box_w, 14, HUD_BG);
-        canvas.fill_rect(6, 160, 3, 14, HUD_GOLD);
-        canvas.draw_text_at(13, 164, hint, HUD_GOLD, 1);
-    } else {
-        canvas.fill_rect(6, 106, 500, 14, HUD_BG);
-        canvas.draw_text_at(10, 110, &lod_row0, HUD_CYAN, 1);
-        canvas.fill_rect(6, 122, 500, 14, HUD_BG);
-        canvas.draw_text_at(10, 126, &sys_row, sys_col, 1);
-        canvas.fill_rect(6, 140, 500, 14, HUD_BG);
-        canvas.draw_text_at(10, 144, &gpu_row, HUD_GOLD, 1);
+    canvas.fill_rect(6, 106, 500, 14, HUD_BG);
+    canvas.draw_text_at(10, 110, &lod_row0, HUD_CYAN, 1);
+    canvas.fill_rect(6, 122, 500, 14, HUD_BG);
+    canvas.draw_text_at(10, 126, &sys_row, sys_col, 1);
+    canvas.fill_rect(6, 140, 500, 14, HUD_BG);
+    canvas.draw_text_at(10, 144, &gpu_row, HUD_GOLD, 1);
 
-        // Alt kontrol ipucu seridi (y = 161..174, sky_hud.frag 512x176 siniri icinde)
-        canvas.fill_rect(6, 161, 500, 13, HUD_BG);
-        canvas.draw_text_at(
-            10,
-            164,
-            "F1:PROFIL F8:HAVA F9:KESIF G:SUZUL T:ZAMAN M:HARITA ESC:MENU",
-            HUD_WHITE,
-            1,
-        );
-    }
+    // Alt kontrol ipucu seridi (y = 161..174, sky_hud.frag 512x176 siniri icinde)
+    canvas.fill_rect(6, 161, 500, 13, HUD_BG);
+    canvas.draw_text_at(
+        10,
+        164,
+        "F1:PROFIL V:LOD F2:TEL F7:FRZ F8:HAVA G:SUZUL T:ZAMAN ESC:MENU",
+        HUD_WHITE,
+        1,
+    );
 }
 
 /// `F1` tuşuyla açılan canlı GPU zamanlama (ms & %) + sistem bazlı VRAM/RAM (MB) profil paneli.
@@ -595,10 +553,9 @@ pub fn draw_profiler_overlay(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) 
         HUD_GOLD,
         1,
     );
-    let passes: [(&str, f32, u8); 6] = [
+    let passes: [(&str, f32, u8); 5] = [
         ("GOLGE (CSM)", h.stats.gpu_ms_shadow, HUD_GOLD),
         ("ARAZI (VOXEL)", h.stats.gpu_ms_terrain, HUD_GREEN),
-        ("FLORA / AGAC", h.stats.gpu_ms_flora, HUD_CYAN),
         ("SU + HAVA", h.stats.gpu_ms_water, HUD_CYAN),
         ("BULUTLAR", h.stats.gpu_ms_clouds, HUD_WHITE),
         ("POST / FXAA", h.stats.gpu_ms_post, HUD_GOLD),
@@ -638,13 +595,12 @@ pub fn draw_profiler_overlay(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) 
         "{:.1} / {:.0} MB",
         h.stats.vram_terrain_used_mb, h.stats.vram_terrain_alloc_mb
     );
-    let mem_rows: [(&str, String, u8); 7] = [
+    let mem_rows: [(&str, String, u8); 6] = [
         ("ARAZI ARENA (KULL/AYR)", terrain_lbl, HUD_GREEN),
-        ("FLORA / AGAC / CANLI", format!("{:.1} MB", h.stats.vram_flora_mb), HUD_CYAN),
         ("GOLGE HARITASI (CSM)", format!("{:.1} MB", h.stats.vram_shadow_mb), HUD_GOLD),
         ("HDR + DEPTH + SU KIRILMA", format!("{:.1} MB", h.stats.vram_hdr_water_mb), HUD_CYAN),
         ("BULUT + BLOOM + POST + HIZ", format!("{:.1} MB", h.stats.vram_cloud_post_mb), HUD_WHITE),
-        ("DOKU + ATLAS + STAGING", format!("{:.1} MB", h.stats.vram_textures_mb), HUD_WHITE),
+        ("DOKU + STAGING", format!("{:.1} MB", h.stats.vram_textures_mb), HUD_WHITE),
         ("ISLEM CPU RAM (RSS)", format!("{:.1} MB", h.ram_mb), HUD_GOLD),
     ];
     for (i, (label, val, col)) in mem_rows.iter().enumerate() {

@@ -442,7 +442,7 @@ impl VoxelMeshPipeline {
                 }
                 stats.rendered_chunks += 1;
                 stats.rendered_voxels += ch.voxel_count as u64;
-                stats.lod_voxels[(ch.key.0 as usize).min(9)] += ch.voxel_count as u64;
+                stats.lod_voxels[(ch.key.0 as usize).min(3)] += ch.voxel_count as u64;
                 let ro = rel_origin(ch.origin);
                 let flash_u32 = (self.chunk_flash.get(&ch.key).copied().unwrap_or(0.0).clamp(0.0, 1.0) * 65535.0).round() as u32;
                 let fade_raw = fade_raw_for(ch.key);
@@ -522,7 +522,7 @@ impl VoxelMeshPipeline {
                 }
                 stats.rendered_chunks += 1;
                 stats.rendered_voxels += dch.voxel_count as u64;
-                stats.lod_voxels[(dch.key.0 as usize).min(9)] += dch.voxel_count as u64;
+                stats.lod_voxels[(dch.key.0 as usize).min(3)] += dch.voxel_count as u64;
                 let ro = rel_origin(dch.origin);
                 let flash_u32 = (self.chunk_flash.get(&dch.key).copied().unwrap_or(0.0).clamp(0.0, 1.0) * 65535.0).round() as u32;
                 let fade_raw = fade_raw_for(dch.key);

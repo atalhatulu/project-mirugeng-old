@@ -177,10 +177,10 @@ impl InfiniteChunkStreamer {
     /// Minecraft tarzı `16 m` ana chunk cinsinden görüş mesafesini ayarlar (maks. küp boyutu `1.0 m` = LOD 3).
     pub fn set_render_chunks(&mut self, chunks_16m: u16) {
         let (q, max_lod, preset): (u8, u8, [i32; LOD_COUNT]) = match chunks_16m {
-            0..=2 => (0, 2, [2, 1, 1, 1, 1, 1, 1, 1, 1, 1]),
-            3..=4 => (0, 2, [2, 2, 2, 1, 1, 1, 1, 1, 1, 1]),
-            5..=8 => (0, 3, [2, 1, 2, 2, 1, 1, 1, 1, 1, 1]),
-            9..=16 => (0, 3, [2, 1, 2, 3, 1, 1, 1, 1, 1, 1]),
+            0..=2 => (0, 2, [2, 1, 1, 1]),
+            3..=4 => (0, 2, [2, 2, 2, 1]),
+            5..=8 => (0, 3, [2, 1, 2, 2]),
+            9..=16 => (0, 3, [2, 1, 2, 3]),
             17..=32 => (0, 3, lod_preset_radii(0)),
             33..=64 => (1, 3, lod_preset_radii(1)),
             65..=128 => (1, 3, lod_preset_radii(1)),
@@ -203,12 +203,10 @@ impl InfiniteChunkStreamer {
         if lod >= LOD_COUNT {
             return;
         }
-        let max_r = if lod == 9 {
-            16
-        } else if lod == 3 {
-            16
-        } else {
-            6
+        let max_r = match lod {
+            3 => 16,
+            2 => 12,
+            _ => 8,
         };
         let clamped = radius.clamp(1, max_r);
         if self.lod_radii[lod] != clamped {
