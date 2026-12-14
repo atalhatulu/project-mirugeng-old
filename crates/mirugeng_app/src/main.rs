@@ -235,7 +235,7 @@ impl MirugengApp {
             show_chunk_borders: false,
             view_mode: 0,
             shadows_enabled: true,
-            cloud_mode: 2, // Yumuşak hacimsel bulutlar (Orta — optimize edilmiş, F5 ile değiştirilebilir)
+            cloud_mode: 2, // Her şey tek MAX profilde (F5 ile Açık/Kapalı)
             cloud_min_y: 390.0,
             cloud_max_y: 590.0,
             cloud_coverage: 0.42,

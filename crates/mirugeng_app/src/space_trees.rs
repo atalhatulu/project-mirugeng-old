@@ -354,17 +354,21 @@ pub fn bake_space_colonization_atlas() -> SpaceTreeAtlas {
 
                             // A) Yaprak kümelerini lokal AABB'lerine rasterize et (hızlı O(clusters * local_box)!)
                             let is_coarse = vox_m >= 0.45;
+                            let coarse_pad = if is_coarse { vox_m * 0.44 } else { 0.0 };
                             for (ci, cl) in skel.clusters.iter().enumerate() {
                                 let mat = if cl.alt_tone { leaf_b } else { leaf_a };
-                                let x0 = to_ix(cl.center.x - cl.rad.x - vox_m);
-                                let x1 = to_ix(cl.center.x + cl.rad.x + vox_m);
-                                let y0 = to_iy(cl.center.y - cl.rad.y - vox_m);
-                                let y1 = to_iy(cl.center.y + cl.rad.y + vox_m);
-                                let z0 = to_iz(cl.center.z - cl.rad.z - vox_m);
-                                let z1 = to_iz(cl.center.z + cl.rad.z + vox_m);
-                                let inv_rx = 1.0 / cl.rad.x.max(0.2);
-                                let inv_ry = 1.0 / cl.rad.y.max(0.2);
-                                let inv_rz = 1.0 / cl.rad.z.max(0.2);
+                                let rx = cl.rad.x + coarse_pad;
+                                let ry = cl.rad.y + coarse_pad * 0.72;
+                                let rz = cl.rad.z + coarse_pad;
+                                let x0 = to_ix(cl.center.x - rx - vox_m);
+                                let x1 = to_ix(cl.center.x + rx + vox_m);
+                                let y0 = to_iy(cl.center.y - ry - vox_m);
+                                let y1 = to_iy(cl.center.y + ry + vox_m);
+                                let z0 = to_iz(cl.center.z - rz - vox_m);
+                                let z1 = to_iz(cl.center.z + rz + vox_m);
+                                let inv_rx = 1.0 / rx.max(0.2);
+                                let inv_ry = 1.0 / ry.max(0.2);
+                                let inv_rz = 1.0 / rz.max(0.2);
                                 for iy in y0..=y1 {
                                     let wy = (iy as i32 + y_min_c) as f32 * vox_m + vox_m * 0.5;
                                     let dy = (wy - cl.center.y) * inv_ry;
@@ -408,15 +412,17 @@ pub fn bake_space_colonization_atlas() -> SpaceTreeAtlas {
                             }
 
                             // B) Gövde ve ince dalları lokal kapsül AABB'lerine rasterize et
-                            //    (6.25 cm'de ince dalcıklar 1-2 küp kalınlığında net seçilir; uzak LOD 2'de yaprak üstüne yazılmaz!)
+                            //    (Uzak LOD 2'de ana gövde yere kadar kesintisiz çizilir -> 0 havada süzülen yaprak!)
                             let min_r = (vox_m * 0.56).max(0.045);
                             for nd in &skel.nodes {
                                 let Some(pi) = nd.parent else { continue };
                                 let a = skel.nodes[pi].pos;
                                 let b = nd.pos;
+                                let is_central_trunk =
+                                    a.x.abs().max(a.z.abs()) < 0.75 && b.x.abs().max(b.z.abs()) < 0.75;
                                 let ra = skel.nodes[pi].radius.max(min_r);
                                 let rb = nd.radius.max(min_r);
-                                if is_coarse && skel.nodes[pi].radius.max(nd.radius) < 0.22 {
+                                if is_coarse && !is_central_trunk {
                                     continue;
                                 }
                                 let r_pad = ra.max(rb) + vox_m;

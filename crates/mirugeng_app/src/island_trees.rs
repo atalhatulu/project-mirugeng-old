@@ -101,7 +101,8 @@ pub fn generate_island_trees(
             }
 
             let h = sample_landscape_height_m(wx, wz, seed);
-            if !(LANDSCAPE_WATER_Y_M + 1.2..=146.0).contains(&h) {
+            // Kıyıdan en az +2.2 m yüksekte ve tüm komşuları su üstünde -> uzak L4'te su üstünde havada duran ağaç 0!
+            if !(LANDSCAPE_WATER_Y_M + 2.2..=146.0).contains(&h) {
                 continue;
             }
 
@@ -109,6 +110,10 @@ pub fn generate_island_trees(
             let hx0 = sample_landscape_height_m(wx - 2.5, wz, seed);
             let hz1 = sample_landscape_height_m(wx, wz + 2.5, seed);
             let hz0 = sample_landscape_height_m(wx, wz - 2.5, seed);
+            let min_nb_h = hx1.min(hx0).min(hz1).min(hz0);
+            if min_nb_h < LANDSCAPE_WATER_Y_M + 1.0 {
+                continue;
+            }
             let slope = ((hx1 - hx0).abs() + (hz1 - hz0).abs()) / 5.0;
             if slope > 0.54 {
                 continue;
@@ -192,8 +197,9 @@ pub fn generate_island_trees(
             placed_grid.entry((sx, sz)).or_default().push((wx, wz, my_r));
 
             let kind_base = SPECIES_TREE_BASE + variant_idx * TREE_LOD_COUNT;
+            let base_y = h.min(min_nb_h) - 0.55;
             let inst = FloraInstance {
-                pos_scale: [wx, h - 0.35, wz, scale],
+                pos_scale: [wx, base_y, wz, scale],
                 rot_color: [yaw, tint_r, tint_g, tint_b],
             };
             for lod in 0..TREE_LOD_COUNT {

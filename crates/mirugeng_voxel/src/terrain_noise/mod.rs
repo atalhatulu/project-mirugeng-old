@@ -1033,19 +1033,29 @@ fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
         river_factor = river_factor.max(lake_carve);
     }
 
-    if lz > bp.lake.1 - 16.0 && island_mask > 0.06 && mtn_env < 0.22 {
+    if lz > bp.lake.1 - 16.0 && island_mask > 0.06 && mtn_env < 0.28 {
         let t_bay = ((lz - bp.lake.1) / (bp.bay1.1 - bp.lake.1).max(160.0)).clamp(0.0, 1.0);
         let base_cx = bp.lake.0 + (bp.bay1.0 - bp.lake.0) * t_bay;
         let stream_cx = base_cx
             + (lz * 0.0068 + bp.stream_phase).sin() * bp.stream_amp * (1.0 - t_bay * 0.45)
             + (fbm2(wx * 0.0055, wz * 0.0055, seed ^ 0x57AE, 2) - 0.5) * 48.0;
         let dist_s = (lx - stream_cx).abs();
-        let half_w = 14.0 + smoothstep_f32(bp.lake.1 + 110.0, bp.bay1.1 - 40.0, lz) * 20.0;
-        if dist_s < half_w * 1.55 {
-            let carve = smoothstep_f32(half_w * 1.55, half_w * 0.22, dist_s)
-                * smoothstep_f32(bp.lake.1 - 16.0, bp.lake.1 + 75.0, lz)
-                * smoothstep_f32(0.22, 0.05, mtn_env);
-            let bed = 57.5 - t_bay * 4.5 + detail * 1.8;
+        let half_w = 13.0 + smoothstep_f32(bp.lake.1 + 110.0, bp.bay1.1 - 40.0, lz) * 18.0;
+        let valley_w = half_w * 4.4;
+        let stream_mask = smoothstep_f32(bp.lake.1 - 16.0, bp.lake.1 + 75.0, lz)
+            * smoothstep_f32(0.28, 0.05, mtn_env);
+        // 1. Aşama: Geniş, yumuşak dere vadisi (dik beton kanal duvarı yerine doğal çimenli kıyı eğimi!)
+        if dist_s < valley_w && stream_mask > 0.001 {
+            let valley_t = smoothstep_f32(valley_w, half_w * 0.95, dist_s) * stream_mask;
+            let bank_target = LANDSCAPE_WATER_Y_M + 1.8 + smoothstep_f32(half_w, valley_w, dist_s) * 5.5 + detail * 1.2;
+            if h > bank_target {
+                h = h * (1.0 - valley_t * 0.86) + bank_target * (valley_t * 0.86);
+            }
+        }
+        // 2. Aşama: Yumuşak kıyı eğimli sığ dere yatağı
+        if dist_s < half_w * 1.65 && stream_mask > 0.001 {
+            let carve = smoothstep_f32(half_w * 1.65, half_w * 0.25, dist_s) * stream_mask;
+            let bed = 60.4 - t_bay * 2.2 + detail * 1.1;
             h = h * (1.0 - carve) + bed * carve;
             river_factor = river_factor.max(carve.clamp(0.0, 1.0));
         }

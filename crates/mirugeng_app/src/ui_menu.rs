@@ -302,55 +302,17 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
             canvas.draw_button(24, y0, 464, 28, label, *val, st.hovered_idx == Some(i), *col);
         }
     } else {
-        let cld_val = match st.cloud_mode {
-            3 => ("YUKSEK", HUD_GREEN),
-            2 => ("ORTA", HUD_GOLD),
-            1 => ("DUSUK", HUD_CYAN),
-            _ => ("KAPALI", HUD_RED),
-        };
+        let _ = (st.lod_quality, st.fps_cap);
+        let cld_val = on_off(st.cloud_mode > 0, HUD_GREEN, HUD_RED);
         let csm_val = on_off(st.shadows_enabled, HUD_GREEN, HUD_RED);
-        let fps_str = match st.fps_cap {
-            60 => "60 FPS",
-            120 => "120 FPS",
-            _ => "SINIRSIZ",
-        };
-        let fps_val = (fps_str, if st.fps_cap == 60 { HUD_GREEN } else { HUD_GOLD });
         let auto_val = on_off(st.auto_sun, HUD_GREEN, HUD_WHITE);
         let sun_val = (st.sun_phase, HUD_GOLD);
-        let lod_val = match st.lod_quality {
-            0 => ("DUSUK", HUD_CYAN),
-            1 => ("ORTA", HUD_GOLD),
-            2 => ("YUKSEK", HUD_GREEN),
-            _ => ("COK YUKSEK", HUD_GREEN),
-        };
-        let fog_val = if st.fog_density_mult <= 0.01 {
-            ("KAPALI", HUD_RED)
-        } else if st.fog_density_mult < 0.85 {
-            ("DUSUK", HUD_CYAN)
-        } else if st.fog_density_mult < 2.20 {
-            ("ORTA", HUD_GOLD)
-        } else {
-            ("YUKSEK", HUD_GREEN)
-        };
-        let mist_val = if st.forest_mist_mult <= 0.01 {
-            ("KAPALI", HUD_RED)
-        } else if st.forest_mist_mult < 0.85 {
-            ("DUSUK", HUD_CYAN)
-        } else if st.forest_mist_mult < 1.90 {
-            ("ORTA", HUD_GOLD)
-        } else {
-            ("YUKSEK", HUD_GREEN)
-        };
         let fly_val = on_off(st.fly_mode, HUD_GREEN, HUD_WHITE);
 
-        let items: [(&str, Option<(&str, u8)>, u8); 11] = [
+        let items: [(&str, Option<(&str, u8)>, u8); 7] = [
             ("DEVAM ET (ESC)", None, HUD_GREEN),
-            ("DETAY / LOD", Some(lod_val), HUD_WHITE),
-            ("BULUT KALITESI", Some(cld_val), HUD_WHITE),
-            ("SIS KALITESI", Some(fog_val), HUD_WHITE),
-            ("ORMAN PUSU", Some(mist_val), HUD_WHITE),
+            ("BULUTLAR (MAX)", Some(cld_val), HUD_WHITE),
             ("GOLGELER (CSM)", Some(csm_val), HUD_WHITE),
-            ("FPS KILIDI", Some(fps_val), HUD_WHITE),
             ("GUN/GECE DONGUSU", Some(auto_val), HUD_WHITE),
             ("ZAMAN / GUNES", Some(sun_val), HUD_WHITE),
             ("UCUS MODU (FLY)", Some(fly_val), HUD_WHITE),

@@ -106,12 +106,7 @@ impl MirugengApp {
                             KeyCode::F3 => self.show_hud = !self.show_hud,
                             KeyCode::F4 => self.shadows_enabled = !self.shadows_enabled,
                             KeyCode::F5 => {
-                                self.cloud_mode = match self.cloud_mode {
-                                    1 => 2,
-                                    2 => 3,
-                                    3 => 0,
-                                    _ => 1,
-                                };
+                                self.cloud_mode = if self.cloud_mode > 0 { 0 } else { 2 };
                             }
                             KeyCode::F6 => {
                                 self.fps_cap = match self.fps_cap {
