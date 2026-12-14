@@ -392,7 +392,7 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
             let flare = (1.0 - ((nodes[nd_i].pos.y + 0.35) / 1.75).clamp(0.0, 1.0)).powi(2);
             r *= 1.0 + flare * 0.28;
         }
-        nodes[nd_i].radius = r.max(0.13);
+        nodes[nd_i].radius = r.max(0.065);
     }
 
     // 4b. Meşe ve Söğüt tabanına 4 belirgin yüzey kökü (buttress roots) ekle
@@ -423,49 +423,154 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
         }
     }
 
-    // 5. Katmanlı, yassı-organik yaprak kümeleri (yalnızca uç dallarda -> alt dallar görünür, top olmaz!)
-    let mut clusters: Vec<LeafCluster> = Vec::with_capacity(110);
-    for (i, nd) in nodes.iter().enumerate() {
-        if nd.pos.y < crown_y0 - 0.1 || i >= child_cnt.len() {
+    // 4c. 6.25 cm ölçeğine uygun gerçek ince dalcıklar (twigs):
+    //     Her uç daldan dışa/yana/yukarı yayılan 3-4 ince dalcık üretir (yaprakların arasından dallar görünür!).
+    let base_node_count = nodes.len();
+    let mut twig_tips: Vec<(Vec3, Vec3, f32)> = Vec::with_capacity(260);
+    for i in 0..base_node_count {
+        if i >= child_cnt.len() || nodes[i].pos.y < crown_y0 - 0.1 {
             continue;
         }
-        if !nd.is_leaf_tip {
+        let is_tip = nodes[i].is_leaf_tip;
+        // Ana uçlar + taç içindeki orta düğümlerin bir kısmından yan dalcık çıkar
+        let spawn_here = is_tip || (child_cnt[i] == 1 && nodes[i].pos.y > crown_y0 + 0.8 && rng_f32(&mut rng) < 0.32);
+        if !spawn_here {
             continue;
         }
-        let t = ((nd.pos.y - crown_y0) / (crown_y1 - crown_y0).max(0.5)).clamp(0.0, 1.0);
-        let (rx, ry, rz, hang) = match archetype {
-            TreeArchetype::Oak => {
-                // Birbiriyle kaynaşan dolgun kanopi bulutları (ayrık küçük mantarlar yerine bütünleşik taç!)
-                let s = rng_range(&mut rng, 1.45, 2.05);
-                (s, s * rng_range(&mut rng, 0.56, 0.72), s * rng_range(&mut rng, 0.88, 1.12), 0.0)
-            }
-            TreeArchetype::Pine => {
-                let s = (1.60 - t * 0.82).max(0.62) * rng_range(&mut rng, 0.90, 1.14);
-                (s, s * 0.48, s, 0.0)
-            }
-            TreeArchetype::Birch => {
-                let s = rng_range(&mut rng, 1.15, 1.58);
-                (s, s * 0.64, s, 0.0)
-            }
-            TreeArchetype::Willow => {
-                let s = rng_range(&mut rng, 1.35, 1.80);
-                let h_len = rng_range(&mut rng, 1.6, 3.2);
-                (s, s * 0.62, s, h_len)
-            }
+        let p_pos = nodes[i].pos;
+        let p_dir = nodes[i].dir;
+        let p_rad = nodes[i].radius;
+        let p_depth = nodes[i].depth;
+        let t_h = ((p_pos.y - crown_y0) / (crown_y1 - crown_y0).max(0.5)).clamp(0.0, 1.0);
+        let twig_count = match archetype {
+            TreeArchetype::Oak => if is_tip { 4 } else { 2 },
+            TreeArchetype::Pine => if is_tip { 3 } else { 2 },
+            TreeArchetype::Birch => if is_tip { 3 } else { 1 },
+            TreeArchetype::Willow => if is_tip { 4 } else { 2 },
         };
-        clusters.push(LeafCluster {
-            center: nd.pos + Vec3::new(nd.dir.x * 0.25, 0.28, nd.dir.z * 0.25),
-            rad: Vec3::new(rx, ry, rz),
-            alt_tone: rng_f32(&mut rng) > 0.45,
-            hang_len: hang,
-        });
+        for ti in 0..twig_count {
+            let az = (ti as f32 / twig_count as f32) * std::f32::consts::TAU + rng_range(&mut rng, -0.55, 0.55);
+            let out_xz = Vec3::new(p_pos.x, 0.0, p_pos.z).normalize_or_zero();
+            let spread_dir = Vec3::new(az.cos(), 0.0, az.sin());
+            let dir = match archetype {
+                TreeArchetype::Pine => {
+                    // Çam: yatay ve hafif aşağı sarkan iğne yapraklı dal katmanları
+                    (out_xz * 0.65 + spread_dir * 0.55 + Vec3::new(0.0, rng_range(&mut rng, -0.22, 0.12), 0.0))
+                        .normalize_or_zero()
+                }
+                TreeArchetype::Willow => {
+                    // Söğüt: dışa açılıp aşağı kemerlenen dallar
+                    (out_xz * 0.55 + spread_dir * 0.55 + Vec3::new(0.0, rng_range(&mut rng, -0.45, 0.15), 0.0))
+                        .normalize_or_zero()
+                }
+                TreeArchetype::Birch => {
+                    // Huş: zarif yukarı-dışa açılan ince dallar
+                    (p_dir * 0.45 + spread_dir * 0.65 + Vec3::new(0.0, rng_range(&mut rng, 0.15, 0.55), 0.0))
+                        .normalize_or_zero()
+                }
+                TreeArchetype::Oak => {
+                    // Meşe: dışa ve yukarı yayılan kırık-organik dalcıklar
+                    (p_dir * 0.38 + out_xz * 0.35 + spread_dir * 0.62 + Vec3::new(0.0, rng_range(&mut rng, -0.05, 0.42), 0.0))
+                        .normalize_or_zero()
+                }
+            };
+            let twig_len = match archetype {
+                TreeArchetype::Oak => rng_range(&mut rng, 0.65, 1.35),
+                TreeArchetype::Pine => (1.15 - t_h * 0.55).max(0.42) * rng_range(&mut rng, 0.85, 1.20),
+                TreeArchetype::Birch => rng_range(&mut rng, 0.55, 1.10),
+                TreeArchetype::Willow => rng_range(&mut rng, 0.75, 1.40),
+            };
+            let tip_pos = p_pos + dir * twig_len;
+            let twig_r = (p_rad * 0.52).clamp(0.048, 0.095);
+            nodes.push(BranchNode {
+                pos: tip_pos,
+                parent: Some(i),
+                dir,
+                radius: twig_r,
+                depth: p_depth + 1,
+                is_leaf_tip: true,
+            });
+            twig_tips.push((tip_pos, dir, t_h));
+            // Uzun dalcıkların ortasına da küçük bir yan yaprak tutamı ekle
+            if twig_len > 0.85 {
+                let mid_pos = p_pos + dir * (twig_len * 0.58) + Vec3::new(0.0, 0.08, 0.0);
+                twig_tips.push((mid_pos, dir, t_h));
+            }
+        }
     }
 
-    // Çam tepesine sivri lider tepe kümesi
+    // 5. Dev küreler YERİNE ince dal uçlarına oturan küçük, yassı, parçalı yaprak öbekleri (sprigs/tufts):
+    //    Öbekler arasında hava boşlukları ve ince dallar görünür — sıfır top/balon silueti!
+    let mut clusters: Vec<LeafCluster> = Vec::with_capacity(twig_tips.len() * 2 + 8);
+    for &(tip_pos, tip_dir, t) in &twig_tips {
+        let sub_tufts = match archetype {
+            TreeArchetype::Oak => 2,
+            TreeArchetype::Pine => 2,
+            TreeArchetype::Birch => 2,
+            TreeArchetype::Willow => 2,
+        };
+        for si in 0..sub_tufts {
+            let off_ang = rng_range(&mut rng, 0.0, std::f32::consts::TAU);
+            let off_r = if si == 0 {
+                rng_range(&mut rng, 0.05, 0.25)
+            } else {
+                rng_range(&mut rng, 0.28, 0.62)
+            };
+            let off_y = rng_range(&mut rng, -0.14, 0.26);
+            let center = tip_pos
+                + Vec3::new(
+                    off_ang.cos() * off_r + tip_dir.x * 0.14,
+                    off_y,
+                    off_ang.sin() * off_r + tip_dir.z * 0.14,
+                );
+            let (rx, ry, rz, hang) = match archetype {
+                TreeArchetype::Oak => {
+                    // Küçük yassı yaprak demetleri (0.52..0.92 m, asla dev 2 m küre değil!)
+                    let sx = rng_range(&mut rng, 0.54, 0.94);
+                    let sz = sx * rng_range(&mut rng, 0.72, 1.24);
+                    let sy = sx * rng_range(&mut rng, 0.36, 0.56);
+                    (sx, sy, sz, 0.0)
+                }
+                TreeArchetype::Pine => {
+                    // İnce yatay çam dalı iğne yastıkları (yukarı çıkıldıkça daralan)
+                    let sx = (0.78 - t * 0.36).max(0.36) * rng_range(&mut rng, 0.82, 1.22);
+                    let sz = sx * rng_range(&mut rng, 0.75, 1.25);
+                    let sy = sx * rng_range(&mut rng, 0.28, 0.44);
+                    (sx, sy, sz, 0.0)
+                }
+                TreeArchetype::Birch => {
+                    // Havadar, narin, küçük huş yaprak tutamları
+                    let sx = rng_range(&mut rng, 0.44, 0.78);
+                    let sz = sx * rng_range(&mut rng, 0.75, 1.22);
+                    let sy = sx * rng_range(&mut rng, 0.38, 0.58);
+                    (sx, sy, sz, 0.0)
+                }
+                TreeArchetype::Willow => {
+                    let sx = rng_range(&mut rng, 0.48, 0.84);
+                    let sz = sx * rng_range(&mut rng, 0.75, 1.20);
+                    let sy = sx * rng_range(&mut rng, 0.36, 0.54);
+                    let h_len = if si == 0 && rng_f32(&mut rng) < 0.65 {
+                        rng_range(&mut rng, 1.4, 3.0)
+                    } else {
+                        0.0
+                    };
+                    (sx, sy, sz, h_len)
+                }
+            };
+            clusters.push(LeafCluster {
+                center,
+                rad: Vec3::new(rx, ry, rz),
+                alt_tone: rng_f32(&mut rng) > 0.42,
+                hang_len: hang,
+            });
+        }
+    }
+
+    // Çam tepesine sivri lider tepe iğne kümesi
     if archetype == TreeArchetype::Pine {
         clusters.push(LeafCluster {
             center: Vec3::new(0.0, crown_y1 - 0.1, 0.0),
-            rad: Vec3::new(0.65, 1.15, 0.65),
+            rad: Vec3::new(0.42, 0.95, 0.42),
             alt_tone: true,
             hang_len: 0.0,
         });
@@ -562,10 +667,26 @@ pub fn bake_space_colonization_atlas() -> SpaceTreeAtlas {
                                             let wx = (ix as i32 - r_cells) as f32 * vox_m + vox_m * 0.5;
                                             let dx = (wx - cl.center.x) * inv_rx;
                                             let d2 = dx * dx + dy * dy + dz * dz;
-                                            // Temiz, pürüzsüz voksel küme sınırı (karıncalı tırtık yok!)
-                                            let wave = ((wx * 1.1 + ci as f32).sin() * (wz * 1.1 - ci as f32).cos()) * 0.10;
-                                            if d2 <= 0.96 + wave {
-                                                grid[ix + (iy * nz + iz) * nx] = mat;
+                                            if d2 > 1.35 {
+                                                continue;
+                                            }
+                                            // 2 oktavlı organik yaprak kenar kırılımı: pürüzsüz küre/balon hissini tamamen kırar!
+                                            let ph = ci as f32 * 1.73;
+                                            let w1 = (wx * 2.8 + wy * 1.9 + ph).sin()
+                                                * (wz * 2.8 - wy * 1.7 - ph).cos();
+                                            let w2 = (wx * 5.6 - wz * 4.9 + ph * 0.5).sin()
+                                                * (wy * 5.2 + wx * 3.1).cos();
+                                            let organic = w1 * 0.28 + w2 * 0.16;
+                                            // Üst yüzey hafif kubbeli, alt yüzey hafif oyuk (yaprak şemsiyesi hissi)
+                                            let underside_carve = if dy < -0.25 { 0.18 } else { 0.0 };
+                                            if d2 <= 0.86 + organic - underside_carve {
+                                                // Yakın 6.25 cm kademede dış kenarda hafif doğal yaprak boşlukları
+                                                let edge_hole = !is_coarse
+                                                    && d2 > 0.58
+                                                    && ((wx * 9.3 + wy * 7.1 + wz * 8.7).sin() > 0.72);
+                                                if !edge_hole {
+                                                    grid[ix + (iy * nz + iz) * nx] = mat;
+                                                }
                                             }
                                         }
                                     }
@@ -582,9 +703,9 @@ pub fn bake_space_colonization_atlas() -> SpaceTreeAtlas {
                                 }
                             }
 
-                            // B) Gövde ve dalları lokal kapsül AABB'lerine rasterize et
-                            //    (Uzak LOD 2'de ince dallar atlanır ve yaprak üstüne yazılmaz -> 0 kahverengi kütük!)
-                            let min_r = (vox_m * 0.54).max(0.11);
+                            // B) Gövde ve ince dalları lokal kapsül AABB'lerine rasterize et
+                            //    (6.25 cm'de ince dalcıklar 1-2 küp kalınlığında net seçilir; uzak LOD 2'de yaprak üstüne yazılmaz!)
+                            let min_r = (vox_m * 0.56).max(0.045);
                             for nd in &skel.nodes {
                                 let Some(pi) = nd.parent else { continue };
                                 let a = skel.nodes[pi].pos;
