@@ -1,0 +1,996 @@
+//! 6-kademeli (`12.5 cm .. 4.0 m`) 3B (X, Y, Z) sonsuz asenkron Greedy-Mesh akış motoru.
+
+mod queue;
+#[cfg(test)]
+mod tests;
+
+use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
+
+use glam::Vec3;
+
+use crate::greedy_mesher::{
+    generate_landscape_chunk_ex, greedy_mesh_chunk, sample_landscape_height_m, smooth_mesh_chunk,
+    use_smooth_for_lod, VoxelVertex, GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M,
+};
+
+pub use queue::{
+    lod_aligned_xz_range, lod_aligned_xz_range_q, lod_aligned_xz_range_r, lod_cy_range,
+    lod_preset_radii, ChunkKey, StreamTick, StreamedChunkResult, LOD_COUNT, LOD_VOXEL_M,
+    MIN_WORLD_Y_M,
+};
+use queue::{
+    has_visible_ancestor, is_chunk_in_visible_cone, is_parent_covered, is_ridge_occluded,
+    make_stream_job, parent_key, SharedStreamQueue, StreamJob,
+};
+
+/// 6 halkalı (`12.5 cm .. 4.0 m`, canlı kalite ayarlı) 3B (X, Y, Z) sonsuz asenkron Greedy-Mesh akış yöneticisi.
+pub struct InfiniteChunkStreamer {
+    seed: u64,
+    loaded: HashSet<ChunkKey>,
+    pending: HashSet<ChunkKey>,
+    last_centers: [(i32, i32, i32); LOD_COUNT],
+    last_zoom_centers: Option<[(i32, i32, i32); 3]>,
+    last_fwd_xz: Vec3,
+    smoothed_fwd_xz: Vec3,
+    lod_quality: u8,
+    lod_radii: [i32; LOD_COUNT],
+    forward_shift_ratio: f32,
+    last_effective_quality: u8,
+    last_min_lod: u8,
+    max_active_lod: u8,
+    last_ridge_pos: Vec3,
+    quality_dirty: bool,
+    initialized: bool,
+    last_player_underground: bool,
+    last_deep_enclosed: bool,
+    true_covered_parents: HashSet<ChunkKey>,
+    cached_hidden: HashSet<ChunkKey>,
+    col_bounds: HashMap<(u8, i32, i32), (i32, i32)>,
+    hidden_dirty: bool,
+    update_tick: u32,
+    job_queue: Arc<(Mutex<SharedStreamQueue>, Condvar)>,
+    res_rx: Receiver<StreamedChunkResult>,
+    workers: Vec<JoinHandle<()>>,
+}
+
+impl InfiniteChunkStreamer {
+    pub fn new(seed: u64, initial_loaded: impl IntoIterator<Item = ChunkKey>) -> Self {
+        let loaded: HashSet<ChunkKey> = initial_loaded.into_iter().collect();
+        let job_queue = Arc::new((
+            Mutex::new(SharedStreamQueue {
+                jobs: BinaryHeap::new(),
+                shutdown: false,
+            }),
+            Condvar::new(),
+        ));
+        let (res_tx, res_rx) = mpsc::channel::<StreamedChunkResult>();
+        let worker_count = thread::available_parallelism()
+            .map(|n| (n.get() / 3).clamp(1, 3))
+            .unwrap_or(2);
+
+        let mut workers = Vec::with_capacity(worker_count);
+        for _ in 0..worker_count {
+            let jq = Arc::clone(&job_queue);
+            let tx = res_tx.clone();
+            workers.push(thread::spawn(move || loop {
+                let job = {
+                    let (lock, cvar) = &*jq;
+                    let mut guard = lock.lock().expect("Stream worker lock");
+                    while guard.jobs.is_empty() && !guard.shutdown {
+                        guard = cvar.wait(guard).expect("Stream worker wait");
+                    }
+                    if guard.shutdown {
+                        break;
+                    }
+                    guard.jobs.pop()
+                };
+                let Some(job) = job else {
+                    continue;
+                };
+                let (lod, cx, cy, cz) = job.key;
+                let vox_m = LOD_VOXEL_M[lod as usize];
+                let span = GREEDY_CHUNK_SIZE as f32 * vox_m;
+                let mut origin = [cx as f32 * span, cy as f32 * span, cz as f32 * span];
+                let (mesh, padded_lod0) = if use_smooth_for_lod(lod) {
+                    let m = smooth_mesh_chunk(cx, cy, cz, vox_m, seed);
+                    origin[1] = m.smooth_base_y;
+                    (m, None)
+                } else {
+                    let detail_flora = lod == 0;
+                    let padded = generate_landscape_chunk_ex(
+                        cx,
+                        cy,
+                        cz,
+                        vox_m,
+                        seed,
+                        detail_flora,
+                        false,
+                        job.caves_allowed,
+                    );
+                    let mesh = greedy_mesh_chunk(&padded, origin[1], vox_m);
+                    let padded_lod0 = if lod == 0 && !mesh.is_empty() {
+                        Some(padded)
+                    } else {
+                        None
+                    };
+                    (mesh, padded_lod0)
+                };
+                let res = StreamedChunkResult {
+                    key: job.key,
+                    origin,
+                    voxel_m: vox_m,
+                    mesh,
+                    padded_lod0,
+                };
+                if tx.send(res).is_err() {
+                    break;
+                }
+            }));
+        }
+
+        let true_covered_parents = HashSet::new();
+        Self {
+            seed,
+            loaded,
+            pending: HashSet::new(),
+            last_centers: [(i32::MAX, i32::MAX, i32::MAX); LOD_COUNT],
+            last_zoom_centers: None,
+            last_fwd_xz: Vec3::Z,
+            smoothed_fwd_xz: Vec3::Z,
+            lod_quality: 1, // Varsayılan ORTA (LOD 0..3: 12.5 cm .. 1.0 m maks. küp)
+            lod_radii: lod_preset_radii(1),
+            forward_shift_ratio: 0.35,
+            last_effective_quality: 1,
+            last_min_lod: 0,
+            max_active_lod: 3,
+            last_ridge_pos: Vec3::splat(f32::MAX),
+            quality_dirty: false,
+            initialized: false,
+            last_player_underground: false,
+            last_deep_enclosed: false,
+            true_covered_parents,
+            cached_hidden: HashSet::new(),
+            col_bounds: HashMap::with_capacity(2048),
+            hidden_dirty: true,
+            update_tick: 0,
+            job_queue,
+            res_rx,
+            workers,
+        }
+    }
+
+    pub fn set_lod_quality(&mut self, quality: u8) {
+        let q = quality.min(3);
+        let preset = lod_preset_radii(q);
+        if self.lod_quality != q || self.lod_radii != preset || self.max_active_lod != 3 {
+            self.lod_quality = q;
+            self.lod_radii = preset;
+            self.max_active_lod = 3;
+            self.quality_dirty = true;
+        }
+    }
+
+    pub fn set_max_active_lod(&mut self, max_lod: u8) {
+        let m = max_lod.min((LOD_COUNT - 1) as u8);
+        if self.max_active_lod != m {
+            self.max_active_lod = m;
+            self.quality_dirty = true;
+        }
+    }
+
+    /// Minecraft tarzı `16 m` ana chunk cinsinden görüş mesafesini ayarlar (maks. küp boyutu `1.0 m` = LOD 3).
+    pub fn set_render_chunks(&mut self, chunks_16m: u16) {
+        let (q, max_lod, preset): (u8, u8, [i32; LOD_COUNT]) = match chunks_16m {
+            0..=2 => (0, 2, [2, 1, 1, 1, 1, 1, 1, 1, 1, 1]),
+            3..=4 => (0, 2, [2, 2, 2, 1, 1, 1, 1, 1, 1, 1]),
+            5..=8 => (0, 3, [2, 1, 2, 2, 1, 1, 1, 1, 1, 1]),
+            9..=16 => (0, 3, [2, 1, 2, 3, 1, 1, 1, 1, 1, 1]),
+            17..=32 => (0, 3, lod_preset_radii(0)),
+            33..=64 => (1, 3, lod_preset_radii(1)),
+            65..=128 => (1, 3, lod_preset_radii(1)),
+            129..=256 => (2, 3, lod_preset_radii(2)),
+            _ => (3, 3, lod_preset_radii(3)),
+        };
+        if self.lod_quality != q || self.lod_radii != preset || self.max_active_lod != max_lod {
+            self.lod_quality = q;
+            self.lod_radii = preset;
+            self.max_active_lod = max_lod;
+            self.quality_dirty = true;
+        }
+    }
+
+    pub fn lod_radii(&self) -> [i32; LOD_COUNT] {
+        self.lod_radii
+    }
+
+    pub fn set_lod_radius(&mut self, lod: usize, radius: i32) {
+        if lod >= LOD_COUNT {
+            return;
+        }
+        let max_r = if lod == 9 {
+            16
+        } else if lod == 3 {
+            12
+        } else {
+            6
+        };
+        let clamped = radius.clamp(1, max_r);
+        if self.lod_radii[lod] != clamped {
+            self.lod_radii[lod] = clamped;
+            self.quality_dirty = true;
+        }
+    }
+
+    pub fn set_forward_shift_ratio(&mut self, ratio: f32) {
+        let r = ratio.clamp(0.0, 0.55);
+        if (self.forward_shift_ratio - r).abs() > 1e-3 {
+            self.forward_shift_ratio = r;
+            self.quality_dirty = true;
+        }
+    }
+
+    pub fn update(
+        &mut self,
+        player_pos: Vec3,
+        cam_forward: Vec3,
+        zoom_focus: Option<Vec3>,
+        max_drain_per_frame: usize,
+    ) -> StreamTick {
+        self.update_with_cover(player_pos, cam_forward, zoom_focus, max_drain_per_frame, false)
+    }
+
+    pub fn update_with_cover(
+        &mut self,
+        player_pos: Vec3,
+        cam_forward: Vec3,
+        zoom_focus: Option<Vec3>,
+        max_drain_per_frame: usize,
+        overhead_cover: bool,
+    ) -> StreamTick {
+        self.update_tick = self.update_tick.wrapping_add(1);
+        let quality = if player_pos.y > 1500.0 {
+            self.lod_quality.max(2)
+        } else {
+            self.lod_quality
+        };
+        let fwd_xz = Vec3::new(cam_forward.x, 0.0, cam_forward.z).normalize_or_zero();
+        if fwd_xz.length_squared() > 0.01 {
+            if !self.initialized {
+                self.smoothed_fwd_xz = fwd_xz;
+            } else {
+                self.smoothed_fwd_xz = self.smoothed_fwd_xz.lerp(fwd_xz, 0.08).normalize_or_zero();
+            }
+        }
+        let shift_dir = if self.smoothed_fwd_xz.length_squared() > 0.01 {
+            self.smoothed_fwd_xz
+        } else {
+            fwd_xz
+        };
+        // Yüksekte uçarken ince LOD'ların boş gökyüzünde kalmasını önle: zemin yüksekliğine çıpala!
+        let ground_y =
+            sample_landscape_height_m(player_pos.x, player_pos.z, self.seed).max(LANDSCAPE_WATER_Y_M);
+        let agl = (player_pos.y - ground_y).max(0.0);
+        let min_active_lod: u8 = match self.last_min_lod {
+            0 => {
+                if agl > 135.0 {
+                    2
+                } else if agl > 55.0 {
+                    1
+                } else {
+                    0
+                }
+            }
+            1 => {
+                if agl > 135.0 {
+                    2
+                } else if agl < 42.0 {
+                    0
+                } else {
+                    1
+                }
+            }
+            _ => {
+                if agl < 42.0 {
+                    0
+                } else if agl < 110.0 {
+                    1
+                } else {
+                    2
+                }
+            }
+        };
+        let min_active_lod = min_active_lod.min(self.max_active_lod);
+        let min_lod_changed = min_active_lod != self.last_min_lod;
+        let anchor_y = player_pos.y.min(ground_y + 18.0).max(MIN_WORLD_Y_M);
+        let mut centers = [(0i32, 0i32, 0i32); LOD_COUNT];
+        for lod in 0..LOD_COUNT {
+            let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
+            let min_cy = (MIN_WORLD_Y_M / span).floor() as i32;
+            // Bakış yönüne hafif öne kaydırma (ayarlardan değiştirilebilir)
+            let forward_shift_m = if lod <= 6 {
+                let (rx0, rx1) = lod_aligned_xz_range_r(lod, 0, self.lod_radii[lod]);
+                let half_span_m = ((rx1 - rx0 + 1) as f32 * 0.5) * span;
+                half_span_m * self.forward_shift_ratio
+            } else {
+                0.0
+            };
+            let cx_pos = player_pos.x + shift_dir.x * forward_shift_m;
+            let cz_pos = player_pos.z + shift_dir.z * forward_shift_m;
+            centers[lod] = (
+                (cx_pos / span).floor() as i32,
+                ((anchor_y / span).floor() as i32).max(min_cy),
+                (cz_pos / span).floor() as i32,
+            );
+        }
+
+        let zoom_centers: Option<[(i32, i32, i32); 3]> = zoom_focus.map(|zp| {
+            let zg = sample_landscape_height_m(zp.x, zp.z, self.seed).max(LANDSCAPE_WATER_Y_M);
+            let z_anc_y = zp.y.min(zg + 12.0).max(zg - 4.0).max(MIN_WORLD_Y_M);
+            std::array::from_fn(|lod| {
+                let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
+                let min_cy = (MIN_WORLD_Y_M / span).floor() as i32;
+                (
+                    (zp.x / span).floor() as i32,
+                    ((z_anc_y / span).floor() as i32).max(min_cy),
+                    (zp.z / span).floor() as i32,
+                )
+            })
+        });
+
+        let radii_cur = self.lod_radii;
+        let surf_cy_lod0 = ((ground_y / (GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[0])).ceil() as i32) + 2;
+        let in_box = |col_bounds_map: &HashMap<(u8, i32, i32), (i32, i32)>,
+                      key: ChunkKey,
+                      center: (i32, i32, i32),
+                      q_use: u8|
+         -> bool {
+            let (lod, cx, cy, cz) = key;
+            let (ccx, ccy, ccz) = center;
+            let r_use = if q_use == quality {
+                radii_cur[lod as usize]
+            } else {
+                lod_preset_radii(q_use)[lod as usize]
+            };
+            let (x_min, x_max) = lod_aligned_xz_range_r(lod as usize, ccx, r_use);
+            let (z_min, z_max) = lod_aligned_xz_range_r(lod as usize, ccz, r_use);
+            if cx < x_min - 1 || cx > x_max + 1 || cz < z_min - 1 || cz > z_max + 1 {
+                return false;
+            }
+            // Dik dağ yamacı / derin vadi chunk'ları sütunun gerçek yüzey bandı (`col_bounds`) içindeyse
+            // oyuncu yüksekliğine bağlı `lod_cy_range` yüzünden erken boşaltılmaz!
+            if let Some(&(cmin, cmax)) = col_bounds_map.get(&(lod, cx, cz)) {
+                if cy >= cmin - 1 && cy <= cmax + 1 {
+                    return true;
+                }
+            }
+            let (cy_min, mut cy_max) = lod_cy_range(lod as usize, ccy);
+            if lod == 0 && (cx - ccx).abs() <= 2 && (cz - ccz).abs() <= 2 {
+                cy_max = cy_max.max(surf_cy_lod0);
+            }
+            let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod as usize];
+            let min_cy = (MIN_WORLD_Y_M / span).floor() as i32;
+            cy >= (cy_min - 1).max(min_cy) && cy <= cy_max + 1
+        };
+
+        let in_proc_cave = player_pos.y < ground_y
+            && crate::terrain_noise::sample_cave_override_with_water(
+                player_pos.x,
+                player_pos.y,
+                player_pos.z,
+                ground_y,
+                LANDSCAPE_WATER_Y_M,
+                0.3,
+                self.seed,
+                true,
+            )
+            .is_some();
+        let player_underground = overhead_cover || in_proc_cave || player_pos.y < ground_y - 3.0;
+        let deep_enclosed_cave =
+            player_underground && (overhead_cover || in_proc_cave) && player_pos.y < ground_y - 16.0;
+        let eff_max_active_lod = if deep_enclosed_cave {
+            self.max_active_lod.min(3)
+        } else {
+            self.max_active_lod
+        };
+        let in_keep_range =
+            |col_bounds_map: &HashMap<(u8, i32, i32), (i32, i32)>, key: ChunkKey| -> bool {
+                let (lod, cx, cy, cz) = key;
+                if !player_underground && lod <= 3 {
+                    if let Some(&(cmin, _)) = col_bounds_map.get(&(lod, cx, cz)) {
+                        if cy < cmin {
+                            return false;
+                        }
+                    }
+                }
+                if lod >= min_active_lod
+                    && lod <= eff_max_active_lod
+                    && in_box(col_bounds_map, key, centers[lod as usize], quality)
+                {
+                    return true;
+                }
+                if lod < 3 {
+                    if let Some(zc) = zoom_centers {
+                        return in_box(col_bounds_map, key, zc[lod as usize], quality.min(1));
+                    }
+                }
+                false
+            };
+
+        let mut evicted = Vec::new();
+        let mut force_hidden_recompute = false;
+        let mut cached_hidden_changed = false;
+        let underground_changed = player_underground != self.last_player_underground;
+        let deep_changed = deep_enclosed_cave != self.last_deep_enclosed;
+        let quality_changed =
+            !self.initialized || self.quality_dirty || quality != self.last_effective_quality;
+        let zoom_changed = zoom_centers != self.last_zoom_centers;
+        let ridge_moved = self.initialized
+            && ((player_pos - self.last_ridge_pos).length_squared() > 16.0 * 16.0
+                || (player_pos.y - self.last_ridge_pos.y).abs() > 4.0);
+        let centers_changed = quality_changed
+            || underground_changed
+            || deep_changed
+            || min_lod_changed
+            || ridge_moved
+            || centers != self.last_centers
+            || zoom_changed;
+        let turned = fwd_xz.dot(self.last_fwd_xz) < 0.90;
+
+        // Merkez, LOD kalitesi, Z zoom odağı veya bakış yönü (~25°) değiştiyse arkada kalanları boşalt ve önündekileri kuyruğa al!
+        // Önemli: sütun yükseklik örneklemesi (sample_landscape_height_m) mutex KILIDINI ALMADAN önce yapılır!
+        if centers_changed || turned {
+            self.last_fwd_xz = fwd_xz;
+            let mut candidate_jobs: Vec<(ChunkKey, u8)> = Vec::new();
+
+            if centers_changed {
+                // 1. Menzil dışına çıkan chunk'ları (histerezis +1 ile) boşalt
+                let to_evict: Vec<ChunkKey> = self
+                    .loaded
+                    .iter()
+                    .copied()
+                    .filter(|&k| !in_keep_range(&self.col_bounds, k))
+                    .collect();
+                for key in to_evict {
+                    self.loaded.remove(&key);
+                    self.true_covered_parents.remove(&key);
+                    if let Some(p) = parent_key(key) {
+                        self.true_covered_parents.remove(&p);
+                    }
+                    self.hidden_dirty = true;
+                    force_hidden_recompute = true;
+                    evicted.push(key);
+                }
+
+                let col_bounds_ro = &self.col_bounds;
+                self.pending.retain(|&k| in_keep_range(col_bounds_ro, k));
+
+                // Oyuncu mağaraya / kazılan tünele girdiğinde mevcut LOD 0..3'ü ekrandan silmeden
+                // (`self.loaded` korunur -> `LOD 4` üstüne patlamaz!) arka planda mağaralı olarak
+                // yeniden kuyruğa alıyoruz.
+                let requeue_caves = underground_changed && player_underground;
+
+                // 2. Yeni işleri ve LOD 0..9 sütun yükseklik sınırlarını mutex dışında hesapla.
+                // Önce tüm sütun sınırları (col_bounds) doldurulur ki make_stream_job içinde all_lod0_children_loaded doğru çalışsın!
+                let seed = self.seed;
+                let col_bounds = &mut self.col_bounds;
+                if min_lod_changed || quality_changed || deep_changed {
+                    col_bounds.retain(|&(l, _, _), _| l >= min_active_lod && l <= eff_max_active_lod);
+                }
+                let loaded = &self.loaded;
+                let pending = &mut self.pending;
+                let mut enqueue_box = |lod: usize, center: (i32, i32, i32), q_use: u8, clear_lod: bool| {
+                    let (ccx, ccy, ccz) = center;
+                    let r_use = if q_use == quality {
+                        radii_cur[lod]
+                    } else {
+                        lod_preset_radii(q_use)[lod]
+                    };
+                    let (x_min, x_max) = lod_aligned_xz_range_r(lod, ccx, r_use);
+                    let (z_min, z_max) = lod_aligned_xz_range_r(lod, ccz, r_use);
+                    let (cy_min, cy_max) = lod_cy_range(lod, ccy);
+                    let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
+                    let smooth = use_smooth_for_lod(lod as u8);
+                    if clear_lod {
+                        col_bounds.retain(|&(l, _, _), _| l != lod as u8);
+                    }
+
+                    for cz in z_min..=z_max {
+                        let wz0 = cz as f32 * span;
+                        for cx in x_min..=x_max {
+                            let wx0 = cx as f32 * span;
+                            let (col_cy_min, col_cy_max, col_surf_min_h, col_surf_max_h) =
+                                if smooth {
+                                    let mx = if (1..=4).contains(&lod) {
+                                        let mut m = LANDSCAPE_WATER_Y_M;
+                                        for &(ox, oz) in &[
+                                            (0.0f32, 0.0f32),
+                                            (1.0, 0.0),
+                                            (0.0, 1.0),
+                                            (1.0, 1.0),
+                                            (0.5, 0.5),
+                                        ] {
+                                            let h = sample_landscape_height_m(
+                                                wx0 + ox * span,
+                                                wz0 + oz * span,
+                                                seed,
+                                            );
+                                            if h > m {
+                                                m = h;
+                                            }
+                                        }
+                                        m
+                                    } else {
+                                        0.0f32
+                                    };
+                                    (cy_min, cy_max, 0.0f32, mx)
+                                } else {
+                                let (col_min_h, col_max_h) = if lod < 2 {
+                                    let mut mn = f32::MAX;
+                                    let mut mx = LANDSCAPE_WATER_Y_M;
+                                    for &(ox, oz) in &[
+                                        (0.0f32, 0.0f32),
+                                        (1.0, 0.0),
+                                        (0.0, 1.0),
+                                        (1.0, 1.0),
+                                        (0.5, 0.5),
+                                    ] {
+                                        let h = sample_landscape_height_m(
+                                            wx0 + ox * span,
+                                            wz0 + oz * span,
+                                            seed,
+                                        );
+                                        if h < mn {
+                                            mn = h;
+                                        }
+                                        if h > mx {
+                                            mx = h;
+                                        }
+                                    }
+                                    (mn, mx)
+                                } else {
+                                    // LOD 2..9: geniş sütun içi vadi çöküntülerini kaçırmamak için 3×3 örnekleme
+                                    let mut mn = f32::MAX;
+                                    let mut mx = LANDSCAPE_WATER_Y_M;
+                                    for &oz in &[0.0f32, 0.5, 1.0] {
+                                        for &ox in &[0.0f32, 0.5, 1.0] {
+                                            let h = sample_landscape_height_m(
+                                                wx0 + ox * span,
+                                                wz0 + oz * span,
+                                                seed,
+                                            );
+                                            if h < mn {
+                                                mn = h;
+                                            }
+                                            if h > mx {
+                                                mx = h;
+                                            }
+                                        }
+                                    }
+                                    (mn, mx)
+                                };
+
+                                let vox_m = LOD_VOXEL_M[lod];
+                                let min_world_cy = (MIN_WORLD_Y_M / span).floor() as i32;
+                                let max_world_cy = (4096.0 / span).ceil() as i32;
+                                if lod == 0 {
+                                    // LOD 0'da voxel ağaç yok (GPU Flora kullanıyor); en yüksek prop/kaktüs ~4.4 m.
+                                    // +6 m tavan ve yüzeyde -8 m taban, gereksiz boş hava/derin yeraltı chunk üretimini keser.
+                                    let top = (((col_max_h + 6.0) / span).floor() as i32)
+                                        .clamp(min_world_cy, max_world_cy);
+                                    let surf_bot = (((col_min_h - 8.0) / span).floor() as i32)
+                                        .clamp(min_world_cy, top);
+                                    let bot = if !player_underground {
+                                        surf_bot
+                                    } else {
+                                        (cy_min - 2).min(surf_bot).clamp(min_world_cy, top)
+                                    };
+                                    (bot, top, col_min_h, col_max_h)
+                                } else if lod == 1 {
+                                    let top = (((col_max_h + 8.0) / span).floor() as i32)
+                                        .clamp(min_world_cy, max_world_cy);
+                                    let surf_bot = (((col_min_h - 12.0) / span).floor() as i32)
+                                        .clamp(min_world_cy, top);
+                                    let bot = if !player_underground {
+                                        surf_bot
+                                    } else {
+                                        (cy_min - 2).min(surf_bot).clamp(min_world_cy, top)
+                                    };
+                                    (bot, top, col_min_h, col_max_h)
+                                } else if lod <= 3 {
+                                    let top = (((col_max_h + 10.0) / span).floor() as i32)
+                                        .clamp(min_world_cy, max_world_cy);
+                                    let m = 14.0f32.max(vox_m * 4.0);
+                                    let surf_bot = (((col_min_h - m) / span).floor() as i32)
+                                        .clamp(min_world_cy, top);
+                                    let bot = if !player_underground {
+                                        surf_bot
+                                    } else {
+                                        cy_min.min(surf_bot).clamp(min_world_cy, top)
+                                    };
+                                    (bot, top, col_min_h, col_max_h)
+                                } else if lod <= 8 {
+                                    let top = (((col_max_h + span.max(128.0)) / span).floor()
+                                        as i32)
+                                        .min(cy_max);
+                                    let m = 48.0f32.max(vox_m * 2.0);
+                                    let bot = (((col_min_h - m) / span).floor() as i32)
+                                        .max(cy_min)
+                                        .min(top);
+                                    (bot, top, col_min_h, col_max_h)
+                                } else {
+                                    let top = (((col_max_h + 256.0) / span).floor() as i32)
+                                        .max(cy_min)
+                                        .min(cy_max);
+                                    let m = 48.0f32.max(vox_m * 2.0);
+                                    let bot = (((col_min_h - m) / span).floor() as i32)
+                                        .max(cy_min)
+                                        .min(top);
+                                    (bot, top, col_min_h, col_max_h)
+                                }
+                            };
+                            if clear_lod && !player_underground && (1..=4).contains(&lod) {
+                                let p_span = span * 2.0;
+                                let px0 = cx.div_euclid(2) as f32 * p_span;
+                                let pz0 = cz.div_euclid(2) as f32 * p_span;
+                                let pdx = (px0 - player_pos.x)
+                                    .max(0.0)
+                                    .max(player_pos.x - (px0 + p_span));
+                                let pdz = (pz0 - player_pos.z)
+                                    .max(0.0)
+                                    .max(player_pos.z - (pz0 + p_span));
+                                let actual_top_y =
+                                    (col_surf_max_h + 24.0).max(LANDSCAPE_WATER_Y_M + 24.0);
+                                if pdx * pdx + pdz * pdz > 128.0 * 128.0
+                                    && is_ridge_occluded(
+                                        player_pos,
+                                        wx0 + 0.5 * span,
+                                        actual_top_y,
+                                        wz0 + 0.5 * span,
+                                        seed,
+                                    )
+                                {
+                                    continue;
+                                }
+                            }
+                            col_bounds.insert((lod as u8, cx, cz), (col_cy_min, col_cy_max));
+
+                            let force_cave_refresh = requeue_caves && lod <= 3;
+                            for cy in col_cy_min..=col_cy_max {
+                                let key = (lod as u8, cx, cy, cz);
+                                if (force_cave_refresh || !loaded.contains(&key))
+                                    && !pending.contains(&key)
+                                {
+                                    pending.insert(key);
+                                    let underground = if !smooth
+                                        && lod <= 3
+                                        && ((cy + 1) as f32 * span) < col_surf_min_h - 4.0
+                                    {
+                                        1u8
+                                    } else {
+                                        0u8
+                                    };
+                                    candidate_jobs.push((key, underground));
+                                }
+                            }
+                        }
+                    }
+                };
+
+                for lod in 0..LOD_COUNT {
+                    if lod < min_active_lod as usize || lod > eff_max_active_lod as usize {
+                        continue;
+                    }
+                    if quality_changed
+                        || underground_changed
+                        || deep_changed
+                        || min_lod_changed
+                        || (ridge_moved && (1..=4).contains(&lod))
+                        || centers[lod] != self.last_centers[lod]
+                    {
+                        enqueue_box(lod, centers[lod], quality, true);
+                    }
+                }
+                if let Some(zc) = zoom_centers {
+                    let prev_zc = self.last_zoom_centers;
+                    for lod in 0..3 {
+                        if quality_changed || underground_changed || prev_zc.is_none_or(|p| p[lod] != zc[lod]) {
+                            enqueue_box(lod, zc[lod], quality.min(1), false);
+                        }
+                    }
+                }
+
+                // Oyuncu yüzeye çıktığında artık gereksiz olan derin yeraltı LOD 0..3 chunk'larını boşalt
+                if !player_underground {
+                    let col_bounds_ref = &self.col_bounds;
+                    let deep_evict: Vec<ChunkKey> = self
+                        .loaded
+                        .iter()
+                        .copied()
+                        .filter(|&(lod, cx, cy, cz)| {
+                            lod <= 3
+                                && col_bounds_ref
+                                    .get(&(lod, cx, cz))
+                                    .is_some_and(|&(cmin, _)| cy < cmin)
+                        })
+                        .collect();
+                    for key in deep_evict {
+                        self.loaded.remove(&key);
+                        self.true_covered_parents.remove(&key);
+                        if let Some(p) = parent_key(key) {
+                            self.true_covered_parents.remove(&p);
+                        }
+                        self.hidden_dirty = true;
+                        force_hidden_recompute = true;
+                        evicted.push(key);
+                    }
+                    self.pending.retain(|&(lod, cx, cy, cz)| {
+                        lod > 3
+                            || col_bounds_ref
+                                .get(&(lod, cx, cz))
+                                .is_none_or(|&(cmin, _)| cy >= cmin)
+                    });
+                }
+
+                self.initialized = true;
+                self.quality_dirty = false;
+                self.last_player_underground = player_underground;
+                self.last_deep_enclosed = deep_enclosed_cave;
+                self.last_effective_quality = quality;
+                self.last_min_lod = min_active_lod;
+                self.last_centers = centers;
+                self.last_ridge_pos = player_pos;
+                self.last_zoom_centers = zoom_centers;
+            }
+
+            let r0_use = self.lod_radii[0].min(3);
+            let (x0_min, x0_max) = lod_aligned_xz_range_r(0, centers[0].0, r0_use);
+            let (z0_min, z0_max) = lod_aligned_xz_range_r(0, centers[0].2, r0_use);
+            let (cy0_min, cy0_max) = lod_cy_range(0, centers[0].1);
+            let lod0_span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[0];
+            let (lod0_cy_min, lod0_cy_max) = if !player_underground {
+                let mut mn = i32::MAX;
+                let mut mx = i32::MIN;
+                for cz in z0_min..=z0_max {
+                    for cx in x0_min..=x0_max {
+                        if let Some(&(cmin, cmax)) = self.col_bounds.get(&(0, cx, cz)) {
+                            mn = mn.min(cmin);
+                            mx = mx.max(cmax);
+                        }
+                    }
+                }
+                if mn <= mx {
+                    (mn, mx)
+                } else {
+                    (cy0_min, cy0_max)
+                }
+            } else {
+                (cy0_min, cy0_max)
+            };
+            let lod0_bounds = [
+                x0_min as f32 * lod0_span,
+                (x0_max + 1) as f32 * lod0_span,
+                z0_min as f32 * lod0_span,
+                (z0_max + 1) as f32 * lod0_span,
+                lod0_cy_min as f32 * lod0_span,
+                (lod0_cy_max + 1) as f32 * lod0_span,
+            ];
+
+            let new_jobs: Vec<StreamJob> = candidate_jobs
+                .into_iter()
+                .map(|(key, underground)| {
+                    make_stream_job(
+                        self.seed,
+                        key,
+                        underground,
+                        player_underground,
+                        player_pos,
+                        fwd_xz,
+                        zoom_focus,
+                        lod0_bounds,
+                        &self.loaded,
+                        &self.col_bounds,
+                    )
+                })
+                .collect();
+
+            // Bekleyen işlerin önceliklerini güncel kamera konumu & bakış yönüne göre yeniden hesapla (sadece heap işlemi)!
+            let (lock, cvar) = &*self.job_queue;
+            let mut guard = lock.lock().expect("Stream queue retain lock");
+            let mut kept_vec: Vec<StreamJob> = guard
+                .jobs
+                .drain()
+                .filter(|j| self.pending.contains(&j.key))
+                .map(|j| {
+                    make_stream_job(
+                        self.seed,
+                        j.key,
+                        j.underground,
+                        player_underground,
+                        player_pos,
+                        fwd_xz,
+                        zoom_focus,
+                        lod0_bounds,
+                        &self.loaded,
+                        &self.col_bounds,
+                    )
+                })
+                .collect();
+            kept_vec.extend(new_jobs);
+            let fast_flight = agl > 55.0 && !player_underground && zoom_focus.is_none();
+            if fast_flight {
+                kept_vec.retain(|j| {
+                    if j.behind != 0 && j.key.0 <= 2 {
+                        self.pending.remove(&j.key);
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+            guard.jobs = BinaryHeap::from(kept_vec);
+            cvar.notify_all();
+        }
+
+        // 3. Arka planda hazır olan chunk'ları topla (boş/menzil dışı eski sonuçlar bütçeyi yemez; 4 MiB/kare tavanı!)
+        const MAX_DRAIN_BYTES_PER_FRAME: usize = 2 * 1024 * 1024;
+        let mut added = Vec::with_capacity(max_drain_per_frame);
+        let mut drained_non_empty = 0usize;
+        let mut drained_bytes = 0usize;
+        let mut total_popped = 0usize;
+        while drained_non_empty < max_drain_per_frame
+            && (drained_non_empty == 0 || drained_bytes < MAX_DRAIN_BYTES_PER_FRAME)
+            && total_popped < max_drain_per_frame * 8
+        {
+            match self.res_rx.try_recv() {
+                Ok(res) => {
+                    total_popped += 1;
+                    self.pending.remove(&res.key);
+                    if in_keep_range(&self.col_bounds, res.key) {
+                        if self.loaded.insert(res.key) {
+                            self.hidden_dirty = true;
+                            {
+                                let k = res.key;
+                                if k.0 >= 1 && is_parent_covered(&self.loaded, &self.col_bounds, k) {
+                                    self.true_covered_parents.insert(k);
+                                    if self.cached_hidden.insert(k) {
+                                        cached_hidden_changed = true;
+                                    }
+                                } else {
+                                    // Parent daha erken gelip hali hazırda görünür çocukları/torunları varsa anında yeniden hesapla
+                                    if k.0 >= 1 {
+                                        if self.loaded.len() < 3000 || use_smooth_for_lod(k.0) {
+                                            force_hidden_recompute = true;
+                                        } else {
+                                            let child_lod = k.0 - 1;
+                                            'chk_child: for dz in 0..2 {
+                                                for dy in 0..2 {
+                                                    for dx in 0..2 {
+                                                        if self.loaded.contains(&(
+                                                            child_lod,
+                                                            k.1 * 2 + dx,
+                                                            k.2 * 2 + dy,
+                                                            k.3 * 2 + dz,
+                                                        )) {
+                                                            force_hidden_recompute = true;
+                                                            break 'chk_child;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if has_visible_ancestor(&self.loaded, &self.cached_hidden, k)
+                                        && self.cached_hidden.insert(k)
+                                    {
+                                        cached_hidden_changed = true;
+                                    }
+                                }
+                                if let Some(p) = parent_key(k) {
+                                    if self.loaded.contains(&p)
+                                        && is_parent_covered(&self.loaded, &self.col_bounds, p)
+                                    {
+                                        self.true_covered_parents.insert(p);
+                                        if self.loaded.len() < 3000 || use_smooth_for_lod(p.0) {
+                                            force_hidden_recompute = true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if !res.mesh.is_empty() {
+                            drained_non_empty += 1;
+                            drained_bytes += (res.mesh.vertices.len()
+                                + res.mesh.water_vertices.len())
+                                * std::mem::size_of::<VoxelVertex>()
+                                + (res.mesh.indices.len() + res.mesh.water_indices.len())
+                                    * std::mem::size_of::<u32>();
+                        }
+                        added.push(res);
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+
+        let need_full_recompute = self.hidden_dirty
+            && (force_hidden_recompute
+                || self.pending.is_empty()
+                || (self.update_tick & 3) == 0);
+
+        let out_covered_parents = if need_full_recompute {
+            let mut covered_parents = HashSet::new();
+            for &key in &self.loaded {
+                if key.0 >= 1 && is_parent_covered(&self.loaded, &self.col_bounds, key) {
+                    covered_parents.insert(key);
+                }
+            }
+            self.true_covered_parents = covered_parents;
+
+            // Eksik kalan yarım çocuk gruplarını herhangi bir atası (LOD+1..9) hâlâ görünürken gizle (0 Z-fighting!)
+            let mut hidden_chunks = self.true_covered_parents.clone();
+            for &k in &self.loaded {
+                if has_visible_ancestor(&self.loaded, &self.true_covered_parents, k) {
+                    hidden_chunks.insert(k);
+                }
+            }
+            self.cached_hidden = hidden_chunks;
+            self.hidden_dirty = false;
+            Some(self.cached_hidden.clone())
+        } else if cached_hidden_changed {
+            Some(self.cached_hidden.clone())
+        } else {
+            None
+        };
+
+        let mut visible_loaded_count = 0usize;
+        let mut unseen_loaded_count = 0usize;
+        for &k in &self.loaded {
+            if is_chunk_in_visible_cone(k, player_pos, fwd_xz) {
+                visible_loaded_count += 1;
+            } else {
+                unseen_loaded_count += 1;
+            }
+        }
+        let mut visible_pending_count = 0usize;
+        let mut unseen_pending_count = 0usize;
+        for &k in &self.pending {
+            if is_chunk_in_visible_cone(k, player_pos, fwd_xz) {
+                visible_pending_count += 1;
+            } else {
+                unseen_pending_count += 1;
+            }
+        }
+
+        StreamTick {
+            added,
+            evicted,
+            covered_parents: out_covered_parents,
+            loaded_count: self.loaded.len(),
+            pending_count: self.pending.len(),
+            visible_loaded_count,
+            visible_pending_count,
+            unseen_loaded_count,
+            unseen_pending_count,
+        }
+    }
+}
+
+impl Drop for InfiniteChunkStreamer {
+    fn drop(&mut self) {
+        {
+            let (lock, cvar) = &*self.job_queue;
+            if let Ok(mut guard) = lock.lock() {
+                guard.shutdown = true;
+                guard.jobs.clear();
+                cvar.notify_all();
+            }
+        }
+        for w in self.workers.drain(..) {
+            let _ = w.join();
+        }
+    }
+}
+
