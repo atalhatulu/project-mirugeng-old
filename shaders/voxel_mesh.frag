@@ -345,6 +345,70 @@ int block_tex_layer(uint mat_id, vec3 n) {
     return 3;
 }
 
+#if WATER_PASS == 1
+// sky_hud.frag::compute_rayleigh_mie_sky ile birebir aynı atmosfer modeli -> sonsuz okyanus birleşiminde 0 dikiş!
+vec3 compute_ocean_sky_exact(
+    vec3 rd,
+    vec3 sun_dir,
+    vec3 fog_lin,
+    float day_t,
+    float sunset_t,
+    float twilight_t,
+    float atmo_vis,
+    float precip_overcast,
+    float lightning
+) {
+    const vec3 TAU_R = vec3(0.055, 0.130, 0.310);
+    const float TAU_M = 0.042;
+    const float G_MIE = 0.76;
+
+    float up_t = clamp(rd.y, 0.0, 1.0);
+    float cos_v = max(rd.y, 0.0);
+    float air_view = 1.0 / (cos_v + 0.068);
+    float air_sun = 1.0 / (max(sun_dir.y, 0.0) + 0.068);
+
+    vec3 ext_total = TAU_R + vec3(TAU_M);
+    float sun_below_att = exp(-max(-sun_dir.y, 0.0) * 14.0);
+    vec3 T_sun = exp(-ext_total * air_sun) * sun_below_att;
+    vec3 T_view = exp(-ext_total * air_view * 0.85);
+
+    float mu = dot(rd, sun_dir);
+    float phase_R = 0.059683 * (1.0 + mu * mu);
+    float g2 = G_MIE * G_MIE;
+    float phase_M = (1.0 - g2) / (4.0 * 3.14159265 * pow(max(1.0 + g2 - 2.0 * G_MIE * mu, 0.001), 1.5));
+    phase_M = min(phase_M, 2.4);
+
+    vec3 scatter_coeff = (TAU_R * phase_R + vec3(TAU_M * phase_M)) / ext_total;
+    vec3 single_scatter = 20.0 * T_sun * (1.0 - T_view) * scatter_coeff;
+
+    vec3 multi_day = mix(vec3(0.18, 0.34, 0.56), vec3(0.032, 0.105, 0.34), pow(up_t, 0.55));
+    vec3 multi_twilight = mix(vec3(0.11, 0.06, 0.14), vec3(0.012, 0.022, 0.065), pow(up_t, 0.45));
+    vec3 multi_night = mix(vec3(0.004, 0.008, 0.020), vec3(0.0018, 0.0038, 0.011), pow(up_t, 0.55));
+
+    vec3 sky_multi = mix(multi_night, multi_day, day_t);
+    sky_multi = mix(sky_multi, multi_twilight, twilight_t * 0.72);
+
+    float anti_sun = smoothstep(0.25, -0.55, mu);
+    float venus_band = exp(-pow((up_t - 0.08) / 0.09, 2.0)) * anti_sun * twilight_t;
+    float earth_shadow = (1.0 - smoothstep(0.0, 0.055, up_t)) * anti_sun * twilight_t;
+    vec3 atmo = (single_scatter + sky_multi);
+    atmo += vec3(0.32, 0.14, 0.24) * venus_band * 0.55;
+    atmo = mix(atmo, vec3(0.014, 0.020, 0.048), earth_shadow * 0.55);
+
+    float hor_blend = pow(1.0 - up_t, 6.0) * mix(0.28, 0.45, day_t);
+    atmo = mix(atmo, fog_lin * mix(1.0, 0.85, sunset_t), hor_blend) * atmo_vis;
+
+    if (precip_overcast > 0.01) {
+        vec3 storm_sky = mix(vec3(0.006, 0.009, 0.015), vec3(0.11, 0.13, 0.17), day_t);
+        atmo = mix(atmo, storm_sky * atmo_vis, precip_overcast * 0.72);
+    }
+    if (lightning > 0.001) {
+        atmo += vec3(0.55, 0.72, 1.0) * lightning * 0.95 * atmo_vis;
+    }
+    return max(atmo, vec3(0.0));
+}
+#endif
+
 void main() {
     // F2 Greedy Meshing Tel Kafesi (Referans Gorsel 2): eksen renkli net cizgiler!
     if (scene.screen_hud_params.w > 0.5) {
@@ -911,18 +975,20 @@ void main() {
             float river_t = smoothstep(64.5, 65.5, v_world_pos.y);
             float high_lake_t = smoothstep(66.0, 82.0, v_world_pos.y);
 
-            // Çok oktavlı rüzgar + nehir akış dalga normalleri
+            // Çok oktavlı rüzgar + nehir akış dalga normalleri (alan bükümlü -> 0 satranç tahtası / moiré!)
             float wave_amp = clamp(0.75 + wind_spd * 0.14, 0.75, 2.05);
-            float dist_norm_damp = 1.0 - smoothstep(180.0, 900.0, dist) * 0.55;
+            float dist_norm_damp = 1.0 - smoothstep(45.0, 260.0, dist) * 0.82;
             vec2 w_drift = wind_dir * (time * (0.65 + wind_spd * 0.28));
-            float wu = dot(wp - w_drift, wind_dir);
-            float wv = dot(wp - w_drift, wind_perp);
+            vec2 wp_w = wp - w_drift;
+            float w_warp = (noise2(wp_w * 0.085 + vec2(3.7, -5.1)) - 0.5) * 3.2;
+            float wu = dot(wp_w, wind_dir) + w_warp;
+            float wv = dot(wp_w, wind_perp) - w_warp * 0.75;
 
-            float w1 = sin(wu * 1.55 + wv * 0.42 + time * 1.18) * 0.022 * wave_amp;
-            float w2 = cos(wv * 2.25 - wu * 0.52 - time * 0.98) * 0.019 * wave_amp;
-            float w3 = sin((wu - wv) * 3.65 + time * 2.05) * 0.012 * wave_amp;
-            float w4 = cos((wu + wv) * 5.40 - time * 1.85) * 0.009 * wave_amp;
-            float w5 = sin(wu * 8.6 - wv * 6.2 + time * 2.95) * 0.006 * detail_near * wave_amp;
+            float w1 = sin(wu * 1.15 + wv * 0.68 + time * 1.18) * 0.020 * wave_amp;
+            float w2 = cos(wv * 1.65 - wu * 0.92 - time * 0.98) * 0.017 * wave_amp;
+            float w3 = sin((wu * 0.82 - wv * 1.38) * 2.35 + time * 2.05) * 0.011 * wave_amp;
+            float w4 = cos((wu * 1.44 + wv * 0.76) * 3.20 - time * 1.85) * 0.008 * wave_amp;
+            float w5 = sin(wu * 6.4 - wv * 4.9 + time * 2.95) * 0.005 * detail_near * wave_amp;
             vec2 wn_uv = wp * 4.2 - w_drift * 0.95;
             float wn_c = noise2(wn_uv);
             vec2 w6_grad = vec2(
@@ -1011,12 +1077,14 @@ void main() {
 #if WATER_PASS == 1
             vec2 screen_uv = clamp(gl_FragCoord.xy / max(scene.screen_hud_params.xy, vec2(1.0)), vec2(0.001), vec2(0.999));
             float raw_scene_z = texture(depth_tex, screen_uv).r;
-            if (raw_scene_z < 0.9998) {
+            // D32_SFLOAT normal-Z'de z_near=0.1m iken 500m'de z=0.9998 olur; 0.9999995 ile 1km+ boyunca sıfır kesilme!
+            if (raw_scene_z < 0.9999995) {
                 vec4 clip_s = vec4(screen_uv * 2.0 - 1.0, raw_scene_z, 1.0);
                 vec4 world_s = scene.inv_view_proj * clip_s;
                 vec3 scene_rel = world_s.xyz / max(abs(world_s.w), 1e-5) * sign(world_s.w);
-                ray_depth = clamp(length(scene_rel) - dist, 0.0, 48.0);
-                vert_depth = clamp(v_rel_pos.y - scene_rel.y, 0.0, 36.0);
+                float far_d_t = smoothstep(540.0, 960.0, dist);
+                ray_depth = mix(clamp(length(scene_rel) - dist, 0.0, 48.0), 24.0, far_d_t);
+                vert_depth = mix(clamp(v_rel_pos.y - scene_rel.y, 0.0, 36.0), 18.0, far_d_t);
             }
 
             // Kırılmış UV ile su altı sahne rengini oku (kıyı/kaya üstüne taşmayı derinlik testiyle engelle!)
@@ -1032,7 +1100,7 @@ void main() {
             float depth_shore = 1.0 - smoothstep(0.04, 1.45, vert_depth + (coast_n - 0.5) * 0.22);
             float ao_raw = clamp((0.96 - v_ao) * 2.9, 0.0, 1.0);
             float shore = max(depth_shore, is_smooth ? 0.0 : ao_raw * 0.65);
-            float shallow_band = 1.0 - smoothstep(0.4, 5.5, vert_depth);
+            float shallow_band = 1.0 - smoothstep(0.3, 8.5, vert_depth);
             float shoal_macro = noise2(wp * 0.008) * 0.65 + noise2(wp * 0.025) * 0.35;
 
             // Fiziksel Beer-Lambert soğurma: kristal berrak turkuaz sığ -> canlı zümrüt-teal orta -> derin safir/petrol okyanus
@@ -1049,7 +1117,7 @@ void main() {
             vec3 water_body = water_col * (0.50 + 0.50 * shadow);
 
             // Dalga tepelerinden arkadan süzülen canlı turkuaz-zümrüt subsurface scattering (SSS)
-            float wave_crest_h = clamp((w1 + w2) * 14.0 + 0.5, 0.0, 1.0);
+            float wave_crest_h = clamp((w1 + w2) * 14.0 * dist_norm_damp + 0.5, 0.0, 1.0);
             float sss_back = pow(max(dot(-view_dir, light_dir), 0.0), 3.2);
             float sss_graz = pow(1.0 - ndotv, 2.2);
             float sss_amt = (sss_back * 0.72 + sss_graz * 0.28) * wave_crest_h * shadow * active_int;
@@ -1356,6 +1424,91 @@ void main() {
     }
 
     vec3 col = (eff_fog_t > 0.0005) ? mix(lit, fog_col, eff_fog_t) : lit;
+
+#if WATER_PASS == 1
+    // Açık denizde L3 kare sınırına gelmeden önce sky_hud.frag sonsuz okyanus formülüne %100 pürüzsüz erime -> 0 kare kenar!
+    if (is_water && !cam_in_water && cam_pos.y > 64.02 && v_world_pos.y < 64.6) {
+        vec3 rd_sea = -view_dir;
+        if (rd_sea.y < -0.0004) {
+            float seam_dist_t = smoothstep(260.0, 440.0, horiz_d);
+            // Kıyı sığ sularını (vert_depth < 6m) koru, sadece derin açık denizde sonsuz okyanusa harmanla
+            float raw_z_s = texture(depth_tex, clamp(gl_FragCoord.xy / max(scene.screen_hud_params.xy, vec2(1.0)), vec2(0.001), vec2(0.999))).r;
+            float open_sea_m = 1.0;
+            if (raw_z_s < 0.9999995) {
+                vec2 suv = clamp(gl_FragCoord.xy / max(scene.screen_hud_params.xy, vec2(1.0)), vec2(0.001), vec2(0.999));
+                vec4 ws = scene.inv_view_proj * vec4(suv * 2.0 - 1.0, raw_z_s, 1.0);
+                vec3 srel = ws.xyz / max(abs(ws.w), 1e-5) * sign(ws.w);
+                float vd = clamp(v_rel_pos.y - srel.y, 0.0, 36.0);
+                open_sea_m = smoothstep(4.5, 13.0, vd);
+            }
+            float sea_seam_t = seam_dist_t * open_sea_m * smoothstep(64.6, 64.2, v_world_pos.y);
+            if (sea_seam_t > 0.001) {
+                float t_sea = (64.0 - cam_pos.y) / rd_sea.y;
+                vec2 hit_xz = cam_pos.xz + rd_sea.xz * t_sea;
+                float sea_df = 1.0 / (1.0 + t_sea * 0.0014);
+                vec2 w_dr = vec2(0.84, 0.54) * (time * 0.85);
+                vec2 wp_s = hit_xz * 0.14 - w_dr;
+                float n1 = noise2(wp_s * 0.42 + vec2(time * 0.12, -time * 0.08));
+                float n2 = noise2(wp_s * 1.15 - vec2(time * 0.18, time * 0.14));
+                vec3 wn_s = normalize(vec3(((n1 - 0.5) * 0.055 + (n2 - 0.5) * 0.030) * sea_df, 1.0, ((n2 - 0.5) * 0.055 - (n1 - 0.5) * 0.030) * sea_df));
+                float ndv_s = max(dot(wn_s, view_dir), 0.001);
+                float fr_s = 0.02 + 0.98 * pow(1.0 - ndv_s, 5.0);
+                vec3 r_rd = reflect(rd_sea, wn_s);
+                r_rd.y = max(r_rd.y, 0.01);
+
+                // sky_hud.frag ile birebir aynı day_t / sunset_t / twilight_t / compute_rayleigh_mie_sky!
+                float s_day_t = smoothstep(-0.10, 0.24, sun_dir.y);
+                float s_sunset_t = smoothstep(-0.18, 0.08, sun_dir.y) * (1.0 - smoothstep(0.14, 0.45, sun_dir.y));
+                float s_twilight_t = smoothstep(-0.22, -0.02, sun_dir.y) * (1.0 - smoothstep(0.02, 0.24, sun_dir.y));
+                float s_atmo_vis = 1.0 - smoothstep(8000.0, 55000.0, cam_pos.y);
+                vec3 fog_lin_s = clamp(scene.fog_color_density.xyz, 0.0, 1.0);
+                float ov_s = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0) * s_atmo_vis;
+
+                vec3 refl_sky = compute_ocean_sky_exact(
+                    normalize(r_rd),
+                    sun_dir,
+                    fog_lin_s,
+                    s_day_t,
+                    s_sunset_t,
+                    s_twilight_t,
+                    s_atmo_vis,
+                    ov_s,
+                    scene.wind_params.w
+                ) * mix(0.65, 0.96, s_day_t);
+
+                vec3 hor_sky = compute_ocean_sky_exact(
+                    normalize(vec3(rd_sea.x, 0.004, rd_sea.z)),
+                    sun_dir,
+                    fog_lin_s,
+                    s_day_t,
+                    s_sunset_t,
+                    s_twilight_t,
+                    s_atmo_vis,
+                    ov_s,
+                    scene.wind_params.w
+                );
+
+                vec3 mid_sea = mix(vec3(0.005, 0.036, 0.046), vec3(0.014, 0.42, 0.44), s_day_t);
+                vec3 deep_sea = mix(vec3(0.002, 0.014, 0.032), vec3(0.005, 0.095, 0.195), s_day_t);
+                float sh_mac = noise2(hit_xz * 0.008) * 0.65 + noise2(hit_xz * 0.025) * 0.35;
+                vec3 sea_body = mix(deep_sea, mid_sea, clamp(0.21 + sh_mac * 0.14, 0.0, 1.0));
+                vec3 inf_col = mix(sea_body, refl_sky, clamp(fr_s * 0.84, 0.0, 0.88));
+                if (sun_dir.y > -0.04) {
+                    vec3 hv_s = normalize(sun_dir + view_dir);
+                    float ndh_s = max(dot(wn_s, hv_s), 0.0);
+                    vec3 sun_cs = mix(vec3(1.0, 0.92, 0.78), vec3(1.0, 0.56, 0.28), s_sunset_t);
+                    float sp_s = pow(ndh_s, 180.0) * 1.15 + pow(ndh_s, 28.0) * 0.16;
+                    inf_col += sun_cs * sp_s * s_day_t * (1.0 - ov_s * 0.85);
+                }
+                float b_sig = max(scene.fog_color_density.w, 0.00018);
+                float sf_t = 1.0 - exp(-max(t_sea - 95.0, 0.0) * b_sig * 0.82);
+                float hb_s = smoothstep(-0.042, -0.001, rd_sea.y);
+                inf_col = mix(inf_col, hor_sky, clamp(max(sf_t, hb_s * 0.92), 0.0, 1.0));
+                col = mix(col, inf_col, sea_seam_t);
+            }
+        }
+    }
+#endif
 
     // Kırılacak gerçek arazi / ağaç voksellerinin yüzeyi üzerinde İŞARET-İÇİ ŞEFFAF, yalnızca ince kenar çizgisi!
     if (!is_water && scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 3.25) {
