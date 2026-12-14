@@ -518,7 +518,7 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     canvas.draw_text_at(
         10,
         164,
-        "F1:PROFIL V:LOD F2:TEL F7:FRZ F8:HAVA G:SUZUL T:ZAMAN ESC:MENU",
+        "F1:PROFIL R:YENI ADA V:LOD F2:TEL F7:FRZ F8:HAVA G:SUZUL ESC:MENU",
         HUD_WHITE,
         1,
     );

@@ -79,6 +79,7 @@ impl MirugengApp {
                                 self.weather.cycle_mode();
                                 self.menu_dirty = true;
                             }
+                            KeyCode::KeyR => self.regenerate_random_island(),
                             KeyCode::KeyT => self.auto_sun = !self.auto_sun,
                             KeyCode::KeyV => self.debug_lod_colors = !self.debug_lod_colors,
                             KeyCode::KeyC => {

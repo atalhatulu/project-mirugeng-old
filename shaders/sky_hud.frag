@@ -762,6 +762,60 @@ void main() {
             }
         }
 
+        // Analitik Sonsuz Okyanus Düzlemi (y = 64.0 m): L3 chunk karesinin bittiği yerde deniz asla kare kutu gibi kesilmez!
+        if (cam_y > 64.02 && rd.y < -0.0004 && scene.planet_seed_params.w > -0.5) {
+            float t_sea = (64.0 - cam_y) / rd.y;
+            vec2 hit_xz = scene.cam_pos_time.xz + rd.xz * t_sea;
+            float sea_dist_fade = 1.0 / (1.0 + t_sea * 0.0012);
+            vec2 w_dir = vec2(0.84, 0.54);
+            vec2 w_drift = w_dir * (time * 0.85);
+            vec2 wp = hit_xz * 0.14 - w_drift;
+            float n1 = vnoise2(wp * 0.42 + vec2(time * 0.12, -time * 0.08));
+            float n2 = vnoise2(wp * 1.15 - vec2(time * 0.18, time * 0.14));
+            float nx = (n1 - 0.5) * 0.065 + (n2 - 0.5) * 0.035;
+            float nz = (n2 - 0.5) * 0.065 - (n1 - 0.5) * 0.035;
+            vec3 wn_sea = normalize(vec3(nx * sea_dist_fade, 1.0, nz * sea_dist_fade));
+
+            vec3 view_dir = -rd;
+            float ndotv = max(dot(wn_sea, view_dir), 0.001);
+            float fresnel = 0.02 + 0.98 * pow(1.0 - ndotv, 5.0);
+            vec3 refl_rd = reflect(rd, wn_sea);
+            refl_rd.y = max(refl_rd.y, 0.01);
+            vec3 refl_sky = compute_rayleigh_mie_sky(
+                normalize(refl_rd),
+                sun_dir,
+                fog_lin,
+                day_t,
+                sunset_t,
+                twilight_t,
+                atmo_vis,
+                precip_overcast,
+                scene.wind_params.w
+            );
+
+            // voxel_mesh.frag deep_col/mid_col ile %100 uyumlu derin okyanus rengi -> 0 dikiş!
+            vec3 mid_sea = mix(vec3(0.005, 0.036, 0.046), vec3(0.014, 0.42, 0.44), day_t);
+            vec3 deep_sea = mix(vec3(0.002, 0.014, 0.032), vec3(0.005, 0.095, 0.195), day_t);
+            float shoal_mac = vnoise2(hit_xz * 0.008) * 0.65 + vnoise2(hit_xz * 0.025) * 0.35;
+            vec3 sea_body = mix(deep_sea, mid_sea, clamp(0.18 + shoal_mac * 0.14, 0.0, 1.0));
+
+            vec3 sea_col = mix(sea_body, refl_sky, clamp(fresnel * 0.84, 0.0, 0.88));
+            if (sun_dir.y > -0.04) {
+                vec3 half_v = normalize(sun_dir + view_dir);
+                float ndoth = max(dot(wn_sea, half_v), 0.0);
+                vec3 sun_c = mix(vec3(1.0, 0.92, 0.78), vec3(1.0, 0.56, 0.28), sunset_t);
+                float spec = pow(ndoth, 180.0) * 1.15 + pow(ndoth, 28.0) * 0.16;
+                sea_col += sun_c * spec * day_t * (1.0 - precip_overcast * 0.85);
+            }
+
+            // Ufka doğru atmosferik sisle gökyüzüne pürüzsüz erime
+            float base_sigma = max(scene.fog_color_density.w, 0.00018);
+            float fog_t = 1.0 - exp(-max(t_sea - 95.0, 0.0) * base_sigma * 1.15);
+            float hor_blend = smoothstep(-0.045, -0.001, rd.y);
+            vec3 sea_final = mix(sea_col, col, clamp(max(fog_t, hor_blend * 0.88), 0.0, 1.0));
+            col = sea_final;
+        }
+
         float cave_sky_t = smoothstep(4.0, 20.0, scene.planet_seed_params.w);
         if (cave_sky_t > 0.001) {
             col = mix(col, vec3(0.014, 0.017, 0.024), cave_sky_t);

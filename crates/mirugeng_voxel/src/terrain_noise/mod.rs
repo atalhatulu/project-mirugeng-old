@@ -796,11 +796,11 @@ impl IslandBlueprint {
         );
 
         let i1_ang = range(next(), -0.9, 0.8);
-        let i1_r = range(next(), 410.0, 465.0);
-        let islet1 = (i1_ang.cos() * i1_r, i1_ang.sin() * i1_r, range(next(), 44.0, 68.0));
+        let i1_r = range(next(), 375.0, 435.0);
+        let islet1 = (i1_ang.cos() * i1_r, i1_ang.sin() * i1_r, range(next(), 48.0, 72.0));
         let i2_ang = i1_ang + range(next(), 2.2, 4.1);
-        let i2_r = range(next(), 405.0, 460.0);
-        let islet2 = (i2_ang.cos() * i2_r, i2_ang.sin() * i2_r, range(next(), 38.0, 60.0));
+        let i2_r = range(next(), 370.0, 430.0);
+        let islet2 = (i2_ang.cos() * i2_r, i2_ang.sin() * i2_r, range(next(), 42.0, 64.0));
 
         let mtn_main = (
             range(next(), -95.0, 105.0),

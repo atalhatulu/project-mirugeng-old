@@ -1,14 +1,84 @@
-//! Sonsuz chunk akışı (`pump_infinite_streaming`).
+//! Sonsuz chunk akışı (`pump_infinite_streaming`) ve anlık seed yenileme (`regenerate_random_island`).
 
 use glam::Vec3;
 use mirugeng_render::DynamicChunkUpload;
 use mirugeng_voxel::{
-    sample_landscape_height_m, ChunkKey, GreedyChunkMesh, LANDSCAPE_WATER_Y_M,
+    sample_landscape_height_m, ChunkKey, EditableMicroWorld, GreedyChunkMesh,
+    InfiniteChunkStreamer, LANDSCAPE_WATER_Y_M,
 };
 
+use crate::spawn::{ensure_safe_spawn_above_world, find_scenic_spawn};
+use crate::world_gen::build_landscape_parallel;
 use crate::MirugengApp;
 
 impl MirugengApp {
+    /// `R` tuşuna basıldığında oyunu kapatmadan anlık yeni rastgele 1 km Ada üretir (~15-30 ms).
+    pub(crate) fn regenerate_random_island(&mut self) {
+        let mut z = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(self.seed.wrapping_add(1))
+            ^ self.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^= z >> 31;
+        let new_seed = 100_000_000 + (z % 900_000_000);
+
+        let t0 = std::time::Instant::now();
+        let (scenic_feet, scenic_target) = find_scenic_spawn(new_seed);
+        let mut built = build_landscape_parallel(new_seed, scenic_feet);
+        let near_chunks = std::mem::take(&mut built.near_chunks);
+        let initial_keys = std::mem::take(&mut built.initial_keys);
+        let init_len = initial_keys.len();
+
+        let world = EditableMicroWorld::new_from_chunks(new_seed, near_chunks);
+        let safe_feet = ensure_safe_spawn_above_world(&world, scenic_feet);
+
+        let mut streamer = InfiniteChunkStreamer::new(new_seed, initial_keys);
+        streamer.set_lod_quality(self.lod_quality);
+        streamer.set_forward_shift_ratio(self.forward_shift_ratio);
+
+        self.seed = new_seed;
+        self.world = world;
+        self.streamer = streamer;
+        self.covered_parents.clear();
+        self.stream_loaded = init_len;
+        self.stream_pending = 0;
+        self.stream_vis_loaded = init_len;
+        self.stream_vis_pending = 0;
+        self.stream_unseen_loaded = 0;
+        self.stream_unseen_pending = 0;
+        self.greedy_ratio =
+            built.total_naive_quads as f32 / built.total_greedy_quads.max(1) as f32;
+
+        let dir = (scenic_target - (safe_feet + Vec3::Y * 1.75)).normalize_or_zero();
+        self.player.feet_pos = safe_feet.as_dvec3();
+        self.player.yaw = dir.z.atan2(dir.x);
+        self.player.pitch = dir.y.clamp(-0.99, 0.99).asin();
+        self.player.vel_y = 0.0;
+        self.player.glide_vel = Vec3::ZERO;
+        self.player.grounded = false;
+        self.player.glide_mode = false;
+        self.frozen_cull_vp = None;
+
+        if let Some(state) = self.render.as_mut() {
+            if let Err(e) = state.pipeline.replace_world_buffers(
+                &state.ctx,
+                bytemuck::cast_slice(&built.vertices),
+                bytemuck::cast_slice(&built.indices),
+                built.chunks,
+            ) {
+                eprintln!("[Mirugeng] GPU yeni seed sifirlama hatasi: {e}");
+            }
+        }
+        self.menu_dirty = true;
+        println!(
+            "[Mirugeng] Yeni 1 km Ada hazir (SEED: {}, {:.0} ms).",
+            new_seed,
+            t0.elapsed().as_secs_f32() * 1000.0
+        );
+    }
+
     pub(crate) fn pump_infinite_streaming(&mut self) {
         if self.frozen_cull_vp.is_some() {
             self.stream_pending = 0;
