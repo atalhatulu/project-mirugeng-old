@@ -32,59 +32,40 @@ void main() {
     float lightning = scene.wind_params.w;
 
     if (v_kind == 0u) {
-        // İnce, zarif, yarı-saydam yağmur damlası çizgisi (kaba beyaz çubuk yerine doğal su izi!)
-        float edge_x = 1.0 - abs(v_uv.x * 2.0 - 1.0);
-        float edge_y = sin(v_uv.y * 3.14159265);
-        float layer_mul = v_tint.x;
-        float a = pow(edge_x, 2.2) * pow(edge_y, 1.35) * v_alpha * (0.24 * layer_mul);
+        // Keskin dikey mikro-voksel yağmur bloğu (1x5 prizma, üst-sol ışık pahı + hafif saydamlık)
+        float bevel = mix(0.76, 1.12, smoothstep(0.0, 1.0, (1.0 - v_uv.x) * 0.55 + v_uv.y * 0.45));
+        float border = step(0.10, min(min(v_uv.x, 1.0 - v_uv.x), min(v_uv.y, 1.0 - v_uv.y)));
+        float a = v_alpha * (0.48 * v_tint.x);
         if (a <= 0.004) {
             discard;
         }
-        vec3 col = mix(vec3(0.03, 0.05, 0.09), vec3(0.46, 0.58, 0.70), day_t);
-        col = mix(col, vec3(0.68, 0.56, 0.48), sunset_t * 0.40);
+        vec3 col = mix(vec3(0.05, 0.08, 0.14), vec3(0.56, 0.68, 0.80), day_t) * bevel * mix(0.86, 1.0, border);
+        col = mix(col, vec3(0.72, 0.62, 0.56), sunset_t * 0.32);
         col += vec3(0.55, 0.72, 1.0) * lightning * 0.85;
         out_color = vec4(col, a);
     } else if (v_kind == 1u) {
-        // Hafif 6-köşeli kristal dokulu, yumuşak haleli kar tanesi
-        vec2 d = v_uv * 2.0 - 1.0;
-        float r2 = dot(d, d);
-        if (r2 > 1.0) {
-            discard;
-        }
-        float r = sqrt(r2);
-        float ang = atan(d.y, d.x) + v_tint.w;
-        float crystal = 0.78 + 0.22 * cos(6.0 * ang);
-        float soft = pow(clamp(1.0 - r / crystal, 0.0, 1.0), 1.55);
-        float core = exp(-r2 * 6.0) * 0.35;
-        float a = clamp(soft + core, 0.0, 1.0) * v_alpha * (0.76 * v_tint.x);
-        vec3 col = mix(vec3(0.07, 0.10, 0.18), vec3(0.86, 0.92, 0.99), day_t);
-        col = mix(col, vec3(0.95, 0.78, 0.68), sunset_t * 0.30);
+        // Keskin 3B gölgeli mikro-voksel kar küpü (yuvarlak bulanıklık yok, 6.25 cm sanat dili!)
+        float shade = mix(0.78, 1.06, (1.0 - v_uv.x) * 0.45 + v_uv.y * 0.55);
+        float edge = step(0.12, min(min(v_uv.x, 1.0 - v_uv.x), min(v_uv.y, 1.0 - v_uv.y)));
+        float a = v_alpha * (0.88 * v_tint.x);
+        vec3 col = mix(vec3(0.10, 0.14, 0.22), vec3(0.90, 0.95, 1.00), day_t) * shade * mix(0.88, 1.0, edge);
+        col = mix(col, vec3(0.96, 0.82, 0.74), sunset_t * 0.25);
         col += vec3(0.45, 0.62, 0.95) * lightning * 0.45;
         out_color = vec4(col, a);
     } else if (v_kind == 2u) {
-        // Polen / toz / buz zerresi (yumuşak ışık zerresi, HDR bloom eşiğini aşmaz)
-        vec2 d = v_uv * 2.0 - 1.0;
-        float r2 = dot(d, d);
-        if (r2 > 1.0) {
-            discard;
-        }
-        float soft = pow(1.0 - r2, 2.2);
-        float a = soft * v_alpha * 0.56;
-        vec3 sun_warm = mix(vec3(0.04, 0.06, 0.12), mix(vec3(1.0, 0.94, 0.78), vec3(1.10, 0.64, 0.36), sunset_t), day_t);
-        vec3 col = v_tint.rgb * sun_warm * (0.75 + 0.35 * v_tint.a);
-        out_color = vec4(min(col, vec3(0.75)), a);
+        // Keskin mikro-voksel kırağı / savrulan kar tozu küpü (3B yüz tonlamalı kare blok)
+        float shade = mix(0.76, 1.08, (1.0 - v_uv.x) * 0.45 + v_uv.y * 0.55);
+        float a = v_alpha * 0.72;
+        vec3 sun_cool = mix(vec3(0.08, 0.12, 0.20), mix(vec3(0.92, 0.97, 1.04), vec3(1.04, 0.74, 0.54), sunset_t), day_t);
+        vec3 col = v_tint.rgb * sun_cool * shade * (0.82 + 0.28 * v_tint.a);
+        out_color = vec4(min(col, vec3(0.85)), a);
     } else {
-        // Rüzgarda süzülen düşen yaprak (eliptik yaprak silüeti, HDR uyumlu)
-        vec2 d = v_uv * 2.0 - 1.0;
-        float shape = d.x * d.x + pow(abs(d.y) + abs(d.x) * 0.25, 2.0);
-        if (shape > 0.92) {
-            discard;
-        }
-        float edge = smoothstep(0.92, 0.55, shape);
-        float vein = 0.88 + 0.12 * smoothstep(0.18, 0.0, abs(d.y));
-        float a = edge * v_alpha * 0.68;
-        vec3 light_mul = mix(vec3(0.04, 0.06, 0.11), mix(vec3(0.95, 0.90, 0.78), vec3(1.05, 0.65, 0.38), sunset_t), day_t);
-        vec3 col = v_tint.rgb * light_mul * vein;
-        out_color = vec4(min(col, vec3(0.65)), a);
+        // Rüzgarla savrulan keskin mikro-voksel dal / ladin iğne parçası (dikdörtgen 3B blok)
+        float shade = mix(0.70, 1.12, (1.0 - v_uv.x) * 0.40 + v_uv.y * 0.60);
+        float edge = step(0.10, min(min(v_uv.x, 1.0 - v_uv.x), min(v_uv.y, 1.0 - v_uv.y)));
+        float a = v_alpha * 0.90;
+        vec3 light_mul = mix(vec3(0.06, 0.09, 0.15), mix(vec3(0.92, 0.96, 1.02), vec3(1.02, 0.72, 0.50), sunset_t), day_t);
+        vec3 col = v_tint.rgb * light_mul * shade * mix(0.82, 1.0, edge);
+        out_color = vec4(min(col, vec3(0.75)), a);
     }
 }

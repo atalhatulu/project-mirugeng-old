@@ -374,10 +374,11 @@ impl MirugengApp {
                 );
                 let alpine = ((eye.y - 120.0) / 8.0).clamp(0.0, 1.0);
                 let precip = self.weather.rain_intensity.max(self.weather.snow_intensity);
-                let dens = (if cold { 0.4f32 } else { 0.0 }).max(0.34 * alpine)
+                let dens = (if cold { 0.42f32 } else { 0.34f32 }).max(0.38 * alpine)
                     * (1.0 - precip).clamp(0.0, 1.0);
+                let twig_ratio = 0.30 * (1.0 - alpine);
                 if dens > 0.0 {
-                    [dens, 0.0, 0.0, 1.0]
+                    [dens, twig_ratio, 0.0, 1.0]
                 } else {
                     self.weather.ambient_params()
                 }

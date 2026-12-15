@@ -684,17 +684,19 @@ void main() {
         return;
     }
 
-    // 1. Ekran ortasında sade, temiz artı nişangah (Minecraft tarzı ince `+`)
+    // 1. Ekran ortasında modern, keskin konturlu nişangah (merkez nokta + boşluklu 4 kol, karda ve ormanda net okunur)
     ivec2 center = img_size / 2;
     ivec2 d = abs(pixel - center);
-    bool on_plus = (d.x <= 7 && d.y == 0) || (d.y <= 7 && d.x == 0);
-    if (on_plus) {
-        out_color = vec4(1.0, 1.0, 1.0, 0.90);
+    bool ch_dot = (d.x <= 1 && d.y <= 1);
+    bool ch_arm = ((d.x >= 5 && d.x <= 11) && d.y == 0) || ((d.y >= 5 && d.y <= 11) && d.x == 0);
+    if (ch_dot || ch_arm) {
+        out_color = vec4(0.96, 0.98, 1.00, 0.94);
         return;
     }
-    ivec2 ds = abs((pixel - ivec2(1, 1)) - center);
-    if ((ds.x <= 7 && ds.y == 0) || (ds.y <= 7 && ds.x == 0)) {
-        out_color = vec4(0.0, 0.0, 0.0, 0.45);
+    bool ch_dot_out = (d.x <= 2 && d.y <= 2);
+    bool ch_arm_out = ((d.x >= 4 && d.x <= 12) && d.y <= 1) || ((d.y >= 4 && d.y <= 12) && d.x <= 1);
+    if (ch_dot_out || ch_arm_out) {
+        out_color = vec4(0.02, 0.03, 0.05, 0.62);
         return;
     }
 

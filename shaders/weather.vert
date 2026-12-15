@@ -108,9 +108,10 @@ void main() {
             float flutter_y = sin(t * 2.4 + r4 * 18.0) * 0.14;
             vel = vec3(wind.x * 0.85 + flutter_x, -0.52 - r3 * 0.35 + flutter_y, wind.y * 0.85 + flutter_z);
             v_kind = 3u;
-            vec3 leaf_green = vec3(0.14, 0.28, 0.06);
-            vec3 leaf_autumn = vec3(0.36, 0.16, 0.04);
-            v_tint = vec4(mix(leaf_green, leaf_autumn, smoothstep(0.30, 0.90, r3)), r4);
+            // Soğuk Kuzey ladin iğnesi ve ince dal parçaları (sıcak sonbahar yerine serin orman paleti)
+            vec3 pine_needle = vec3(0.12, 0.24, 0.18);
+            vec3 twig_bark = vec3(0.22, 0.19, 0.17);
+            v_tint = vec4(mix(pine_needle, twig_bark, step(0.55, r3)), r4);
         } else {
             float drift_x = sin(t * (0.7 + r3 * 0.6) + r0 * 19.0) * 0.32;
             float drift_z = cos(t * (0.65 + r2 * 0.5) + r1 * 19.0) * 0.32;
@@ -167,27 +168,42 @@ void main() {
     if (kind == 0u) {
         float vel_len = length(vel);
         up_axis = (vel_len > 0.0001) ? (-vel / vel_len) : vec3(0.0, 1.0, 0.0);
-        half_w = far_layer ? (0.0072 + r4 * 0.0025) : (0.0040 + r4 * 0.0018);
-        half_h = far_layer ? (0.52 + r3 * 0.28) : (0.32 + r3 * 0.20);
+        // Keskin mikro-voksel yağmur çubuğu (yaklaşık 1.6×14 cm dikdörtgen voksel damlası)
+        half_w = far_layer ? (0.011 + r4 * 0.004) : (0.008 + r4 * 0.003);
+        half_h = far_layer ? (0.14 + r3 * 0.08) : (0.09 + r3 * 0.06);
     } else if (kind == 1u) {
-        up_axis = normalize(cross(view_dir, right_axis));
-        float sz = far_layer ? (0.036 + r3 * 0.030) : (0.020 + r3 * 0.022);
-        half_w = sz;
-        half_h = sz;
-    } else if (is_leaf) {
-        // Yapraklarda zamanla savrulan açı (tumble)
-        float ang = t * (1.8 + r3 * 1.4) + r0 * 6.28;
+        // Hafif dönen mikro-voksel kar küpü (3.125..6.25 cm)
+        float ang = t * (0.9 + r3 * 1.1) + r0 * 6.28;
         float ca = cos(ang), sa = sin(ang);
         vec3 base_up = normalize(cross(view_dir, right_axis));
         vec3 r_rot = right_axis * ca + base_up * sa;
         vec3 u_rot = -right_axis * sa + base_up * ca;
         right_axis = r_rot;
         up_axis = u_rot;
-        half_w = 0.042 + r3 * 0.022;
-        half_h = 0.022 + r2 * 0.012;
+        float sz = far_layer ? (0.026 + r3 * 0.018) : (0.018 + r3 * 0.014);
+        half_w = sz;
+        half_h = sz;
+    } else if (is_leaf) {
+        // Savrulan ince mikro-voksel dal / ladin iğnesi (1×2.5 dikdörtgen blok)
+        float ang = t * (2.0 + r3 * 1.6) + r0 * 6.28;
+        float ca = cos(ang), sa = sin(ang);
+        vec3 base_up = normalize(cross(view_dir, right_axis));
+        vec3 r_rot = right_axis * ca + base_up * sa;
+        vec3 u_rot = -right_axis * sa + base_up * ca;
+        right_axis = r_rot;
+        up_axis = u_rot;
+        half_w = 0.036 + r3 * 0.020;
+        half_h = 0.014 + r2 * 0.008;
     } else {
-        up_axis = normalize(cross(view_dir, right_axis));
-        float sz = 0.014 + r3 * 0.016;
+        // Dönen mikro-voksel kırağı / kar tozu küpü (2.5..4.5 cm)
+        float ang = t * (0.7 + r4 * 0.9) + r1 * 6.28;
+        float ca = cos(ang), sa = sin(ang);
+        vec3 base_up = normalize(cross(view_dir, right_axis));
+        vec3 r_rot = right_axis * ca + base_up * sa;
+        vec3 u_rot = -right_axis * sa + base_up * ca;
+        right_axis = r_rot;
+        up_axis = u_rot;
+        float sz = 0.015 + r3 * 0.012;
         half_w = sz;
         half_h = sz;
     }
