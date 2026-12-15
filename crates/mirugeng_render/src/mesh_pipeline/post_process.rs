@@ -373,9 +373,9 @@ impl PostProcessResources {
                 self.linear_sampler,
                 vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
             ),
-            // sets[7]: GTAO tam çözünürlük harmanlama (gtao_raw + depth_tex -> color_target)
+            // sets[7]: GTAO tam çözünürlük harmanlama (gtao_blur + depth_tex -> color_target)
             (
-                self.gtao_raw.view,
+                self.gtao_blur.view,
                 depth_view,
                 depth_sampler,
                 vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
@@ -1025,50 +1025,7 @@ impl PostProcessResources {
                 &push_h,
             );
 
-            // 2) gtao_blur -> READ, gtao_raw -> WRITE (Bilateral V-blur, mode 6)
-            let b2 = [
-                vk::ImageMemoryBarrier2::default()
-                    .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-                    .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
-                    .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
-                    .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
-                    .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                    .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-                    .image(self.gtao_blur.image)
-                    .subresource_range(color_sub),
-                vk::ImageMemoryBarrier2::default()
-                    .src_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
-                    .src_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
-                    .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-                    .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
-                    .old_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-                    .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                    .image(self.gtao_raw.image)
-                    .subresource_range(color_sub),
-            ];
-            ctx.device.cmd_pipeline_barrier2(
-                cmd,
-                &vk::DependencyInfo::default().image_memory_barriers(&b2),
-            );
-            let push_v = PostPushConstants {
-                params: [6.0, 0.0, 0.0, 0.0],
-                texel_fxaa: [inv_w, inv_h, 0.0, 0.0],
-                underwater: [0.0; 4],
-                sun_screen: [0.0; 4],
-            };
-            self.draw_fullscreen_pass(
-                ctx,
-                cmd,
-                self.gtao_raw.view,
-                g_ext,
-                half_vp,
-                half_sc,
-                self.gtao_blur_pipeline,
-                self.sets[6],
-                &push_v,
-            );
-
-            // 3) gtao_raw -> READ, tam çözünürlük HDR color_target üzerine çarpımsal uygula (mode 7)
+            // 2) gtao_blur -> READ, tam çözünürlük HDR color_target üzerine çarpımsal uygula (tek bilateral geçiş!)
             let b3 = vk::ImageMemoryBarrier2::default()
                 .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
                 .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
@@ -1076,7 +1033,7 @@ impl PostProcessResources {
                 .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
                 .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
                 .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-                .image(self.gtao_raw.image)
+                .image(self.gtao_blur.image)
                 .subresource_range(color_sub);
             ctx.device.cmd_pipeline_barrier2(
                 cmd,
@@ -1206,50 +1163,7 @@ impl PostProcessResources {
                 &push_march,
             );
 
-            // 2) gtao_raw -> READ, gtao_blur -> WRITE (5-örnekli yumuşatma, mode 9, sets[5])
-            let b2 = [
-                vk::ImageMemoryBarrier2::default()
-                    .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-                    .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
-                    .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
-                    .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
-                    .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                    .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-                    .image(self.gtao_raw.image)
-                    .subresource_range(color_sub),
-                vk::ImageMemoryBarrier2::default()
-                    .src_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
-                    .src_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
-                    .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-                    .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
-                    .old_layout(vk::ImageLayout::UNDEFINED)
-                    .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                    .image(self.gtao_blur.image)
-                    .subresource_range(color_sub),
-            ];
-            ctx.device.cmd_pipeline_barrier2(
-                cmd,
-                &vk::DependencyInfo::default().image_memory_barriers(&b2),
-            );
-            let push_smooth = PostPushConstants {
-                params: [9.0, sunset_t, 0.0, 0.0],
-                texel_fxaa: [inv_w, inv_h, 0.0, 0.0],
-                underwater: [0.0; 4],
-                sun_screen,
-            };
-            self.draw_fullscreen_pass(
-                ctx,
-                cmd,
-                self.gtao_blur.view,
-                g_ext,
-                half_vp,
-                half_sc,
-                self.gtao_blur_pipeline,
-                self.sets[5],
-                &push_smooth,
-            );
-
-            // 3) gtao_blur -> READ, tam çözünürlük HDR color_target üzerine toplamalı ekle (mode 10, sets[6])
+            // 2) gtao_raw -> READ, tam çözünürlük HDR color_target üzerine 4-örnekli yumuşatarak toplamalı ekle (mode 10, sets[5])
             let b3 = vk::ImageMemoryBarrier2::default()
                 .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
                 .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
@@ -1257,7 +1171,7 @@ impl PostProcessResources {
                 .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
                 .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
                 .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-                .image(self.gtao_blur.image)
+                .image(self.gtao_raw.image)
                 .subresource_range(color_sub);
             ctx.device.cmd_pipeline_barrier2(
                 cmd,
@@ -1294,7 +1208,7 @@ impl PostProcessResources {
                 vk::PipelineBindPoint::GRAPHICS,
                 self.pipeline_layout,
                 0,
-                &[self.sets[6]],
+                &[self.sets[5]],
                 &[],
             );
             ctx.device.cmd_push_constants(

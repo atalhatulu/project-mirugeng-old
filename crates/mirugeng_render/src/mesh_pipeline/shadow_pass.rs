@@ -167,6 +167,8 @@ impl VoxelMeshPipeline {
                                 || sp == SPECIES_BUTTERFLY
                                 || sp == SPECIES_LILYPAD
                                 || sp == SPECIES_TULIP_CLUSTER
+                                || sp == crate::flora::SPECIES_PROP_CACTUS_BASE + 2
+                                || sp == crate::flora::SPECIES_PROP_CACTUS_BASE + 3
                                 || (crate::flora::SPECIES_PROP_MUSHROOM_BASE
                                     ..crate::flora::SPECIES_PROP_LOG_BASE)
                                     .contains(&sp)

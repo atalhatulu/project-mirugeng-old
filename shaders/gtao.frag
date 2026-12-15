@@ -52,37 +52,18 @@ void main() {
     vec3 P = pos_rel_from_depth(v_uv, depth);
     float view_dist = length(P);
 
-    // 150 m ötesinde temas gölgesini tamamen söndür (uzak dağ siluetlerinde koyu hale olmasın)
-    if (view_dist > 150.0) {
+    // 78 m ötesinde temas gölgesini tamamen söndür (GPU bant genişliğinden büyük tasarruf + uzak dağlarda 0 hale)
+    if (view_dist > 78.0) {
         out_ao_dist = vec4(1.0, min(view_dist, 60000.0), 0.0, 1.0);
         return;
     }
 
     vec3 V = -P / max(view_dist, 1e-4);
 
-    // Tam çözünürlük komşu derinliklerinden kenar-korumalı yüzey normali çıkarımı
+    // Donanım türeviyle sıfır-örnekli hızlı yüzey normali (4 depth_tex + 4 inv_view_proj tasarrufu!)
     vec2 full_res = max(scene.screen_hud_params.xy, vec2(1.0));
     vec2 px = 1.0 / full_res;
-
-    float d_l = texture(depth_tex, clamp(v_uv - vec2(px.x, 0.0), vec2(0.001), vec2(0.999))).r;
-    float d_r = texture(depth_tex, clamp(v_uv + vec2(px.x, 0.0), vec2(0.001), vec2(0.999))).r;
-    float d_u = texture(depth_tex, clamp(v_uv - vec2(0.0, px.y), vec2(0.001), vec2(0.999))).r;
-    float d_d = texture(depth_tex, clamp(v_uv + vec2(0.0, px.y), vec2(0.001), vec2(0.999))).r;
-
-    vec3 P_l = pos_rel_from_depth(v_uv - vec2(px.x, 0.0), d_l);
-    vec3 P_r = pos_rel_from_depth(v_uv + vec2(px.x, 0.0), d_r);
-    vec3 P_u = pos_rel_from_depth(v_uv - vec2(0.0, px.y), d_u);
-    vec3 P_d = pos_rel_from_depth(v_uv + vec2(0.0, px.y), d_d);
-
-    vec3 dx_l = P - P_l;
-    vec3 dx_r = P_r - P;
-    vec3 dPdx = (dot(dx_l, dx_l) < dot(dx_r, dx_r)) ? dx_l : dx_r;
-
-    vec3 dy_u = P - P_u;
-    vec3 dy_d = P_d - P;
-    vec3 dPdy = (dot(dy_u, dy_u) < dot(dy_d, dy_d)) ? dy_u : dy_d;
-
-    vec3 N = cross(dPdx, dPdy);
+    vec3 N = cross(dFdx(P), dFdy(P));
     float n_len = length(N);
     if (n_len < 1e-6) {
         out_ao_dist = vec4(1.0, min(view_dist, 60000.0), 0.0, 1.0);
@@ -121,7 +102,7 @@ void main() {
 
     float visibility = 0.0;
     const int SLICES = 2;
-    const int STEPS = 3;
+    const int STEPS = 2;
 
     for (int s = 0; s < SLICES; ++s) {
         float phi = (float(s) + noise_a) * (PI / float(SLICES));
@@ -192,10 +173,10 @@ void main() {
     }
 
     float ao = clamp(visibility / float(SLICES), 0.0, 1.0);
-    // Belirgin temas gölgesi eğrisi + genişletilmiş mesafe sönümü (ağaç dipleri ve teras köşelerini netleştirir)
+    // Belirgin temas gölgesi eğrisi + hızlı 78 m sönümü
     ao = pow(ao, 1.42);
-    float dist_fade = 1.0 - smoothstep(82.0, 148.0, view_dist);
-    ao = mix(1.0, mix(0.30, 1.0, ao), dist_fade);
+    float dist_fade = 1.0 - smoothstep(48.0, 76.0, view_dist);
+    ao = mix(1.0, mix(0.32, 1.0, ao), dist_fade);
 
     out_ao_dist = vec4(ao, min(view_dist, 60000.0), 0.0, 1.0);
 }

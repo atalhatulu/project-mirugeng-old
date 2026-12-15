@@ -160,18 +160,18 @@
             }
 
 #if WATER_PASS == 1
-            // Ekran-uzayı su yansıması (SSR): karşıdaki karlı dağ zirveleri, ladin ormanı ve kıyı kayaları suya yansır!
-            if (cam_pos.y > v_world_pos.y - 0.1 && dist < 420.0 && fresnel > 0.035) {
+            // Ekran-uzayı su yansıması (SSR): hızlı 10+2 adımlı ışın yürüyüşü (RX 5500 XT dostu)
+            if (cam_pos.y > v_world_pos.y - 0.1 && dist < 280.0 && fresnel > 0.045) {
                 vec3 wn_ssr = normalize(vec3(wn.x * 0.42, max(wn.y, 0.85), wn.z * 0.42));
                 vec3 r_ssr = reflect(-view_dir, wn_ssr);
                 if (r_ssr.y > -0.06) {
                     float ssr_jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
                     vec3 p_start = v_rel_pos + vec3(0.0, 0.08, 0.0);
                     float t_prev = 0.0;
-                    float t_cur = 0.45 * (0.4 + 0.6 * ssr_jit);
+                    float t_cur = 0.65 * (0.4 + 0.6 * ssr_jit);
                     bool ssr_hit = false;
                     vec2 hit_uv = vec2(0.0);
-                    for (int si = 0; si < 16; ++si) {
+                    for (int si = 0; si < 10; ++si) {
                         vec3 p_s = p_start + r_ssr * t_cur;
                         vec4 clip_r = scene.view_proj * vec4(p_s, 1.0);
                         if (clip_r.w <= 0.05) {
@@ -195,7 +195,7 @@
                                 float lo = t_prev;
                                 float hi = t_cur;
                                 hit_uv = suv;
-                                for (int bi = 0; bi < 3; ++bi) {
+                                for (int bi = 0; bi < 2; ++bi) {
                                     float mid = 0.5 * (lo + hi);
                                     vec4 cm = scene.view_proj * vec4(p_start + r_ssr * mid, 1.0);
                                     vec2 muv = (cm.xy / max(cm.w, 1e-4)) * 0.5 + 0.5;
@@ -213,13 +213,13 @@
                             }
                         }
                         t_prev = t_cur;
-                        t_cur += 0.65 * pow(1.36, float(si));
+                        t_cur += 1.05 * pow(1.52, float(si));
                     }
                     if (ssr_hit) {
                         vec3 ssr_col = max(texture(scene_color_tex, hit_uv).rgb, vec3(0.0));
                         float edge_x = smoothstep(0.0, 0.08, min(hit_uv.x, 1.0 - hit_uv.x));
                         float edge_y = smoothstep(0.0, 0.14, min(hit_uv.y, 1.0 - hit_uv.y));
-                        float dist_f = 1.0 - smoothstep(260.0, 420.0, dist);
+                        float dist_f = 1.0 - smoothstep(180.0, 280.0, dist);
                         float ssr_w = edge_x * edge_y * dist_f * 0.88;
                         refl_col = mix(refl_col, ssr_col, ssr_w);
                     }

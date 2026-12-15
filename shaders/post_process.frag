@@ -248,12 +248,12 @@ void main() {
             return;
         }
         bool has_clouds = (pc.params.w > 0.5);
-        vec2 delta = (sun_uv - v_uv) * (0.88 / 28.0);
+        vec2 delta = (sun_uv - v_uv) * (0.88 / 14.0);
         float jitter = ign_dither(gl_FragCoord.xy);
         vec2 cur = v_uv + delta * jitter;
         float decay = 1.0;
         float accum = 0.0;
-        for (int i = 0; i < 28; ++i) {
+        for (int i = 0; i < 14; ++i) {
             if (cur.x <= 0.001 || cur.x >= 0.999 || cur.y <= 0.001 || cur.y >= 0.999) {
                 break;
             }
@@ -264,32 +264,26 @@ void main() {
                 open_sky *= (1.0 - cloud_a * 0.78);
             }
             accum += open_sky * decay;
-            decay *= 0.935;
+            decay *= 0.88;
             cur += delta;
         }
         float d0 = texture(aux_tex, v_uv).r;
         float fg_boost = (d0 >= 0.9999995) ? 0.52 : 1.0;
         float radial = exp(-sd * 1.48) * smoothstep(1.38, 0.02, sd);
-        float shaft = clamp((accum / 12.0) * radial * fg_boost, 0.0, 1.5);
+        float shaft = clamp((accum / 6.5) * radial * fg_boost, 0.0, 1.5);
         out_color = vec4(shaft, 0.0, 0.0, 1.0);
         return;
     }
 
-    if (mode == 9) {
-        // Yarım çözünürlüklü 5-örnekli huzme yumuşatma (IGN titreşimini ipeksi eritir -> gtao_blur)
-        vec2 off = ts * 1.25;
-        float s = texture(src_tex, v_uv).r * 0.36;
-        s += texture(src_tex, clamp(v_uv + vec2(-off.x, -off.y), vec2(0.001), vec2(0.999))).r * 0.16;
-        s += texture(src_tex, clamp(v_uv + vec2( off.x, -off.y), vec2(0.001), vec2(0.999))).r * 0.16;
-        s += texture(src_tex, clamp(v_uv + vec2(-off.x,  off.y), vec2(0.001), vec2(0.999))).r * 0.16;
-        s += texture(src_tex, clamp(v_uv + vec2( off.x,  off.y), vec2(0.001), vec2(0.999))).r * 0.16;
-        out_color = vec4(s, 0.0, 0.0, 1.0);
-        return;
-    }
-
     if (mode == 10) {
-        // Tam çözünürlüklü toplamalı (additive) soğuk Alp güneş huzmeleri (HDR color_target += shaft_rgb)
-        float shaft = texture(src_tex, v_uv).r;
+        // Tam çözünürlüklü 4-örnekli yumuşatılmış + toplamalı soğuk Alp güneş huzmeleri (ek blur geçişi olmadan!)
+        vec2 off = ts * 1.15;
+        float shaft = 0.25 * (
+            texture(src_tex, clamp(v_uv + vec2(-off.x, -off.y), vec2(0.001), vec2(0.999))).r
+          + texture(src_tex, clamp(v_uv + vec2( off.x, -off.y), vec2(0.001), vec2(0.999))).r
+          + texture(src_tex, clamp(v_uv + vec2(-off.x,  off.y), vec2(0.001), vec2(0.999))).r
+          + texture(src_tex, clamp(v_uv + vec2( off.x,  off.y), vec2(0.001), vec2(0.999))).r
+        );
         if (shaft < 0.0015) {
             discard;
         }
@@ -298,13 +292,12 @@ void main() {
         float day_t = pc.sun_screen.w;
         vec3 shaft_col = mix(vec3(0.84, 0.93, 1.05), vec3(1.12, 0.78, 0.56), sunset_t);
         float strength = (0.30 + 0.28 * sunset_t) * sun_vis * day_t;
-        // Premultiplied pipeline (ONE, ONE_MINUS_SRC_ALPHA) + alpha=0 -> saf toplamalı HDR ışık!
         out_color = vec4(shaft_col * (shaft * strength), 0.0);
         return;
     }
 
     if (mode == 5 || mode == 6) {
-        // GTAO ayrılabilir kenar-korumalı (bilateral) Gauss bulanıklaştırma (mode 5 = H, mode 6 = V)
+        // GTAO tek-geçişli 5-örnekli 2B çapraz kenar-korumalı (bilateral) filtre (2 geçiş yerine 1 geçiş!)
         vec2 c0 = texture(src_tex, v_uv).rg;
         float ao0 = c0.r;
         float d0 = c0.g;
@@ -312,19 +305,18 @@ void main() {
             out_color = vec4(1.0, d0, 0.0, 1.0);
             return;
         }
-        vec2 axis = (mode == 5) ? vec2(ts.x, 0.0) : vec2(0.0, ts.y);
-        const float W[3] = float[3](0.28, 0.22, 0.14);
-        float sum = ao0 * W[0];
-        float w_sum = W[0];
-        float depth_tol = 0.045 * d0 + 0.08;
-        for (int i = 1; i <= 2; ++i) {
-            vec2 off = axis * float(i);
-            vec2 cn = texture(src_tex, clamp(v_uv - off, vec2(0.001), vec2(0.999))).rg;
-            vec2 cp = texture(src_tex, clamp(v_uv + off, vec2(0.001), vec2(0.999))).rg;
-            float wn = (cn.g < 50000.0) ? W[i] * exp(-abs(cn.g - d0) / depth_tol) : 0.0;
-            float wp = (cp.g < 50000.0) ? W[i] * exp(-abs(cp.g - d0) / depth_tol) : 0.0;
-            sum += cn.r * wn + cp.r * wp;
-            w_sum += wn + wp;
+        float sum = ao0 * 0.36;
+        float w_sum = 0.36;
+        float depth_tol = 0.05 * d0 + 0.09;
+        vec2 offs[4] = vec2[4](
+            vec2(-ts.x * 1.25, 0.0), vec2(ts.x * 1.25, 0.0),
+            vec2(0.0, -ts.y * 1.25), vec2(0.0, ts.y * 1.25)
+        );
+        for (int i = 0; i < 4; ++i) {
+            vec2 cn = texture(src_tex, clamp(v_uv + offs[i], vec2(0.001), vec2(0.999))).rg;
+            float wn = (cn.g < 50000.0) ? 0.16 * exp(-abs(cn.g - d0) / depth_tol) : 0.0;
+            sum += cn.r * wn;
+            w_sum += wn;
         }
         out_color = vec4(sum / max(w_sum, 1e-4), d0, 0.0, 1.0);
         return;
