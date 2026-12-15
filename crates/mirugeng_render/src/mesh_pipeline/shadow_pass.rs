@@ -6,9 +6,9 @@ use glam::DVec3;
 
 use crate::context::VulkanContext;
 use crate::flora::{
-    FLORA_SPECIES_COUNT, SPECIES_BIRD, SPECIES_BUSH, SPECIES_BUTTERFLY, SPECIES_CACTUS,
-    SPECIES_FIREFLY, SPECIES_FISH, SPECIES_JUNGLE, SPECIES_LILYPAD, SPECIES_PROP_BASE,
-    SPECIES_TREE_BASE, SPECIES_TULIP_CLUSTER, SPECIES_VM_BASE, TREE_LOD_COUNT,
+    FLORA_SPECIES_COUNT, SPECIES_BIRD, SPECIES_BUTTERFLY, SPECIES_FIREFLY, SPECIES_FISH,
+    SPECIES_LILYPAD, SPECIES_PROP_BASE, SPECIES_TREE_BASE, SPECIES_TULIP_CLUSTER,
+    SPECIES_VM_BASE, TREE_LOD_COUNT,
 };
 
 use super::{MeshPushConstants, VoxelMeshPipeline, SHADOW_MAP_RES};
@@ -160,15 +160,16 @@ impl VoxelMeshPipeline {
                             vk::IndexType::UINT32,
                         );
                         let rel_anc = self.flora_anchor - cam_pos;
-                        for sp in SPECIES_BUSH..FLORA_SPECIES_COUNT {
-                            if sp == SPECIES_JUNGLE
-                                || sp == SPECIES_CACTUS
-                                || sp == SPECIES_BIRD
+                        for sp in SPECIES_TREE_BASE..FLORA_SPECIES_COUNT {
+                            if sp == SPECIES_BIRD
                                 || sp == SPECIES_FISH
                                 || sp == SPECIES_FIREFLY
                                 || sp == SPECIES_BUTTERFLY
                                 || sp == SPECIES_LILYPAD
                                 || sp == SPECIES_TULIP_CLUSTER
+                                || (crate::flora::SPECIES_PROP_MUSHROOM_BASE
+                                    ..crate::flora::SPECIES_PROP_LOG_BASE)
+                                    .contains(&sp)
                                 || sp >= SPECIES_VM_BASE
                             {
                                 continue;

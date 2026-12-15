@@ -641,8 +641,8 @@ impl VoxelMeshPipeline {
                             crate::flora::SPECIES_GRASS
                             | crate::flora::SPECIES_PINE
                             | crate::flora::SPECIES_BOULDER
-                            | crate::flora::SPECIES_FLOWER => 58.0,
-                            crate::flora::SPECIES_BUSH | crate::flora::SPECIES_OAK => 78.0,
+                            | crate::flora::SPECIES_FLOWER => 40.0,
+                            crate::flora::SPECIES_BUSH | crate::flora::SPECIES_OAK => 58.0,
                             s if (crate::flora::SPECIES_PROP_MUSHROOM_BASE
                                 ..crate::flora::SPECIES_PROP_LOG_BASE)
                                 .contains(&s) =>

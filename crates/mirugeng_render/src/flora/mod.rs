@@ -277,135 +277,203 @@ impl VoxelPropGrid {
         base_v: u32,
         vox_m: f32,
     ) {
-        const FACES: [([i32; 3], [f32; 3], [[f32; 3]; 4]); 6] = [
-            // +X
-            (
-                [1, 0, 0],
-                [1.0, 0.0, 0.0],
-                [
-                    [1.0, 0.0, 1.0],
-                    [1.0, 0.0, 0.0],
-                    [1.0, 1.0, 0.0],
-                    [1.0, 1.0, 1.0],
-                ],
-            ),
-            // -X
-            (
-                [-1, 0, 0],
-                [-1.0, 0.0, 0.0],
-                [
-                    [0.0, 0.0, 0.0],
-                    [0.0, 0.0, 1.0],
-                    [0.0, 1.0, 1.0],
-                    [0.0, 1.0, 0.0],
-                ],
-            ),
-            // +Y
-            (
-                [0, 1, 0],
-                [0.0, 1.0, 0.0],
-                [
-                    [0.0, 1.0, 1.0],
-                    [1.0, 1.0, 1.0],
-                    [1.0, 1.0, 0.0],
-                    [0.0, 1.0, 0.0],
-                ],
-            ),
-            // -Y
-            (
-                [0, -1, 0],
-                [0.0, -1.0, 0.0],
-                [
-                    [0.0, 0.0, 0.0],
-                    [1.0, 0.0, 0.0],
-                    [1.0, 0.0, 1.0],
-                    [0.0, 0.0, 1.0],
-                ],
-            ),
-            // +Z
-            (
-                [0, 0, 1],
-                [0.0, 0.0, 1.0],
-                [
-                    [0.0, 0.0, 1.0],
-                    [1.0, 0.0, 1.0],
-                    [1.0, 1.0, 1.0],
-                    [0.0, 1.0, 1.0],
-                ],
-            ),
-            // -Z
-            (
-                [0, 0, -1],
-                [0.0, 0.0, -1.0],
-                [
-                    [1.0, 0.0, 0.0],
-                    [0.0, 0.0, 0.0],
-                    [0.0, 1.0, 0.0],
-                    [1.0, 1.0, 0.0],
-                ],
-            ),
-        ];
-
-        // Deterministik köşe/yüz sırası
-        let mut keys: Vec<(i32, i32, i32)> = self.cells.keys().copied().collect();
-        keys.sort_unstable();
-        let mut min_y = i32::MAX;
-        let mut max_y = i32::MIN;
-        for &(_, y, _) in &keys {
+        if self.cells.is_empty() {
+            return;
+        }
+        let (mut min_x, mut max_x) = (i32::MAX, i32::MIN);
+        let (mut min_y, mut max_y) = (i32::MAX, i32::MIN);
+        let (mut min_z, mut max_z) = (i32::MAX, i32::MIN);
+        for &(x, y, z) in self.cells.keys() {
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
             min_y = min_y.min(y);
             max_y = max_y.max(y);
+            min_z = min_z.min(z);
+            max_z = max_z.max(z);
         }
         let y_span = (max_y - min_y + 1).max(1) as f32;
+        let has_wind = self.cells.values().any(|&(_, _, w)| w > 0.001);
 
-        for (x, y, z) in keys {
-            let (col, tint_mask, wind) = self.cells[&(x, y, z)];
-            let h_t = ((y - min_y) as f32 / y_span).clamp(0.0, 1.0);
+        // 6 yüz yönü için gerçek 2B Greedy Meshing:
+        // Aynı dilimde, aynı renk/tint grubundaki bitişik açık yüzler tek quad'a (2 üçgen) birleştirilir!
+        // Çimen sapları gibi dikey kolonlar 12 quad -> 1 quad'a iner; shader v_local_vox 6.25 cm küp tonunu aynen korur.
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        struct FaceKey {
+            r: u8,
+            g: u8,
+            b: u8,
+            tint_q: u8,
+            ao_q: u8,
+        }
 
-            for &(dir, norm, corners) in &FACES {
-                let nx = x + dir[0];
-                let ny = y + dir[1];
-                let nz = z + dir[2];
-                if self.contains(nx, ny, nz) {
+        const DIRS: [([i32; 3], [f32; 3], usize, usize, usize, bool); 6] = [
+            // (normal_i, normal_f, slice_axis, u_axis, v_axis, positive_side)
+            ([1, 0, 0], [1.0, 0.0, 0.0], 0, 2, 1, true),   // +X (u=Z, v=Y)
+            ([-1, 0, 0], [-1.0, 0.0, 0.0], 0, 2, 1, false), // -X
+            ([0, 1, 0], [0.0, 1.0, 0.0], 1, 0, 2, true),   // +Y (u=X, v=Z)
+            ([0, -1, 0], [0.0, -1.0, 0.0], 1, 0, 2, false), // -Y
+            ([0, 0, 1], [0.0, 0.0, 1.0], 2, 0, 1, true),   // +Z (u=X, v=Y)
+            ([0, 0, -1], [0.0, 0.0, -1.0], 2, 0, 1, false), // -Z
+        ];
+
+        let mins = [min_x, min_y, min_z];
+        let maxs = [max_x, max_y, max_z];
+
+        for &(dir, norm, ax_s, ax_u, ax_v, pos_side) in &DIRS {
+            let u_min = mins[ax_u];
+            let v_min = mins[ax_v];
+            let nu = (maxs[ax_u] - u_min + 1) as usize;
+            let nv = (maxs[ax_v] - v_min + 1) as usize;
+            let mut mask: Vec<Option<(FaceKey, [f32; 3], f32, f32)>> = vec![None; nu * nv];
+
+            for s in mins[ax_s]..=maxs[ax_s] {
+                mask.fill(None);
+                let mut any = false;
+                for v_i in 0..nv {
+                    let vc = v_min + v_i as i32;
+                    for u_i in 0..nu {
+                        let uc = u_min + u_i as i32;
+                        let mut p = [0i32; 3];
+                        p[ax_s] = s;
+                        p[ax_u] = uc;
+                        p[ax_v] = vc;
+                        let Some(&(col, tint_mask, _wind)) = self.cells.get(&(p[0], p[1], p[2])) else {
+                            continue;
+                        };
+                        let nx = p[0] + dir[0];
+                        let ny = p[1] + dir[1];
+                        let nz = p[2] + dir[2];
+                        if self.contains(nx, ny, nz) {
+                            continue;
+                        }
+                        let mut occ = 0u32;
+                        if dir[1] == 0 {
+                            if self.contains(nx, ny + 1, nz) {
+                                occ += 2;
+                            }
+                            if dir[0] != 0 {
+                                if self.contains(nx, ny, nz + 1) { occ += 1; }
+                                if self.contains(nx, ny, nz - 1) { occ += 1; }
+                            } else {
+                                if self.contains(nx + 1, ny, nz) { occ += 1; }
+                                if self.contains(nx - 1, ny, nz) { occ += 1; }
+                            }
+                        } else if dir[1] > 0 {
+                            if self.contains(p[0] + 1, p[1] + 1, p[2]) { occ += 1; }
+                            if self.contains(p[0] - 1, p[1] + 1, p[2]) { occ += 1; }
+                            if self.contains(p[0], p[1] + 1, p[2] + 1) { occ += 1; }
+                            if self.contains(p[0], p[1] + 1, p[2] - 1) { occ += 1; }
+                        } else {
+                            occ = 3;
+                        }
+                        let h_t = ((p[1] - min_y) as f32 / y_span).clamp(0.0, 1.0);
+                        let face_ao = (0.54 + h_t * 0.42 - occ as f32 * 0.085).clamp(0.32, 1.0);
+                        // Rüzgarlı uzun dik otlarda dikey birleşmeyi maksimize etmek için AO/renk kuantizasyonu
+                        let key = if has_wind && dir[1] == 0 {
+                            FaceKey {
+                                r: (col[0] * 12.0).round().clamp(0.0, 255.0) as u8,
+                                g: (col[1] * 12.0).round().clamp(0.0, 255.0) as u8,
+                                b: (col[2] * 12.0).round().clamp(0.0, 255.0) as u8,
+                                tint_q: (tint_mask * 4.0).round().clamp(0.0, 255.0) as u8,
+                                ao_q: 0, // Köşe yüksekliğinden pürüzsüz AO enterpolasyonu yapılacak
+                            }
+                        } else {
+                            FaceKey {
+                                r: (col[0] * 32.0).round().clamp(0.0, 255.0) as u8,
+                                g: (col[1] * 32.0).round().clamp(0.0, 255.0) as u8,
+                                b: (col[2] * 32.0).round().clamp(0.0, 255.0) as u8,
+                                tint_q: (tint_mask * 4.0).round().clamp(0.0, 255.0) as u8,
+                                ao_q: (face_ao * 8.0).round().clamp(0.0, 255.0) as u8,
+                            }
+                        };
+                        mask[u_i + v_i * nu] = Some((key, col, tint_mask, face_ao));
+                        any = true;
+                    }
+                }
+                if !any {
                     continue;
                 }
-                // 3B komşuluk AO: bu açık yüzün dışındaki düzlemde kaç komşu küp ışığı kapatıyor
-                let mut occ = 0u32;
-                if dir[1] == 0 {
-                    // Yan yüz: üst-dış ve yan-dış komşular
-                    if self.contains(nx, ny + 1, nz) {
-                        occ += 2;
+
+                // 2B Greedy dikdörtgen birleştirme
+                let mut v0 = 0usize;
+                while v0 < nv {
+                    let mut u0 = 0usize;
+                    while u0 < nu {
+                        let Some((key, col, tint_mask, face_ao)) = mask[u0 + v0 * nu] else {
+                            u0 += 1;
+                            continue;
+                        };
+                        let mut w = 1usize;
+                        while u0 + w < nu
+                            && mask[(u0 + w) + v0 * nu].is_some_and(|(k2, _, _, _)| k2 == key)
+                        {
+                            w += 1;
+                        }
+                        let mut h = 1usize;
+                        'grow_h: while v0 + h < nv {
+                            for du in 0..w {
+                                if !mask[(u0 + du) + (v0 + h) * nu]
+                                    .is_some_and(|(k2, _, _, _)| k2 == key)
+                                {
+                                    break 'grow_h;
+                                }
+                            }
+                            h += 1;
+                        }
+                        for dv in 0..h {
+                            for du in 0..w {
+                                mask[(u0 + du) + (v0 + dv) * nu] = None;
+                            }
+                        }
+
+                        let s_f = (s + if pos_side { 1 } else { 0 }) as f32;
+                        let uf0 = (u_min + u0 as i32) as f32;
+                        let uf1 = (u_min + (u0 + w) as i32) as f32;
+                        let vf0 = (v_min + v0 as i32) as f32;
+                        let vf1 = (v_min + (v0 + h) as i32) as f32;
+
+                        // Sağ-elli dışa dönük (CCW) quad köşe sırası
+                        let uv_quad: [(f32, f32); 4] = match (ax_s, pos_side) {
+                            (0, true) => [(uf1, vf0), (uf0, vf0), (uf0, vf1), (uf1, vf1)],
+                            (0, false) => [(uf0, vf0), (uf1, vf0), (uf1, vf1), (uf0, vf1)],
+                            (1, true) => [(uf0, vf1), (uf1, vf1), (uf1, vf0), (uf0, vf0)],
+                            (1, false) => [(uf0, vf0), (uf1, vf0), (uf1, vf1), (uf0, vf1)],
+                            (2, true) => [(uf0, vf0), (uf1, vf0), (uf1, vf1), (uf0, vf1)],
+                            _ => [(uf1, vf0), (uf0, vf0), (uf0, vf1), (uf1, vf1)],
+                        };
+
+                        let base_idx = (verts.len() as u32) - base_v;
+                        for (cu, cv) in uv_quad {
+                            let mut pf = [0.0f32; 3];
+                            pf[ax_s] = s_f;
+                            pf[ax_u] = cu;
+                            pf[ax_v] = cv;
+                            let ht = ((pf[1] - min_y as f32) / y_span).clamp(0.0, 1.0);
+                            let w_vert = if has_wind { (ht * ht).clamp(0.0, 1.0) } else { 0.0 };
+                            let ao_vert = if has_wind && dir[1] == 0 {
+                                (0.48 + ht * 0.50).clamp(0.32, 1.0)
+                            } else {
+                                face_ao
+                            };
+                            verts.push(FloraVertex {
+                                pos_wind: [pf[0] * vox_m, pf[1] * vox_m, pf[2] * vox_m, w_vert],
+                                norm_ao: [norm[0], norm[1], norm[2], ao_vert],
+                                color_tint: [col[0], col[1], col[2], tint_mask],
+                            });
+                        }
+                        idxs.extend_from_slice(&[
+                            base_idx,
+                            base_idx + 1,
+                            base_idx + 2,
+                            base_idx,
+                            base_idx + 2,
+                            base_idx + 3,
+                        ]);
+
+                        u0 += w;
                     }
-                    if dir[0] != 0 {
-                        if self.contains(nx, ny, nz + 1) { occ += 1; }
-                        if self.contains(nx, ny, nz - 1) { occ += 1; }
-                    } else {
-                        if self.contains(nx + 1, ny, nz) { occ += 1; }
-                        if self.contains(nx - 1, ny, nz) { occ += 1; }
-                    }
-                } else if dir[1] > 0 {
-                    // Üst yüz: üst düzlemdeki 4 yan komşu
-                    if self.contains(x + 1, y + 1, z) { occ += 1; }
-                    if self.contains(x - 1, y + 1, z) { occ += 1; }
-                    if self.contains(x, y + 1, z + 1) { occ += 1; }
-                    if self.contains(x, y + 1, z - 1) { occ += 1; }
-                } else {
-                    occ = 3; // Alt yüz doğal olarak koyu
+                    v0 += 1;
                 }
-                let face_ao = (0.54 + h_t * 0.42 - occ as f32 * 0.085).clamp(0.32, 1.0);
-                let v0 = (verts.len() as u32) - base_v;
-                for c in corners {
-                    let px = (x as f32 + c[0]) * vox_m;
-                    let py = (y as f32 + c[1]) * vox_m;
-                    let pz = (z as f32 + c[2]) * vox_m;
-                    let w_vert = if c[1] > 0.5 { wind } else { (wind * 0.72).max(0.0) };
-                    let ao_vert = (face_ao * if c[1] > 0.5 { 1.0 } else { 0.88 }).clamp(0.30, 1.0);
-                    verts.push(FloraVertex {
-                        pos_wind: [px, py, pz, w_vert],
-                        norm_ao: [norm[0], norm[1], norm[2], ao_vert],
-                        color_tint: [col[0], col[1], col[2], tint_mask],
-                    });
-                }
-                idxs.extend_from_slice(&[v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3]);
             }
         }
     }
