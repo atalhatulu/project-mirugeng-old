@@ -34,22 +34,15 @@ pub struct FallingClusterBody {
     pub voxel_count: usize,
     pub dominant_material: u8,
     pub voxels: Vec<([u16; 3], u8)>,
+    #[allow(dead_code)]
     pub sample_offsets: Vec<([f32; 3], u8)>,
     pub age: f32,
     pub scrape_dist: f32,
     pub scrape_cd: f32,
     pub pending_wear: usize,
-    /// Yüksek hızlı çarpmada tek karede yok olmak yerine 3 aşamada kademeli ufalanma (`0` = normal, `1..=3` = ufalanıyor).
+    /// Fırlatılan veya yüksekten bırakılan bloğun çarptığında 5 aşamada kademeli ufalanması (`0` = normal, `1..=5` = ufalanıyor).
     pub crumble_stage: u8,
     pub crumble_timer: f32,
-}
-
-pub struct ProgressiveCarve {
-    pub center: DVec3,
-    pub target_size_m: f32,
-    pub sphere_mode: bool,
-    pub next_stage: u8,
-    pub timer: f32,
 }
 
 pub struct ScrapeEvent {
@@ -78,7 +71,6 @@ pub struct ClusterImpact {
 pub struct DebrisSystem {
     cubes: Vec<DebrisCube>,
     falling_bodies: Vec<FallingClusterBody>,
-    progressive_carves: Vec<ProgressiveCarve>,
     next_body_id: i32,
     next_sub_id: i32,
     rng: u64,
@@ -90,7 +82,6 @@ impl DebrisSystem {
         Self {
             cubes: Vec::with_capacity(256),
             falling_bodies: Vec::new(),
-            progressive_carves: Vec::new(),
             next_body_id: 1,
             next_sub_id: 1,
             rng: seed ^ 0xD3B1_5A91_7C33_4421,
@@ -103,40 +94,6 @@ impl DebrisSystem {
             .iter()
             .find(|b| b.held)
             .map(|b| b.voxel_count)
-    }
-
-    /// Büyük kırmalarda (sol tık) 4 aşamalı kademeli çatlama/ufalanma dalgası başlatır (`0.42 -> 0.68 -> 0.88 -> 1.00`).
-    pub fn push_progressive_carve(&mut self, center: DVec3, target_size_m: f32, sphere_mode: bool) {
-        self.progressive_carves.push(ProgressiveCarve {
-            center,
-            target_size_m,
-            sphere_mode,
-            next_stage: 1,
-            timer: 0.042,
-        });
-    }
-
-    /// Bekleyen kademeli kırma dalgalarını ilerletir; bu karede oyulacak `(merkez, boyut_m, kure_modu)` adımlarını döner.
-    pub fn tick_progressive_carves(&mut self, dt: f32) -> Vec<(DVec3, f32, bool)> {
-        const STAGE_FRACS: [f32; 4] = [0.42, 0.68, 0.88, 1.00];
-        let mut ready = Vec::new();
-        let mut i = 0;
-        while i < self.progressive_carves.len() {
-            let p = &mut self.progressive_carves[i];
-            p.timer -= dt;
-            if p.timer <= 0.0 {
-                let frac = STAGE_FRACS[p.next_stage as usize];
-                ready.push((p.center, p.target_size_m * frac, p.sphere_mode));
-                p.next_stage += 1;
-                if p.next_stage >= 4 {
-                    self.progressive_carves.swap_remove(i);
-                    continue;
-                }
-                p.timer = 0.042;
-            }
-            i += 1;
-        }
-        ready
     }
 
     pub fn has_held_body(&self) -> bool {
@@ -453,7 +410,7 @@ impl DebrisSystem {
                     continue;
                 }
                 let stage = self.falling_bodies[i].crumble_stage;
-                if stage >= 3 || self.falling_bodies[i].voxels.len() <= 8 {
+                if stage >= 5 || self.falling_bodies[i].voxels.len() <= 8 {
                     let body = self.falling_bodies.swap_remove(i);
                     let center = body.origin + body.size_m * 0.5;
                     let stride = (body.voxels.len() / 28).max(1);
@@ -491,7 +448,12 @@ impl DebrisSystem {
                     let (body_id, old_keys, orig, size_m, dom_mat) = {
                         let b = &mut self.falling_bodies[i];
                         let orig = b.origin;
-                        let drop_pct = if stage == 1 { 45u64 } else { 60u64 };
+                        let drop_pct = match stage {
+                            1 => 24u64,
+                            2 => 32u64,
+                            3 => 44u64,
+                            _ => 60u64,
+                        };
                         let salt = (stage as u64) * 9187;
                         b.voxels.retain(|&([lx, ly, lz], mat)| {
                             let h = ((lx as u64).wrapping_mul(73856093)
@@ -517,7 +479,7 @@ impl DebrisSystem {
                         });
                         b.voxel_count = b.voxels.len();
                         b.crumble_stage += 1;
-                        b.crumble_timer = 0.045;
+                        b.crumble_timer = 0.055;
                         let old_keys = b.sub_chunks.iter().map(|&(k, _, _)| k).collect();
                         (b.id, old_keys, b.origin, b.size_m, b.dominant_material)
                     };
@@ -585,7 +547,8 @@ impl DebrisSystem {
                     0
                 };
                 let can_erode_stone = density >= 1.1 && vox_cnt >= 250 && speed >= 5.5;
-                let shatter_all = speed >= 19.5;
+                // Yüksekten bırakılan (>~5 m) veya sol tıkla fırlatılan bloklar 5 aşamada kademeli ufalanır
+                let shatter_all = speed >= 12.0;
 
                 if shatter_all {
                     // Tek karede yok olmak yerine 3 aşamalı kademeli ufalanma başlat!

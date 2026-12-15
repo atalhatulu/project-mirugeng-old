@@ -29,17 +29,6 @@ impl MirugengApp {
                 |p| world_ref.is_water_at(p),
                 |x, z| sample_landscape_height_m(x, z, seed),
             );
-            let prog_waves = self.debris.tick_progressive_carves(dt);
-            for (p_center, p_size, p_sphere) in prog_waves {
-                let res = if p_sphere {
-                    self.world.carve_sphere_f64(p_center, p_size * 0.5, true)
-                } else {
-                    self.world.carve_box_f64(p_center, p_size, true)
-                };
-                if res.carved_voxels > 0 {
-                    self.apply_carve_result(res, p_center.as_vec3());
-                }
-            }
             let eye_now = self.player.eye_position();
             let (fwd_now, _, _) = self.player.basis();
             let (moved_bodies, cluster_impacts, scrape_events) = self.debris.update_falling_bodies(

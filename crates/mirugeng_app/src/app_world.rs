@@ -191,21 +191,11 @@ impl MirugengApp {
             size_m as f64 * 0.25
         };
         let center = hit_pos - hit_normal.as_dvec3() * inset;
-        // 0.45 m ve üzeri kırmalarda tek karede pat diye yok olmak yerine 4 aşamalı kademeli ufalanma!
-        let (first_size, progressive) = if size_m >= 0.45 {
-            (size_m * 0.42, true)
-        } else {
-            (size_m, false)
-        };
         let res = if self.carve_sphere_mode {
-            self.world.carve_sphere_f64(center, first_size * 0.5, true)
+            self.world.carve_sphere_f64(center, size_m * 0.5, true)
         } else {
-            self.world.carve_box_f64(center, first_size, true)
+            self.world.carve_box_f64(center, size_m, true)
         };
-        if progressive {
-            self.debris
-                .push_progressive_carve(center, size_m, self.carve_sphere_mode);
-        }
         if res.carved_voxels == 0 {
             return;
         }
