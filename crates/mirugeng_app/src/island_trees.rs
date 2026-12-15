@@ -251,12 +251,11 @@ pub fn generate_island_trees(
             {
                 let reed_patch = smooth_noise2(wx * 0.045 + 3.1, wz * 0.045 - 8.2, seed ^ 0x5A21);
                 if reed_patch > 0.52 && r1 < 0.42 {
-                    let sc = 0.90 + r0 * 0.60;
                     let tr = 0.86 + r1 * 0.22;
                     let tg = 0.90 + r0 * 0.18;
                     let tb = 0.82 + r1 * 0.16;
                     lists[SPECIES_OAK].push(FloraInstance {
-                        pos_scale: [wx, h - 0.10, wz, sc],
+                        pos_scale: [wx, h - 0.0625, wz, 1.0],
                         rot_color: [yaw, tr, tg, tb],
                     });
                 }
@@ -284,22 +283,20 @@ pub fn generate_island_trees(
                     2 => (0.62, 0.68, 0.92), // Lavanta-mavi çan çiçeği
                     _ => (0.88, 0.76, 0.82), // Uçuk pembe yonca
                 };
-                let sc = 0.90 + r0 * 0.48;
                 lists[SPECIES_FLOWER].push(FloraInstance {
-                    pos_scale: [wx, h - 0.06, wz, sc],
+                    pos_scale: [wx, h - 0.0625, wz, 1.0],
                     rot_color: [yaw, cr, cg, cb],
                 });
                 continue;
             }
 
-            // Uzun ve orta boy Alp çimen öbekleri (tüm adada eşit, organik kümeler halinde: ~42..72 cm)
+            // Uzun ve orta boy Alp çimen öbekleri (scale = 1.0 sabit -> zemindeki 6.25 cm küple birebir aynı boy!)
             if patch > 0.42 && r1 < 0.44 {
-                let sc = 0.95 + r0 * 0.70;
                 let tr = 0.84 + r1 * 0.24;
                 let tg = 0.88 + r0 * 0.20;
                 let tb = 0.80 + r1 * 0.18;
                 lists[SPECIES_GRASS].push(FloraInstance {
-                    pos_scale: [wx, h - 0.08, wz, sc],
+                    pos_scale: [wx, h - 0.0625, wz, 1.0],
                     rot_color: [yaw, tr, tg, tb],
                 });
             }
@@ -347,11 +344,6 @@ pub fn generate_island_trees(
             };
             if slope < 0.92 && rock_patch > 0.48 && r1 < rock_prob {
                 let vi = ((h0 >> 20) as usize) % PROP_ROCK_VARIANTS;
-                let sc = if h > 118.0 {
-                    0.75 + r0 * 0.78
-                } else {
-                    0.50 + r0 * 0.58
-                };
                 let mossy = h < 115.0 && forest_d > 0.48;
                 let (tr, tg, tb) = if mossy {
                     (0.74 + r1 * 0.14, 0.80 + r0 * 0.14, 0.72 + r1 * 0.12)
@@ -359,7 +351,7 @@ pub fn generate_island_trees(
                     (0.78 + r1 * 0.16, 0.80 + r1 * 0.16, 0.84 + r0 * 0.14)
                 };
                 lists[SPECIES_PROP_ROCK_BASE + vi].push(FloraInstance {
-                    pos_scale: [wx, h - 0.18 * sc, wz, sc],
+                    pos_scale: [wx, h - 0.125, wz, 1.0],
                     rot_color: [yaw, tr, tg, tb],
                 });
                 continue;
@@ -369,31 +361,28 @@ pub fn generate_island_trees(
                 continue;
             }
 
-            // 2. Devrilmiş orman kütükleri (düz orman içi açıklıklar)
+            // 2. Devrilmiş orman kütükleri (scale = 1.0 sabit -> tam 6.25 cm küp)
             if forest_d > 0.50 && slope < 0.28 && r1 > 0.94 {
                 let vi = ((h0 >> 24) as usize) % PROP_LOG_VARIANTS;
-                let sc = 0.88 + r0 * 0.46;
                 lists[SPECIES_PROP_LOG_BASE + vi].push(FloraInstance {
-                    pos_scale: [wx, h - 0.12, wz, sc],
+                    pos_scale: [wx, h - 0.0625, wz, 1.0],
                     rot_color: [yaw, 0.88 + r1 * 0.14, 0.86 + r0 * 0.14, 0.84 + r1 * 0.12],
                 });
                 continue;
             }
 
-            // 3. Orman çalısı / eğrelti (ağaç altları ve nemli yamaçlar)
+            // 3. Orman eğreltisi (scale = 1.0 sabit -> tam 6.25 cm küp)
             if slope < 0.52 && forest_d > 0.44 && r1 > 0.62 {
-                let sc = 0.90 + r0 * 0.72;
                 lists[SPECIES_BUSH].push(FloraInstance {
-                    pos_scale: [wx, h - 0.08, wz, sc],
+                    pos_scale: [wx, h - 0.0625, wz, 1.0],
                     rot_color: [yaw, 0.84 + r1 * 0.22, 0.88 + r0 * 0.18, 0.82 + r1 * 0.16],
                 });
                 continue;
             }
 
-            // 4. Gölgeli orman mantarları (doğal kahve / krem / tarçın tonları)
+            // 4. Gölgeli orman mantarları (scale = 1.0 sabit -> tam 6.25 cm küp)
             if forest_d > 0.53 && slope < 0.34 && r1 > 0.38 && r1 < 0.46 {
                 let vi = ((h0 >> 28) as usize) % PROP_MUSHROOM_VARIANTS;
-                let sc = 0.65 + r0 * 0.42;
                 let (tr, tg, tb) = match vi {
                     0 => (0.82, 0.46, 0.30),
                     1 => (0.86, 0.78, 0.62),
@@ -401,7 +390,7 @@ pub fn generate_island_trees(
                     _ => (0.76, 0.62, 0.44),
                 };
                 lists[SPECIES_PROP_MUSHROOM_BASE + vi].push(FloraInstance {
-                    pos_scale: [wx, h - 0.05, wz, sc],
+                    pos_scale: [wx, h - 0.0625, wz, 1.0],
                     rot_color: [yaw, tr, tg, tb],
                 });
             }

@@ -10,7 +10,7 @@ pub(super) fn append_plants_and_trees(
     idxs: &mut Vec<u32>,
     ranges: &mut [FloraMeshRange],
 ) {
-    // 0: TAM 6.25 cm VOKSEL KÜP ALP ÇİMEN DEMETİ (VoxelPropGrid — 0 kesirli prizma, ağaçlarla %100 aynı küp dili!)
+    // 0: TAM 6.25 cm VOKSEL KÜP ALP ÇİMEN DEMETİ (0 kopuk küp, her yaprak tam bağlı 6.25 cm merdiveni, scale=1.0!)
     {
         let vs = verts.len();
         let is = idxs.len();
@@ -22,36 +22,45 @@ pub(super) fn append_plants_and_trees(
         let col_tip = [0.29, 0.40, 0.16];
         let col_sun = [0.35, 0.45, 0.19];
 
-        // 9 yaprak: her biri tam 6.25 cm tam-sayı küp merdiveniyle kökten dışa kavislenir
-        let blades: &[(f32, i32, f32, f32)] = &[
-            (0.05, 8, 2.6, 0.5),
-            (0.76, 6, 2.1, 1.0),
-            (1.44, 9, 3.0, 0.6),
-            (2.14, 5, 1.8, 1.2),
-            (2.86, 7, 2.4, 0.7),
-            (3.54, 9, 2.8, 0.4),
-            (4.24, 6, 2.2, 1.1),
-            (4.96, 8, 2.6, 0.6),
-            (5.64, 7, 2.3, 0.9),
+        // 8 ayrı kök noktasından çıkan, her adımda yüz-yüze bağlı 6.25 cm yapraklar (5..10 küp = 31..62 cm)
+        // (x0, z0, dx, dz, boy_voksel)
+        let blades: &[(i32, i32, i32, i32, i32)] = &[
+            (0, 0, 1, 0, 9),
+            (2, -1, 1, -1, 7),
+            (-2, 0, -1, 0, 8),
+            (0, 2, 0, 1, 10),
+            (-1, -2, -1, -1, 6),
+            (2, 2, 1, 1, 7),
+            (-2, 2, -1, 1, 8),
+            (1, -3, 0, -1, 6),
         ];
-        for &(ang, h_vox, bend, r0) in blades {
-            let ca = ang.cos();
-            let sa = ang.sin();
+        for &(x0, z0, dx, dz, h_vox) in blades {
+            let mut cx = x0;
+            let mut cz = z0;
             for iy in 0..h_vox {
                 let t = iy as f32 / h_vox as f32;
-                let rad = r0 + bend * t * t;
-                let ix = (ca * rad).round() as i32;
-                let iz = (sa * rad).round() as i32;
                 let col = if iy < 2 {
                     col_root
                 } else if iy + 2 < h_vox {
                     col_mid
-                } else if h_vox >= 8 && iy + 1 == h_vox {
+                } else if h_vox >= 9 && iy + 1 == h_vox {
                     col_sun
                 } else {
                     col_tip
                 };
-                g.set(ix, iy, iz, col, 1.0, (t * t).clamp(0.0, 1.0));
+                let w = (t * t).clamp(0.0, 1.0);
+                g.set(cx, iy, cz, col, 1.0, w);
+                // Her 3 küpte bir dışa 1 küp kıvrıl (yüz-yüze bağlı bağlantı küpü koy -> 0 havada kopuk küp!)
+                if iy == 3 || iy == 6 {
+                    if dx != 0 {
+                        cx += dx;
+                        g.set(cx, iy, cz, col, 1.0, w);
+                    }
+                    if dz != 0 {
+                        cz += dz;
+                        g.set(cx, iy, cz, col, 1.0, w);
+                    }
+                }
             }
         }
         g.emit(verts, idxs, base_v, V);
