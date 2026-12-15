@@ -167,6 +167,114 @@ pub(super) fn append_props_and_objects(
             finish_species(ranges, SPECIES_PROP_CACTUS_BASE + vi, vs, is, idxs);
             continue;
         }
+        if vi == 2 {
+            // Meso 3: 6.25 cm Yaban Mersini / Böğürtlen Orman Çalısı (VoxelPropGrid, scale=1.0)
+            const V: f32 = 0.0625;
+            let mut g = VoxelPropGrid::new();
+            let twig = [0.20, 0.16, 0.13];
+            let leaf_dark = [0.10, 0.21, 0.12];
+            let leaf_mid = [0.16, 0.29, 0.16];
+            let leaf_hi = [0.22, 0.36, 0.20];
+            let berry_blue = [0.16, 0.22, 0.46];
+            let berry_red = [0.62, 0.16, 0.20];
+            for iy in -1..=3i32 {
+                for iz in -1..=1i32 {
+                    for ix in -1..=1i32 {
+                        if ix.abs() + iz.abs() <= 1 {
+                            g.set(ix, iy, iz, twig, 0.0, 0.0);
+                        }
+                    }
+                }
+            }
+            let puffs: &[(i32, i32, i32, i32, i32)] = &[
+                (0, 5, 0, 6, 4),
+                (-5, 4, 2, 5, 3),
+                (5, 4, -2, 5, 3),
+                (2, 3, 5, 4, 3),
+                (-3, 3, -4, 4, 3),
+            ];
+            for &(cx, cy, cz, rx, ry) in puffs {
+                for dy in -ry..=ry {
+                    for dz in -rx..=rx {
+                        for dx in -rx..=rx {
+                            let d2 = (dx * dx + dz * dz) as f32 / (rx * rx) as f32
+                                + (dy * dy) as f32 / (ry * ry) as f32;
+                            let ix = cx + dx;
+                            let iy = cy + dy;
+                            let iz = cz + dz;
+                            if iy < 0 {
+                                continue;
+                            }
+                            let h = ((ix * 71 ^ iy * 37 ^ iz * 113) & 255) as f32 / 255.0;
+                            if d2 > 0.95 - h * 0.28 {
+                                continue;
+                            }
+                            let is_berry = dy >= ry - 1 && h > 0.88;
+                            let col = if is_berry {
+                                if (ix + iz) & 1 == 0 { berry_blue } else { berry_red }
+                            } else if dy >= 1 && h > 0.55 {
+                                leaf_hi
+                            } else if dy < 0 || h < 0.28 {
+                                leaf_dark
+                            } else {
+                                leaf_mid
+                            };
+                            g.set(ix, iy, iz, col, if is_berry { 0.0 } else { 0.65 }, (iy as f32 / 10.0).clamp(0.0, 0.55));
+                        }
+                    }
+                }
+            }
+            g.emit(verts, idxs, base_v, V);
+            finish_species(ranges, SPECIES_PROP_CACTUS_BASE + vi, vs, is, idxs);
+            continue;
+        }
+        if vi == 3 {
+            // Mikro 5: Zemine Gömülü Küçük Çakıl / Granit Taş Öbeği (6.25 cm VoxelPropGrid, 1.5 m x 1.5 m)
+            const V: f32 = 0.0625;
+            let mut g = VoxelPropGrid::new();
+            let st_dark = [0.24, 0.27, 0.29];
+            let st_mid = [0.35, 0.38, 0.40];
+            let st_hi = [0.46, 0.49, 0.51];
+            let moss = [0.14, 0.27, 0.16];
+            let pebbles: &[(i32, i32, i32, i32, i32)] = &[
+                (-9, -6, 2, 2, 2),
+                (-3, -8, 1, 2, 1),
+                (6, -7, 2, 1, 2),
+                (10, -1, 1, 1, 1),
+                (2, 1, 3, 2, 2),
+                (-6, 3, 2, 1, 2),
+                (-10, 8, 1, 2, 1),
+                (5, 7, 2, 2, 2),
+                (-1, 9, 1, 1, 1),
+            ];
+            for &(px, pz, rx, rz, h_top) in pebbles {
+                for iy in -1..h_top {
+                    for dz in -rz..=rz {
+                        for dx in -rx..=rx {
+                            if dx.abs() == rx && dz.abs() == rz && iy >= 1 {
+                                continue;
+                            }
+                            let ix = px + dx;
+                            let iz = pz + dz;
+                            let h = ((ix * 43 ^ iz * 107 ^ iy * 29) & 255) as f32 / 255.0;
+                            let col = if iy == h_top - 1 && h > 0.78 {
+                                moss
+                            } else if h > 0.64 {
+                                st_hi
+                            } else if h < 0.30 {
+                                st_dark
+                            } else {
+                                st_mid
+                            };
+                            g.set(ix, iy, iz, col, 0.45, 0.0);
+                        }
+                    }
+                }
+            }
+            g.emit(verts, idxs, base_v, V);
+            finish_species(ranges, SPECIES_PROP_CACTUS_BASE + vi, vs, is, idxs);
+            continue;
+        }
         let mut rnd = prop_rng(0xCA00 + vi as u64 * 97);
         let stem_h = 1.65 + (vi as f32) * 0.42 + rnd() * 0.35;
         let stem_r = 0.17 + (vi % 2) as f32 * 0.03;
@@ -453,38 +561,61 @@ pub(super) fn append_props_and_objects(
                     }
                 }
             }
-            for s in 0..5i32 {
+            // İki kırık yan dal çıkıntısı + nemli gövde yanında minik raf mantarı
+            for s in 0..6i32 {
                 g.set(
                     6 + s / 2,
                     2 + s,
                     3 + s,
-                    if s == 4 { heart } else { bark_lo },
-                    if s == 4 { 0.0 } else { 1.0 },
+                    if s == 5 { heart } else { bark_lo },
+                    if s == 5 { 0.0 } else { 1.0 },
                     0.0,
                 );
+                if s < 5 {
+                    g.set(
+                        -12 - s / 2,
+                        3 + s,
+                        -3 - s / 2,
+                        if s == 4 { heart } else { bark_hi },
+                        if s == 4 { 0.0 } else { 1.0 },
+                        0.0,
+                    );
+                }
+            }
+            let shelf_col = [0.76, 0.64, 0.46];
+            for &(sx, sy, sz) in &[(-4, 2, 4), (-3, 2, 4), (-4, 2, 5), (14, 3, -4), (15, 3, -4)] {
+                g.set(sx, sy, sz, shelf_col, 0.0, 0.0);
             }
         } else {
-            for iy in -1..=8i32 {
-                let rad = 5.4 - (iy.max(0) as f32) * 0.24;
-                for iz in -7..=7i32 {
-                    for ix in -7..=7i32 {
+            // Meso 1: Detaylı Budaklı, Geniş Köklü Eski Ladin Kütüğü + Dibinde Minik Kök Mantarları!
+            let stump_h = 11i32;
+            for iy in -2..=stump_h {
+                let rad = 5.8 - (iy.max(0) as f32) * 0.16;
+                for iz in -10..=10i32 {
+                    for ix in -10..=10i32 {
                         let r = ((ix * ix + iz * iz) as f32).sqrt();
                         let ang = (iz as f32).atan2(ix as f32);
-                        let root_flange = if iy <= 2 {
-                            (ang * 4.0).cos().max(0.0) * (3 - iy.max(0)) as f32 * 0.85
+                        let root_flange = if iy <= 4 {
+                            let rf = (ang * 5.0 + 0.4).cos().max(0.0).powf(1.4);
+                            rf * (5 - iy.max(0)) as f32 * 1.15
                         } else {
                             0.0
                         };
-                        let eff_r = rad + root_flange;
+                        let bark_ridge = ((ang * 14.0).sin() * 0.35).max(-0.2);
+                        let eff_r = rad + root_flange + bark_ridge;
                         if r > eff_r {
                             continue;
                         }
-                        let is_top = iy == 8 || (iy == 7 && (ix + iz).abs() % 3 == 0);
-                        let is_moss = (iy >= 7 && ix > 0 && iz > -2)
-                            || (iy <= 2 && r > rad + 0.5 && (ix + iz) & 1 == 0);
+                        let rim_h = stump_h - if (ang * 3.0).sin() > 0.3 { 0 } else if r < rad - 1.4 { 2 } else { 1 };
+                        if iy > rim_h {
+                            continue;
+                        }
+                        let is_top = iy == rim_h && r < rad - 0.5;
+                        let is_moss = (iy >= rim_h - 1 && ix > -1 && ((ix + iz) & 1 == 0))
+                            || (iy <= 3 && r > rad - 0.3 && ((ix * 7 ^ iz * 13) & 3) == 0);
                         let (col, tint_mask) = if is_moss {
                             (if (ix ^ iz) & 1 == 0 { moss_lo } else { moss_hi }, 0.0)
-                        } else if is_top && r < eff_r - 0.9 {
+                        } else if is_top {
                             (heart, 0.0)
                         } else if ((ix * 13 + iy * 7 + iz * 19) & 3) == 0 {
                             (bark_hi, 1.0)
@@ -492,6 +623,21 @@ pub(super) fn append_props_and_objects(
                             (bark_lo, 1.0)
                         };
                         g.set(ix, iy, iz, col, tint_mask, 0.0);
+                    }
+                }
+            }
+            // Kütük kökünün hemen dibinde 3 minik kızıl-kahve orman mantarı (3. görsel ön plan detayı!)
+            let m_stem = [0.86, 0.80, 0.70];
+            let m_cap = [0.72, 0.28, 0.16];
+            for &(mx, mz, mh) in &[(-8i32, 4i32, 3i32), (-6, 7, 2), (7, -6, 2)] {
+                for iy in 0..mh {
+                    g.set(mx, iy, mz, m_stem, 0.0, 0.0);
+                }
+                for dz in -1..=1i32 {
+                    for dx in -1..=1i32 {
+                        if dx.abs() + dz.abs() <= 1 {
+                            g.set(mx + dx, mh, mz + dz, m_cap, 0.0, 0.0);
+                        }
                     }
                 }
             }

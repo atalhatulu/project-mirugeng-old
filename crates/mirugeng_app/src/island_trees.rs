@@ -283,12 +283,12 @@ pub fn generate_island_trees(
             let patch = fbm2(wx * 0.028 + 9.4, wz * 0.028 - 4.7, seed ^ 0x6A55);
             let forest_d = fbm2(wx * 0.0068 - 4.1, wz * 0.0068 + 6.3, seed ^ 0xF0AE);
 
-            // Doğal Alp kır çiçekleri (güneşli açıklıklarda beyaz papatya / soluk sarı / lavanta kümeleri)
-            if forest_d < 0.54
+            // Doğal Alp kır çiçekleri (güneşli açıklıklarda beyaz papatya / soluk sarı / lavanta kümeleri — 3. görsel ön plan)
+            if forest_d < 0.56
                 && slope < 0.38
                 && h < 118.0
-                && patch > 0.54
-                && r1 > 0.92
+                && patch > 0.50
+                && r1 > 0.87
             {
                 let fl_pick = (h0 >> 24) & 3;
                 let (cr, cg, cb) = match fl_pick {
@@ -304,15 +304,26 @@ pub fn generate_island_trees(
                 continue;
             }
 
-            // 3 farklı prosedürel uzun/dik çayır tipi (scale = 1.0 sabit -> birebir 6.25 cm küp):
+            // Mikro 5: Zemine gömülü küçük çakıl / granit taş öbekleri (patika/açıklık ve yamaç geçişlerinde)
+            let pebble_n = smooth_noise2(wx * 0.036 + 5.1, wz * 0.036 - 9.2, seed ^ 0x9EBB);
+            if slope < 0.72 && pebble_n > 0.56 && r1 > 0.82 && r1 <= 0.87 {
+                lists[mirugeng_render::flora::SPECIES_PROP_CACTUS_BASE + 3].push(FloraInstance {
+                    pos_scale: [wx, h - 0.0625, wz, 1.0],
+                    rot_color: [yaw, 0.84 + r0 * 0.16, 0.86 + r0 * 0.14, 0.88 + r0 * 0.12],
+                });
+                continue;
+            }
+
+            // 3 farklı prosedürel çayır tipi (scale = 1.0 sabit -> birebir 6.25 cm küp):
             // - Güneşli açık çayırlarda: Yüksek Başaklı Alp Çayırı (SPECIES_PINE, 56..94 cm)
-            // - Orman geçişleri/yamaçlarda: Uzun Dik Çayır Otu (SPECIES_GRASS, 44..75 cm) + Gür Demetli Yabani Çayır (SPECIES_BOULDER, 38..69 cm)
-            if patch > 0.44 && r1 < 0.36 {
+            // - Geçişlerde: Uzun Dik Çayır Otu (SPECIES_GRASS, 44..75 cm)
+            // - Basamaklı zemin aralarında: Kısa Koyu Yeşil Zemin Otu (SPECIES_BOULDER, 19..38 cm)
+            if patch > 0.42 && r1 < 0.42 {
                 let meadow_n = smooth_noise2(wx * 0.016 - 7.3, wz * 0.016 + 11.2, seed ^ 0xAEAD);
-                let sp_grass = if forest_d < 0.50 && meadow_n > 0.50 {
+                let sp_grass = if forest_d < 0.48 && meadow_n > 0.56 {
                     SPECIES_PINE // Yüksek başaklı çayır (56..94 cm)
-                } else if meadow_n < 0.36 {
-                    SPECIES_BOULDER // Gür demetli yabani çayır (38..69 cm)
+                } else if meadow_n < 0.44 {
+                    SPECIES_BOULDER // Kısa koyu yeşil zemin otu (19..38 cm)
                 } else {
                     SPECIES_GRASS // Uzun dik orman/çayır otu (44..75 cm)
                 };
@@ -398,22 +409,40 @@ pub fn generate_island_trees(
                 continue;
             }
 
-            // 2. Devrilmiş orman kütükleri (scale = 1.0 sabit -> tam 6.25 cm küp)
-            if forest_d > 0.42 && slope < 0.30 && r1 > 0.90 {
+            // 2. Devrilmiş yosunlu kütükler + köklü budaklı eski ağaç kütükleri (scale = 1.0 sabit -> tam 6.25 cm küp)
+            if forest_d > 0.36 && slope < 0.32 && r1 > 0.86 {
                 let vi = ((h0 >> 24) as usize) % PROP_LOG_VARIANTS;
                 lists[SPECIES_PROP_LOG_BASE + vi].push(FloraInstance {
                     pos_scale: [wx, h - 0.0625, wz, 1.0],
                     rot_color: [yaw, 0.86 + r1 * 0.14, 0.88 + r0 * 0.14, 0.90 + r1 * 0.12],
                 });
+                // Kütüklerin %40'ının hemen yanına gölgeli orman mantarı kümesi ekle
+                if r0 < 0.40 {
+                    let m_vi = ((h0 >> 28) as usize) % PROP_MUSHROOM_VARIANTS;
+                    let mx = wx + yaw.cos() * 0.85;
+                    let mz = wz + yaw.sin() * 0.85;
+                    let mh = sample_landscape_height_m(mx, mz, seed);
+                    lists[SPECIES_PROP_MUSHROOM_BASE + m_vi].push(FloraInstance {
+                        pos_scale: [mx, mh - 0.0625, mz, 1.0],
+                        rot_color: [yaw + 1.1, 0.82, 0.44, 0.28],
+                    });
+                }
                 continue;
             }
 
-            // 3. Orman eğreltisi (scale = 1.0 sabit -> tam 6.25 cm küp)
-            if slope < 0.52 && forest_d > 0.44 && r1 > 0.62 {
-                lists[SPECIES_BUSH].push(FloraInstance {
-                    pos_scale: [wx, h - 0.0625, wz, 1.0],
-                    rot_color: [yaw, 0.84 + r1 * 0.22, 0.88 + r0 * 0.18, 0.82 + r1 * 0.16],
-                });
+            // 3. Meso 3: Orman eğreltisi + yaban mersini/böğürtlen çalısı (scale = 1.0 sabit -> tam 6.25 cm küp)
+            if slope < 0.50 && forest_d > 0.38 && r1 > 0.58 {
+                if r0 > 0.58 {
+                    lists[mirugeng_render::flora::SPECIES_PROP_CACTUS_BASE + 2].push(FloraInstance {
+                        pos_scale: [wx, h - 0.0625, wz, 1.0],
+                        rot_color: [yaw, 0.86 + r1 * 0.16, 0.90 + r0 * 0.14, 0.86 + r1 * 0.14],
+                    });
+                } else {
+                    lists[SPECIES_BUSH].push(FloraInstance {
+                        pos_scale: [wx, h - 0.0625, wz, 1.0],
+                        rot_color: [yaw, 0.84 + r1 * 0.22, 0.88 + r0 * 0.18, 0.82 + r1 * 0.16],
+                    });
+                }
                 continue;
             }
 

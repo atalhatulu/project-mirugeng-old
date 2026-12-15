@@ -276,14 +276,14 @@ void main() {
         vec2 gp = v_world_pos.xz;
         float macro_g = noise2(gp * 0.048) * 0.62 + noise2(gp * 0.16) * 0.38;
         vec3 terrain_grass = vec3(54.0 / 255.0, 70.0 / 255.0, 52.0 / 255.0);
-        vec3 meadow_deep = terrain_grass * vec3(0.68, 0.78, 0.80);
-        vec3 meadow_frost = terrain_grass * vec3(0.96, 1.06, 1.08);
+        vec3 meadow_deep = terrain_grass * vec3(0.72, 0.80, 0.72);
+        vec3 meadow_sun = terrain_grass * vec3(1.06, 1.10, 0.90);
         vec3 terrain_col = mix(meadow_deep, terrain_grass, smoothstep(0.24, 0.70, macro_g));
-        terrain_col = mix(terrain_col, meadow_frost, smoothstep(0.60, 0.90, macro_g) * 0.46);
+        terrain_col = mix(terrain_col, meadow_sun, smoothstep(0.58, 0.90, macro_g) * 0.44);
 
         float root_h = clamp(v_uv_kind.y, 0.0, 1.0);
-        // Kök tabanı zeminin soğuk kuzey yosunuyla kaynaşır, üst uçlar serin adaçayı/kırağı tonuna açılır
-        vec3 tinted_blade = mix(terrain_col * 1.04, base_col * mix(vec3(0.84, 0.93, 0.94), vec3(1.02, 1.08, 1.08), smoothstep(0.24, 0.85, macro_g)), 0.70);
+        // Kök tabanı zeminin yosun yeşiliyle birebir kaynaşır, üst uçlar soluk nane yerine doğal zengin Alp yeşiline açılır
+        vec3 tinted_blade = mix(terrain_col * 1.05, base_col * mix(vec3(0.86, 0.94, 0.84), vec3(1.06, 1.08, 0.92), smoothstep(0.24, 0.85, macro_g)), 0.72);
         grounded_col = mix(terrain_col * 0.94, tinted_blade, smoothstep(0.0, 0.52, root_h));
         root_ao = mix(0.72, 1.0, smoothstep(0.0, 0.48, root_h)) * max(v_ao, 0.46);
     } else if (is_solid_prop_f && !in_underwater_flora) {
@@ -340,14 +340,14 @@ void main() {
     lit += eff_col * rim_col * rim * (is_day ? 0.48 : 0.18);
     if (is_day && !in_underwater_flora) {
         float sun_grazing = 0.45 + 0.55 * smoothstep(-0.15, 0.85, dot(rd, light_dir));
-        vec3 frost_tip_col = mix(vec3(0.86, 0.96, 1.06), vec3(1.02, 0.74, 0.56), sunset_t);
+        vec3 alpine_tip_col = mix(vec3(0.92, 0.97, 0.88), vec3(1.04, 0.76, 0.54), sunset_t);
         if (is_ground_foliage) {
-            float tip_h = smoothstep(0.42, 1.0, clamp(v_uv_kind.y, 0.0, 1.0));
-            float tip_lift = tip_h * (0.28 + 0.72 * vis) * sun_grazing * (1.0 - overcast_f * 0.55);
-            lit += eff_col * frost_tip_col * active_int * (tip_lift * 0.24);
+            float tip_h = smoothstep(0.45, 1.0, clamp(v_uv_kind.y, 0.0, 1.0));
+            float tip_lift = tip_h * (0.24 + 0.76 * vis) * sun_grazing * (1.0 - overcast_f * 0.55);
+            lit += eff_col * alpine_tip_col * active_int * (tip_lift * 0.14);
         } else if (is_atomic_tree_f && v_translucency > 0.20) {
             float canopy_tip = pow(1.0 - ndotv_f, 2.4) * smoothstep(0.10, 0.75, n.y) * vis * sun_grazing * (1.0 - overcast_f * 0.55);
-            lit += eff_col * frost_tip_col * active_int * (canopy_tip * 0.20);
+            lit += eff_col * alpine_tip_col * active_int * (canopy_tip * 0.18);
         }
     }
     if (v_uv_kind.z < -0.5) {

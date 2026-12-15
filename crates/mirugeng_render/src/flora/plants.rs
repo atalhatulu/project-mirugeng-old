@@ -17,11 +17,11 @@ pub(super) fn append_plants_and_trees(
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let col_root = [0.14, 0.21, 0.16];
-        let col_mid = [0.20, 0.29, 0.22];
-        let col_tip = [0.28, 0.38, 0.30];
-        let col_dry_beige = [0.44, 0.51, 0.48]; // Serin gümüşi-çiğ / kırağılı Alp otu ucu
-        let col_dry_amber = [0.36, 0.44, 0.40]; // Soğuk kuzey adaçayı ucu
+        let col_root = [0.10, 0.17, 0.10];
+        let col_mid = [0.16, 0.25, 0.14];
+        let col_tip = [0.24, 0.34, 0.18];
+        let col_dry_beige = [0.34, 0.38, 0.22]; // Doğal zeytin-saman Alp otu ucu (soluk nane yeşili yok!)
+        let col_dry_amber = [0.28, 0.34, 0.19]; // Zengin kuzey orman yeşili ucu
 
         let mut st = 0x5EED_6AA5_0001u64;
         let mut next_u = || -> u64 {
@@ -82,9 +82,9 @@ pub(super) fn append_plants_and_trees(
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let leaf_lo = [0.15, 0.23, 0.18];
-        let leaf_hi = [0.22, 0.32, 0.25];
-        let leaf_dry = [0.38, 0.46, 0.43];
+        let leaf_lo = [0.11, 0.19, 0.11];
+        let leaf_hi = [0.18, 0.28, 0.15];
+        let leaf_dry = [0.30, 0.35, 0.20];
         let petal_col = [0.94, 0.92, 0.86];
         let center_col = [0.88, 0.72, 0.28];
 
@@ -133,10 +133,10 @@ pub(super) fn append_plants_and_trees(
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let fern_core = [0.13, 0.20, 0.16];
-        let fern_mid = [0.20, 0.28, 0.22];
-        let fern_tip = [0.30, 0.38, 0.32];
-        let fern_dry = [0.46, 0.52, 0.50]; // Soğuk kırağılı gümüş-adaçayı eğrelti ucu
+        let fern_core = [0.10, 0.18, 0.11];
+        let fern_mid = [0.15, 0.26, 0.15];
+        let fern_tip = [0.23, 0.34, 0.19];
+        let fern_dry = [0.34, 0.38, 0.22]; // Doğal koyu eğrelti ucu
 
         // İnce merkez kök (1x2x1 — kaba blok topağı yok!)
         g.set(0, 0, 0, fern_core, 1.0, 0.0);
@@ -202,11 +202,11 @@ pub(super) fn append_plants_and_trees(
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let col_root = [0.14, 0.21, 0.16];
-        let col_mid = [0.20, 0.30, 0.23];
-        let col_tip = [0.29, 0.39, 0.32];
-        let col_wheat = [0.54, 0.60, 0.58]; // Soğuk kırağılı gümüş-saz başağı
-        let col_cinnamon = [0.42, 0.49, 0.46]; // Serin kuzey adaçayı ucu
+        let col_root = [0.10, 0.17, 0.10];
+        let col_mid = [0.16, 0.26, 0.14];
+        let col_tip = [0.24, 0.35, 0.19];
+        let col_wheat = [0.42, 0.44, 0.26]; // Doğal zeytin-altın Alp çayır başağı (soluk nane yok!)
+        let col_cinnamon = [0.32, 0.37, 0.21]; // Doğal koyu çayır ucu
 
         let mut st = 0x5EED_6AA5_0002u64;
         let mut next_u = || -> u64 {
@@ -343,24 +343,24 @@ pub(super) fn append_plants_and_trees(
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let col_root = [0.13, 0.20, 0.16];
-        let col_mid = [0.21, 0.29, 0.23];
-        let col_tip = [0.31, 0.40, 0.34];
-        let col_dry_beige = [0.50, 0.57, 0.56];
-        let col_dry_cinnamon = [0.38, 0.46, 0.46];
+        let col_root = [0.10, 0.17, 0.10];
+        let col_mid = [0.15, 0.24, 0.13];
+        let col_tip = [0.23, 0.33, 0.18];
+        let col_dry_beige = [0.33, 0.37, 0.22];
+        let col_dry_cinnamon = [0.26, 0.32, 0.18];
 
         let mut st = 0x5EED_6AA5_0003u64;
         let mut next_u = || -> u64 {
             st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             st >> 32
         };
-        // 4 doğal alt demet merkezi: her demetten 6 dik sap fışkırır (toplam 24 sap)
+        // Mikro 2: Kısa koyu yeşil Alp zemin otu öbeği (4 alt demet, 3..6 küp = 19..38 cm -> basamaklı zemini doldurur!)
         let clumps: &[(i32, i32)] = &[(-7, -6), (7, -5), (-5, 7), (6, 6)];
         for (clump_i, &(bx, bz)) in clumps.iter().enumerate() {
             for blade_j in 0..6 {
                 let ox = (next_u() % 5) as i32 - 2;
                 let oz = (next_u() % 5) as i32 - 2;
-                let h_vox = 6 + (next_u() % 6) as i32; // 6..11 küp = 38..69 cm
+                let h_vox = 3 + (next_u() % 4) as i32; // 3..6 küp = 19..38 cm kısa koyu zemin otu
                 let dx = ox.signum();
                 let dz = oz.signum();
                 let dry_kind = (clump_i * 6 + blade_j) % 4;
