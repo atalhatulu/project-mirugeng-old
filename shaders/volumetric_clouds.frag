@@ -73,17 +73,17 @@ float noise3(vec3 p) {
     return mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z);
 }
 
-// Parçalı prosedürel kümülüs bulutları (200-520 m ölçek — voxel_mesh.frag & flora.frag ile %100 senkron)
+// Çok ölçekli prosedürel bulut haritası: dev kıtasal kümülüs kütleleri + orta ve küçük parçalar
 float cloud_macro_2d(vec2 xz) {
     vec2 w = vec2(
-        noise2(xz * 0.00145 + vec2(5.2, -3.7)) - 0.5,
-        noise2(xz * 0.00145 + vec2(-8.1, 6.4)) - 0.5
-    ) * 145.0;
+        noise2(xz * 0.00095 + vec2(5.2, -3.7)) - 0.5,
+        noise2(xz * 0.00095 + vec2(-8.1, 6.4)) - 0.5
+    ) * 260.0;
     vec2 p = xz + w;
-    float n0 = noise2(p * 0.00195);
-    float n1 = noise2(p * 0.00440 + vec2(17.3, -9.1));
-    float n2 = noise2(p * 0.00960 + vec2(-5.4, 23.7));
-    return n0 * 0.54 + n1 * 0.30 + n2 * 0.16;
+    float giant = noise2(p * 0.00078 + vec2(3.1, -7.4));  // ~1.3 km dev ana bulut kütleleri
+    float med   = noise2(p * 0.00185 + vec2(17.3, -9.1)); // ~540 m orta kümülüsler
+    float small = noise2(p * 0.00460 + vec2(-5.4, 23.7)); // ~220 m küçük kenar tutamları
+    return giant * 0.56 + med * 0.28 + small * 0.16;
 }
 
 // Sıkı, kabartmalı, tok pamuksu 3B prosedürel kümülüs & fırtına örsü
@@ -104,13 +104,14 @@ float sample_cloud_density(vec3 pos, float min_y, float max_y, float time, float
         return 0.0;
     }
 
-    // Her bulut parçasına rastgele taban yüksekliği ve kabuk içinde kalın kubbe
-    float alt_rnd = noise2(pw.xz * 0.00145 + vec2(41.2, -19.7));
-    float thick_rnd = noise2(pw.xz * 0.00205 - vec2(12.5, 31.4));
-    float span_y = max(max_y - min_y, 100.0);
-    float local_min_y = mix(min_y, min_y + span_y * 0.24, alt_rnd) * (1.0 - overcast * 0.06);
-    float storm_boost = mix(1.0, 1.28, overcast * smoothstep(0.45, 0.90, island));
-    float local_thick = mix(span_y * 0.45, span_y * 0.96, thick_rnd * (0.40 + 0.60 * island)) * storm_boost;
+    // Her bulut kütlesine geniş Y irtifa farkı (260..545 m arası farklı katmanlar) ve kalınlık çeşitliliği!
+    float alt_rnd = noise2(pw.xz * 0.00085 + vec2(41.2, -19.7)) * 0.70
+                  + noise2(pw.xz * 0.00220 - vec2(15.3, 27.1)) * 0.30;
+    float thick_rnd = noise2(pw.xz * 0.00110 - vec2(12.5, 31.4));
+    float span_y = max(max_y - min_y, 240.0);
+    float local_min_y = mix(min_y, min_y + span_y * 0.60, alt_rnd) * (1.0 - overcast * 0.08);
+    float storm_boost = mix(1.0, 1.24, overcast * smoothstep(0.45, 0.90, island));
+    float local_thick = mix(span_y * 0.22, span_y * 0.78, thick_rnd * (0.35 + 0.65 * island)) * storm_boost;
     float local_max_y = min(local_min_y + local_thick, max_y);
 
     float h = (pos.y - local_min_y) / max(local_max_y - local_min_y, 1.0);

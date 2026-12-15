@@ -248,9 +248,9 @@ impl MirugengApp {
             1.0
         };
         let base_lod_fog = match self.lod_quality {
-            0 => 0.00068,
-            1 => 0.00056,
-            _ => 0.00044, // 2 km Alp Adası için berrak ama derin 3-katmanlı atmosferik sis (sütlü beyazlama yok)
+            0 => 0.00038,
+            1 => 0.00030,
+            _ => 0.00022, // Berrak Alp atmosferi (uzak dağları griye boğmadan derinlik verir)
         };
         let chunk_fog = if self.render_chunks < 256 {
             let view_m = (self.render_chunks as f32 * 16.0).max(32.0);
@@ -261,8 +261,7 @@ impl MirugengApp {
         let adaptive_fog_density = if self.fog_density_mult <= 0.001 {
             0.0
         } else {
-            // Şafak/akşam puslu-sıcak (+%55), öğlen berrak, yağmur/kapalı havada yoğun (+%45)
-            let time_fog_mult = 1.0 + sunset_t * 0.55 + overcast * 0.45 - (day_t * (1.0 - sunset_t)) * 0.14;
+            let time_fog_mult = 1.0 + sunset_t * 0.25 + overcast * 0.35 - (day_t * (1.0 - sunset_t)) * 0.10;
             chunk_fog
                 * biome_fog_mult
                 * alt_factor

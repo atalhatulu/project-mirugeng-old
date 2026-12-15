@@ -184,18 +184,8 @@ pub(super) fn add_voxel_box(
     push_quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], w0, w0, w0, w0, ao0, ao0, ao0, ao0);
 }
 
-pub(super) fn try_load_vox(filename: &str) -> Option<VoxModel> {
-    let candidates = [
-        std::path::PathBuf::from("assets/models").join(filename),
-        std::path::PathBuf::from("../../assets/models").join(filename),
-    ];
-    for p in candidates {
-        if p.exists() {
-            if let Ok(m) = load_vox_file(&p) {
-                return Some(m);
-            }
-        }
-    }
+pub(super) fn try_load_vox(_filename: &str) -> Option<VoxModel> {
+    // .vox dosya yüklemesi şimdilik kapalı (tüm varlıklar prosedürel)
     None
 }
 

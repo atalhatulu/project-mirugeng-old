@@ -70,7 +70,7 @@ pub struct WeatherSystem {
 impl Default for WeatherSystem {
     fn default() -> Self {
         Self {
-            mode: WeatherMode::AutoBiome,
+            mode: WeatherMode::Clear, // Şimdilik yağış/fırtına kapalı — berrak Alp havası
             active_biome: BiomeId::TemperateForest,
             rain_intensity: 0.0,
             snow_intensity: 0.0,

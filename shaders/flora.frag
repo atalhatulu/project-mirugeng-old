@@ -410,7 +410,7 @@ void main() {
         float mb_dy = MIST_H_FALLOFF_F * dy_f;
         float m_int = (abs(mb_dy) > 0.001) ? (1.0 - exp(-mb_dy)) / mb_dy : (1.0 - 0.5 * mb_dy);
         float user_fog_scale = clamp(base_sigma / 0.00055, 0.0, 4.0);
-        float gh_sigma = 0.00115 * user_fog_scale * mist_boost * mist_wisp * exp(-cam_h_f * 0.0032);
+        float gh_sigma = 0.00038 * user_fog_scale * mist_boost * mist_wisp * exp(-cam_h_f * 0.0038);
         mist_opt_f = (dist - 45.0) * gh_sigma * exp(-MIST_H_FALLOFF_F * cam_h_f) * clamp(m_int, 0.0, 1.85);
     }
     float aerial_opt_f = max(dist - 110.0, 0.0) * (base_sigma * 0.78);
@@ -429,7 +429,7 @@ void main() {
     vec3 fog_base = mix(mix(scene.fog_color_density.xyz, alpine_cool, 0.50), valley_mist_col, valley_ratio_f * (0.48 + 0.26 * twilight_mist));
     vec3 scatter_col = is_day ? mix(vec3(1.08, 0.92, 0.68), vec3(1.12, 0.58, 0.24), sunset_t) : vec3(0.14, 0.22, 0.44);
     vec3 fog_col = mix(fog_base, scatter_col, sun_scatter * (is_day ? 0.56 : 0.14) * (1.0 - overcast * 0.45));
-    vec3 col = mix(lit, fog_col, clamp(fog_f * (1.0 - uw_sub_f), 0.0, 0.88));
+    vec3 col = mix(lit, fog_col, clamp(fog_f * (1.0 - uw_sub_f), 0.0, 0.56));
 
     // Kırılacak gerçek ağaç voksellerinin yüzeyi üzerinde İŞARET-İÇİ ŞEFFAF, yalnızca ince kenar çizgisi!
     if (is_atomic_tree_f && scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 3.25) {

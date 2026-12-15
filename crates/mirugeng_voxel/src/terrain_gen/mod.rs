@@ -348,14 +348,14 @@ pub fn generate_landscape_chunk_ex(
                             }
                         } else if slope
                             > if crate::terrain_noise::active_world_gen_config().is_island_mode() {
-                                0.74 + (hash2_seed(wx.floor() as i32, wz.floor() as i32, seed ^ 0x510E) - 0.5) * 0.16
+                                0.72 + (hash2_seed(wx.floor() as i32, wz.floor() as i32, seed ^ 0x510E) - 0.5) * 0.14
                             } else {
                                 1.48
                             }
                             || surf_h
                                 > if crate::terrain_noise::active_world_gen_config().is_island_mode()
                                 {
-                                    108.0 + (hash2_seed((wx * 0.25).floor() as i32, (wz * 0.25).floor() as i32, seed ^ 0x510F) - 0.5) * 14.0
+                                    134.0 + (hash2_seed((wx * 0.25).floor() as i32, (wz * 0.25).floor() as i32, seed ^ 0x510F) - 0.5) * 10.0
                                 } else {
                                     440.0
                                 }

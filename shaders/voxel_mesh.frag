@@ -1279,7 +1279,7 @@ void main() {
                 + 0.44 * noise2(v_world_pos.xz * 0.0075 + mist_drift)
                 + 0.28 * noise2(v_world_pos.xz * 0.022 - mist_drift * 1.5);
             float user_fog_scale = clamp(base_sigma / 0.00055, 0.0, 4.0);
-            float ground_haze_sigma = 0.00115 * user_fog_scale * mist_boost * mist_wisp * exp(-max(cam_pos.y - 64.0, 0.0) * 0.0032);
+            float ground_haze_sigma = 0.00038 * user_fog_scale * mist_boost * mist_wisp * exp(-max(cam_pos.y - 64.0, 0.0) * 0.0038);
             valley_mist_opt = (dist - 45.0)
                 * ground_haze_sigma
                 * exp(-MIST_H_FALLOFF * cam_h) * clamp(mist_integral, 0.0, 1.85);
@@ -1293,7 +1293,7 @@ void main() {
         hor_end = mix(base_hor_end, max(base_hor_end, 24000.0), high_alt_hor);
         low_alt_hor_mask = 1.0 - smoothstep(3000.0, 9000.0, cam_pos.y);
         hor_fade = smoothstep(hor_end * 0.62, hor_end * 0.94, horiz_d) * low_alt_hor_mask;
-        fog_t = max(1.0 - exp(-total_optical), hor_fade);
+        fog_t = max(min(1.0 - exp(-total_optical), 0.56), hor_fade);
     }
 
     // <95m yakın piksellerde fog_t <= 0.0005 iken pahalı Rayleigh/Mie sky_exact hesabını tamamen atla!

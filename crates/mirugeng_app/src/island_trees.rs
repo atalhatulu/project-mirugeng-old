@@ -101,8 +101,8 @@ pub fn generate_island_trees(
             }
 
             let h = sample_landscape_height_m(wx, wz, seed);
-            // Kıyıdan en az +2.2 m yüksekte, Alp ağaç sınırına (168 m karlı yamaçlar) kadar doğal orman
-            if !(LANDSCAPE_WATER_Y_M + 2.2..=168.0).contains(&h) {
+            // Kıyıdan +2.2 m yukarıdan karlı Alp yamaçlarına (158 m) kadar; çıplak kayalıkta ağaç dikilmez!
+            if !(LANDSCAPE_WATER_Y_M + 2.2..=158.0).contains(&h) {
                 continue;
             }
 
@@ -115,7 +115,10 @@ pub fn generate_island_trees(
                 continue;
             }
             let slope = ((hx1 - hx0).abs() + (hz1 - hz0).abs()) / 5.0;
-            if slope > 0.62 {
+            // Çimenli yamaçlarda (<= 132 m) eğim < 0.54, karlı yüksek sırtlarda (138..158 m) yalnızca düzce (< 0.42) alanlar;
+            // aradaki çıplak kayalık kuşakta (132..138 m veya dik kayada) ağaç olmaz!
+            let max_tree_slope = if h > 132.0 { 0.42 } else { 0.54 };
+            if slope > max_tree_slope || (h > 132.0 && h < 138.0) {
                 continue;
             }
 
