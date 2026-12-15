@@ -195,6 +195,10 @@ void main() {
     if (!gl_FrontFacing) {
         n = -n;
     }
+    bool is_ground_foliage = (!is_atomic_tree_f && !is_solid_prop_f && v_uv_kind.z >= 0.5 && v_uv_kind.z < 1.5);
+    // Çimen ve eğrelti aydınlatma normalini zemin normaline (0,1,0) doğru yumuşat:
+    // böylece yer örtüsü zeminin ışığı ve gölgesiyle tek parça gibi kaynaşır (yapıştırılmış kutu gibi durmaz!).
+    vec3 n_lit = is_ground_foliage ? normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.58)) : n;
 
     vec3 sun_dir = normalize(scene.sun_dir_intensity.xyz);
     vec3 moon_dir = -sun_dir;
@@ -206,7 +210,7 @@ void main() {
     float dist = length(v_rel_pos);
     vec3 rd = v_rel_pos / max(dist, 0.001);
 
-    float ndotl = max(dot(n, light_dir), 0.0);
+    float ndotl = max(dot(n_lit, light_dir), 0.0);
     // Yaprak ve ladin iğnelerinden arkadan sıcak güneş süzülmesi (backlit translucency)
     float back_lit = pow(clamp(dot(rd, light_dir), 0.0, 1.0), 2.4) * v_translucency * 0.88;
 
@@ -225,9 +229,9 @@ void main() {
 
     vec3 sky_amb = mix(vec3(0.016, 0.028, 0.064), vec3(0.20, 0.38, 0.74) * 1.24, day_t);
     vec3 ground_amb = mix(vec3(0.006, 0.010, 0.020), vec3(0.11, 0.13, 0.11) * 1.16, day_t);
-    vec3 hemi_amb = mix(ground_amb, sky_amb, n.y * 0.5 + 0.5) * mix(0.46, 0.66, day_t);
+    vec3 hemi_amb = mix(ground_amb, sky_amb, n_lit.y * 0.5 + 0.5) * mix(0.46, 0.66, day_t);
     // Karşı yönlü sıcak güneş sekme ışığı (gölge tarafındaki ağaç, canlı ve el/aletler düz karanlık kalmaz!)
-    float bounce_f = max(dot(n, normalize(vec3(-light_dir.x, 0.35, -light_dir.z))), 0.0);
+    float bounce_f = max(dot(n_lit, normalize(vec3(-light_dir.x, 0.35, -light_dir.z))), 0.0);
     hemi_amb += (is_day ? sun_col : moon_col) * bounce_f * (is_day ? 0.13 : 0.026);
     vec3 cld_tint = mix(vec3(0.86, 0.92, 1.08), vec3(1.0), cld);
     hemi_amb *= mix(0.80, 1.0, cld) * mix(vec3(1.0), cld_tint, day_t);
@@ -254,12 +258,33 @@ void main() {
     bool in_underwater_flora = (v_world_pos.y < 64.0)
         || (cam_in_water && v_world_pos.y < scene.cam_pos_time.y + 8.0);
 
-    // Çimen/Çalı/Sazlık Kök Gölgelemesi: doğal yumuşak geçiş (kapkara dip oluşmaz!)
-    vec3 root_soil = mix(vec3(0.030, 0.026, 0.020), vec3(0.20, 0.16, 0.10), day_t);
-    bool use_root_soil = (v_uv_kind.z > 0.5 && v_uv_kind.z < 1.5 && v_world_pos.y >= 63.8 && !in_underwater_flora);
-    float root_h = use_root_soil ? clamp(v_uv_kind.y, 0.0, 1.0) : 1.0;
-    vec3 grounded_col = mix(root_soil, base_col, smoothstep(0.0, 0.45, root_h));
-    float root_ao = mix(0.58, 1.0, smoothstep(0.0, 0.60, root_h)) * max(v_ao, 0.26);
+    // Zeminle Bütünleşme (Terrain Grounding):
+    // 1. Çimen/eğrelti/sazlık: voxel_mesh.frag ile BİREBİR aynı dünya-uzayı makro çayır renk dalgasını (macro_g) alır;
+    //    kök tabanı kahverengi yerine zeminin kendi koyu orman yeşili + güçlü temas gölgesiyle (contact AO) kaynaşır.
+    // 2. Kayalar ve devrilmiş kütükler: zemine değen alt 2 vokselde güçlü temas gölgesi (contact shadow) alır.
+    vec3 grounded_col = base_col;
+    float root_ao = max(v_ao, 0.26);
+    if (is_ground_foliage && v_world_pos.y >= 63.8 && !in_underwater_flora) {
+        vec2 gp = v_world_pos.xz;
+        float macro_g = noise2(gp * 0.048) * 0.62 + noise2(gp * 0.16) * 0.38;
+        vec3 terrain_grass = vec3(54.0 / 255.0, 76.0 / 255.0, 36.0 / 255.0);
+        vec3 meadow_deep = terrain_grass * vec3(0.70, 0.78, 0.68);
+        vec3 meadow_warm = terrain_grass * vec3(1.18, 1.02, 0.66);
+        vec3 terrain_col = mix(meadow_deep, terrain_grass, smoothstep(0.24, 0.70, macro_g));
+        terrain_col = mix(terrain_col, meadow_warm, smoothstep(0.60, 0.90, macro_g) * 0.48);
+
+        float root_h = clamp(v_uv_kind.y, 0.0, 1.0);
+        // Alt yarı doğrudan zemin çimen rengiyle kaynaşır, üst uçlar hafifçe daha canlı/aydınlık açılır
+        vec3 tinted_blade = mix(terrain_col * 0.92, base_col * mix(vec3(0.76, 0.84, 0.74), vec3(1.12, 1.02, 0.76), smoothstep(0.24, 0.85, macro_g)), 0.58);
+        grounded_col = mix(terrain_col * 0.82, tinted_blade, smoothstep(0.0, 0.62, root_h));
+        root_ao = mix(0.46, 1.0, smoothstep(0.0, 0.55, root_h)) * max(v_ao, 0.30);
+    } else if (is_solid_prop_f && !in_underwater_flora) {
+        // Kaya ve devrik kütüklerde zemine temas eden alt kenarda yumuşak toprak/yosun gölgesi (havada/yapıştırılmış hissi biter)
+        float prop_h = clamp(v_local_vox.y / 3.5, 0.0, 1.0);
+        float contact_ao = mix(0.54, 1.0, smoothstep(0.0, 1.0, prop_h));
+        grounded_col = mix(grounded_col * vec3(0.78, 0.80, 0.74), grounded_col, smoothstep(0.0, 0.85, prop_h));
+        root_ao = max(v_ao, 0.28) * contact_ao;
+    }
 
     // Dinamik hava karı + yüksek Alp dağ yamacı kar örtüsü (126 m üstünde ladin dallarının üstü karla kaplanır!)
     float dyn_wet = 0.0;
