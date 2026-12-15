@@ -911,10 +911,9 @@ fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
     let cfg = active_world_gen_config();
     let r = (wx * wx + wz * wz).sqrt();
 
-    // Hızlı çıkış: adanın dışındaki açık okyanus (derin okyanus tabanı ~36..38 m derinlik)
+    // Hızlı çıkış: adanın dışındaki açık okyanus (tamamen düz 36 m derin taban -> Greedy Mesher chunk başına 2 üçgen!)
     if r > 1220.0 {
-        let deep_n = vnoise2(wx * 0.011, wz * 0.011, seed ^ 0x0CEA);
-        return (26.0 + deep_n * 4.5, 0.0, LANDSCAPE_WATER_Y_M);
+        return (28.0, 0.0, LANDSCAPE_WATER_Y_M);
     }
 
     let bp = IslandBlueprint::from_seed(seed);
@@ -961,17 +960,10 @@ fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
     let detail = fbm2(wx * 0.0155 - 5.4, wz * 0.0155 + 2.8, seed ^ 0x1511, 2);
     let micro = vnoise2(wx * 0.042, wz * 0.042, seed ^ 0x1512);
 
-    // Kıyıya yakın sığ sularda turkuaz parıltıyı artıran doğal kum bankaları + kayalık resif kümeleri
-    let shoal_ring = smoothstep_f32(-0.34, -0.02, signed_land) * smoothstep_f32(0.05, -0.06, signed_land);
-    let sandbar = fbm2(wx * 0.014 + 7.1, wz * 0.014 - 2.3, seed ^ 0x5A4D, 2);
-    let (reef_f1, _, reef_rnd) = worley_crag_2d(wx, wz, 13.0, seed ^ 0xAEEF);
-    let reef_bump = smoothstep_f32(0.55, 0.12, reef_f1) * reef_rnd * shoal_ring * 4.8;
-    let sea_floor = 27.5
-        + rolling * 6.5
-        + detail * 4.2
-        + shoal_ring * (18.5 + sandbar * 8.0)
-        + reef_bump * 1.25
-        + smoothstep_f32(-0.06, -0.36, signed_land) * -5.0;
+    // Temiz, pürüzsüz, düz/yumuşak eğimli deniz tabanı (gereksiz Worley tümsekleri/kabartmaları yok!):
+    // Kıyıdan açıldıkça yumuşakça 36 m derinliğe iner; Greedy Mesher düz tabanı tek quad'a (2 üçgen) sıkıştırır.
+    let shoal_ring = smoothstep_f32(-0.32, 0.0, signed_land);
+    let sea_floor = 28.0 + shoal_ring * (28.5 + rolling * 3.5);
 
     let raw_meadow = rolling * 0.75 + detail * 0.25;
     let meadow_terraced = raw_meadow * 0.68 + smooth_terrace(raw_meadow, 4.0, 0.24) * 0.32;

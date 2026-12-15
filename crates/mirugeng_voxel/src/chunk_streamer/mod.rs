@@ -589,18 +589,6 @@ impl InfiniteChunkStreamer {
                                     } else {
                                         cy_min.min(surf_bot).clamp(min_world_cy, top)
                                     };
-                                    // Uzak derin okyanus tabanını (su yüzeyinin 10 m altı) yüzeydeyken kuyruğa alma:
-                                    // su yüzeyi üst chunk'ta çizilir, derin taban uzaktan opak suyun altında zaten görünmez!
-                                    let bot = if player_pos.y > LANDSCAPE_WATER_Y_M + 1.5
-                                        && col_max_h <= LANDSCAPE_WATER_Y_M + 0.05
-                                    {
-                                        let water_floor_cy =
-                                            (((LANDSCAPE_WATER_Y_M - 10.0) / span).floor() as i32)
-                                                .clamp(min_world_cy, top);
-                                        bot.max(water_floor_cy)
-                                    } else {
-                                        bot
-                                    };
                                     (bot, top, col_min_h, col_max_h)
                                 } else if lod == 3 {
                                     let top = (((col_max_h + 4.0) / span).floor() as i32)
@@ -612,32 +600,14 @@ impl InfiniteChunkStreamer {
                                     } else {
                                         cy_min.min(surf_bot).clamp(min_world_cy, top)
                                     };
-                                    let bot = if player_pos.y > LANDSCAPE_WATER_Y_M + 1.5
-                                        && col_max_h <= LANDSCAPE_WATER_Y_M + 0.05
-                                    {
-                                        let water_floor_cy =
-                                            (((LANDSCAPE_WATER_Y_M - 10.0) / span).floor() as i32)
-                                                .clamp(min_world_cy, top);
-                                        bot.max(water_floor_cy)
-                                    } else {
-                                        bot
-                                    };
                                     (bot, top, col_min_h, col_max_h)
                                 } else {
                                     let top = (((col_max_h + (vox_m * 8.0).max(8.0)) / span).floor()
                                         as i32)
                                         .clamp(min_world_cy, max_world_cy);
                                     let m = (vox_m * 12.0).max(12.0);
-                                    let mut bot = (((col_min_h - m) / span).floor() as i32)
+                                    let bot = (((col_min_h - m) / span).floor() as i32)
                                         .clamp(min_world_cy, top);
-                                    if player_pos.y > LANDSCAPE_WATER_Y_M + 1.5
-                                        && col_max_h <= LANDSCAPE_WATER_Y_M + 0.05
-                                    {
-                                        let water_floor_cy =
-                                            (((LANDSCAPE_WATER_Y_M - 10.0) / span).floor() as i32)
-                                                .clamp(min_world_cy, top);
-                                        bot = bot.max(water_floor_cy);
-                                    }
                                     (bot, top, col_min_h, col_max_h)
                                 }
                             };
