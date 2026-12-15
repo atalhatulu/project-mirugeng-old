@@ -312,8 +312,8 @@ impl MirugengApp {
         }
     }
 
-    /// Çarpma sonrası kendini aşındıran uyuyan bloğu yeni konumuyla yeniden greedy-mesh edip GPU'ya yükler.
-    pub(crate) fn remesh_settled_body(&mut self, body_id: i32, new_origin: Vec3) {
+    /// Çarpma veya sürtünme sonrası kendini aşındıran bloğu yeni konumuyla yeniden greedy-mesh edip GPU'ya yükler.
+    pub(crate) fn remesh_settled_body(&mut self, body_id: i32, new_origin: Vec3, keep_held: bool) {
         let Some((_, vox_slice)) = self.debris.body_voxels(body_id) else {
             return;
         };
@@ -325,7 +325,7 @@ impl MirugengApp {
             new_meta.push((k, Vec3::from_array(off), sp));
         }
         self.debris
-            .apply_remeshed_body(body_id, new_origin, new_meta.clone());
+            .apply_remeshed_body(body_id, new_origin, new_meta.clone(), keep_held);
         if let Some(state) = self.render.as_mut() {
             let mut uploads = Vec::with_capacity(sub_meshes.len());
             for ((off, _, mesh), &(key, _, _)) in sub_meshes.iter().zip(&new_meta) {

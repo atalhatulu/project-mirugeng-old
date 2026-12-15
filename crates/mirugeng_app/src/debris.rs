@@ -36,6 +36,19 @@ pub struct FallingClusterBody {
     pub voxels: Vec<([u16; 3], u8)>,
     pub sample_offsets: Vec<([f32; 3], u8)>,
     pub age: f32,
+    pub scrape_dist: f32,
+    pub scrape_cd: f32,
+    pub pending_wear: usize,
+}
+
+pub struct ScrapeEvent {
+    pub body_id: i32,
+    pub evict_keys: Vec<(u8, i32, i32, i32)>,
+    pub origin: Vec3,
+    pub size_m: Vec3,
+    pub ground_erode_vox: i32,
+    pub remesh_body: bool,
+    pub dominant_material: u8,
 }
 
 pub struct ClusterImpact {
@@ -178,22 +191,29 @@ impl DebrisSystem {
             voxels,
             sample_offsets,
             age: 0.0,
+            scrape_dist: 0.0,
+            scrape_cd: 0.0,
+            pending_wear: 0,
         });
         overflow_evict
     }
 
-    /// Çarpma sonrası kendini aşındırmış bir gövdenin yeni alt-chunk anahtarlarını ve yere oturmuş konumunu günceller.
+    /// Çarpma veya sürtünme sonrası kendini aşındırmış bir gövdenin yeni alt-chunk anahtarlarını günceller.
     pub fn apply_remeshed_body(
         &mut self,
         body_id: i32,
         new_origin: Vec3,
         new_sub_chunks: Vec<((u8, i32, i32, i32), Vec3, f32)>,
+        keep_held: bool,
     ) {
         if let Some(b) = self.falling_bodies.iter_mut().find(|b| b.id == body_id) {
             b.origin = new_origin;
             b.sub_chunks = new_sub_chunks;
-            b.resting = true;
-            b.vel = Vec3::ZERO;
+            b.held = keep_held;
+            b.resting = !keep_held;
+            if !keep_held {
+                b.vel = Vec3::ZERO;
+            }
         }
     }
 
@@ -206,59 +226,160 @@ impl DebrisSystem {
     }
 
     /// Düşen/fırlatılan, uyuyan ve Gravity Gun ile tutulan katı voksel kütlelerini 3B fizikle günceller.
+    #[allow(clippy::type_complexity)]
     pub fn update_falling_bodies<F>(
         &mut self,
         dt: f32,
         eye: Vec3,
         forward: Vec3,
         is_solid_at: F,
-    ) -> (Vec<((u8, i32, i32, i32), [f32; 3], f32)>, Vec<ClusterImpact>)
+    ) -> (
+        Vec<((u8, i32, i32, i32), [f32; 3], f32)>,
+        Vec<ClusterImpact>,
+        Vec<ScrapeEvent>,
+    )
     where
         F: Fn(DVec3) -> bool,
     {
         let mut moved = Vec::new();
         let mut impacts = Vec::new();
+        let mut scrapes = Vec::new();
         if self.falling_bodies.is_empty() {
-            return (moved, impacts);
+            return (moved, impacts, scrapes);
         }
         let step_dt = dt.clamp(0.001, 0.05);
         let mut i = 0;
         while i < self.falling_bodies.len() {
             if self.falling_bodies[i].held {
-                let b = &mut self.falling_bodies[i];
-                let old_origin = b.origin;
-                // Fiziksel çarpışmalı taşıma: duvarlara çarpınca geri çekilir, zeminin altına asla gömülmez!
-                let mut dist_t = b.hold_dist;
-                let min_d = (b.size_m.x.max(b.size_m.z) * 0.5 + 1.0).max(1.4);
-                let mut best_origin = eye + forward * min_d - b.size_m * 0.5;
-                for step in 0..8 {
-                    let frac = 1.0 - (step as f32 / 8.0) * 0.65;
-                    let d = (b.hold_dist * frac).max(min_d);
-                    let mut cand = eye + forward * d - b.size_m * 0.5;
-                    // Zemin içine giriyorsa yukarı kaydır (en fazla 1.6 m)
-                    let mut lift = 0;
-                    while lift < 26 && aabb_hits_solid(cand, b.size_m, &is_solid_at) {
-                        cand.y += 0.0625;
-                        lift += 1;
+                let mut scrape_debris: Vec<([f32; 3], u8)> = Vec::new();
+                let mut scrape_center = Vec3::ZERO;
+                let (moved_subs, maybe_scrape) = {
+                    let b = &mut self.falling_bodies[i];
+                    let old_origin = b.origin;
+                    b.scrape_cd = (b.scrape_cd - step_dt).max(0.0);
+                    // Fiziksel çarpışmalı taşıma: duvarlara çarpınca geri çekilir, zeminin altına asla gömülmez!
+                    let min_d = (b.size_m.x.max(b.size_m.z) * 0.5 + 1.0).max(1.4);
+                    let mut best_origin = eye + forward * min_d - b.size_m * 0.5;
+                    let mut touched_terrain = false;
+                    for step in 0..8 {
+                        let frac = 1.0 - (step as f32 / 8.0) * 0.65;
+                        let d = (b.hold_dist * frac).max(min_d);
+                        let mut cand = eye + forward * d - b.size_m * 0.5;
+                        let mut lift = 0;
+                        while lift < 26 && aabb_hits_solid(cand, b.size_m, &is_solid_at) {
+                            cand.y += 0.0625;
+                            lift += 1;
+                        }
+                        if lift > 0 {
+                            touched_terrain = true;
+                        }
+                        if !aabb_hits_solid(cand, b.size_m, &is_solid_at) {
+                            best_origin = cand;
+                            break;
+                        }
                     }
-                    if !aabb_hits_solid(cand, b.size_m, &is_solid_at) {
-                        best_origin = cand;
-                        dist_t = d;
-                        break;
+                    let alpha = (step_dt * 14.0).min(1.0);
+                    b.origin = b.origin.lerp(best_origin, alpha);
+                    let mut guard = 0;
+                    while guard < 16 && aabb_hits_solid(b.origin, b.size_m, &is_solid_at) {
+                        b.origin.y += 0.0625;
+                        guard += 1;
+                        touched_terrain = true;
                     }
+                    if !touched_terrain {
+                        touched_terrain = bottom_supported(b.origin, b.size_m, &is_solid_at);
+                    }
+                    let delta = b.origin - old_origin;
+                    b.vel = delta / step_dt;
+                    let step_move = delta.length();
+                    let mut ev = None;
+                    if touched_terrain && step_move > 0.008 {
+                        b.scrape_dist += step_move;
+                        if b.scrape_dist >= 0.24 && b.scrape_cd <= 0.0 {
+                            b.scrape_dist = 0.0;
+                            b.scrape_cd = 0.09;
+                            let density = material_impact_density(b.dominant_material);
+                            // Sert taş/bazalt zemini daha derin sıyırır (2 voksel), yumuşak blok kendini aşındırır
+                            let ground_erode_vox = if density >= 1.0 {
+                                2
+                            } else if density >= 0.45 {
+                                1
+                            } else {
+                                0
+                            };
+                            let self_wear_pct = if density >= 1.0 {
+                                3u64
+                            } else if density >= 0.5 {
+                                8u64
+                            } else {
+                                14u64
+                            };
+                            let mut worn_now = 0usize;
+                            if b.voxels.len() > 16 {
+                                let min_ly = b.voxels.iter().map(|v| v.0[1]).min().unwrap_or(0);
+                                let orig = b.origin;
+                                let salt = (orig.x * 13.0 + orig.z * 29.0) as i64 as u64;
+                                b.voxels.retain(|&([lx, ly, lz], mat)| {
+                                    if ly > min_ly + 1 {
+                                        return true;
+                                    }
+                                    let h = ((lx as u64).wrapping_mul(73856093)
+                                        ^ (ly as u64).wrapping_mul(19349663)
+                                        ^ (lz as u64).wrapping_mul(83492791)
+                                        ^ salt)
+                                        % 100;
+                                    if h < self_wear_pct {
+                                        worn_now += 1;
+                                        if scrape_debris.len() < 16 {
+                                            scrape_debris.push((
+                                                [
+                                                    orig.x + (lx as f32 + 0.5) * 0.0625,
+                                                    orig.y + (ly as f32 + 0.5) * 0.0625,
+                                                    orig.z + (lz as f32 + 0.5) * 0.0625,
+                                                ],
+                                                mat,
+                                            ));
+                                        }
+                                        false
+                                    } else {
+                                        true
+                                    }
+                                });
+                                b.voxel_count = b.voxels.len();
+                                b.pending_wear += worn_now;
+                            }
+                            let remesh_body = b.pending_wear >= 6;
+                            let evict_keys = if remesh_body {
+                                b.pending_wear = 0;
+                                b.sub_chunks.iter().map(|&(k, _, _)| k).collect()
+                            } else {
+                                Vec::new()
+                            };
+                            scrape_center = b.origin + Vec3::new(b.size_m.x * 0.5, 0.05, b.size_m.z * 0.5);
+                            ev = Some(ScrapeEvent {
+                                body_id: b.id,
+                                evict_keys,
+                                origin: b.origin,
+                                size_m: b.size_m,
+                                ground_erode_vox,
+                                remesh_body,
+                                dominant_material: b.dominant_material,
+                            });
+                        }
+                    }
+                    let subs: Vec<_> = b
+                        .sub_chunks
+                        .iter()
+                        .map(|&(k, off, sp)| (k, (b.origin + off).to_array(), sp))
+                        .collect();
+                    (subs, ev)
+                };
+                moved.extend(moved_subs);
+                if !scrape_debris.is_empty() {
+                    self.spawn_carve_debris(&scrape_debris, scrape_center);
                 }
-                let _ = dist_t;
-                let alpha = (step_dt * 14.0).min(1.0);
-                b.origin = b.origin.lerp(best_origin, alpha);
-                // Lerp sonrası hâlâ zemine değiyorsa yüzeye yasla
-                let mut guard = 0;
-                while guard < 16 && aabb_hits_solid(b.origin, b.size_m, &is_solid_at) {
-                    b.origin.y += 0.0625;
-                    guard += 1;
-                }
-                b.vel = (b.origin - old_origin) / step_dt;
-                for &(k, off, sp) in &b.sub_chunks {
-                    moved.push((k, (b.origin + off).to_array(), sp));
+                if let Some(ev) = maybe_scrape {
+                    scrapes.push(ev);
                 }
                 i += 1;
                 continue;
@@ -424,7 +545,7 @@ impl DebrisSystem {
                 i += 1;
             }
         }
-        (moved, impacts)
+        (moved, impacts, scrapes)
     }
 
     #[inline]

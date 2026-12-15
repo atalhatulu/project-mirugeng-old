@@ -31,7 +31,7 @@ impl MirugengApp {
             );
             let eye_now = self.player.eye_position();
             let (fwd_now, _, _) = self.player.basis();
-            let (moved_bodies, cluster_impacts) = self.debris.update_falling_bodies(
+            let (moved_bodies, cluster_impacts, scrape_events) = self.debris.update_falling_bodies(
                 dt,
                 eye_now,
                 fwd_now,
@@ -44,21 +44,54 @@ impl MirugengApp {
                         .pipeline
                         .move_dynamic_chunk_origin(key, new_origin, span_m);
                 }
-                if !cluster_impacts.is_empty() {
+                if !cluster_impacts.is_empty() || !scrape_events.is_empty() {
                     let evict_keys: Vec<_> = cluster_impacts
                         .iter()
                         .flat_map(|im| im.evict_keys.iter().copied())
+                        .chain(scrape_events.iter().flat_map(|sc| sc.evict_keys.iter().copied()))
                         .collect();
                     if !evict_keys.is_empty() {
                         state.pipeline.evict_chunks(&state.ctx, &evict_keys);
                     }
                 }
-                if debris_dirty || !cluster_impacts.is_empty() {
+                if debris_dirty || !cluster_impacts.is_empty() || !scrape_events.is_empty() {
                     let p_slot = mirugeng_render::flora::SPECIES_PARTICLE_CUBE;
                     self.debris.write_instances(&mut self.flora_lists[p_slot]);
                     state
                         .pipeline
                         .update_dynamic_flora_instances(&self.flora_lists);
+                }
+            }
+            for sc in scrape_events {
+                if sc.ground_erode_vox > 0 {
+                    let eroded = self.world.erode_footprint_f64(
+                        sc.origin,
+                        sc.size_m,
+                        sc.ground_erode_vox,
+                        false,
+                    );
+                    if eroded.carved_voxels > 0 {
+                        self.apply_carve_result(
+                            eroded,
+                            sc.origin + Vec3::new(sc.size_m.x * 0.5, 0.0, sc.size_m.z * 0.5),
+                        );
+                    }
+                }
+                if sc.remesh_body {
+                    self.remesh_settled_body(sc.body_id, sc.origin, true);
+                }
+                if sc.ground_erode_vox == 0 && sc.remesh_body {
+                    let sfx = if matches!(
+                        sc.dominant_material,
+                        mirugeng_voxel::material::STONE
+                            | mirugeng_voxel::material::MOSS_STONE
+                            | mirugeng_voxel::material::BASALT
+                    ) {
+                        crate::audio::SoundId::HitStone
+                    } else {
+                        crate::audio::SoundId::HitDirt
+                    };
+                    self.audio.play(sfx);
                 }
             }
             for im in cluster_impacts {
@@ -77,7 +110,7 @@ impl MirugengApp {
                     let mut settled = im.land_origin;
                     // Aşınan taban izin içine tam otursun (havada kalma 0!)
                     settled.y -= (im.erode_depth_vox.max(0) as f32) * mirugeng_voxel::MICRO_VOXEL_M * 0.5;
-                    self.remesh_settled_body(im.body_id, settled);
+                    self.remesh_settled_body(im.body_id, settled, false);
                 }
                 if im.erode_depth_vox == 0 {
                     let sfx = if matches!(
