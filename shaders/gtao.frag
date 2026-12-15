@@ -52,8 +52,8 @@ void main() {
     vec3 P = pos_rel_from_depth(v_uv, depth);
     float view_dist = length(P);
 
-    // 115 m ötesinde temas gölgesini tamamen söndür (uzak dağ siluetlerinde koyu hale olmasın)
-    if (view_dist > 115.0) {
+    // 150 m ötesinde temas gölgesini tamamen söndür (uzak dağ siluetlerinde koyu hale olmasın)
+    if (view_dist > 150.0) {
         out_ao_dist = vec4(1.0, min(view_dist, 60000.0), 0.0, 1.0);
         return;
     }
@@ -192,10 +192,10 @@ void main() {
     }
 
     float ao = clamp(visibility / float(SLICES), 0.0, 1.0);
-    // Doğal temas gölgesi eğrisi + mesafe sönümü (kaldırılmış soğuk Kuzey gölgelerini simsiyah ezmez)
-    ao = pow(ao, 1.18);
-    float dist_fade = 1.0 - smoothstep(62.0, 112.0, view_dist);
-    ao = mix(1.0, mix(0.42, 1.0, ao), dist_fade);
+    // Belirgin temas gölgesi eğrisi + genişletilmiş mesafe sönümü (ağaç dipleri ve teras köşelerini netleştirir)
+    ao = pow(ao, 1.42);
+    float dist_fade = 1.0 - smoothstep(82.0, 148.0, view_dist);
+    ao = mix(1.0, mix(0.30, 1.0, ao), dist_fade);
 
     out_ao_dist = vec4(ao, min(view_dist, 60000.0), 0.0, 1.0);
 }

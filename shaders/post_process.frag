@@ -357,7 +357,7 @@ void main() {
         float wc = (c0.g < 50000.0) ? 1.25 : 0.0;
         float w_sum = wc + w0 + w1 + w2 + w3;
         float ao = (w_sum > 1e-4) ? ((c0.r * wc + s0.r * w0 + s1.r * w1 + s2.r * w2 + s3.r * w3) / w_sum) : 1.0;
-        float dark = clamp(1.0 - ao, 0.0, 0.62);
+        float dark = clamp(1.0 - ao, 0.0, 0.70);
         if (dark < 0.002) {
             discard;
         }
