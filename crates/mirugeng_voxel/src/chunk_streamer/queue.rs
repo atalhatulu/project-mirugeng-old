@@ -355,7 +355,10 @@ pub(super) fn make_stream_job(
     }
     let dir_xz = Vec3::new(dx, 0.0, dz).normalize_or_zero();
     let dot_f = dir_xz.dot(fwd_xz);
-    let cone = if d2 < span * span * 2.5 || dot_f > 0.45 {
+    // 18 m içi tam çevre (360°): ayak altındaki LOD 3 karesinin arkada kalan yarısı
+    // asla bekletilmez, en yakın kare tek seferde 64/64 açılır!
+    let immediate_bubble = lod == 0 && d2 < 18.0 * 18.0;
+    let cone = if immediate_bubble || d2 < span * span * 2.5 || dot_f > 0.45 {
         0u8
     } else if dot_f > -0.10 {
         1u8
@@ -420,43 +423,52 @@ pub(super) fn make_stream_job(
         } else {
             35 + cone * 5 + lod
         }
-    } else if underground != 0 && !is_shield {
-        50 + cone * 10 + lod
-    } else if lod == 0 && d2 < 24.0 * 24.0 {
+    } else if immediate_bubble {
+        // 1. Öncelik (0): Oyuncunun dibindeki 18 m yarıçap (360°, yamaç altı dahil) -> LOD 3 asla takılı kalmaz!
         0
     } else if inside_lod0_fully {
         // Zaten LOD 0 kutusunun tamamen içindeki ara katman (LOD 1..3): en düşük öncelik,
         // LOD 0 bitince doğrudan kapsanmış sayılacağı için ara kademe basamaklanması olmaz!
         45 + lod
+    } else if underground != 0 && lod >= 1 && !is_shield {
+        // Yüzeyde ara LOD'ların derin tabanları en sona; LOD 0'ın yamaç altları üstte normal sırada kalır (LOD 3 kilidi önlenir!)
+        50 + cone * 10 + lod
     } else if ridge_occluded {
         40 + lod
     } else if cone == 0 {
+        // 2. Öncelik: Kameranın baktığı yön (belirli mesafe LOD 0 -> kenar mührü -> LOD 1..3)
         if lod == 0 {
-            1 // Bakılan yöndeki tüm LOD 0 blokları her şeyden önce doğrudan yüklenir!
+            1
         } else if is_shield {
-            2 + lod.min(3) // 3..=5: yalnızca görüş alanındaki LOD 0 kenar mühürleri
+            2 + lod.min(3) // 3..=5
         } else if lod <= 3 {
-            6 + lod // 7..=9: bakılan yöndeki hedef LOD 1 -> 2 -> 3
+            6 + lod // 7..=9
         } else {
-            10 + (9 - lod) // 10..=15: uzak ufuk iskeleti
+            10 + (9 - lod) // 10..=15
         }
     } else if cone == 1 {
-        if is_shield {
-            16 + lod.min(3)
+        // 3. Öncelik: Çevre yan halkası (uzaklığa göre LOD 0 -> mühür -> LOD 1..3)
+        if lod == 0 {
+            16
+        } else if is_shield {
+            17 + lod.min(3)
         } else {
-            20 + lod
+            21 + lod
         }
+    } else if lod == 0 {
+        // 4. Öncelik: Kamera arkası çevre (uzaklığa göre)
+        26
     } else if is_shield {
-        26 + lod.min(3)
+        27 + lod.min(3)
     } else {
-        30 + lod
+        31 + lod
     };
     let cone_w = if cone == 0 {
         (1.15 - 0.55 * dot_f.max(0.0)).max(0.45)
     } else {
         1.0
     };
-    let eff_d2 = if lod <= 1 && underground == 0 && zoom_focus.is_none() {
+    let eff_d2 = if lod <= 1 && zoom_focus.is_none() {
         // LOD 3 (16×16 m) ebeveyn hücresi bazlı gruplama: dağınık sıralamak yerine
         // en yakın LOD 3 hücresinin tüm çocuklarını (64/64) arka arkaya bitirip yakından uzağa açar!
         let shift = 3 - lod;
@@ -467,7 +479,11 @@ pub(super) fn make_stream_job(
         let p_dz = (l3_cz as f32 + 0.5) * l3_span - player_pos.z;
         let p_d2 = p_dx * p_dx + p_dz * p_dz;
         let p_dir = Vec3::new(p_dx, 0.0, p_dz).normalize_or_zero();
-        let p_cone_w = (1.15 - 0.55 * p_dir.dot(fwd_xz).max(0.0)).max(0.45);
+        let p_cone_w = if immediate_bubble {
+            1.0
+        } else {
+            (1.15 - 0.55 * p_dir.dot(fwd_xz).max(0.0)).max(0.45)
+        };
         (p_d2 * p_cone_w).floor() * 1024.0 + d2.min(1000.0)
     } else {
         d2 * cone_w + (lod as f32) * 4.0
