@@ -295,9 +295,16 @@ pub fn generate_landscape_chunk_ex(
                 let max_ly = (((col_top - base_y) / voxel_m + 0.5).floor() as isize + 1)
                     .clamp(0, PADDED_SIZE as isize - 1) as usize;
                 let min_ly = if seal_bottom { 1usize } else { 0usize };
+                // Uzak LOD (LOD 3..4: >= 50 cm) derin açık okyanus tabanında (> 11 m derin) su altı katı vokselleri
+                // uzaktan tamamen opak okyanus mavisi altında kaldığı için boşuna üretme (yalnızca su yüzeyi çizilir).
+                let skip_far_deep_seabed =
+                    is_island_mode && voxel_m >= 0.48 && surf_h < local_water_y - 11.0;
                 for ly in min_ly..=max_ly {
                     let wy = base_y + (ly as f32 - 0.5) * voxel_m;
                     if wy <= surf_h {
+                        if skip_far_deep_seabed {
+                            continue;
+                        }
                         let depth = surf_h - wy;
                         if col_caves_possible && (caves_allowed || depth < 2.6) {
                             if let Some(cave_mat) = sample_cave_override_with_water(

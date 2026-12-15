@@ -171,6 +171,43 @@ pub(super) fn parent_key(key: ChunkKey) -> Option<ChunkKey> {
     ))
 }
 
+/// Tek seviye (`<= 8` çocuk) O(1) kapsama kontrolü:
+/// `covered` kümesi aşağıdan yukarıya (`LOD 1 -> LOD 2 -> ...`) doldurulduğunda,
+/// özyineleme maliyeti (`O(8^4)`) olmadan `LOD 0` torunlarının `LOD 4`'ü doğrudan kapsaması garanti edilir!
+#[inline]
+pub(super) fn is_parent_covered_fast(
+    loaded: &HashSet<ChunkKey>,
+    covered: &HashSet<ChunkKey>,
+    col_bounds: &HashMap<(u8, i32, i32), (i32, i32)>,
+    key: ChunkKey,
+) -> bool {
+    let (lod, cx, cy, cz) = key;
+    if lod == 0 {
+        return false;
+    }
+    let child_lod = lod - 1;
+    for dz in 0..2 {
+        let chz = cz * 2 + dz;
+        for dx in 0..2 {
+            let chx = cx * 2 + dx;
+            let Some(&(c_min, c_max)) = col_bounds.get(&(child_lod, chx, chz)) else {
+                return false;
+            };
+            for dy in 0..2 {
+                let chy = cy * 2 + dy;
+                if chy >= c_min && chy <= c_max {
+                    let child_key = (child_lod, chx, chy, chz);
+                    if !loaded.contains(&child_key) && !covered.contains(&child_key) {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+#[cfg(test)]
 #[inline]
 pub(super) fn all_v2v_children_loaded(
     loaded: &HashSet<ChunkKey>,
@@ -191,9 +228,6 @@ pub(super) fn all_v2v_children_loaded(
             };
             for dy in 0..2 {
                 let chy = cy * 2 + dy;
-                // Alt kademe sütun tavanı/tabanı tarafından boş gökyüzü veya katı yeraltı olarak kırpılmışsa çocuk tam sayılır.
-                // Özyinelemeli kontrol: ara LOD (ör. LOD 3/2/1) yüklenmese bile daha ince torunlar (ör. LOD 0)
-                // alanı tamamen kapladıysa üst kademe anında gizlenip doğrudan hedef LOD'a atlayabilir.
                 if chy >= c_min && chy <= c_max {
                     let child_key = (child_lod, chx, chy, chz);
                     let ready = loaded.contains(&child_key)
@@ -209,6 +243,7 @@ pub(super) fn all_v2v_children_loaded(
     true
 }
 
+#[cfg(test)]
 #[inline]
 pub(super) fn is_parent_covered(
     loaded: &HashSet<ChunkKey>,
@@ -292,8 +327,7 @@ pub(super) fn make_stream_job(
     fwd_xz: Vec3,
     zoom_focus: Option<Vec3>,
     lod0_bounds: [f32; 6],
-    loaded: &HashSet<ChunkKey>,
-    col_bounds: &HashMap<(u8, i32, i32), (i32, i32)>,
+    covered: &HashSet<ChunkKey>,
 ) -> StreamJob {
     let (lod, cx, cy, cz) = key;
     let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod as usize];
@@ -352,7 +386,7 @@ pub(super) fn make_stream_job(
             && pz0 < lod0_bounds[3]
             && py0 + p_span > lod0_bounds[4]
             && py0 < lod0_bounds[5];
-        in_box_p && !all_v2v_children_loaded(loaded, col_bounds, key)
+        in_box_p && !covered.contains(&key)
     } else {
         false
     };

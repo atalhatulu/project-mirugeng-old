@@ -1,4 +1,5 @@
-    use super::*;
+use super::queue::is_parent_covered;
+use super::*;
 
     #[test]
     fn test_covered_parents_incremental_and_eviction() {

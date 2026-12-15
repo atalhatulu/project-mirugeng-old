@@ -911,10 +911,10 @@ fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
     let cfg = active_world_gen_config();
     let r = (wx * wx + wz * wz).sqrt();
 
-    // Hızlı çıkış: adanın dışındaki açık okyanus (sıfır ağır gürültü)
+    // Hızlı çıkış: adanın dışındaki açık okyanus (derin okyanus tabanı ~36..38 m derinlik)
     if r > 1220.0 {
         let deep_n = vnoise2(wx * 0.011, wz * 0.011, seed ^ 0x0CEA);
-        return (44.0 + deep_n * 4.5, 0.0, LANDSCAPE_WATER_Y_M);
+        return (26.0 + deep_n * 4.5, 0.0, LANDSCAPE_WATER_Y_M);
     }
 
     let bp = IslandBlueprint::from_seed(seed);
@@ -966,12 +966,12 @@ fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
     let sandbar = fbm2(wx * 0.014 + 7.1, wz * 0.014 - 2.3, seed ^ 0x5A4D, 2);
     let (reef_f1, _, reef_rnd) = worley_crag_2d(wx, wz, 13.0, seed ^ 0xAEEF);
     let reef_bump = smoothstep_f32(0.55, 0.12, reef_f1) * reef_rnd * shoal_ring * 4.8;
-    let sea_floor = 44.5
-        + rolling * 5.5
-        + detail * 3.8
-        + shoal_ring * (6.8 + sandbar * 5.2)
-        + reef_bump
-        + smoothstep_f32(-0.08, -0.38, signed_land) * -4.0;
+    let sea_floor = 27.5
+        + rolling * 6.5
+        + detail * 4.2
+        + shoal_ring * (18.5 + sandbar * 8.0)
+        + reef_bump * 1.25
+        + smoothstep_f32(-0.06, -0.36, signed_land) * -5.0;
 
     let raw_meadow = rolling * 0.75 + detail * 0.25;
     let meadow_terraced = raw_meadow * 0.68 + smooth_terrace(raw_meadow, 4.0, 0.24) * 0.32;
@@ -1031,7 +1031,7 @@ fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
         let basin_n = fbm2(bx_w * 0.0023 + 11.4, bz_w * 0.0023 - 8.2, seed ^ 0xB453, 3);
         if basin_n < 0.36 && inner_mask > 0.14 {
             let basin_t = smoothstep_f32(0.36, 0.19, basin_n) * lowland * smoothstep_f32(0.14, 0.38, inner_mask);
-            let pond_bed = 55.0 + smoothstep_f32(0.19, 0.36, basin_n) * 9.5 + detail * 1.8;
+            let pond_bed = 49.0 + smoothstep_f32(0.19, 0.36, basin_n) * 12.5 + detail * 2.0;
             h = h * (1.0 - basin_t) + pond_bed * basin_t;
             river_factor = river_factor.max(basin_t * 0.85);
         }

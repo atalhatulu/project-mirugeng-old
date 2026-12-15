@@ -22,7 +22,7 @@ pub use queue::{
     MIN_WORLD_Y_M,
 };
 use queue::{
-    has_visible_ancestor, is_chunk_in_visible_cone, is_parent_covered, is_ridge_occluded,
+    has_visible_ancestor, is_chunk_in_visible_cone, is_parent_covered_fast, is_ridge_occluded,
     make_stream_job, parent_key, SharedStreamQueue, StreamJob,
 };
 
@@ -589,6 +589,18 @@ impl InfiniteChunkStreamer {
                                     } else {
                                         cy_min.min(surf_bot).clamp(min_world_cy, top)
                                     };
+                                    // Uzak derin okyanus tabanını (su yüzeyinin 10 m altı) yüzeydeyken kuyruğa alma:
+                                    // su yüzeyi üst chunk'ta çizilir, derin taban uzaktan opak suyun altında zaten görünmez!
+                                    let bot = if player_pos.y > LANDSCAPE_WATER_Y_M + 1.5
+                                        && col_max_h <= LANDSCAPE_WATER_Y_M + 0.05
+                                    {
+                                        let water_floor_cy =
+                                            (((LANDSCAPE_WATER_Y_M - 10.0) / span).floor() as i32)
+                                                .clamp(min_world_cy, top);
+                                        bot.max(water_floor_cy)
+                                    } else {
+                                        bot
+                                    };
                                     (bot, top, col_min_h, col_max_h)
                                 } else if lod == 3 {
                                     let top = (((col_max_h + 4.0) / span).floor() as i32)
@@ -600,14 +612,32 @@ impl InfiniteChunkStreamer {
                                     } else {
                                         cy_min.min(surf_bot).clamp(min_world_cy, top)
                                     };
+                                    let bot = if player_pos.y > LANDSCAPE_WATER_Y_M + 1.5
+                                        && col_max_h <= LANDSCAPE_WATER_Y_M + 0.05
+                                    {
+                                        let water_floor_cy =
+                                            (((LANDSCAPE_WATER_Y_M - 10.0) / span).floor() as i32)
+                                                .clamp(min_world_cy, top);
+                                        bot.max(water_floor_cy)
+                                    } else {
+                                        bot
+                                    };
                                     (bot, top, col_min_h, col_max_h)
                                 } else {
                                     let top = (((col_max_h + (vox_m * 8.0).max(8.0)) / span).floor()
                                         as i32)
                                         .clamp(min_world_cy, max_world_cy);
                                     let m = (vox_m * 12.0).max(12.0);
-                                    let bot = (((col_min_h - m) / span).floor() as i32)
+                                    let mut bot = (((col_min_h - m) / span).floor() as i32)
                                         .clamp(min_world_cy, top);
+                                    if player_pos.y > LANDSCAPE_WATER_Y_M + 1.5
+                                        && col_max_h <= LANDSCAPE_WATER_Y_M + 0.05
+                                    {
+                                        let water_floor_cy =
+                                            (((LANDSCAPE_WATER_Y_M - 10.0) / span).floor() as i32)
+                                                .clamp(min_world_cy, top);
+                                        bot = bot.max(water_floor_cy);
+                                    }
                                     (bot, top, col_min_h, col_max_h)
                                 }
                             };
@@ -773,8 +803,7 @@ impl InfiniteChunkStreamer {
                         fwd_xz,
                         zoom_focus,
                         lod0_bounds,
-                        &self.loaded,
-                        &self.col_bounds,
+                        &self.true_covered_parents,
                     )
                 })
                 .collect();
@@ -796,8 +825,7 @@ impl InfiniteChunkStreamer {
                         fwd_xz,
                         zoom_focus,
                         lod0_bounds,
-                        &self.loaded,
-                        &self.col_bounds,
+                        &self.true_covered_parents,
                     )
                 })
                 .collect();
@@ -863,7 +891,14 @@ impl InfiniteChunkStreamer {
                             self.hidden_dirty = true;
                             {
                                 let k = res.key;
-                                if k.0 >= 1 && is_parent_covered(&self.loaded, &self.col_bounds, k) {
+                                if k.0 >= 1
+                                    && is_parent_covered_fast(
+                                        &self.loaded,
+                                        &self.true_covered_parents,
+                                        &self.col_bounds,
+                                        k,
+                                    )
+                                {
                                     self.true_covered_parents.insert(k);
                                     if self.cached_hidden.insert(k) {
                                         cached_hidden_changed = true;
@@ -898,17 +933,23 @@ impl InfiniteChunkStreamer {
                                         cached_hidden_changed = true;
                                     }
                                 }
-                                // Özyinelemeli ata zinciri kontrolü: örn. LOD 0 dolduğunda doğrudan LOD 2/3/4
-                                // kapsanmış olabilir; aynı karede gizleme güncellemesini tetikle!
+                                // Aşağıdan yukarıya O(1) (en fazla 8 çocuk/seviye) ata zinciri kontrolü:
                                 let mut anc_opt = parent_key(k);
                                 while let Some(p) = anc_opt {
-                                    if self.loaded.contains(&p)
-                                        && is_parent_covered(&self.loaded, &self.col_bounds, p)
-                                    {
-                                        self.true_covered_parents.insert(p);
-                                        force_hidden_recompute = true;
+                                    if is_parent_covered_fast(
+                                        &self.loaded,
+                                        &self.true_covered_parents,
+                                        &self.col_bounds,
+                                        p,
+                                    ) {
+                                        let inserted = self.true_covered_parents.insert(p);
+                                        if self.loaded.contains(&p) && inserted {
+                                            force_hidden_recompute = true;
+                                        }
+                                        anc_opt = parent_key(p);
+                                    } else {
+                                        break;
                                     }
-                                    anc_opt = parent_key(p);
                                 }
                             }
                         }
@@ -952,16 +993,39 @@ impl InfiniteChunkStreamer {
                 || (self.update_tick & 3) == 0);
 
         let out_covered_parents = if need_full_recompute {
-            let mut covered_parents = HashSet::new();
+            // Aşağıdan yukarıya (LOD 1 -> LOD 4) tek geçişli O(N) kapsama hesabı (0 özyineleme!):
+            // Ara LOD'lar yüklü olmasa bile (ör. sadece LOD 0 yüklüyse) aday ebeveynleri yukarı taşır.
+            let mut covered_all: HashSet<ChunkKey> = HashSet::new();
+            let mut candidates: Vec<HashSet<ChunkKey>> =
+                (0..LOD_COUNT).map(|_| HashSet::new()).collect();
             for &key in &self.loaded {
-                if key.0 >= 1 && is_parent_covered(&self.loaded, &self.col_bounds, key) {
-                    covered_parents.insert(key);
+                if let Some(p) = parent_key(key) {
+                    candidates[p.0 as usize].insert(p);
+                }
+                if key.0 >= 1 {
+                    candidates[key.0 as usize].insert(key);
                 }
             }
-            self.true_covered_parents = covered_parents;
+            for lod in 1..LOD_COUNT {
+                let cands: Vec<ChunkKey> = candidates[lod].iter().copied().collect();
+                for p in cands {
+                    if is_parent_covered_fast(&self.loaded, &covered_all, &self.col_bounds, p) {
+                        covered_all.insert(p);
+                        if let Some(gp) = parent_key(p) {
+                            candidates[gp.0 as usize].insert(gp);
+                        }
+                    }
+                }
+            }
+            let covered_parents: HashSet<ChunkKey> = covered_all
+                .iter()
+                .copied()
+                .filter(|k| self.loaded.contains(k))
+                .collect();
+            self.true_covered_parents = covered_all;
 
-            // Eksik kalan yarım çocuk gruplarını herhangi bir atası (LOD+1..9) hâlâ görünürken gizle (0 Z-fighting!)
-            let mut hidden_chunks = self.true_covered_parents.clone();
+            // Eksik kalan yarım çocuk gruplarını herhangi bir atası (LOD+1..4) hâlâ görünürken gizle (0 Z-fighting!)
+            let mut hidden_chunks = covered_parents;
             for &k in &self.loaded {
                 if has_visible_ancestor(&self.loaded, &self.true_covered_parents, k) {
                     hidden_chunks.insert(k);
