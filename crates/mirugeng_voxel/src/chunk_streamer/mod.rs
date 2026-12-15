@@ -978,6 +978,32 @@ impl InfiniteChunkStreamer {
                     candidates[key.0 as usize].insert(key);
                 }
             }
+            // Yukarıdan aşağıya aday tohumlama: dik dağ zirvesi/yamacında bir LOD 3 hücresinin
+            // içinde tamamen havada kalan LOD 2/LOD 1 alt-bloklarının yüklü çocuğu olmasa bile
+            // candidates'a girip "boşluktan kapsanmış" sayılmasını sağlar (LOD 3 kilitlenmesini çözer!).
+            for lod in (2..LOD_COUNT).rev() {
+                let parents: Vec<ChunkKey> = candidates[lod].iter().copied().collect();
+                let child_lod = (lod - 1) as u8;
+                for (_, cx, cy, cz) in parents {
+                    for dz in 0..2 {
+                        let chz = cz * 2 + dz;
+                        for dx in 0..2 {
+                            let chx = cx * 2 + dx;
+                            if let Some(&(c_min, c_max)) =
+                                self.col_bounds.get(&(child_lod, chx, chz))
+                            {
+                                for dy in 0..2 {
+                                    let chy = cy * 2 + dy;
+                                    if chy >= c_min && chy <= c_max {
+                                        candidates[child_lod as usize]
+                                            .insert((child_lod, chx, chy, chz));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             for lod in 1..LOD_COUNT {
                 let cands: Vec<ChunkKey> = candidates[lod].iter().copied().collect();
                 for p in cands {
