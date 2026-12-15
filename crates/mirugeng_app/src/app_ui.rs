@@ -398,6 +398,7 @@ impl MirugengApp {
             yaw_deg: self.player.yaw.to_degrees(),
             pitch_deg: self.player.pitch.to_degrees(),
             ground_y,
+            held_voxels: self.debris.held_voxel_count(),
         };
         draw_debug_hud(&mut self.hud_canvas, &view);
         if let Some(state) = self.render.as_mut() {
@@ -444,6 +445,7 @@ impl MirugengApp {
             yaw_deg: self.player.yaw.to_degrees(),
             pitch_deg: self.player.pitch.to_degrees(),
             ground_y,
+            held_voxels: self.debris.held_voxel_count(),
         };
         crate::ui_menu::draw_profiler_overlay(&mut self.hud_canvas, &view);
         if let Some(state) = self.render.as_mut() {

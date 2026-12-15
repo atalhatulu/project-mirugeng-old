@@ -29,15 +29,26 @@ impl MirugengApp {
                 |p| world_ref.is_water_at(p),
                 |x, z| sample_landscape_height_m(x, z, seed),
             );
+            let prog_waves = self.debris.tick_progressive_carves(dt);
+            for (p_center, p_size, p_sphere) in prog_waves {
+                let res = if p_sphere {
+                    self.world.carve_sphere_f64(p_center, p_size * 0.5, true)
+                } else {
+                    self.world.carve_box_f64(p_center, p_size, true)
+                };
+                if res.carved_voxels > 0 {
+                    self.apply_carve_result(res, p_center.as_vec3());
+                }
+            }
             let eye_now = self.player.eye_position();
             let (fwd_now, _, _) = self.player.basis();
             let (moved_bodies, cluster_impacts, scrape_events) = self.debris.update_falling_bodies(
                 dt,
                 eye_now,
                 fwd_now,
-                |p| world_ref.is_solid_at_f64(p),
+                |p| self.world.is_solid_at_f64(p),
             );
-            let debris_dirty = self.debris.update(dt, |p| world_ref.is_solid_at_f64(p));
+            let debris_dirty = self.debris.update(dt, |p| self.world.is_solid_at_f64(p));
             if let Some(state) = self.render.as_mut() {
                 for (key, new_origin, span_m) in moved_bodies {
                     state

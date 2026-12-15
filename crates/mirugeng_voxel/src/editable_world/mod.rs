@@ -1137,10 +1137,21 @@ impl EditableMicroWorld {
                 let nz = ((vz as f32 - cz) / hz).abs();
                 let edge_f = (1.0 - (nx.max(nz) * 0.65)).clamp(0.25, 1.0);
                 let h = ((vx as u64).wrapping_mul(73856093) ^ (vz as u64).wrapping_mul(83492791)) % 100;
-                let col_depth = ((depth as f32 * edge_f * (0.55 + (h as f32 / 100.0) * 0.65)).round() as i32)
-                    .clamp(0, depth);
+                let col_depth = ((depth as f32 * edge_f * (0.60 + (h as f32 / 100.0) * 0.65)).round() as i32)
+                    .clamp(1, depth);
+                // Bloğun alt tabanı zeminin 1 voksel üstünde durduğu için gerçek zemin yüzeyini (top_vy-1..top_vy-2) bul!
+                let mut start_vy = top_vy - 1;
+                if start_vy > 1 {
+                    let m_top = self.get_voxel(vx, start_vy, vz);
+                    if m_top == material::AIR || m_top == material::WATER {
+                        let m_below = self.get_voxel(vx, start_vy - 1, vz);
+                        if m_below != material::AIR && m_below != material::WATER {
+                            start_vy -= 1;
+                        }
+                    }
+                }
                 for dy in 0..col_depth {
-                    let vy = top_vy - dy;
+                    let vy = start_vy - dy;
                     if vy <= 0 {
                         break;
                     }

@@ -84,6 +84,7 @@ pub struct HudViewState<'a> {
     pub yaw_deg: f32,
     pub pitch_deg: f32,
     pub ground_y: f32,
+    pub held_voxels: Option<usize>,
 }
 
 pub fn menu_hit_test(px: f32, py: f32, ext_w: u32, ext_h: u32) -> Option<usize> {
@@ -469,6 +470,17 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
 
     canvas.draw_hud_bar_right(114, &r_ms, HUD_CYAN);
     canvas.draw_hud_bar_right(132, &r_sys, HUD_MUTED);
+
+    // Elde tutulan Gravity Gun bloğunun canlı voksel sayacı (crosshair hemen yanında)
+    if let Some(vox_cnt) = h.held_voxels {
+        let label = format!("{vox_cnt} VOX");
+        let w = (label.len() * 8 + 12).max(52);
+        let cx = HUD_WIDTH / 2 + 16;
+        let cy = HUD_HEIGHT / 2 - 8;
+        canvas.fill_rect(cx, cy, w, 16, HUD_BG);
+        canvas.draw_rect_border(cx, cy, w, 16, 1, HUD_BORDER);
+        canvas.draw_text_at(cx + 6, cy + 4, &label, HUD_GOLD, 1);
+    }
 }
 
 /// `F1` tuşuyla açılan canlı GPU zamanlama (ms & %) + sistem bazlı VRAM/RAM (MB) profil paneli.

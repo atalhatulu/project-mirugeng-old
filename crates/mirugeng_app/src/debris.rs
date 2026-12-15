@@ -39,6 +39,17 @@ pub struct FallingClusterBody {
     pub scrape_dist: f32,
     pub scrape_cd: f32,
     pub pending_wear: usize,
+    /// Yüksek hızlı çarpmada tek karede yok olmak yerine 3 aşamada kademeli ufalanma (`0` = normal, `1..=3` = ufalanıyor).
+    pub crumble_stage: u8,
+    pub crumble_timer: f32,
+}
+
+pub struct ProgressiveCarve {
+    pub center: DVec3,
+    pub target_size_m: f32,
+    pub sphere_mode: bool,
+    pub next_stage: u8,
+    pub timer: f32,
 }
 
 pub struct ScrapeEvent {
@@ -67,6 +78,7 @@ pub struct ClusterImpact {
 pub struct DebrisSystem {
     cubes: Vec<DebrisCube>,
     falling_bodies: Vec<FallingClusterBody>,
+    progressive_carves: Vec<ProgressiveCarve>,
     next_body_id: i32,
     next_sub_id: i32,
     rng: u64,
@@ -78,11 +90,53 @@ impl DebrisSystem {
         Self {
             cubes: Vec::with_capacity(256),
             falling_bodies: Vec::new(),
+            progressive_carves: Vec::new(),
             next_body_id: 1,
             next_sub_id: 1,
             rng: seed ^ 0xD3B1_5A91_7C33_4421,
             dirty_gpu: false,
         }
+    }
+
+    pub fn held_voxel_count(&self) -> Option<usize> {
+        self.falling_bodies
+            .iter()
+            .find(|b| b.held)
+            .map(|b| b.voxel_count)
+    }
+
+    /// Büyük kırmalarda (sol tık) 4 aşamalı kademeli çatlama/ufalanma dalgası başlatır (`0.42 -> 0.68 -> 0.88 -> 1.00`).
+    pub fn push_progressive_carve(&mut self, center: DVec3, target_size_m: f32, sphere_mode: bool) {
+        self.progressive_carves.push(ProgressiveCarve {
+            center,
+            target_size_m,
+            sphere_mode,
+            next_stage: 1,
+            timer: 0.042,
+        });
+    }
+
+    /// Bekleyen kademeli kırma dalgalarını ilerletir; bu karede oyulacak `(merkez, boyut_m, kure_modu)` adımlarını döner.
+    pub fn tick_progressive_carves(&mut self, dt: f32) -> Vec<(DVec3, f32, bool)> {
+        const STAGE_FRACS: [f32; 4] = [0.42, 0.68, 0.88, 1.00];
+        let mut ready = Vec::new();
+        let mut i = 0;
+        while i < self.progressive_carves.len() {
+            let p = &mut self.progressive_carves[i];
+            p.timer -= dt;
+            if p.timer <= 0.0 {
+                let frac = STAGE_FRACS[p.next_stage as usize];
+                ready.push((p.center, p.target_size_m * frac, p.sphere_mode));
+                p.next_stage += 1;
+                if p.next_stage >= 4 {
+                    self.progressive_carves.swap_remove(i);
+                    continue;
+                }
+                p.timer = 0.042;
+            }
+            i += 1;
+        }
+        ready
     }
 
     pub fn has_held_body(&self) -> bool {
@@ -194,6 +248,8 @@ impl DebrisSystem {
             scrape_dist: 0.0,
             scrape_cd: 0.0,
             pending_wear: 0,
+            crumble_stage: 0,
+            crumble_timer: 0.0,
         });
         overflow_evict
     }
@@ -293,11 +349,11 @@ impl DebrisSystem {
                     b.vel = delta / step_dt;
                     let step_move = delta.length();
                     let mut ev = None;
-                    if touched_terrain && step_move > 0.008 {
+                    if touched_terrain && step_move > 0.006 {
                         b.scrape_dist += step_move;
-                        if b.scrape_dist >= 0.24 && b.scrape_cd <= 0.0 {
+                        if b.scrape_dist >= 0.16 && b.scrape_cd <= 0.0 {
                             b.scrape_dist = 0.0;
-                            b.scrape_cd = 0.09;
+                            b.scrape_cd = 0.075;
                             let density = material_impact_density(b.dominant_material);
                             // Sert taş/bazalt zemini daha derin sıyırır (2 voksel), yumuşak blok kendini aşındırır
                             let ground_erode_vox = if density >= 1.0 {
@@ -308,14 +364,14 @@ impl DebrisSystem {
                                 0
                             };
                             let self_wear_pct = if density >= 1.0 {
-                                3u64
+                                6u64
                             } else if density >= 0.5 {
-                                8u64
-                            } else {
                                 14u64
+                            } else {
+                                22u64
                             };
                             let mut worn_now = 0usize;
-                            if b.voxels.len() > 16 {
+                            if b.voxels.len() > 8 {
                                 let min_ly = b.voxels.iter().map(|v| v.0[1]).min().unwrap_or(0);
                                 let orig = b.origin;
                                 let salt = (orig.x * 13.0 + orig.z * 29.0) as i64 as u64;
@@ -348,7 +404,7 @@ impl DebrisSystem {
                                 b.voxel_count = b.voxels.len();
                                 b.pending_wear += worn_now;
                             }
-                            let remesh_body = b.pending_wear >= 6;
+                            let remesh_body = b.pending_wear >= 2;
                             let evict_keys = if remesh_body {
                                 b.pending_wear = 0;
                                 b.sub_chunks.iter().map(|&(k, _, _)| k).collect()
@@ -382,6 +438,106 @@ impl DebrisSystem {
                     scrapes.push(ev);
                 }
                 i += 1;
+                continue;
+            }
+
+            if self.falling_bodies[i].crumble_stage > 0 {
+                // Yüksek hızlı çarpma sonrası 3 aşamalı kademeli ufalanma animasyonu!
+                let ready = {
+                    let b = &mut self.falling_bodies[i];
+                    b.crumble_timer -= step_dt;
+                    b.crumble_timer <= 0.0
+                };
+                if !ready {
+                    i += 1;
+                    continue;
+                }
+                let stage = self.falling_bodies[i].crumble_stage;
+                if stage >= 3 || self.falling_bodies[i].voxels.len() <= 8 {
+                    let body = self.falling_bodies.swap_remove(i);
+                    let center = body.origin + body.size_m * 0.5;
+                    let stride = (body.voxels.len() / 28).max(1);
+                    let samples: Vec<([f32; 3], u8)> = body
+                        .voxels
+                        .iter()
+                        .step_by(stride)
+                        .take(28)
+                        .map(|&([lx, ly, lz], m)| {
+                            (
+                                [
+                                    body.origin.x + (lx as f32 + 0.5) * 0.0625,
+                                    body.origin.y + (ly as f32 + 0.5) * 0.0625,
+                                    body.origin.z + (lz as f32 + 0.5) * 0.0625,
+                                ],
+                                m,
+                            )
+                        })
+                        .collect();
+                    self.spawn_carve_debris(&samples, center);
+                    impacts.push(ClusterImpact {
+                        body_id: body.id,
+                        evict_keys: body.sub_chunks.into_iter().map(|(k, _, _)| k).collect(),
+                        land_origin: body.origin,
+                        size_m: body.size_m,
+                        impact_center: center.as_dvec3(),
+                        erode_depth_vox: 0,
+                        can_erode_stone: false,
+                        shatter_all: true,
+                        remesh_body: false,
+                        dominant_material: body.dominant_material,
+                    });
+                } else {
+                    let mut wave_debris = Vec::new();
+                    let (body_id, old_keys, orig, size_m, dom_mat) = {
+                        let b = &mut self.falling_bodies[i];
+                        let orig = b.origin;
+                        let drop_pct = if stage == 1 { 45u64 } else { 60u64 };
+                        let salt = (stage as u64) * 9187;
+                        b.voxels.retain(|&([lx, ly, lz], mat)| {
+                            let h = ((lx as u64).wrapping_mul(73856093)
+                                ^ (ly as u64).wrapping_mul(19349663)
+                                ^ (lz as u64).wrapping_mul(83492791)
+                                ^ salt)
+                                % 100;
+                            if h < drop_pct {
+                                if wave_debris.len() < 24 {
+                                    wave_debris.push((
+                                        [
+                                            orig.x + (lx as f32 + 0.5) * 0.0625,
+                                            orig.y + (ly as f32 + 0.5) * 0.0625,
+                                            orig.z + (lz as f32 + 0.5) * 0.0625,
+                                        ],
+                                        mat,
+                                    ));
+                                }
+                                false
+                            } else {
+                                true
+                            }
+                        });
+                        b.voxel_count = b.voxels.len();
+                        b.crumble_stage += 1;
+                        b.crumble_timer = 0.045;
+                        let old_keys = b.sub_chunks.iter().map(|&(k, _, _)| k).collect();
+                        (b.id, old_keys, b.origin, b.size_m, b.dominant_material)
+                    };
+                    if !wave_debris.is_empty() {
+                        self.spawn_carve_debris(&wave_debris, orig + size_m * 0.5);
+                    }
+                    impacts.push(ClusterImpact {
+                        body_id,
+                        evict_keys: old_keys,
+                        land_origin: orig,
+                        size_m,
+                        impact_center: (orig + size_m * 0.5).as_dvec3(),
+                        erode_depth_vox: 0,
+                        can_erode_stone: false,
+                        shatter_all: false,
+                        remesh_body: true,
+                        dominant_material: dom_mat,
+                    });
+                    i += 1;
+                }
                 continue;
             }
 
@@ -432,35 +588,28 @@ impl DebrisSystem {
                 let shatter_all = speed >= 19.5;
 
                 if shatter_all {
-                    let body = self.falling_bodies.swap_remove(i);
-                    let center = body.origin + body.size_m * 0.5;
-                    let world_samples: Vec<([f32; 3], u8)> = body
-                        .sample_offsets
-                        .iter()
-                        .map(|&(off, m)| {
-                            (
-                                [
-                                    body.origin.x + off[0],
-                                    body.origin.y + off[1],
-                                    body.origin.z + off[2],
-                                ],
-                                m,
-                            )
-                        })
-                        .collect();
-                    self.spawn_carve_debris(&world_samples, center);
+                    // Tek karede yok olmak yerine 3 aşamalı kademeli ufalanma başlat!
+                    let (body_id, orig, size_m, dom_mat) = {
+                        let b = &mut self.falling_bodies[i];
+                        b.crumble_stage = 1;
+                        b.crumble_timer = 0.0;
+                        b.vel = Vec3::ZERO;
+                        b.resting = false;
+                        (b.id, b.origin, b.size_m, b.dominant_material)
+                    };
                     impacts.push(ClusterImpact {
-                        body_id: body.id,
-                        evict_keys: body.sub_chunks.into_iter().map(|(k, _, _)| k).collect(),
-                        land_origin: body.origin,
-                        size_m: body.size_m,
-                        impact_center: center.as_dvec3(),
+                        body_id,
+                        evict_keys: Vec::new(),
+                        land_origin: orig,
+                        size_m,
+                        impact_center: (orig + size_m * 0.5).as_dvec3(),
                         erode_depth_vox: erode_depth_vox.max(2),
                         can_erode_stone,
-                        shatter_all: true,
+                        shatter_all: false,
                         remesh_body: false,
-                        dominant_material: body.dominant_material,
+                        dominant_material: dom_mat,
                     });
+                    i += 1;
                 } else {
                     // Düşen bloğun KENDİ alt köşe/kenarlarını çarpma enerjisine göre aşındır!
                     let self_chip_layers = if energy > 12.0 {
