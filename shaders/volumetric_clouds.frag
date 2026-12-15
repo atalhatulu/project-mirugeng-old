@@ -103,88 +103,56 @@ float sample_cloud_density(vec3 pos, float min_y, float max_y, float time, float
     float macro = cloud_macro_2d(pw.xz);
     float eff_cov = clamp(coverage + overcast * 0.14, 0.05, 0.96);
     float threshold = 1.0 - eff_cov * 0.80;
-    float island = smoothstep(threshold - 0.06, threshold + 0.16, macro);
+    float island = smoothstep(threshold - 0.05, threshold + 0.18, macro);
 
-    // Alçak Alp zirvelerini (~180..240 m) yumuşakça saran puslu bulut denizi (stratus) katmanı
-    float sea_mask = 0.0;
-    if (h_shell < 0.44) {
-        float sea_n = noise2(pw.xz * 0.00062 + vec2(37.1, -24.8)) * 0.65
-                    + noise2(pw.xz * 0.00175 - vec2(14.2, 29.6)) * 0.35;
-        float sea_macro = mix(macro, sea_n, 0.45);
-        float sea_th = 1.0 - clamp(eff_cov * 0.92 + 0.08, 0.10, 0.96);
-        float sea_cov = smoothstep(sea_th - 0.10, sea_th + 0.18, sea_macro);
-        float sea_v = smoothstep(0.0, 0.14, h_shell) * (1.0 - smoothstep(0.18, 0.44, h_shell));
-        sea_mask = sea_cov * sea_v;
-    }
-
-    // Boşluk erken çıkışı: hiçbir 3B gürültü hesaplamadan atla!
-    if (island < 0.005 && sea_mask < 0.005) {
+    // Boşluk erken çıkışı: parça parça bulutlar arasındaki açık gökyüzünü 0 maliyetle atla!
+    if (island < 0.005) {
         return 0.0;
     }
 
-    float cum_dens = 0.0;
-    if (island >= 0.005) {
-        // Her bulut kütlesine geniş Y irtifa farkı ve kalınlık çeşitliliği
-        float alt_rnd = noise2(pw.xz * 0.00085 + vec2(41.2, -19.7)) * 0.70
-                      + noise2(pw.xz * 0.00220 - vec2(15.3, 27.1)) * 0.30;
-        float thick_rnd = noise2(pw.xz * 0.00110 - vec2(12.5, 31.4));
-        float local_min_y = mix(min_y + span_y * 0.08, min_y + span_y * 0.48, alt_rnd) * (1.0 - overcast * 0.08);
-        float storm_boost = mix(1.0, 1.24, overcast * smoothstep(0.45, 0.90, island));
-        float local_thick = mix(span_y * 0.28, span_y * 0.84, thick_rnd * (0.35 + 0.65 * island)) * storm_boost;
-        float local_max_y = min(local_min_y + local_thick, max_y);
+    // Her bulut kütlesine geniş Y irtifa farkı ve boyut/kalınlık çeşitliliği (parça parça farklı yükseklikte bulutlar!)
+    float alt_rnd = noise2(pw.xz * 0.00085 + vec2(41.2, -19.7)) * 0.70
+                  + noise2(pw.xz * 0.00220 - vec2(15.3, 27.1)) * 0.30;
+    float thick_rnd = noise2(pw.xz * 0.00110 - vec2(12.5, 31.4));
+    float local_min_y = mix(min_y + span_y * 0.02, min_y + span_y * 0.56, alt_rnd) * (1.0 - overcast * 0.08);
+    float storm_boost = mix(1.0, 1.24, overcast * smoothstep(0.45, 0.90, island));
+    float local_thick = mix(span_y * 0.22, span_y * 0.68, thick_rnd * (0.35 + 0.65 * island)) * storm_boost;
+    float local_max_y = min(local_min_y + local_thick, max_y);
 
-        float h = (pos.y - local_min_y) / max(local_max_y - local_min_y, 1.0);
-        if (h > 0.001 && h < 0.999) {
-            // Puslu yumuşak taban + yukarıda sıkı kubbeli karnabahar kümülüs + fırtına örsü
-            float top_h = mix(0.60, 1.0, island);
-            float bottom_soft = smoothstep(0.0, 0.20, h);
-            float dome_top = 1.0 - smoothstep(top_h * 0.42, top_h, h);
-            float anvil_band = smoothstep(0.62, 0.86, h) * (1.0 - smoothstep(0.90, 1.0, h));
-            float anvil_strength = (overcast * 0.42 + smoothstep(0.68, 0.95, island) * 0.20) * anvil_band;
-            float vertical_mask = clamp(bottom_soft * dome_top + anvil_strength, 0.0, 1.0);
-            if (vertical_mask > 0.005) {
-                // Çok oktavlı kabartmalı pamuksu erozyon (220 m ana lob + 82 m kümeler + ULTRA 34 m kıvrımlar)
-                vec3 evo0 = vec3(0.0, time * 0.036, time * 0.015);
-                vec3 evo1 = vec3(-time * 0.024, time * 0.055, 0.0);
-                float p0 = noise3(pw * vec3(0.0042, 0.0058, 0.0042) + evo0);
-                float p1 = noise3(pw * vec3(0.0112, 0.0142, 0.0112) + vec3(11.7, -4.3, 8.2) + evo1);
-                float b0 = pow(clamp(1.0 - abs(p0 * 2.0 - 1.0), 0.0, 1.0), 0.78);
-                float b1 = 1.0 - abs(p1 * 2.0 - 1.0);
-                float b2 = 0.5;
-                if (fine_detail) {
-                    float p2 = noise3(pw * vec3(0.0255, 0.0305, 0.0255) + vec3(-6.1, 14.9, -3.4));
-                    b2 = 1.0 - abs(p2 * 2.0 - 1.0);
-                }
-                float billow_fbm = b0 * 0.58 + b1 * 0.28 + b2 * 0.14;
-                // Altta daha puslu yumuşak erozyon, üstte belirgin karnabahar tepeleri
-                float height_erode = mix(0.46, 0.34, smoothstep(0.12, 0.65, h));
-                float base_shape = vertical_mask * mix(island, max(island, 0.58), anvil_strength);
-                float eroded = base_shape - (1.0 - billow_fbm) * height_erode;
-                cum_dens = smoothstep(0.04, 0.52, eroded);
-            }
-        }
+    float h = (pos.y - local_min_y) / max(local_max_y - local_min_y, 1.0);
+    if (h <= 0.001 || h >= 0.999) {
+        return 0.0;
     }
-
-    float sea_dens = 0.0;
-    if (sea_mask >= 0.005) {
-        // Yatay esnetilmiş ipeksi bulut denizi dalgaları
-        vec3 sea_evo = vec3(time * 0.014, time * 0.020, -time * 0.012);
-        float s0 = noise3(pw * vec3(0.0034, 0.0095, 0.0034) + vec3(21.4, -7.2, 13.8) + sea_evo);
-        float sb0 = pow(clamp(1.0 - abs(s0 * 2.0 - 1.0), 0.0, 1.0), 0.85);
-        float sb1 = 0.5;
-        if (fine_detail) {
-            float s1 = noise3(pw * vec3(0.0098, 0.0220, 0.0098) + vec3(-9.3, 5.1, -17.6));
-            sb1 = 1.0 - abs(s1 * 2.0 - 1.0);
-        }
-        float sea_wisp = sb0 * 0.68 + sb1 * 0.32;
-        sea_dens = smoothstep(0.10, 0.62, sea_mask * (0.52 + 0.68 * sea_wisp)) * 0.62;
+    // Yumuşak taban + yukarıda sıkı kubbeli karnabahar kümülüs + fırtına örsü
+    float top_h = mix(0.62, 1.0, island);
+    float bottom_soft = smoothstep(0.0, 0.20, h);
+    float dome_top = 1.0 - smoothstep(top_h * 0.42, top_h, h);
+    float anvil_band = smoothstep(0.62, 0.86, h) * (1.0 - smoothstep(0.90, 1.0, h));
+    float anvil_strength = (overcast * 0.42 + smoothstep(0.68, 0.95, island) * 0.20) * anvil_band;
+    float vertical_mask = clamp(bottom_soft * dome_top + anvil_strength, 0.0, 1.0);
+    if (vertical_mask <= 0.005) {
+        return 0.0;
     }
-
-    // Kümülüs kuleleri bulut denizinin içinden doğal biçimde yükselir
-    return clamp(cum_dens + sea_dens * (1.0 - cum_dens * 0.72), 0.0, 1.0);
+    // Çok oktavlı kabartmalı pamuksu erozyon (220 m ana lob + 82 m kümeler + 34 m ince kıvrımlar)
+    vec3 evo0 = vec3(0.0, time * 0.036, time * 0.015);
+    vec3 evo1 = vec3(-time * 0.024, time * 0.055, 0.0);
+    float p0 = noise3(pw * vec3(0.0042, 0.0058, 0.0042) + evo0);
+    float p1 = noise3(pw * vec3(0.0112, 0.0142, 0.0112) + vec3(11.7, -4.3, 8.2) + evo1);
+    float b0 = pow(clamp(1.0 - abs(p0 * 2.0 - 1.0), 0.0, 1.0), 0.78);
+    float b1 = 1.0 - abs(p1 * 2.0 - 1.0);
+    float b2 = 0.5;
+    if (fine_detail) {
+        float p2 = noise3(pw * vec3(0.0255, 0.0305, 0.0255) + vec3(-6.1, 14.9, -3.4));
+        b2 = 1.0 - abs(p2 * 2.0 - 1.0);
+    }
+    float billow_fbm = b0 * 0.58 + b1 * 0.28 + b2 * 0.14;
+    float height_erode = mix(0.46, 0.34, smoothstep(0.12, 0.65, h));
+    float base_shape = vertical_mask * mix(island, max(island, 0.58), anvil_strength);
+    float eroded = base_shape - (1.0 - billow_fbm) * height_erode;
+    return smoothstep(0.04, 0.52, eroded);
 }
 
-// Hızlı öz-gölge örneği (hafif 2-oktav 2B makro + bulut denizi + isteğe bağlı 1x noise3)
+// Hızlı öz-gölge örneği (hafif 2-oktav 2B makro + isteğe bağlı 1x noise3)
 float sample_cloud_occ(vec3 pos, float min_y, float max_y, float time, float coverage, float overcast, bool use_3d) {
     if (pos.y <= min_y || pos.y >= max_y) {
         return 0.0;
@@ -197,16 +165,13 @@ float sample_cloud_occ(vec3 pos, float min_y, float max_y, float time, float cov
     float eff_cov = clamp(coverage + overcast * 0.14, 0.05, 0.96);
     float threshold = 1.0 - eff_cov * 0.80;
     float island = smoothstep(threshold - 0.06, threshold + 0.16, macro);
-    float span_y = max(max_y - min_y, 100.0);
-    float h = clamp((pos.y - min_y) / span_y, 0.0, 1.0);
-    float sea_occ = (h < 0.44)
-        ? smoothstep(0.0, 0.14, h) * (1.0 - smoothstep(0.18, 0.44, h)) * smoothstep(threshold - 0.16, threshold + 0.14, macro) * 0.48
-        : 0.0;
-    if (island < 0.005 && sea_occ < 0.005) {
+    if (island < 0.005) {
         return 0.0;
     }
+    float span_y = max(max_y - min_y, 100.0);
+    float h = clamp((pos.y - min_y) / span_y, 0.0, 1.0);
     float v_mask = smoothstep(0.0, 0.18, h) * (1.0 - smoothstep(0.46, 1.0, h));
-    float base = max(v_mask * island, sea_occ);
+    float base = v_mask * island;
     if (base < 0.005) {
         return 0.0;
     }

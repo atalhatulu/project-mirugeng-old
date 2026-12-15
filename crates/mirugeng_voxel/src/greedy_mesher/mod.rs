@@ -237,12 +237,12 @@ pub(crate) fn material_color_rgba(mat: u8, world_y_m: f32, normal_id: u32) -> [u
     match mat {
         material::GRASS => {
             if normal_id == 2 {
-                [68, 76, 48, 0] // GORSEL_DIL: yumuşak, sıcak zeytin-adaçayı Alp çimeni (doygun/neon değil)
+                [54, 70, 52, 0] // Soğuk Kuzey / Alp çimeni (düşük doygunluklu serin çam-yosun yeşili)
             } else {
-                [54, 62, 40, 0]
+                [44, 58, 44, 0]
             }
         }
-        material::DIRT => [82, 68, 52, 0], // yumuşak sıcak orman toprağı / humusu
+        material::DIRT => [70, 64, 58, 0], // serin nemli kuzey orman toprağı / humusu
         material::STONE => {
             // GORSEL_DIL: koyu Alp graniti / serin dağ kayası katmanları (6 bant)
             let band = ((world_y_m * 0.09).floor() as i32).rem_euclid(6);
@@ -263,16 +263,16 @@ pub(crate) fn material_color_rgba(mat: u8, world_y_m: f32, normal_id: u32) -> [u
         material::WATER => [26, 134, 138, 1],   // bit0 = water (derin buzul zümrüt-turkuaz)
         material::SNOW => [232, 238, 246, 0],
         // Ek bitki/çiçek ve biyom zemin kimlikleri (11..18)
-        material::LIGHT_GRASS => [76, 84, 54, 4],     // sıcak zeytin-adaçayı çimen tutamı
+        material::LIGHT_GRASS => [62, 78, 60, 4],     // serin adaçayı Alp çimeni
         material::RED_FLOWER => [192, 54, 48, 4],     // kırmızı çiçek
         material::YELLOW_FLOWER => [204, 162, 48, 4], // sarı çiçek
         material::PURPLE_FLOWER => [142, 78, 186, 4], // mor çiçek
         material::REED_LILY => [62, 76, 48, 4],       // yumuşak zeytin gölet sazlığı
         material::MOSS_TURF => {
             if normal_id == 2 {
-                [60, 70, 46, 0]
+                [48, 64, 50, 0]
             } else {
-                [48, 56, 38, 0]
+                [38, 52, 42, 0]
             }
         }
         material::VOLCANIC_SAND => [34, 38, 44, 0], // siyah volkanik kum

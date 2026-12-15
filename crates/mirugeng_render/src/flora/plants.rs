@@ -17,11 +17,11 @@ pub(super) fn append_plants_and_trees(
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let col_root = [0.18, 0.21, 0.12];
-        let col_mid = [0.26, 0.30, 0.17];
-        let col_tip = [0.38, 0.40, 0.23];
-        let col_dry_beige = [0.64, 0.56, 0.38]; // Güneş görmüş sıcak kuru ot / bej uç
-        let col_dry_amber = [0.60, 0.47, 0.29]; // Sıcak kehribar-tarçın kuru uç
+        let col_root = [0.14, 0.21, 0.16];
+        let col_mid = [0.20, 0.29, 0.22];
+        let col_tip = [0.28, 0.38, 0.30];
+        let col_dry_beige = [0.44, 0.51, 0.48]; // Serin gümüşi-çiğ / kırağılı Alp otu ucu
+        let col_dry_amber = [0.36, 0.44, 0.40]; // Soğuk kuzey adaçayı ucu
 
         let mut st = 0x5EED_6AA5_0001u64;
         let mut next_u = || -> u64 {
@@ -82,9 +82,9 @@ pub(super) fn append_plants_and_trees(
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let leaf_lo = [0.19, 0.24, 0.13];
-        let leaf_hi = [0.29, 0.33, 0.19];
-        let leaf_dry = [0.56, 0.48, 0.32];
+        let leaf_lo = [0.15, 0.23, 0.18];
+        let leaf_hi = [0.22, 0.32, 0.25];
+        let leaf_dry = [0.38, 0.46, 0.43];
         let petal_col = [0.94, 0.92, 0.86];
         let center_col = [0.88, 0.72, 0.28];
 
@@ -133,10 +133,10 @@ pub(super) fn append_plants_and_trees(
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let fern_core = [0.16, 0.20, 0.12];
-        let fern_mid = [0.24, 0.29, 0.16];
-        let fern_tip = [0.35, 0.38, 0.22];
-        let fern_dry = [0.54, 0.42, 0.27]; // Sıcak tarçın-kum rengi kurumuş eğrelti ucu
+        let fern_core = [0.13, 0.20, 0.16];
+        let fern_mid = [0.20, 0.28, 0.22];
+        let fern_tip = [0.30, 0.38, 0.32];
+        let fern_dry = [0.46, 0.52, 0.50]; // Soğuk kırağılı gümüş-adaçayı eğrelti ucu
 
         // İnce merkez kök (1x2x1 — kaba blok topağı yok!)
         g.set(0, 0, 0, fern_core, 1.0, 0.0);
@@ -202,11 +202,11 @@ pub(super) fn append_plants_and_trees(
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let col_root = [0.18, 0.22, 0.12];
-        let col_mid = [0.27, 0.31, 0.18];
-        let col_tip = [0.42, 0.43, 0.25];
-        let col_wheat = [0.72, 0.63, 0.42]; // Sıcak kuru bej-buğday çayır başağı
-        let col_cinnamon = [0.58, 0.43, 0.27]; // Yumuşak tarçın-kehribar kuru uç
+        let col_root = [0.14, 0.21, 0.16];
+        let col_mid = [0.20, 0.30, 0.23];
+        let col_tip = [0.29, 0.39, 0.32];
+        let col_wheat = [0.54, 0.60, 0.58]; // Soğuk kırağılı gümüş-saz başağı
+        let col_cinnamon = [0.42, 0.49, 0.46]; // Serin kuzey adaçayı ucu
 
         let mut st = 0x5EED_6AA5_0002u64;
         let mut next_u = || -> u64 {
@@ -343,11 +343,11 @@ pub(super) fn append_plants_and_trees(
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let col_root = [0.17, 0.20, 0.12];
-        let col_mid = [0.26, 0.30, 0.17];
-        let col_tip = [0.38, 0.40, 0.23];
-        let col_dry_beige = [0.63, 0.54, 0.37];
-        let col_dry_cinnamon = [0.56, 0.42, 0.27];
+        let col_root = [0.13, 0.20, 0.16];
+        let col_mid = [0.21, 0.29, 0.23];
+        let col_tip = [0.31, 0.40, 0.34];
+        let col_dry_beige = [0.50, 0.57, 0.56];
+        let col_dry_cinnamon = [0.38, 0.46, 0.46];
 
         let mut st = 0x5EED_6AA5_0003u64;
         let mut next_u = || -> u64 {

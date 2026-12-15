@@ -236,9 +236,9 @@ impl MirugengApp {
             view_mode: 0,
             shadows_enabled: true,
             cloud_mode: 2, // Her şey tek MAX profilde (F5 ile Açık/Kapalı)
-            cloud_min_y: 205.0,
-            cloud_max_y: 560.0,
-            cloud_coverage: 0.62,
+            cloud_min_y: 255.0,
+            cloud_max_y: 660.0,
+            cloud_coverage: 0.46,
             hiz_cull_enabled: true,
             cirrus_enabled: false,
             trees_enabled: true,      // 2 km Ada GPU-instanced 3-LOD orman agaclari

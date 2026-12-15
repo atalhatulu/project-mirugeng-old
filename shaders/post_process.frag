@@ -70,11 +70,11 @@ vec3 apply_stylized_grade(vec3 srgb) {
     float sat_scale = mix(1.04, 0.88, smoothstep(0.32, 0.76, sat));
     vec3 c = max(mix(vec3(luma), srgb, sat_scale), vec3(0.0));
 
-    // Yumuşak sıcak-nötr gölge dengesi + altın güneş parlaklığı (gölgeleri sert maviye çekmez)
-    float sh_w = (1.0 - smoothstep(0.05, 0.42, luma)) * day_t;
-    float hi_w = smoothstep(0.52, 0.94, luma) * day_t;
-    c *= mix(vec3(1.0), vec3(0.99, 0.985, 1.01), sh_w * 0.25);
-    c *= mix(vec3(1.0), vec3(1.04, 1.01, 0.95), hi_w * 0.32);
+    // Soğuk Kuzey / Alp renk dengesi: serin berrak gölgeler + temiz nötr-serin ışıklar
+    float sh_w = (1.0 - smoothstep(0.05, 0.44, luma)) * day_t;
+    float hi_w = smoothstep(0.54, 0.94, luma) * day_t;
+    c *= mix(vec3(1.0), vec3(0.95, 0.985, 1.05), sh_w * 0.36);
+    c *= mix(vec3(1.0), vec3(0.98, 1.00, 1.03), hi_w * 0.24);
 
     // Çok hafif filmik S-eğrisi (kaldırılmış gölgeleri ezmeden derinlik korur)
     vec3 cc = clamp(c, 0.0, 1.0);
