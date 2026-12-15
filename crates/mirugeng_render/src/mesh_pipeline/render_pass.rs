@@ -305,11 +305,17 @@ impl VoxelMeshPipeline {
         let mut water_cmds: Vec<vk::DrawIndexedIndirectCommand> = Vec::with_capacity(512);
 
         let max_metas = MAX_MDI_DRAWS * 2;
+        let mut sh_frustums: [([glam::Vec4; 6], glam::Vec3); 2] = [
+            ([glam::Vec4::ZERO; 6], glam::Vec3::NEG_Y),
+            ([glam::Vec4::ZERO; 6], glam::Vec3::NEG_Y),
+        ];
         if self.last_cam_y <= 14_500.0 {
             if shadows_enabled && !wireframe {
+                let skip_seabed = cam_pos.y > 63.0;
                 for (ci, &lvp) in light_vps.iter().enumerate() {
                     let sh_planes = extract_frustum_planes(lvp);
                     let ray_dir = extract_shadow_ray_dir(&sh_planes);
+                    sh_frustums[ci] = (sh_planes, ray_dir);
                     let sh_dir_mask = shadow_face_dir_mask(ray_dir);
                     let shadow_lod_allowed = |lod: u8| -> bool {
                         if ci == 0 {
@@ -321,6 +327,7 @@ impl VoxelMeshPipeline {
                     for ch in &self.chunks {
                         if ch.disabled
                             || ch.index_count == 0
+                            || (skip_seabed && ch.aabb_max[1] < 61.0)
                             || !shadow_lod_allowed(ch.key.0)
                             || is_covered(ch.key)
                             || sh_cmds[ci].len() >= MAX_MDI_DRAWS
@@ -366,6 +373,7 @@ impl VoxelMeshPipeline {
                     }
                     for dch in self.dynamic_chunks.values() {
                         if dch.solid_index_count == 0
+                            || (skip_seabed && dch.aabb_max[1] < 61.0)
                             || !shadow_lod_allowed(dch.key.0)
                             || is_covered(dch.key)
                             || sh_cmds[ci].len() >= MAX_MDI_DRAWS
@@ -868,6 +876,8 @@ impl VoxelMeshPipeline {
             ind_offsets,
             cmd_stride,
             [sh_cmds[0].len(), sh_cmds[1].len()],
+            &sh_frustums,
+            &planes,
             shadow_sub,
             shadows_enabled,
             wireframe,

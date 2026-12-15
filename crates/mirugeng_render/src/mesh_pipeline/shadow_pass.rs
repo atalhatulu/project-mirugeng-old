@@ -7,10 +7,11 @@ use glam::DVec3;
 use crate::context::VulkanContext;
 use crate::flora::{
     FLORA_SPECIES_COUNT, SPECIES_BIRD, SPECIES_BUTTERFLY, SPECIES_FIREFLY, SPECIES_FISH,
-    SPECIES_LILYPAD, SPECIES_PROP_BASE, SPECIES_TREE_BASE, SPECIES_TULIP_CLUSTER,
+    SPECIES_LILYPAD, SPECIES_OBJ_BASE, SPECIES_PROP_BASE, SPECIES_TREE_BASE, SPECIES_TULIP_CLUSTER,
     SPECIES_VM_BASE, TREE_LOD_COUNT,
 };
 
+use super::culling::{aabb_in_frustum, shadow_aabb_can_reach_frustum};
 use super::{MeshPushConstants, VoxelMeshPipeline, SHADOW_MAP_RES};
 
 impl VoxelMeshPipeline {
@@ -25,6 +26,8 @@ impl VoxelMeshPipeline {
         ind_offsets: [u64; 5],
         cmd_stride: u64,
         sh_counts: [usize; 2],
+        sh_frustums: &[([glam::Vec4; 6], glam::Vec3); 2],
+        cam_planes: &[glam::Vec4; 6],
         shadow_sub: vk::ImageSubresourceRange,
         shadows_enabled: bool,
         wireframe: bool,
@@ -224,18 +227,36 @@ impl VoxelMeshPipeline {
                                 0,
                                 bytemuck::bytes_of(&push),
                             );
-                            if is_tree && !self.flora_static_cells[sp].is_empty() {
-                                // Hücre bazlı gölge mesafe elemesi: 2 km adadaki tüm 4.000 ağacı değil,
-                                // yalnızca aktif CSM kademesinin (c0: 52m, c1: 210m) içindeki hücreleri çiz!
-                                let max_shadow_r = sp_flora_max + 28.0;
+                            if sp < SPECIES_OBJ_BASE && !self.flora_static_cells[sp].is_empty() {
+                                // Hücre bazlı gölge + frustum + gölge-erişim elemesi (ağaçlar + kaya/kütük/gövde!):
+                                // Kamera arkasında kalıp görüş alanına gölge düşüremeyecek hücreler tamamen elenir.
+                                let (sh_planes, ray_dir) = &sh_frustums[ci];
+                                let max_shadow_r = sp_flora_max + 24.0;
                                 for cell in &self.flora_static_cells[sp] {
-                                    let cx_m = 0.5 * (cell.aabb_min[0] + cell.aabb_max[0]) + rel_anc.x as f32;
-                                    let cz_m = 0.5 * (cell.aabb_min[2] + cell.aabb_max[2]) + rel_anc.z as f32;
+                                    let cmin = [
+                                        cell.aabb_min[0] + rel_anc.x as f32,
+                                        cell.aabb_min[1] + rel_anc.y as f32,
+                                        cell.aabb_min[2] + rel_anc.z as f32,
+                                    ];
+                                    let cmax = [
+                                        cell.aabb_max[0] + rel_anc.x as f32,
+                                        cell.aabb_max[1] + rel_anc.y as f32,
+                                        cell.aabb_max[2] + rel_anc.z as f32,
+                                    ];
+                                    let cx_m = 0.5 * (cmin[0] + cmax[0]);
+                                    let cz_m = 0.5 * (cmin[2] + cmax[2]);
                                     let cell_r = 0.5
-                                        * ((cell.aabb_max[0] - cell.aabb_min[0]).powi(2)
-                                            + (cell.aabb_max[2] - cell.aabb_min[2]).powi(2))
+                                        * ((cmax[0] - cmin[0]).powi(2)
+                                            + (cmax[2] - cmin[2]).powi(2))
                                         .sqrt();
                                     if (cx_m * cx_m + cz_m * cz_m).sqrt() - cell_r > max_shadow_r {
+                                        continue;
+                                    }
+                                    if !aabb_in_frustum(sh_planes, cmin, cmax)
+                                        || !shadow_aabb_can_reach_frustum(
+                                            cam_planes, *ray_dir, cmin, cmax,
+                                        )
+                                    {
                                         continue;
                                     }
                                     ctx.device.cmd_draw_indexed(
