@@ -200,12 +200,26 @@ void main() {
             tex_col = mix(tex_col, meadow_warm, smoothstep(0.60, 0.90, macro_g) * 0.48);
             // Orman tabanında doğal kahverengi çam iğnesi / nemli toprak yamaları (düz yeşil halı hissini kırar!)
             float dirt_mask = smoothstep(0.65, 0.84, soil_n + (v_rnd - 0.5) * 0.12) * smoothstep(0.50, 0.85, n.y);
-            vec3 forest_soil = mix(vec3(0.22, 0.15, 0.09), vec3(0.32, 0.22, 0.13), v_rnd);
+            vec3 forest_soil = mix(vec3(0.20, 0.15, 0.10), vec3(0.29, 0.21, 0.13), v_rnd);
             tex_col = mix(tex_col, forest_soil, dirt_mask * 0.52);
-            // Güçlü, okunaklı 6.25 cm voksel küp ton & renk kırılımı (Lay of the Land dokunsallığı!)
+
+            // Arazi basamak yumuşatma (Terrace Soil/Moss Blend): dik basamak yan yüzlerinde sert merdiven
+            // çizgilerini kırmak için üstten sarkan yosun + alt kısımda nemli orman toprağı harmanlanır
+            float side_step = 1.0 - smoothstep(0.18, 0.68, abs(n.y));
+            if (side_step > 0.01) {
+                float step_y_f = fract(v_tex_pos.y);
+                float moss_hang = smoothstep(0.32, 0.82, step_y_f + (soil_n - 0.5) * 0.45);
+                vec3 damp_soil = mix(vec3(0.16, 0.13, 0.09), vec3(0.24, 0.19, 0.13), soil_n);
+                vec3 side_moss = tex_col * vec3(0.78, 0.86, 0.74);
+                vec3 terrace_col = mix(damp_soil, side_moss, moss_hang * 0.68);
+                tex_col = mix(tex_col, terrace_col, side_step * 0.78);
+            }
+
+            // Güçlü, okunaklı 6.25 cm voksel küp ton & renk kırılımı (yan basamaklarda daha yumuşak)
             float v_hue = fract(v_rnd * 7.31);
             vec3 vox_tint = mix(vec3(0.90, 0.98, 0.96), vec3(1.10, 1.02, 0.86), v_hue);
-            tex_col *= (0.82 + 0.36 * v_rnd) * vox_tint;
+            float var_amp = mix(0.36, 0.18, side_step);
+            tex_col *= (1.0 - var_amp * 0.5 + var_amp * v_rnd) * vox_tint;
         } else if (is_dirt_mat) {
             float soil_g = noise2(v_world_pos.xz * 0.22 + vec2(5.2, -3.8)) * 0.65
                          + noise2(v_world_pos.xz * 0.75) * 0.35;

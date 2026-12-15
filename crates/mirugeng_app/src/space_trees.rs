@@ -685,31 +685,34 @@ pub fn bake_space_colonization_atlas() -> SpaceTreeAtlas {
                                                     (col[2] * (0.84 + 0.10 * crown_sun)).clamp(0.0, 1.0),
                                                 ]
                                             };
-                                            // Gerçek 3B taç-içi öz-gölgeleme (radial + üst dal kapanımı):
-                                            // İç dallar ve alt katmanlar kadife koyuluğa düşerken dış güneşli uçlar parlar!
+                                            // Gerçek 3B taç-içi konik/küresel öz-gölgeleme (köşe-başı radyal AO + üst dal kapanımı):
+                                            // Her irtifa katmanının kendi koni yarıçapına göre gövdeye yakın iç dallar derin
+                                            // kadife gölgeye iner, dış güneşli dal uçları belirgin 3B hacimle öne çıkar!
                                             let x_mid = 0.25 * (c0[0] + c1[0] + c2[0] + c3[0]);
                                             let z_mid = 0.25 * (c0[2] + c1[2] + c2[2] + c3[2]);
-                                            let radial_t = (x_mid.hypot(z_mid) / (skel.max_r * 0.68).max(0.8)).clamp(0.0, 1.0);
                                             let above_ix = to_ix(x_mid);
                                             let above_iz = to_iz(z_mid);
                                             let above_iy1 = to_iy(y_mid + vox_m * 1.4);
                                             let above_iy2 = to_iy(y_mid + vox_m * 3.0);
                                             let mut sky_occ = 0.0f32;
                                             if grid[above_ix + (above_iy1 * nz + above_iz) * nx] != VOX_AIR {
-                                                sky_occ += 0.30;
+                                                sky_occ += 0.34;
                                             }
                                             if grid[above_ix + (above_iy2 * nz + above_iz) * nx] != VOX_AIR {
-                                                sky_occ += 0.22;
+                                                sky_occ += 0.24;
                                             }
-                                            let crown_occ = if is_wood {
-                                                (0.55 + 0.45 * h_frac) * (1.0 - sky_occ * 0.65)
-                                            } else {
-                                                (0.42 + 0.34 * radial_t + 0.24 * h_frac) * (1.0 - sky_occ)
-                                            };
-                                            let ao = (dir_ao * crown_occ).clamp(0.24, 1.0);
                                             let tint = if is_wood { 0.0 } else { 1.0 };
                                             let vb = (verts.len() as u32) - base_v;
                                             for c in [c0, c1, c2, c3] {
+                                                let vh = (c[1] * inv_h).clamp(0.0, 1.0);
+                                                let local_crown_r = (skel.max_r * (1.0 - vh * 0.72)).max(0.45);
+                                                let v_rad_t = (c[0].hypot(c[2]) / local_crown_r).clamp(0.0, 1.0);
+                                                let crown_occ = if is_wood {
+                                                    (0.52 + 0.48 * vh) * (1.0 - sky_occ * 0.65)
+                                                } else {
+                                                    (0.24 + 0.54 * v_rad_t.powf(0.85) + 0.22 * vh) * (1.0 - sky_occ)
+                                                };
+                                                let ao = (dir_ao * crown_occ).clamp(0.18, 1.0);
                                                 verts.push(FloraVertex {
                                                     pos_wind: [c[0], c[1], c[2], 0.0],
                                                     norm_ao: [norm[0], norm[1], norm[2], ao],
