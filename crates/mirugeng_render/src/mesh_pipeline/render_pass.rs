@@ -637,6 +637,9 @@ impl VoxelMeshPipeline {
                         }
                     }
                     let (kmin, kmax) = curved_cull_aabb(cmin, cmax);
+                    if !aabb_in_frustum(&planes, kmin, kmax) {
+                        continue;
+                    }
                     chunk_metas.push(GpuChunkMeta {
                         origin_scale: [0.0; 4],
                         flags: [0; 4],

@@ -116,7 +116,6 @@ impl VoxelMeshPipeline {
             c.clear();
         }
 
-        const CELL_SIZE_M: f32 = 64.0;
         let pack_spatial_species = |sp: usize,
                                     src: &[FloraInstance],
                                     packed: &mut Vec<FloraInstance>,
@@ -131,16 +130,34 @@ impl VoxelMeshPipeline {
             if take == 0 {
                 return;
             }
-            let (pad_xz, pad_y_top) = if (SPECIES_TREE_BASE..SPECIES_PROP_BASE).contains(&sp)
-                || matches!(
-                    sp,
-                    SPECIES_PINE
-                        | SPECIES_OAK
-                        | SPECIES_JUNGLE
-                        | SPECIES_DISTANT_TREE
-                        | SPECIES_DISTANT_PINE
-                ) {
-                (14.0f32, 34.0f32)
+            let is_atomic_tree = (SPECIES_TREE_BASE..SPECIES_PROP_BASE).contains(&sp);
+            let tree_lod_idx = if is_atomic_tree {
+                (sp - SPECIES_TREE_BASE) % crate::flora::TREE_LOD_COUNT
+            } else {
+                0
+            };
+            // Sıkı Hi-Z occlusion + hassas LOD0/LOD1 mesafe elemesi için yakın ağaçlar 24 m hücrelerde,
+            // uzak LOD2 ağaçlar 48 m, diğer flora 64 m hücrelerde paketlenir.
+            let cell_size_m: f32 = if is_atomic_tree {
+                if tree_lod_idx < 2 {
+                    24.0
+                } else {
+                    48.0
+                }
+            } else {
+                64.0
+            };
+            let (pad_xz, pad_y_top) = if is_atomic_tree {
+                (4.2f32, 18.0f32)
+            } else if matches!(
+                sp,
+                SPECIES_PINE
+                    | SPECIES_OAK
+                    | SPECIES_JUNGLE
+                    | SPECIES_DISTANT_TREE
+                    | SPECIES_DISTANT_PINE
+            ) {
+                (10.0f32, 26.0f32)
             } else if (SPECIES_PROP_BASE..SPECIES_OBJ_BASE).contains(&sp) {
                 (3.0f32, 6.0f32)
             } else if sp == SPECIES_BIRD {
@@ -152,8 +169,8 @@ impl VoxelMeshPipeline {
             let mut buckets: std::collections::HashMap<(i32, i32), Vec<FloraInstance>> =
                 std::collections::HashMap::new();
             for &inst in &src[..take] {
-                let gx = (inst.pos_scale[0] / CELL_SIZE_M).floor() as i32;
-                let gz = (inst.pos_scale[2] / CELL_SIZE_M).floor() as i32;
+                let gx = (inst.pos_scale[0] / cell_size_m).floor() as i32;
+                let gz = (inst.pos_scale[2] / cell_size_m).floor() as i32;
                 buckets.entry((gx, gz)).or_default().push(inst);
             }
             let mut keys: Vec<(i32, i32)> = buckets.keys().copied().collect();
@@ -172,19 +189,16 @@ impl VoxelMeshPipeline {
                     let x = inst.pos_scale[0];
                     let y = inst.pos_scale[1];
                     let z = inst.pos_scale[2];
-                    bmin[0] = bmin[0].min(x);
-                    bmin[1] = bmin[1].min(y);
-                    bmin[2] = bmin[2].min(z);
-                    bmax[0] = bmax[0].max(x);
-                    bmax[1] = bmax[1].max(y);
-                    bmax[2] = bmax[2].max(z);
+                    let sc = inst.pos_scale[3].clamp(0.4, 2.0);
+                    let px = if is_atomic_tree { pad_xz * sc } else { pad_xz };
+                    let py_top = if is_atomic_tree { pad_y_top * sc } else { pad_y_top };
+                    bmin[0] = bmin[0].min(x - px);
+                    bmin[1] = bmin[1].min(y - 1.5);
+                    bmin[2] = bmin[2].min(z - px);
+                    bmax[0] = bmax[0].max(x + px);
+                    bmax[1] = bmax[1].max(y + py_top);
+                    bmax[2] = bmax[2].max(z + px);
                 }
-                bmin[0] -= pad_xz;
-                bmin[1] -= 2.0;
-                bmin[2] -= pad_xz;
-                bmax[0] += pad_xz;
-                bmax[1] += pad_y_top;
-                bmax[2] += pad_xz;
                 let cell_count = list.len() as u32;
                 packed.extend_from_slice(&list);
                 cells_out.push(FloraSpatialCell {
