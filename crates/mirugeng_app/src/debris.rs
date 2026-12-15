@@ -187,14 +187,14 @@ impl DebrisSystem {
                 let speed = body.vel.length();
                 let density = material_impact_density(body.dominant_material);
                 let energy = (body.voxel_count as f32).cbrt() * density * speed;
-                let crater_radius_m = if energy > 22.0 {
-                    ((energy - 18.0) * 0.013).clamp(0.18, 1.55)
+                let crater_radius_m = if energy > 8.0 {
+                    ((energy - 6.0) * 0.015).clamp(0.12, 1.55)
                 } else {
                     0.0
                 };
                 let can_carve_stone =
-                    density >= 1.1 && body.voxel_count >= 350 && speed >= 6.5;
-                let shatter_all = speed >= 15.0;
+                    density >= 1.1 && body.voxel_count >= 250 && speed >= 5.5;
+                let shatter_all = speed >= 19.5;
                 if shatter_all {
                     let center = Vec3::new(
                         body.origin.x + body.size_m.x * 0.5,

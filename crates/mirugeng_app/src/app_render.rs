@@ -68,8 +68,10 @@ impl MirugengApp {
                     }
                 }
                 if !im.shatter_all && !im.voxels.is_empty() {
+                    let mut settled_origin = im.land_origin;
+                    settled_origin.y -= im.crater_radius_m * 0.45;
                     self.stamp_landed_cluster(
-                        im.land_origin,
+                        settled_origin,
                         &im.voxels,
                         im.impact_center.as_vec3(),
                     );

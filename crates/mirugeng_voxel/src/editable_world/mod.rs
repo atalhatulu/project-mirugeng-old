@@ -764,7 +764,7 @@ impl EditableMicroWorld {
                 let dx = (bmax[0] - bmin[0] + 1) as usize;
                 let dy = (bmax[1] - bmin[1] + 1) as usize;
                 let dz = (bmax[2] - bmin[2] + 1) as usize;
-                let fits_rigid = cluster.len() >= 48
+                let fits_rigid = cluster.len() >= 8
                     && dx <= GREEDY_CHUNK_SIZE
                     && dy <= GREEDY_CHUNK_SIZE
                     && dz <= GREEDY_CHUNK_SIZE;

@@ -255,7 +255,8 @@ impl VoxelMeshPipeline {
                     } else {
                         0u32
                     };
-                    let kind_flag = if is_obj {
+                    let is_particle = sp == crate::flora::SPECIES_PARTICLE_CUBE;
+                    let kind_flag = if is_obj || is_particle {
                         2u32
                     } else if is_tree {
                         1u32
