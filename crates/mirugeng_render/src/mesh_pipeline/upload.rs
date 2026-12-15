@@ -151,13 +151,13 @@ impl VoxelMeshPipeline {
                 (4.2f32, 18.0f32)
             } else if matches!(
                 sp,
-                SPECIES_PINE
-                    | SPECIES_OAK
-                    | SPECIES_JUNGLE
+                SPECIES_JUNGLE
                     | SPECIES_DISTANT_TREE
                     | SPECIES_DISTANT_PINE
             ) {
                 (10.0f32, 26.0f32)
+            } else if matches!(sp, SPECIES_GRASS | SPECIES_PINE | SPECIES_BOULDER | SPECIES_FLOWER | SPECIES_BUSH | SPECIES_OAK) {
+                (1.4f32, 1.4f32)
             } else if (SPECIES_PROP_BASE..SPECIES_OBJ_BASE).contains(&sp) {
                 (3.0f32, 6.0f32)
             } else if sp == SPECIES_BIRD {

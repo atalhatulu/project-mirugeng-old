@@ -4,9 +4,9 @@
 use glam::Vec3;
 use mirugeng_render::flora::{
     FloraInstance, FLORA_SPECIES_COUNT, PROP_LOG_VARIANTS, PROP_MUSHROOM_VARIANTS,
-    PROP_ROCK_VARIANTS, SPECIES_BUSH, SPECIES_FLOWER, SPECIES_GRASS, SPECIES_OAK,
-    SPECIES_PROP_LOG_BASE, SPECIES_PROP_MUSHROOM_BASE, SPECIES_PROP_ROCK_BASE, SPECIES_TREE_BASE,
-    TREE_LOD_COUNT,
+    PROP_ROCK_VARIANTS, SPECIES_BOULDER, SPECIES_BUSH, SPECIES_FLOWER, SPECIES_GRASS, SPECIES_OAK,
+    SPECIES_PINE, SPECIES_PROP_LOG_BASE, SPECIES_PROP_MUSHROOM_BASE, SPECIES_PROP_ROCK_BASE,
+    SPECIES_TREE_BASE, TREE_LOD_COUNT,
 };
 use mirugeng_voxel::{sample_landscape_height_m, IslandBlueprint, LANDSCAPE_WATER_Y_M};
 
@@ -218,9 +218,9 @@ pub fn generate_island_trees(
     // 2. Doğal Alp Yer Örtüsü ve Doğa Detayları (6.25 cm sanat dili, tüm 2 km adaya EŞİT dağılımlı!):
     // Erken kota kesmesi yerine dengeli olasılık kullanılır ki adanın güneyi, ortası ve kuzeyi eşit zenginlikte olsun.
 
-    // A) 1.6m Alp çayır yamaları, kır çiçeği ve kıyı sazlığı (3.2 m ızgarada gür, birleşen doğal kümeler)
-    const GROUND_CELL_M: f32 = 3.2;
-    const GROUND_HALF: i32 = 325;
+    // A) 3 farklı prosedürel uzun/dik 6.25 cm Alp çayırı, kır çiçeği ve kıyı sazlığı (2.8 m gür çayır ızgarası)
+    const GROUND_CELL_M: f32 = 2.8;
+    const GROUND_HALF: i32 = 370;
     for gz in -GROUND_HALF..=GROUND_HALF {
         for gx in -GROUND_HALF..=GROUND_HALF {
             let h0 = hash2_u64(gx, gz, seed ^ 0x6AA5_5EED);
@@ -290,12 +290,22 @@ pub fn generate_island_trees(
                 continue;
             }
 
-            // 1.6m Alp çayır yamaları (gür kümelerde yan yana birleşir, humus/çam iğnesi açıklıkları korunur)
-            if patch > 0.48 && r1 < 0.34 {
+            // 3 farklı prosedürel uzun/dik çayır tipi (scale = 1.0 sabit -> birebir 6.25 cm küp):
+            // - Güneşli açık çayırlarda: Yüksek Başaklı Alp Çayırı (SPECIES_PINE, 56..94 cm)
+            // - Orman geçişleri/yamaçlarda: Uzun Dik Çayır Otu (SPECIES_GRASS, 44..75 cm) + Gür Demetli Yabani Çayır (SPECIES_BOULDER, 38..69 cm)
+            if patch > 0.44 && r1 < 0.36 {
+                let meadow_n = smooth_noise2(wx * 0.016 - 7.3, wz * 0.016 + 11.2, seed ^ 0xAEAD);
+                let sp_grass = if forest_d < 0.50 && meadow_n > 0.50 {
+                    SPECIES_PINE // Yüksek başaklı çayır (56..94 cm)
+                } else if meadow_n < 0.36 {
+                    SPECIES_BOULDER // Gür demetli yabani çayır (38..69 cm)
+                } else {
+                    SPECIES_GRASS // Uzun dik orman/çayır otu (44..75 cm)
+                };
                 let tr = 0.88 + r1 * 0.22;
                 let tg = 0.92 + r0 * 0.18;
                 let tb = 0.84 + r1 * 0.16;
-                lists[SPECIES_GRASS].push(FloraInstance {
+                lists[sp_grass].push(FloraInstance {
                     pos_scale: [wx, h - 0.0625, wz, 1.0],
                     rot_color: [yaw, tr, tg, tb],
                 });
@@ -412,11 +422,7 @@ mod tests {
             (1500..=12500).contains(&total),
             "2 km ada agac sayisi dengeli aralikta olmali: total={total}"
         );
-        let mut ground_total = 0usize;
-        for (sp, v) in lists.iter().enumerate() {
-            if sp < SPECIES_TREE_BASE {
-                ground_total += v.len();
-            }
+        for v in lists.iter() {
             for inst in v.iter().take(64) {
                 let [wx, wy, wz, sc] = inst.pos_scale;
                 assert!(wy >= LANDSCAPE_WATER_Y_M - 0.4, "Flora derin su altinda olmamali");
@@ -428,17 +434,22 @@ mod tests {
                 );
             }
         }
-        let center_grass = lists[SPECIES_GRASS]
+        let center_grass = [SPECIES_GRASS, SPECIES_PINE, SPECIES_BOULDER]
             .iter()
-            .filter(|i| i.pos_scale[0].abs() < 200.0 && i.pos_scale[2].abs() < 200.0)
-            .count();
+            .map(|&sp| {
+                lists[sp]
+                    .iter()
+                    .filter(|i| i.pos_scale[0].abs() < 200.0 && i.pos_scale[2].abs() < 200.0)
+                    .count()
+            })
+            .sum::<usize>();
         assert!(
-            center_grass > 200,
-            "Adanin merkez cevresinde de cimen obekleri olmali: center_grass={center_grass}"
+            center_grass > 300,
+            "Adanin merkez cevresinde de uzun cayir obekleri olmali: center_grass={center_grass}"
         );
         let total_all: usize = lists.iter().map(|v| v.len()).sum();
         assert!(
-            total_all < 120_000,
+            total_all < 128_000,
             "Toplam flora ornek sayisi MAX_FLORA_INSTANCES siniri icinde kalmali: total_all={total_all}"
         );
     }

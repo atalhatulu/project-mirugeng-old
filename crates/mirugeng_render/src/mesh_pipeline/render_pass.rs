@@ -638,10 +638,11 @@ impl VoxelMeshPipeline {
                     } else {
                         // Yer örtüsü ve doğa propları için sıkı CPU mesafe ön-elemesi (uzak çimen/kaya GPU'yu yormaz!)
                         let sp_max_d = match sp {
-                            crate::flora::SPECIES_GRASS | crate::flora::SPECIES_FLOWER => 54.0,
-                            crate::flora::SPECIES_BUSH
-                            | crate::flora::SPECIES_OAK
-                            | crate::flora::SPECIES_PINE => 78.0,
+                            crate::flora::SPECIES_GRASS
+                            | crate::flora::SPECIES_PINE
+                            | crate::flora::SPECIES_BOULDER
+                            | crate::flora::SPECIES_FLOWER => 58.0,
+                            crate::flora::SPECIES_BUSH | crate::flora::SPECIES_OAK => 78.0,
                             s if (crate::flora::SPECIES_PROP_MUSHROOM_BASE
                                 ..crate::flora::SPECIES_PROP_LOG_BASE)
                                 .contains(&s) =>

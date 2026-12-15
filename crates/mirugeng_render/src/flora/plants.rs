@@ -10,66 +10,54 @@ pub(super) fn append_plants_and_trees(
     idxs: &mut Vec<u32>,
     ranges: &mut [FloraMeshRange],
 ) {
-    // 0: 1.6m × 1.6m DOĞAL 6.25 cm ALP ÇAYIR YAMASI (20 farklı boyda zarif 12.5..37.5 cm ot sapı — kel zemin yok, 0 kopuk küp!)
+    // 0: TİP 1 — PROSEDÜREL UZUN DİK 6.25 cm ALP ÇAYIR OTU (`44..75 cm`, 26 dik sap, 0 kopuk küp)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let col_root = [0.16, 0.24, 0.10];
-        let col_mid = [0.23, 0.34, 0.14];
-        let col_tip = [0.31, 0.44, 0.18];
-        let col_sun = [0.39, 0.49, 0.20];
+        let col_root = [0.15, 0.23, 0.09];
+        let col_mid = [0.22, 0.34, 0.13];
+        let col_tip = [0.31, 0.44, 0.17];
+        let col_sun = [0.40, 0.50, 0.20];
 
-        // 20 adet doğal yayılmış 6.25 cm çimen sapı: (x0, z0, dx, dz, boy_voksel: 2..6 = 12.5..37.5 cm)
-        let blades: &[(i32, i32, i32, i32, i32)] = &[
-            (-11, -9,  1,  0, 3),
-            ( -7, -11, 0, -1, 4),
-            ( -2, -10, 1, -1, 2),
-            (  4, -11, 1,  0, 5),
-            ( 10,  -8, 0, -1, 3),
-            (-12,  -2,-1,  0, 4),
-            ( -6,  -4, 1,  0, 5),
-            ( -1,  -3, 0,  1, 6),
-            (  5,  -4, 1, -1, 3),
-            ( 11,  -1, 1,  0, 4),
-            (-10,   4,-1,  1, 3),
-            ( -4,   2, 0,  1, 5),
-            (  1,   3, 1,  0, 4),
-            (  7,   2, 1,  1, 6),
-            ( 12,   5, 0,  1, 2),
-            ( -8,  10,-1,  0, 4),
-            ( -3,   9, 0,  1, 3),
-            (  3,  10, 1,  1, 5),
-            (  9,   9, 0,  1, 3),
-            (  0,   0,-1,  0, 4),
-        ];
-        for &(x0, z0, dx, dz, h_vox) in blades {
+        let mut st = 0x5EED_6AA5_0001u64;
+        let mut next_u = || -> u64 {
+            st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            st >> 32
+        };
+        for _ in 0..26 {
+            let x0 = (next_u() % 25) as i32 - 12;
+            let z0 = (next_u() % 25) as i32 - 12;
+            let h_vox = 7 + (next_u() % 6) as i32; // 7..12 küp = 44..75 cm dik uzun ot!
+            let lean_dir = (next_u() % 4) as i32;
+            let (dx, dz) = match lean_dir {
+                0 => (1, 0),
+                1 => (-1, 0),
+                2 => (0, 1),
+                _ => (0, -1),
+            };
             let mut cx = x0;
             let mut cz = z0;
             for iy in 0..h_vox {
                 let t = (iy as f32 + 0.5) / h_vox as f32;
-                let col = if iy == 0 {
+                let col = if iy < 2 {
                     col_root
-                } else if iy + 1 < h_vox {
+                } else if iy + 2 < h_vox {
                     col_mid
-                } else if h_vox >= 5 {
+                } else if h_vox >= 10 && iy + 1 == h_vox {
                     col_sun
                 } else {
                     col_tip
                 };
-                let w = (t * t * 0.85).clamp(0.0, 1.0);
+                let w = (t * t).clamp(0.0, 1.0);
                 g.set(cx, iy, cz, col, 1.0, w);
-                // Sadece uzun sapların (4..6 küp) üst yarısında 1 küp zarif dışa eğim (yüz-yüze bağlı)
-                if h_vox >= 4 && iy == h_vox - 2 {
-                    if dx != 0 {
-                        cx += dx;
-                        g.set(cx, iy, cz, col, 1.0, w);
-                    } else if dz != 0 {
-                        cz += dz;
-                        g.set(cx, iy, cz, col, 1.0, w);
-                    }
+                // Sadece tepeden 2 küp aşağıda 1 küp zarif eğim (dik silüet korunur, 0 kopuk küp)
+                if h_vox >= 9 && iy == h_vox - 2 {
+                    cx += dx;
+                    cz += dz;
+                    g.set(cx, iy, cz, col, 1.0, w);
                 }
             }
         }
@@ -186,21 +174,59 @@ pub(super) fn append_plants_and_trees(
         finish_species(ranges, SPECIES_BUSH, vs, is, idxs);
     }
 
-    // 3: 3B MİKRO-VOKSEL MANTAR KÜMESİ (`SPECIES_PINE` boş slotu)
+    // 3: TİP 2 — PROSEDÜREL YÜKSEK BAŞAKLI 6.25 cm ALP ÇAYIRI (`SPECIES_PINE` slotu: 56..94 cm dik çayır + altın başaklar!)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        let stem = [0.92, 0.88, 0.80];
-        let cap = [0.84, 0.20, 0.16];
-        let spot = [0.98, 0.96, 0.92];
-        // Büyük mantar (tint_mask = 3.0 -> kırmızı/kahverengi şapka uyumu + kök toprağı koruması)
-        add_voxel_box(verts, idxs, base_v, 0.0, 0.0, 0.032, 0.032, 0.0, 0.14, 0.0, 0.2, 0.60, 0.85, stem, 0.0);
-        add_voxel_box(verts, idxs, base_v, 0.0, 0.0, 0.095, 0.095, 0.14, 0.21, 0.2, 0.3, 0.85, 1.0, cap, 3.0);
-        add_voxel_box(verts, idxs, base_v, 0.04, 0.03, 0.028, 0.028, 0.20, 0.225, 0.3, 0.35, 0.95, 1.0, spot, 0.0);
-        // Küçük eşlikçi mantar
-        add_voxel_box(verts, idxs, base_v, -0.11, 0.07, 0.022, 0.022, 0.0, 0.09, 0.0, 0.15, 0.60, 0.85, stem, 0.0);
-        add_voxel_box(verts, idxs, base_v, -0.11, 0.07, 0.060, 0.060, 0.09, 0.14, 0.15, 0.25, 0.85, 1.0, cap, 3.0);
+        const V: f32 = 0.0625;
+        let mut g = VoxelPropGrid::new();
+        let col_root = [0.16, 0.24, 0.09];
+        let col_mid = [0.24, 0.36, 0.14];
+        let col_tip = [0.35, 0.46, 0.18];
+        let col_wheat = [0.74, 0.64, 0.32]; // Sıcak altın-buğday çayır başağı
+
+        let mut st = 0x5EED_6AA5_0002u64;
+        let mut next_u = || -> u64 {
+            st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            st >> 32
+        };
+        for i in 0..22 {
+            let x0 = (next_u() % 27) as i32 - 13;
+            let z0 = (next_u() % 27) as i32 - 13;
+            let h_vox = 9 + (next_u() % 7) as i32; // 9..15 küp = 56..94 cm bel hizası çayır!
+            let has_seed_head = i % 3 == 0 && h_vox >= 11;
+            let lean_dir = (next_u() % 4) as i32;
+            let (dx, dz) = match lean_dir {
+                0 => (1, 0),
+                1 => (-1, 0),
+                2 => (0, 1),
+                _ => (0, -1),
+            };
+            let mut cx = x0;
+            let mut cz = z0;
+            for iy in 0..h_vox {
+                let t = (iy as f32 + 0.5) / h_vox as f32;
+                let is_head = has_seed_head && iy >= h_vox - 2;
+                let (col, tint_mask) = if is_head {
+                    (col_wheat, 0.0)
+                } else if iy < 2 {
+                    (col_root, 1.0)
+                } else if iy + 3 < h_vox {
+                    (col_mid, 1.0)
+                } else {
+                    (col_tip, 1.0)
+                };
+                let w = (t * t).clamp(0.0, 1.0);
+                g.set(cx, iy, cz, col, tint_mask, w);
+                if iy == h_vox - 3 {
+                    cx += dx;
+                    cz += dz;
+                    g.set(cx, iy, cz, col, tint_mask, w);
+                }
+            }
+        }
+        g.emit(verts, idxs, base_v, V);
         finish_species(ranges, SPECIES_PINE, vs, is, idxs);
     }
 
@@ -278,15 +304,56 @@ pub(super) fn append_plants_and_trees(
         finish_species(ranges, SPECIES_CACTUS, vs, is, idxs);
     }
 
-    // 7: MİKRO-VOKSEL ÇAKIL KÜMESİ (12.5 cm & 6.25 cm yüzey taşları — rüzgar=0)
+    // 7: TİP 3 — PROSEDÜREL GÜR DİK DEMETLİ 6.25 cm YABANİ ÇAYIR (`SPECIES_BOULDER` slotu: 4 sıkı demet, 38..69 cm!)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        let rock = [0.48, 0.46, 0.43];
-        add_voxel_box(verts, idxs, base_v, 0.0, 0.0, 0.09375, 0.09375, 0.0, 0.125, 0.0, 0.0, 0.65, 0.95, rock, 0.5);
-        add_voxel_box(verts, idxs, base_v, 0.11, 0.06, 0.0625, 0.0625, 0.0, 0.09375, 0.0, 0.0, 0.65, 0.95, rock, 0.5);
-        add_voxel_box(verts, idxs, base_v, -0.09, -0.07, 0.0625, 0.0625, 0.0, 0.0625, 0.0, 0.0, 0.65, 0.95, rock, 0.5);
+        const V: f32 = 0.0625;
+        let mut g = VoxelPropGrid::new();
+        let col_root = [0.13, 0.21, 0.09];
+        let col_mid = [0.21, 0.33, 0.13];
+        let col_tip = [0.30, 0.43, 0.17];
+
+        let mut st = 0x5EED_6AA5_0003u64;
+        let mut next_u = || -> u64 {
+            st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            st >> 32
+        };
+        // 4 doğal alt demet merkezi: her demetten 6 dik sap fışkırır (toplam 24 sap)
+        let clumps: &[(i32, i32)] = &[(-7, -6), (7, -5), (-5, 7), (6, 6)];
+        for &(bx, bz) in clumps {
+            for _ in 0..6 {
+                let ox = (next_u() % 5) as i32 - 2;
+                let oz = (next_u() % 5) as i32 - 2;
+                let h_vox = 6 + (next_u() % 6) as i32; // 6..11 küp = 38..69 cm
+                let dx = ox.signum();
+                let dz = oz.signum();
+                let mut cx = bx + ox;
+                let mut cz = bz + oz;
+                for iy in 0..h_vox {
+                    let t = (iy as f32 + 0.5) / h_vox as f32;
+                    let col = if iy < 2 {
+                        col_root
+                    } else if iy + 2 < h_vox {
+                        col_mid
+                    } else {
+                        col_tip
+                    };
+                    let w = (t * t).clamp(0.0, 1.0);
+                    g.set(cx, iy, cz, col, 1.0, w);
+                    if h_vox >= 8 && iy == h_vox - 2 && (dx != 0 || dz != 0) {
+                        if dx != 0 {
+                            cx += dx;
+                        } else {
+                            cz += dz;
+                        }
+                        g.set(cx, iy, cz, col, 1.0, w);
+                    }
+                }
+            }
+        }
+        g.emit(verts, idxs, base_v, V);
         finish_species(ranges, SPECIES_BOULDER, vs, is, idxs);
     }
 
