@@ -53,28 +53,6 @@ float noise2(vec2 p) {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
-vec3 hash33f(vec3 p) {
-    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
-    p += dot(p, p.yxz + 33.33);
-    return fract((p.xxy + p.yxx) * p.zyx);
-}
-
-vec3 snow_crystal_sparkle(vec3 wp, vec3 n, vec3 view_dir, vec3 light_dir, float dist) {
-    float dist_fade = 1.0 - smoothstep(8.0, 32.0, dist);
-    if (dist_fade <= 0.002) {
-        return vec3(0.0);
-    }
-    vec3 half_v = normalize(light_dir + view_dir);
-    vec3 cell_a = floor(wp * 32.0 + n * 0.05);
-    vec3 rnd_a = hash33f(cell_a);
-    vec3 facet_a = normalize(n + (rnd_a * 2.0 - 1.0) * 0.72);
-    float align_a = max(dot(facet_a, half_v), 0.0);
-    float gate_a = step(0.58, fract(rnd_a.x * 13.7 + rnd_a.y * 7.3));
-    float glint_a = pow(smoothstep(0.945, 0.996, align_a), 2.2) * gate_a;
-    vec3 glint_tint = mix(vec3(0.78, 0.95, 1.18), vec3(1.12, 1.04, 0.90), fract(rnd_a.z * 11.3));
-    return glint_tint * min(glint_a * 1.15 * dist_fade, 1.30);
-}
-
 // Su altı bitkileri için çift-katmanlı Voronoi + dalga girişimli kostik ağı
 float flora_caustic_voronoi(vec2 p, float t) {
     vec2 i = floor(p);
@@ -321,13 +299,10 @@ void main() {
         lit += direct_col * w_sp * 0.35;
     }
     if (snow_mask > 0.15) {
-        // Karlı dağ ladin dallarında buzul-mavisi gölge dolgu + elmas tozu kar kristali parıltısı
+        // Karlı dağ ladin dallarında buzul-mavisi gölge dolgu (kar bloklarıyla uyumlu ton)
         float shadow_m = 1.0 - clamp(ndotl * vis, 0.0, 1.0);
         vec3 glacier_f = mix(vec3(0.014, 0.028, 0.064), vec3(0.16, 0.34, 0.62), day_t);
         lit += eff_col * glacier_f * (shadow_m * snow_mask * root_ao * 0.24);
-        float sp_vis = max(vis * smoothstep(0.02, 0.22, ndotl), 0.06 * root_ao);
-        vec3 sp = snow_crystal_sparkle(v_world_pos, n, -rd, light_dir, dist);
-        lit += (is_day ? sun_col : moon_col) * sp * sp_vis * max(active_int, 0.12) * snow_mask * (is_day ? 1.25 : 0.70);
     }
     // Dinamik nokta ışıklar (ağaçlar, bitkiler ve yerleştirilen bloklar da aydınlansın!)
     int pl_count = min(int(scene.point_light_meta.x + 0.5), 32);
