@@ -10,110 +10,268 @@ pub(super) fn append_plants_and_trees(
     idxs: &mut Vec<u32>,
     ranges: &mut [FloraMeshRange],
 ) {
-    // 0: GERÇEK 3B 6.25 cm MİKRO-VOKSEL ALP ÇİMEN ÖBEĞİ (koyu orman zemin paletiyle %100 uyumlu!)
+    // 0: SIFIRDAN 6.25 cm ALP ÇİMEN DEMETİ (kökten dışa kavislenen 10 yapraklı dolgun doğal ot öbeği)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        let col_mid = [0.21, 0.30, 0.13];
-        let col_hi = [0.28, 0.38, 0.16];
-        let col_lo = [0.15, 0.23, 0.09];
-        let vox = 0.0625f32;
-        let h = vox * 0.5;
+        const V: f32 = 0.0625;
+        let hv = V * 0.5;
+        let col_root = [0.13, 0.20, 0.08];
+        let col_mid = [0.20, 0.30, 0.12];
+        let col_tip = [0.28, 0.39, 0.16];
+        let col_sun = [0.34, 0.43, 0.18];
 
-        // (cx_vox, cz_vox, y0_vox, y1_vox, renk) - taban y0=0 rüzgara sabit, üst kısımlar kademeli saplar
-        let stalks: &[(f32, f32, f32, f32, [f32; 3])] = &[
-            // Ana uzun sap + üstte yana kıvrılan 2 mikro-voksel uç
-            (-0.6, -0.4, 0.0, 4.0, col_mid),
-            (-1.2, -0.4, 4.0, 6.0, col_hi),
-            (-1.2, -1.0, 5.5, 7.0, col_hi),
-            // Sağ ön orta boy sap + yan filiz
-            (1.1, 0.8, 0.0, 3.0, col_lo),
-            (1.8, 0.8, 2.0, 4.5, col_mid),
-            // Arka sağ uzun sap
-            (0.6, -1.2, 0.0, 4.5, col_mid),
-            (1.2, -1.7, 4.0, 5.8, col_hi),
-            // Sol ön kısa sap
-            (-1.4, 1.1, 0.0, 2.8, col_lo),
-            (-2.0, 1.4, 2.0, 3.6, col_mid),
-            // Merkez destek sapı
-            (0.1, 0.2, 0.0, 3.5, col_mid),
-            (0.1, 0.9, 3.0, 5.0, col_hi),
+        // 10 yaprak: (açı_rad, yükseklik_voksel, dışa_eğim_voksel, başlangıç_yarıçap)
+        let blades: &[(f32, i32, f32, f32)] = &[
+            (0.05, 8, 2.4, 0.4),
+            (0.68, 6, 2.0, 0.9),
+            (1.32, 9, 2.8, 0.5),
+            (1.96, 5, 1.8, 1.1),
+            (2.58, 7, 2.3, 0.6),
+            (3.22, 9, 2.6, 0.3),
+            (3.88, 6, 2.1, 1.0),
+            (4.52, 8, 2.5, 0.5),
+            (5.15, 5, 1.7, 1.2),
+            (5.78, 7, 2.2, 0.7),
         ];
 
-        for &(cx, cz, y0_v, y1_v, col) in stalks {
-            let y0 = y0_v * vox;
-            let y1 = y1_v * vox;
-            let w0 = (y0_v / 7.0).clamp(0.0, 1.0);
-            let w1 = (y1_v / 7.0).clamp(0.0, 1.0);
-            let ao0 = 0.52 + 0.48 * w0;
-            let ao1 = 0.52 + 0.48 * w1;
-            add_voxel_box(
-                verts,
-                idxs,
-                base_v,
-                cx * vox,
-                cz * vox,
-                h,
-                h,
-                y0,
-                y1,
-                w0,
-                w1,
-                ao0,
-                ao1,
-                col,
-                1.0,
-            );
+        for &(ang, h_vox, bend, r0) in blades {
+            let ca = ang.cos();
+            let sa = ang.sin();
+            for step in 0..h_vox {
+                let t0 = step as f32 / h_vox as f32;
+                let t1 = (step + 1) as f32 / h_vox as f32;
+                // Parabolik dışa kavis: kökte dik başlar, uca doğru yumuşakça yana eğilir
+                let rad = (r0 + bend * t0 * t0) * V;
+                let cx = ca * rad;
+                let cz = sa * rad;
+                let y0 = step as f32 * V;
+                let y1 = (step + 1) as f32 * V;
+                let w0 = t0 * t0;
+                let w1 = t1 * t1;
+                let ao0 = 0.42 + 0.56 * t0;
+                let ao1 = 0.42 + 0.56 * t1;
+                let col = if step < 2 {
+                    col_root
+                } else if step + 2 < h_vox {
+                    col_mid
+                } else if h_vox >= 8 && step + 1 == h_vox {
+                    col_sun
+                } else {
+                    col_tip
+                };
+                // Üst uç biraz daha ince (doğal ot sivrilmesi)
+                let half_w = if step + 1 == h_vox { hv * 0.72 } else { hv * 0.88 };
+                add_voxel_box(
+                    verts, idxs, base_v, cx, cz, half_w, half_w, y0, y1, w0, w1, ao0, ao1, col, 1.0,
+                );
+            }
         }
         finish_species(ranges, SPECIES_GRASS, vs, is, idxs);
     }
 
-    // 1: GERÇEK 3B MİKRO-VOKSEL ÇİÇEK (yeşil 3B sap + 3B taç yapraklar + altın öz)
+    // 1: SIFIRDAN 6.25 cm ALP KIR ÇİÇEĞİ KÜMESİ (taban yaprakları + 3 farklı boyda kavisli sap + 3B çiçek başı)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        let stem_col = [0.22, 0.50, 0.15];
-        let petal_col = [0.96, 0.96, 0.96];
-        let center_col = [1.00, 0.82, 0.18];
+        const V: f32 = 0.0625;
+        let leaf_lo = [0.16, 0.27, 0.11];
+        let leaf_hi = [0.22, 0.35, 0.14];
+        let petal_col = [0.95, 0.95, 0.95];
+        let center_col = [0.96, 0.78, 0.18];
 
-        // 3B yeşil sap (tint_mask = 0.0 -> yeşil kalsın)
-        add_voxel_box(
-            verts, idxs, base_v, 0.0, 0.0, 0.028, 0.028, 0.0, 0.30, 0.0, 0.65, 0.55,
-            0.90, stem_col, 0.0,
-        );
-        // 3B yaprakçık
-        add_voxel_box(
-            verts, idxs, base_v, 0.045, 0.0, 0.030, 0.024, 0.11, 0.16, 0.25, 0.35, 0.72,
-            0.85, stem_col, 0.0,
-        );
-        // Altın çiçek özü (tint_mask = 0.0 -> altın kalsın)
-        add_voxel_box(
-            verts, idxs, base_v, 0.0, 0.0, 0.036, 0.036, 0.29, 0.36, 0.65, 0.85, 0.92,
-            1.0, center_col, 0.0,
-        );
-        // 4 adet 3B taç yaprak (tint_mask = 2.0 -> örnek çiçek rengini alır, kök toprağı karışmaz)
-        for &(px, pz) in &[(0.065, 0.0), (-0.065, 0.0), (0.0, 0.065), (0.0, -0.065)] {
+        // Taban yaprak öbeği (4 yöne açılan 6.25 cm yapraklar)
+        for &(ang, len) in &[(0.3f32, 3), (1.9, 2), (3.5, 3), (5.1, 2)] {
+            let ca = ang.cos();
+            let sa = ang.sin();
+            for s in 0..len {
+                let r = (0.6 + s as f32 * 0.95) * V;
+                let y = (s as f32 * 0.55) * V;
+                add_voxel_box(
+                    verts,
+                    idxs,
+                    base_v,
+                    ca * r,
+                    sa * r,
+                    V * 0.48,
+                    V * 0.48,
+                    y,
+                    y + V * 0.75,
+                    0.08 * s as f32,
+                    0.16 * (s + 1) as f32,
+                    0.50 + 0.12 * s as f32,
+                    0.66 + 0.12 * s as f32,
+                    if s == 0 { leaf_lo } else { leaf_hi },
+                    0.0,
+                );
+            }
+        }
+
+        // 3 farklı boyda çiçek sapı ve 3B taç yaprak başı
+        for &(ox, oz, h_vox, lean_x, lean_z) in &[
+            (0.0f32, 0.0f32, 7i32, 0.35f32, 0.20f32),
+            (2.2, -1.5, 5, 0.65, -0.45),
+            (-1.9, 1.7, 6, -0.55, 0.50),
+        ] {
+            for s in 0..h_vox {
+                let t0 = s as f32 / h_vox as f32;
+                let t1 = (s + 1) as f32 / h_vox as f32;
+                let cx = (ox + lean_x * t0 * t0 * 2.0) * V;
+                let cz = (oz + lean_z * t0 * t0 * 2.0) * V;
+                add_voxel_box(
+                    verts,
+                    idxs,
+                    base_v,
+                    cx,
+                    cz,
+                    V * 0.34,
+                    V * 0.34,
+                    s as f32 * V,
+                    (s + 1) as f32 * V,
+                    t0 * 0.65,
+                    t1 * 0.65,
+                    0.52 + 0.40 * t0,
+                    0.52 + 0.40 * t1,
+                    leaf_hi,
+                    0.0,
+                );
+            }
+            let top_x = (ox + lean_x * 2.0) * V;
+            let top_z = (oz + lean_z * 2.0) * V;
+            let top_y = h_vox as f32 * V;
+            // Altın öz
             add_voxel_box(
-                verts, idxs, base_v, px, pz, 0.034, 0.034, 0.28, 0.34, 0.65, 0.85, 0.88,
-                1.0, petal_col, 2.0,
+                verts,
+                idxs,
+                base_v,
+                top_x,
+                top_z,
+                V * 0.46,
+                V * 0.46,
+                top_y - V * 0.15,
+                top_y + V * 0.65,
+                0.70,
+                0.82,
+                0.90,
+                1.0,
+                center_col,
+                0.0,
             );
+            // 4 adet 6.25 cm taç yaprak (tint_mask = 2.0 -> kır çiçeği rengini alır)
+            for &(px, pz) in &[(V * 0.85, 0.0), (-V * 0.85, 0.0), (0.0, V * 0.85), (0.0, -V * 0.85)] {
+                add_voxel_box(
+                    verts,
+                    idxs,
+                    base_v,
+                    top_x + px,
+                    top_z + pz,
+                    V * 0.44,
+                    V * 0.44,
+                    top_y - V * 0.25,
+                    top_y + V * 0.45,
+                    0.70,
+                    0.82,
+                    0.86,
+                    1.0,
+                    petal_col,
+                    2.0,
+                );
+            }
         }
         finish_species(ranges, SPECIES_FLOWER, vs, is, idxs);
     }
 
-    // 2: 3B 6.25 cm MİKRO-VOKSEL ALP ÇALI / EĞRELTİ ÖBEĞİ (`SPECIES_BUSH`)
+    // 2: SIFIRDAN 6.25 cm ALP ORMAN EĞRELTİSİ (`SPECIES_BUSH`: merkezden 7 yöne kavisle açılan gerçek eğrelti yaprakları!)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        let bush_lo = [0.14, 0.23, 0.10];
-        let bush_hi = [0.22, 0.33, 0.14];
-        add_voxel_box(verts, idxs, base_v, 0.0, 0.0, 0.1875, 0.1875, 0.0, 0.25, 0.0, 0.45, 0.46, 0.84, bush_lo, 1.0);
-        add_voxel_box(verts, idxs, base_v, 0.156, 0.094, 0.125, 0.125, 0.0625, 0.375, 0.15, 0.65, 0.56, 0.94, bush_hi, 1.0);
-        add_voxel_box(verts, idxs, base_v, -0.156, -0.094, 0.125, 0.125, 0.0625, 0.3125, 0.12, 0.60, 0.54, 0.92, bush_hi, 1.0);
-        add_voxel_box(verts, idxs, base_v, 0.031, -0.156, 0.125, 0.125, 0.094, 0.4375, 0.20, 0.75, 0.62, 1.0, bush_hi, 1.0);
+        const V: f32 = 0.0625;
+        let fern_core = [0.11, 0.19, 0.08];
+        let fern_mid = [0.18, 0.29, 0.12];
+        let fern_tip = [0.25, 0.37, 0.15];
+
+        // Koyu merkez kök göbeği (güçlü temas gölgesi)
+        add_voxel_box(
+            verts, idxs, base_v, 0.0, 0.0, V * 1.4, V * 1.4, 0.0, V * 2.0, 0.0, 0.10, 0.36, 0.58,
+            fern_core, 1.0,
+        );
+
+        // 7 kavisli eğrelti yaprağı (frond): yükselir, genişler ve uçta hafif aşağı sarkar
+        let fronds: &[(f32, i32, f32)] = &[
+            (0.00, 7, 5.2),
+            (0.92, 6, 4.4),
+            (1.82, 8, 5.8),
+            (2.74, 6, 4.2),
+            (3.62, 7, 5.0),
+            (4.55, 8, 5.5),
+            (5.42, 6, 4.6),
+        ];
+        for &(ang, segs, max_h_v) in fronds {
+            let ca = ang.cos();
+            let sa = ang.sin();
+            let px = -sa;
+            let pz = ca;
+            for s in 0..segs {
+                let t = (s as f32 + 0.5) / segs as f32;
+                let r = (1.0 + s as f32 * 1.05) * V;
+                // Parabolik yay: ortada en yüksek, uçta hafif aşağı sarkar (gerçek eğrelti silüeti!)
+                let arch = (4.0 * t * (1.0 - t * 0.62)).clamp(0.15, 1.0);
+                let y = arch * max_h_v * V;
+                let w = t * 0.85;
+                let ao = 0.46 + 0.52 * t;
+                let col = if s < 2 {
+                    fern_core
+                } else if s + 2 < segs {
+                    fern_mid
+                } else {
+                    fern_tip
+                };
+                // Merkez damar voksel
+                add_voxel_box(
+                    verts,
+                    idxs,
+                    base_v,
+                    ca * r,
+                    sa * r,
+                    V * 0.52,
+                    V * 0.52,
+                    y,
+                    y + V * 0.85,
+                    w * 0.85,
+                    w,
+                    ao * 0.90,
+                    ao,
+                    col,
+                    1.0,
+                );
+                // Orta segmentlerde sağa-sola açılan yan yaprakçıklar (pinnae)
+                if s >= 1 && s + 1 < segs {
+                    let wing = if s == 2 || s == 3 { 1.15 * V } else { 0.82 * V };
+                    for &side in &[-1.0f32, 1.0f32] {
+                        add_voxel_box(
+                            verts,
+                            idxs,
+                            base_v,
+                            ca * r + px * side * wing,
+                            sa * r + pz * side * wing,
+                            V * 0.46,
+                            V * 0.46,
+                            y - V * 0.12,
+                            y + V * 0.62,
+                            w * 0.9,
+                            w,
+                            ao * 0.92,
+                            ao,
+                            fern_tip,
+                            1.0,
+                        );
+                    }
+                }
+            }
+        }
         finish_species(ranges, SPECIES_BUSH, vs, is, idxs);
     }
 
@@ -135,16 +293,79 @@ pub(super) fn append_plants_and_trees(
         finish_species(ranges, SPECIES_PINE, vs, is, idxs);
     }
 
-    // 4: 3B 6.25 cm MİKRO-VOKSEL KIYI/GÖL SAZLIĞI (`SPECIES_OAK` slotu)
+    // 4: SIFIRDAN 6.25 cm KIYI & GÖL SAZLIĞI (`SPECIES_OAK` slotu: kavisli saz yaprakları + 3 başaklı sap)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        let stalk_c = [0.22, 0.34, 0.13];
-        let head_c = [0.38, 0.22, 0.11];
-        for &(sx, sz, h) in &[(0.0f32, 0.0f32, 0.94f32), (0.094, -0.0625, 0.75), (-0.094, 0.0625, 0.81)] {
-            add_voxel_box(verts, idxs, base_v, sx, sz, 0.03125, 0.03125, 0.0, h, 0.0, 0.95, 0.52, 0.95, stalk_c, 1.0);
-            add_voxel_box(verts, idxs, base_v, sx, sz, 0.047, 0.047, h * 0.68, h * 0.88, 0.70, 0.90, 0.82, 1.0, head_c, 0.0);
+        const V: f32 = 0.0625;
+        let stalk_lo = [0.16, 0.26, 0.10];
+        let stalk_hi = [0.24, 0.36, 0.14];
+        let head_c = [0.36, 0.21, 0.11];
+
+        // 5 kavisli saz yaprağı
+        for &(ang, h_v) in &[(0.4f32, 10i32), (1.7, 8), (3.0, 11), (4.2, 9), (5.5, 8)] {
+            let ca = ang.cos();
+            let sa = ang.sin();
+            for s in 0..h_v {
+                let t = s as f32 / h_v as f32;
+                let r = (0.7 + t * t * 3.2) * V;
+                add_voxel_box(
+                    verts,
+                    idxs,
+                    base_v,
+                    ca * r,
+                    sa * r,
+                    V * 0.36,
+                    V * 0.36,
+                    s as f32 * V,
+                    (s + 1) as f32 * V,
+                    t * t * 0.95,
+                    ((s + 1) as f32 / h_v as f32).powi(2) * 0.95,
+                    0.46 + 0.50 * t,
+                    0.50 + 0.50 * t,
+                    if s < 3 { stalk_lo } else { stalk_hi },
+                    1.0,
+                );
+            }
+        }
+        // 3 dik başaklı saz sapı (cattail)
+        for &(sx, sz, h_v) in &[(0.0f32, 0.0f32, 16i32), (1.6, -1.1, 13), (-1.4, 1.3, 14)] {
+            let h_m = h_v as f32 * V;
+            add_voxel_box(
+                verts,
+                idxs,
+                base_v,
+                sx * V,
+                sz * V,
+                V * 0.34,
+                V * 0.34,
+                0.0,
+                h_m,
+                0.0,
+                0.92,
+                0.48,
+                0.95,
+                stalk_hi,
+                1.0,
+            );
+            add_voxel_box(
+                verts,
+                idxs,
+                base_v,
+                sx * V,
+                sz * V,
+                V * 0.62,
+                V * 0.62,
+                h_m * 0.66,
+                h_m * 0.88,
+                0.62,
+                0.85,
+                0.82,
+                1.0,
+                head_c,
+                0.0,
+            );
         }
         finish_species(ranges, SPECIES_OAK, vs, is, idxs);
     }
