@@ -202,6 +202,136 @@ impl MirugengApp {
         self.apply_carve_result(res, center.as_vec3());
     }
 
+    /// Sağ tık Gravity Gun: elde tutulan kütle varsa nazikçe bırakır; yoksa seçili küre/kutu
+    /// içindeki vokselleri araziden koparıp kameranın önünde taşır!
+    pub(crate) fn perform_gravity_grab_or_drop(&mut self) {
+        if self.debris.release_held_body() {
+            return;
+        }
+        let eye_f64 = self.player.eye_position_f64();
+        let (forward, _, _) = self.player.basis();
+        let Some((hit_pos, hit_normal)) = self
+            .world
+            .raycast_solid_f64(eye_f64, forward.as_dvec3(), 18.0)
+        else {
+            return;
+        };
+        let size_m = self.carve_size_m().min(1.9375);
+        let inset = if size_m <= mirugeng_voxel::MICRO_VOXEL_M * 1.1 {
+            mirugeng_voxel::MICRO_VOXEL_M as f64 * 0.45
+        } else {
+            size_m as f64 * 0.35
+        };
+        let center = hit_pos - hit_normal.as_dvec3() * inset;
+        let (res, grabbed) =
+            self.world
+                .extract_cluster_f64(center, size_m, self.carve_sphere_mode);
+        if res.carved_voxels == 0 {
+            return;
+        }
+        self.apply_carve_result(res, center.as_vec3());
+        if let Some(cl) = grabbed {
+            let hold_dist = (cl.span_m * 1.35 + 2.4).clamp(2.4, 6.2);
+            let key = self.debris.register_falling_body(
+                cl.origin,
+                cl.size_m,
+                cl.span_m,
+                cl.voxel_count,
+                cl.dominant_material,
+                cl.voxels,
+                cl.sample_offsets,
+                true,
+                hold_dist,
+            );
+            if let Some(state) = self.render.as_mut() {
+                let origin = cl.origin;
+                let mesh = &cl.mesh;
+                let up = DynamicChunkUpload {
+                    key,
+                    origin,
+                    voxel_m: mirugeng_voxel::MICRO_VOXEL_M,
+                    aabb_min: [
+                        origin[0] + mesh.local_aabb_min[0],
+                        origin[1] + mesh.local_aabb_min[1],
+                        origin[2] + mesh.local_aabb_min[2],
+                    ],
+                    aabb_max: [
+                        origin[0] + mesh.local_aabb_max[0],
+                        origin[1] + mesh.local_aabb_max[1],
+                        origin[2] + mesh.local_aabb_max[2],
+                    ],
+                    vertex_bytes: bytemuck::cast_slice(&mesh.vertices),
+                    index_bytes: bytemuck::cast_slice(&mesh.indices),
+                    index_count: mesh.indices.len() as u32,
+                    dir_index_counts: mesh.dir_index_counts,
+                    water_vertex_bytes: bytemuck::cast_slice(&mesh.water_vertices),
+                    water_index_bytes: bytemuck::cast_slice(&mesh.water_indices),
+                    water_index_count: mesh.water_indices.len() as u32,
+                    voxel_count: cl.voxel_count as u32,
+                };
+                if let Err(e) = state.pipeline.update_dynamic_chunks(&state.ctx, &[up]) {
+                    eprintln!("[Mirugeng] Gravity Gun chunk yukleme hatasi: {e}");
+                }
+            }
+        }
+    }
+
+    /// Sol tık (elde kütle varken): Gravity Gun ile tutulan kütleyi ileri fırlatır!
+    pub(crate) fn perform_gravity_throw(&mut self) {
+        let (forward, _, _) = self.player.basis();
+        if self.debris.throw_held_body(forward) {
+            self.audio.play(crate::audio::SoundId::HitStone);
+        }
+    }
+
+    /// Yere düşen katı voksel kütlesini gerçek araziye oturtup kenar/alt aşınmasından doğru renkli enkaz saçar.
+    pub(crate) fn stamp_landed_cluster(
+        &mut self,
+        land_origin: Vec3,
+        voxels: &[([u8; 3], u8)],
+        impact_center: Vec3,
+    ) {
+        let (dirty_chunks, chipped) = self.world.stamp_cluster_f64(land_origin, voxels, 0.20);
+        if !chipped.is_empty() {
+            self.debris.spawn_carve_debris(&chipped, impact_center);
+        }
+        if let Some(state) = self.render.as_mut() {
+            let mut uploads = Vec::with_capacity(dirty_chunks.len());
+            for (key, origin, mesh) in &dirty_chunks {
+                if !mesh.is_empty() {
+                    uploads.push(DynamicChunkUpload {
+                        key: *key,
+                        origin: *origin,
+                        voxel_m: mirugeng_voxel::MICRO_VOXEL_M,
+                        aabb_min: [
+                            origin[0] + mesh.local_aabb_min[0],
+                            origin[1] + mesh.local_aabb_min[1],
+                            origin[2] + mesh.local_aabb_min[2],
+                        ],
+                        aabb_max: [
+                            origin[0] + mesh.local_aabb_max[0],
+                            origin[1] + mesh.local_aabb_max[1],
+                            origin[2] + mesh.local_aabb_max[2],
+                        ],
+                        vertex_bytes: bytemuck::cast_slice(&mesh.vertices),
+                        index_bytes: bytemuck::cast_slice(&mesh.indices),
+                        index_count: mesh.indices.len() as u32,
+                        dir_index_counts: mesh.dir_index_counts,
+                        water_vertex_bytes: bytemuck::cast_slice(&mesh.water_vertices),
+                        water_index_bytes: bytemuck::cast_slice(&mesh.water_indices),
+                        water_index_count: mesh.water_indices.len() as u32,
+                        voxel_count: mesh.naive_quad_count / 6,
+                    });
+                }
+            }
+            if !uploads.is_empty() {
+                if let Err(e) = state.pipeline.update_dynamic_chunks(&state.ctx, &uploads) {
+                    eprintln!("[Mirugeng] Dusen blok yerlestirme hatasi: {e}");
+                }
+            }
+        }
+    }
+
     /// Kazı veya düşen kütle çarpması sonucunu GPU chunk'larına, 6.25 cm enkaz parçacıklarına
     /// ve katı düşen voksel gövdelerine aktarır.
     pub(crate) fn apply_carve_result(
@@ -221,7 +351,10 @@ impl MirugengApp {
                 cl.span_m,
                 cl.voxel_count,
                 cl.dominant_material,
+                cl.voxels.clone(),
                 cl.sample_offsets.clone(),
+                false,
+                3.5,
             );
             rigid_keys.push(key);
         }

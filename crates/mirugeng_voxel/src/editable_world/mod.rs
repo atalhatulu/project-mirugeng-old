@@ -18,7 +18,7 @@ pub use crate::chunk_streamer::{
     StreamTick, StreamedChunkResult, LOD_COUNT, LOD_VOXEL_M,
 };
 
-/// Havada kalıp kopan büyük voksel kütlesinin (`49..=8192` voksel) katı greedy-meshed fiziksel gövdesi.
+/// Havada kalıp kopan veya Gravity Gun ile sökülen voksel kütlesinin katı greedy-meshed gövdesi.
 pub struct DetachedCluster {
     pub origin: [f32; 3],
     pub size_m: [f32; 3],
@@ -26,6 +26,8 @@ pub struct DetachedCluster {
     pub voxel_count: usize,
     pub dominant_material: u8,
     pub mesh: GreedyChunkMesh,
+    /// Yerel `(lx, ly, lz)` (`0..32`) koordinatları ve gerçek malzeme ID'si (zemine oturma + doğru renkli enkaz için).
+    pub voxels: Vec<([u8; 3], u8)>,
     pub sample_offsets: Vec<([f32; 3], u8)>,
 }
 
@@ -427,8 +429,6 @@ impl EditableMicroWorld {
         let mut carved_voxels = 0usize;
         let mut hit_hard_rock = false;
         let mut debris_samples: Vec<([f32; 3], u8)> = Vec::with_capacity(48);
-        let approx_total = ((r_vox * 2 + 1).max(1) as usize).pow(3) / 2;
-        let sample_stride = (approx_total / 44).max(1);
 
         let is_hard_rock = |m: u8| {
             matches!(
@@ -486,8 +486,17 @@ impl EditableMicroWorld {
                     ch.set(lx + 1, ly + 1, lz + 1, material::AIR);
                     self.record_delta(ckey, lx, ly, lz, material::AIR);
                     dirty_keys.insert(ckey);
-                    if carved_voxels % sample_stride == 0 && debris_samples.len() < 48 {
+                    // Orantılı rezervuar örnekleme: kırılan hacmin gerçek malzeme dağılımını birebir yansıtır
+                    if debris_samples.len() < 48 {
                         debris_samples.push(([wx as f32, wy as f32, wz as f32], m));
+                    } else {
+                        let h = ((vx as u64).wrapping_mul(73856093)
+                            ^ (vy as u64).wrapping_mul(19349663)
+                            ^ (vz as u64).wrapping_mul(83492791))
+                            % (carved_voxels as u64 + 1);
+                        if (h as usize) < 48 {
+                            debris_samples[h as usize] = ([wx as f32, wy as f32, wz as f32], m);
+                        }
                     }
                     carved_voxels += 1;
                     if (m as usize) < mat_counts.len() {
@@ -605,7 +614,7 @@ impl EditableMicroWorld {
     ) -> (Vec<([f32; 3], u8)>, Vec<DetachedCluster>) {
         const MAX_CLUSTER: usize = 8192;
         const MAX_DIST: i32 = 44;
-        const MAX_TOTAL_VISITS: usize = 24_576;
+        const MAX_TOTAL_VISITS: usize = 48_000;
         const DIRS: [(i32, i32, i32); 6] = [
             (1, 0, 0),
             (-1, 0, 0),
@@ -626,13 +635,15 @@ impl EditableMicroWorld {
         let span_x = (sx1 - sx0 + 1).max(1);
         let span_y = (sy1 - sy0 + 1).max(1);
         let span_z = (sz1 - sz0 + 1).max(1);
-        let step = if span_x * span_y * span_z > 8000 { 2 } else { 1 };
+        let step = if span_x * span_y * span_z > 24_000 { 2 } else { 1 };
 
+        // YUKARIDAN AŞAĞIYA tara ve yalnızca altında HAVA (`!is_solid(vx, vy-1, vz)`) olan
+        // sarkık/havada asılı blokları tohumla: zemin bloklarına boşuna BFS bütçesi harcanmaz!
         let mut seeds: Vec<(i32, i32, i32)> = Vec::new();
-        let mut vz = sz0;
-        while vz <= sz1 {
-            let mut vy = sy0;
-            while vy <= sy1 {
+        let mut vy = sy1;
+        while vy >= sy0 {
+            let mut vz = sz0;
+            while vz <= sz1 {
                 let mut vx = sx0;
                 while vx <= sx1 {
                     let on_shell = vx == sx0
@@ -641,28 +652,26 @@ impl EditableMicroWorld {
                         || vy == sy1
                         || vz == sz0
                         || vz == sz1;
-                    if on_shell && is_solid_mat(self.get_voxel(vx, vy, vz)) {
-                        let exposed = DIRS.iter().any(|&(dx, dy, dz)| {
-                            !is_solid_mat(self.get_voxel(vx + dx, vy + dy, vz + dz))
-                        });
-                        if exposed {
-                            seeds.push((vx, vy, vz));
-                            if seeds.len() >= 192 {
-                                break;
-                            }
+                    if on_shell
+                        && is_solid_mat(self.get_voxel(vx, vy, vz))
+                        && !is_solid_mat(self.get_voxel(vx, vy - 1, vz))
+                    {
+                        seeds.push((vx, vy, vz));
+                        if seeds.len() >= 256 {
+                            break;
                         }
                     }
                     vx += step;
                 }
-                if seeds.len() >= 192 {
+                if seeds.len() >= 256 {
                     break;
                 }
-                vy += step;
+                vz += step;
             }
-            if seeds.len() >= 192 {
+            if seeds.len() >= 256 {
                 break;
             }
-            vz += step;
+            vy -= step;
         }
 
         let mut anchored: HashSet<(i32, i32, i32)> = HashSet::with_capacity(1024);
@@ -771,17 +780,19 @@ impl EditableMicroWorld {
                     }
                     let stride = (cluster.len() / 48).max(1);
                     let mut sample_offsets = Vec::with_capacity(48);
+                    let mut local_voxels = Vec::with_capacity(cluster.len());
                     for (i, &(vx, vy, vz, mat)) in cluster.iter().enumerate() {
-                        let lx = (vx - bmin[0]) as usize + 1;
-                        let ly = (vy - bmin[1]) as usize + 1;
-                        let lz = (vz - bmin[2]) as usize + 1;
-                        local_ch.set(lx, ly, lz, mat);
+                        let lx = (vx - bmin[0]) as usize;
+                        let ly = (vy - bmin[1]) as usize;
+                        let lz = (vz - bmin[2]) as usize;
+                        local_ch.set(lx + 1, ly + 1, lz + 1, mat);
+                        local_voxels.push(([lx as u8, ly as u8, lz as u8], mat));
                         if i % stride == 0 && sample_offsets.len() < 48 {
                             sample_offsets.push((
                                 [
-                                    ((vx - bmin[0]) as f32 + 0.5) * MICRO_VOXEL_M,
-                                    ((vy - bmin[1]) as f32 + 0.5) * MICRO_VOXEL_M,
-                                    ((vz - bmin[2]) as f32 + 0.5) * MICRO_VOXEL_M,
+                                    (lx as f32 + 0.5) * MICRO_VOXEL_M,
+                                    (ly as f32 + 0.5) * MICRO_VOXEL_M,
+                                    (lz as f32 + 0.5) * MICRO_VOXEL_M,
                                 ],
                                 mat,
                             ));
@@ -807,6 +818,7 @@ impl EditableMicroWorld {
                             voxel_count: cluster.len(),
                             dominant_material: dom_mat,
                             mesh,
+                            voxels: local_voxels,
                             sample_offsets,
                         });
                     }
@@ -826,6 +838,252 @@ impl EditableMicroWorld {
         }
 
         (detached_out, clusters_out)
+    }
+
+    /// Sağ tık Gravity Gun: seçili küre veya kutu içindeki (`<= 2.0 m`) katı vokselleri araziden
+    /// tek parça greedy-meshed kütle (`DetachedCluster`) olarak koparır ve çevredeki kopuk parçaları da ayırır.
+    pub fn extract_cluster_f64(
+        &mut self,
+        center: DVec3,
+        size_m: f32,
+        sphere_mode: bool,
+    ) -> (CarveResult, Option<DetachedCluster>) {
+        let clamped_size = size_m.clamp(MICRO_VOXEL_M, 1.9375);
+        let half = (clamped_size * 0.5) as f64;
+        let vox_d = MICRO_VOXEL_M as f64;
+        let inv_vox_d = 1.0 / vox_d;
+        let single_vox = clamped_size <= MICRO_VOXEL_M * 1.1;
+        let (min_vx, max_vx, min_vy, max_vy, min_vz, max_vz) = if single_vox {
+            let cx = (center.x * inv_vox_d).floor() as i32;
+            let cy = (center.y * inv_vox_d).floor() as i32;
+            let cz = (center.z * inv_vox_d).floor() as i32;
+            (cx, cx, cy, cy, cz, cz)
+        } else {
+            (
+                ((center.x - half) * inv_vox_d).floor() as i32,
+                ((center.x + half) * inv_vox_d).floor() as i32,
+                ((center.y - half) * inv_vox_d).floor() as i32,
+                ((center.y + half) * inv_vox_d).floor() as i32,
+                ((center.z - half) * inv_vox_d).floor() as i32,
+                ((center.z + half) * inv_vox_d).floor() as i32,
+            )
+        };
+        let r2 = half * half;
+        let chunk_m = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
+        let mut dirty_keys: HashSet<(i32, i32, i32)> = HashSet::new();
+        let mut extracted: Vec<(i32, i32, i32, u8)> = Vec::new();
+        let mut mat_counts = [0usize; 64];
+
+        for vz in min_vz..=max_vz {
+            for vy in min_vy..=max_vy {
+                if vy <= 0 {
+                    continue;
+                }
+                for vx in min_vx..=max_vx {
+                    let wx = (vx as f64 + 0.5) * vox_d;
+                    let wy = (vy as f64 + 0.5) * vox_d;
+                    let wz = (vz as f64 + 0.5) * vox_d;
+                    if !single_vox {
+                        if sphere_mode {
+                            let d2 = (wx - center.x).powi(2)
+                                + (wy - center.y).powi(2)
+                                + (wz - center.z).powi(2);
+                            if d2 > r2 {
+                                continue;
+                            }
+                        } else if (wx - center.x).abs() > half
+                            || (wy - center.y).abs() > half
+                            || (wz - center.z).abs() > half
+                        {
+                            continue;
+                        }
+                    }
+                    let m = self.get_voxel(vx, vy, vz);
+                    if m == material::AIR || m == material::WATER {
+                        continue;
+                    }
+                    if self.set_voxel_and_padding(vx, vy, vz, material::AIR, false, &mut dirty_keys)
+                    {
+                        extracted.push((vx, vy, vz, m));
+                        if (m as usize) < mat_counts.len() {
+                            mat_counts[m as usize] += 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        if extracted.is_empty() {
+            return (
+                CarveResult {
+                    carved_voxels: 0,
+                    dominant_material: material::STONE,
+                    hit_hard_rock: false,
+                    dirty_chunks: Vec::new(),
+                    debris_samples: Vec::new(),
+                    detached_voxels: Vec::new(),
+                    detached_clusters: Vec::new(),
+                },
+                None,
+            );
+        }
+
+        let mut bmin = [i32::MAX; 3];
+        let mut bmax = [i32::MIN; 3];
+        for &(vx, vy, vz, _) in &extracted {
+            bmin[0] = bmin[0].min(vx);
+            bmin[1] = bmin[1].min(vy);
+            bmin[2] = bmin[2].min(vz);
+            bmax[0] = bmax[0].max(vx);
+            bmax[1] = bmax[1].max(vy);
+            bmax[2] = bmax[2].max(vz);
+        }
+        let mut dom_mat = material::STONE;
+        let mut best_c = 0usize;
+        for (m, &cnt) in mat_counts.iter().enumerate() {
+            if m != material::AIR as usize && cnt > best_c {
+                best_c = cnt;
+                dom_mat = m as u8;
+            }
+        }
+        let dx = ((bmax[0] - bmin[0] + 1) as usize).min(GREEDY_CHUNK_SIZE);
+        let dy = ((bmax[1] - bmin[1] + 1) as usize).min(GREEDY_CHUNK_SIZE);
+        let dz = ((bmax[2] - bmin[2] + 1) as usize).min(GREEDY_CHUNK_SIZE);
+        let mut local_ch = PaddedChunk::new_empty();
+        let stride = (extracted.len() / 48).max(1);
+        let mut sample_offsets = Vec::with_capacity(48);
+        let mut local_voxels = Vec::with_capacity(extracted.len());
+        for (i, &(vx, vy, vz, mat)) in extracted.iter().enumerate() {
+            let lx = (vx - bmin[0]) as usize;
+            let ly = (vy - bmin[1]) as usize;
+            let lz = (vz - bmin[2]) as usize;
+            if lx < GREEDY_CHUNK_SIZE && ly < GREEDY_CHUNK_SIZE && lz < GREEDY_CHUNK_SIZE {
+                local_ch.set(lx + 1, ly + 1, lz + 1, mat);
+                local_voxels.push(([lx as u8, ly as u8, lz as u8], mat));
+                if i % stride == 0 && sample_offsets.len() < 48 {
+                    sample_offsets.push((
+                        [
+                            (lx as f32 + 0.5) * MICRO_VOXEL_M,
+                            (ly as f32 + 0.5) * MICRO_VOXEL_M,
+                            (lz as f32 + 0.5) * MICRO_VOXEL_M,
+                        ],
+                        mat,
+                    ));
+                }
+            }
+        }
+        let origin = [
+            bmin[0] as f32 * MICRO_VOXEL_M,
+            bmin[1] as f32 * MICRO_VOXEL_M,
+            bmin[2] as f32 * MICRO_VOXEL_M,
+        ];
+        let mesh = greedy_mesh_chunk(&local_ch, origin[1], MICRO_VOXEL_M);
+        let grabbed = if !mesh.is_empty() {
+            let size_m_arr = [
+                dx as f32 * MICRO_VOXEL_M,
+                dy as f32 * MICRO_VOXEL_M,
+                dz as f32 * MICRO_VOXEL_M,
+            ];
+            Some(DetachedCluster {
+                origin,
+                size_m: size_m_arr,
+                span_m: size_m_arr[0].max(size_m_arr[1]).max(size_m_arr[2]),
+                voxel_count: local_voxels.len(),
+                dominant_material: dom_mat,
+                mesh,
+                voxels: local_voxels,
+                sample_offsets,
+            })
+        } else {
+            None
+        };
+
+        let (detached_voxels, detached_clusters) =
+            self.detach_floating_clusters([min_vx, min_vy, min_vz], [max_vx, max_vy, max_vz], &mut dirty_keys);
+
+        let mut dirty_chunks = Vec::with_capacity(dirty_keys.len());
+        for (cx, cy, cz) in dirty_keys {
+            self.repair_seal_bottom_halo((cx, cy, cz));
+            self.edited_chunks.insert((cx, cy, cz));
+            if let Some(ch) = self.chunks.get(&(cx, cy, cz)) {
+                let c_origin = [cx as f32 * chunk_m, cy as f32 * chunk_m, cz as f32 * chunk_m];
+                let c_mesh = greedy_mesh_chunk(ch, c_origin[1], MICRO_VOXEL_M);
+                dirty_chunks.push(((0u8, cx, cy, cz), c_origin, c_mesh));
+            }
+        }
+
+        (
+            CarveResult {
+                carved_voxels: extracted.len(),
+                dominant_material: dom_mat,
+                hit_hard_rock: false,
+                dirty_chunks,
+                debris_samples: Vec::new(),
+                detached_voxels,
+                detached_clusters,
+            },
+            grabbed,
+        )
+    }
+
+    /// Yere düşen katı voksel kütlesinin sağlam kalan voksellerini gerçek arazi ızgarasına geri yerleştirir;
+    /// alt/kenardan kopan küçük parçaları doğru malzeme renginde enkaz olarak döndürür.
+    pub fn stamp_cluster_f64(
+        &mut self,
+        origin: Vec3,
+        voxels: &[([u8; 3], u8)],
+        chip_ratio: f32,
+    ) -> (Vec<(ChunkKey, [f32; 3], GreedyChunkMesh)>, Vec<([f32; 3], u8)>) {
+        let base_vx = (origin.x / MICRO_VOXEL_M).round() as i32;
+        let base_vy = (origin.y / MICRO_VOXEL_M).round() as i32;
+        let base_vz = (origin.z / MICRO_VOXEL_M).round() as i32;
+        let chunk_m = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
+        let mut dirty_keys: HashSet<(i32, i32, i32)> = HashSet::new();
+        let mut chipped: Vec<([f32; 3], u8)> = Vec::with_capacity(48);
+        let chip_thresh = (chip_ratio.clamp(0.0, 0.5) * 100.0) as u64;
+
+        for &([lx, ly, lz], mat) in voxels {
+            let vx = base_vx + lx as i32;
+            let vy = base_vy + ly as i32;
+            let vz = base_vz + lz as i32;
+            if vy <= 0 {
+                continue;
+            }
+            let h = ((vx as u64).wrapping_mul(73856093)
+                ^ (vy as u64).wrapping_mul(19349663)
+                ^ (vz as u64).wrapping_mul(83492791))
+                % 100;
+            // Alt tabaka (ly <= 1) çarpma anında hafifçe aşınıp enkaz verir
+            if ly <= 1 && h < chip_thresh {
+                if chipped.len() < 48 {
+                    chipped.push((
+                        [
+                            (vx as f32 + 0.5) * MICRO_VOXEL_M,
+                            (vy as f32 + 0.5) * MICRO_VOXEL_M,
+                            (vz as f32 + 0.5) * MICRO_VOXEL_M,
+                        ],
+                        mat,
+                    ));
+                }
+                continue;
+            }
+            let cur = self.get_voxel(vx, vy, vz);
+            if cur == material::AIR || cur == material::WATER {
+                self.set_voxel_and_padding(vx, vy, vz, mat, false, &mut dirty_keys);
+            }
+        }
+
+        let mut dirty_chunks = Vec::with_capacity(dirty_keys.len());
+        for (cx, cy, cz) in dirty_keys {
+            self.repair_seal_bottom_halo((cx, cy, cz));
+            self.edited_chunks.insert((cx, cy, cz));
+            if let Some(ch) = self.chunks.get(&(cx, cy, cz)) {
+                let c_origin = [cx as f32 * chunk_m, cy as f32 * chunk_m, cz as f32 * chunk_m];
+                let c_mesh = greedy_mesh_chunk(ch, c_origin[1], MICRO_VOXEL_M);
+                dirty_chunks.push(((0u8, cx, cy, cz), c_origin, c_mesh));
+            }
+        }
+        (dirty_chunks, chipped)
     }
 
     /// Tam Amanatides-Woo 3B DDA voksel ışın taraması (`6.25 cm` ızgara):
@@ -932,10 +1190,6 @@ impl EditableMicroWorld {
         let mut carved_voxels = 0usize;
         let mut hit_hard_rock = false;
         let mut debris_samples: Vec<([f32; 3], u8)> = Vec::with_capacity(48);
-        let approx_total = ((max_vx - min_vx + 1).max(1) as usize)
-            * ((max_vy - min_vy + 1).max(1) as usize)
-            * ((max_vz - min_vz + 1).max(1) as usize);
-        let sample_stride = (approx_total / 44).max(1);
 
         let is_hard_rock = |m: u8| {
             matches!(
@@ -990,8 +1244,17 @@ impl EditableMicroWorld {
                     ch.set(lx + 1, ly + 1, lz + 1, material::AIR);
                     self.record_delta(ckey, lx, ly, lz, material::AIR);
                     dirty_keys.insert(ckey);
-                    if carved_voxels % sample_stride == 0 && debris_samples.len() < 48 {
+                    // Orantılı rezervuar örnekleme: kırılan hacmin gerçek malzeme dağılımını birebir yansıtır
+                    if debris_samples.len() < 48 {
                         debris_samples.push(([wx as f32, wy as f32, wz as f32], m));
+                    } else {
+                        let h = ((vx as u64).wrapping_mul(73856093)
+                            ^ (vy as u64).wrapping_mul(19349663)
+                            ^ (vz as u64).wrapping_mul(83492791))
+                            % (carved_voxels as u64 + 1);
+                        if (h as usize) < 48 {
+                            debris_samples[h as usize] = ([wx as f32, wy as f32, wz as f32], m);
+                        }
                     }
                     carved_voxels += 1;
                     if (m as usize) < mat_counts.len() {

@@ -33,6 +33,8 @@ impl MirugengApp {
                 }
                 if !self.cursor_locked {
                     self.right_mouse_looking = state == ElementState::Pressed;
+                } else if state == ElementState::Pressed {
+                    self.perform_gravity_grab_or_drop();
                 }
             }
             MouseButton::Left => {
@@ -55,6 +57,8 @@ impl MirugengApp {
                 if state == ElementState::Pressed {
                     if !self.cursor_locked {
                         self.set_cursor_lock(true);
+                    } else if self.debris.has_held_body() {
+                        self.perform_gravity_throw();
                     } else {
                         self.perform_box_break();
                     }

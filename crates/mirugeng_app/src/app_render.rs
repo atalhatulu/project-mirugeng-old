@@ -29,9 +29,14 @@ impl MirugengApp {
                 |p| world_ref.is_water_at(p),
                 |x, z| sample_landscape_height_m(x, z, seed),
             );
-            let (moved_bodies, cluster_impacts) = self
-                .debris
-                .update_falling_bodies(dt, |p| world_ref.is_solid_at_f64(p));
+            let eye_now = self.player.eye_position();
+            let (fwd_now, _, _) = self.player.basis();
+            let (moved_bodies, cluster_impacts) = self.debris.update_falling_bodies(
+                dt,
+                eye_now,
+                fwd_now,
+                |p| world_ref.is_solid_at_f64(p),
+            );
             let debris_dirty = self.debris.update(dt, |p| world_ref.is_solid_at_f64(p));
             if let Some(state) = self.render.as_mut() {
                 for (key, new_origin, span_m) in moved_bodies {
@@ -61,7 +66,15 @@ impl MirugengApp {
                     if crater.carved_voxels > 0 {
                         self.apply_carve_result(crater, im.impact_center.as_vec3());
                     }
-                } else {
+                }
+                if !im.shatter_all && !im.voxels.is_empty() {
+                    self.stamp_landed_cluster(
+                        im.land_origin,
+                        &im.voxels,
+                        im.impact_center.as_vec3(),
+                    );
+                }
+                if im.crater_radius_m <= 0.05 {
                     let sfx = if matches!(
                         im.dominant_material,
                         mirugeng_voxel::material::STONE
