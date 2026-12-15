@@ -265,6 +265,7 @@ pub struct VoxelMeshPipeline {
     wireframe_pipeline: vk::Pipeline,
     water_pipeline: vk::Pipeline,
     cloud_pipeline: vk::Pipeline,
+    gtao_pipeline: vk::Pipeline,
     hud_pipeline: vk::Pipeline,
     post_process: PostProcessResources,
     hiz_cull: HizCullResources,
@@ -719,6 +720,10 @@ impl VoxelMeshPipeline {
             ctx,
             include_bytes!(concat!(env!("OUT_DIR"), "/volumetric_clouds.frag.spv")),
         )?;
+        let gtao_fs = create_shader_module(
+            ctx,
+            include_bytes!(concat!(env!("OUT_DIR"), "/gtao.frag.spv")),
+        )?;
         let flora_vs = create_shader_module(
             ctx,
             include_bytes!(concat!(env!("OUT_DIR"), "/flora.vert.spv")),
@@ -880,6 +885,20 @@ impl VoxelMeshPipeline {
             false,
             false,
         )?;
+        let gtao_pipeline = build_graphics_pipeline(
+            ctx,
+            pipeline_layout,
+            sky_vs,
+            gtao_fs,
+            vk::Format::R16G16_SFLOAT,
+            vk::Format::UNDEFINED,
+            false,
+            vk::PolygonMode::FILL,
+            vk::CullModeFlags::NONE,
+            false,
+            false,
+            false,
+        )?;
         let hud_pipeline = build_graphics_pipeline(
             ctx,
             pipeline_layout,
@@ -911,6 +930,7 @@ impl VoxelMeshPipeline {
             ctx.device.destroy_shader_module(sky_vs, None);
             ctx.device.destroy_shader_module(sky_fs, None);
             ctx.device.destroy_shader_module(cloud_fs, None);
+            ctx.device.destroy_shader_module(gtao_fs, None);
             ctx.device.destroy_shader_module(flora_vs, None);
             ctx.device.destroy_shader_module(flora_fs, None);
             ctx.device.destroy_shader_module(flora_shadow_vs, None);
@@ -1014,6 +1034,7 @@ impl VoxelMeshPipeline {
             wireframe_pipeline,
             water_pipeline,
             cloud_pipeline,
+            gtao_pipeline,
             hud_pipeline,
             post_process,
             hiz_cull,
@@ -1101,6 +1122,7 @@ impl VoxelMeshPipeline {
             ctx.device.destroy_pipeline(self.wireframe_pipeline, None);
             ctx.device.destroy_pipeline(self.water_pipeline, None);
             ctx.device.destroy_pipeline(self.cloud_pipeline, None);
+            ctx.device.destroy_pipeline(self.gtao_pipeline, None);
             ctx.device.destroy_pipeline(self.hud_pipeline, None);
             ctx.device.destroy_sampler(self.depth_sampler, None);
             ctx.device.destroy_sampler(self.water_refract_sampler, None);

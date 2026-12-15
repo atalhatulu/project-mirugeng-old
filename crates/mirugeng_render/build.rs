@@ -70,6 +70,7 @@ fn main() {
         "flora_shadow.vert",
         "weather.vert",
         "weather.frag",
+        "gtao.frag",
         "post_process.frag",
         "hiz_build.comp",
         "chunk_cull.comp",

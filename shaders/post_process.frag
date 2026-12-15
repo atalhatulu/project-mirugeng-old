@@ -232,6 +232,69 @@ void main() {
     int mode = int(pc.params.x + 0.5);
     vec2 ts = pc.texel_fxaa.xy;
 
+    if (mode == 5 || mode == 6) {
+        // GTAO ayrılabilir kenar-korumalı (bilateral) Gauss bulanıklaştırma (mode 5 = H, mode 6 = V)
+        vec2 c0 = texture(src_tex, v_uv).rg;
+        float ao0 = c0.r;
+        float d0 = c0.g;
+        if (d0 >= 50000.0) {
+            out_color = vec4(1.0, d0, 0.0, 1.0);
+            return;
+        }
+        vec2 axis = (mode == 5) ? vec2(ts.x, 0.0) : vec2(0.0, ts.y);
+        const float W[3] = float[3](0.28, 0.22, 0.14);
+        float sum = ao0 * W[0];
+        float w_sum = W[0];
+        float depth_tol = 0.045 * d0 + 0.08;
+        for (int i = 1; i <= 2; ++i) {
+            vec2 off = axis * float(i);
+            vec2 cn = texture(src_tex, clamp(v_uv - off, vec2(0.001), vec2(0.999))).rg;
+            vec2 cp = texture(src_tex, clamp(v_uv + off, vec2(0.001), vec2(0.999))).rg;
+            float wn = (cn.g < 50000.0) ? W[i] * exp(-abs(cn.g - d0) / depth_tol) : 0.0;
+            float wp = (cp.g < 50000.0) ? W[i] * exp(-abs(cp.g - d0) / depth_tol) : 0.0;
+            sum += cn.r * wn + cp.r * wp;
+            w_sum += wn + wp;
+        }
+        out_color = vec4(sum / max(w_sum, 1e-4), d0, 0.0, 1.0);
+        return;
+    }
+
+    if (mode == 7) {
+        // Tam çözünürlüklü derinlik-duyarlı GTAO harmanlama (gökyüzü atlanır, HDR color_target *= ao)
+        float d_raw = texture(aux_tex, v_uv).r;
+        if (d_raw >= 0.9999995) {
+            discard;
+        }
+        vec2 c0 = texture(src_tex, v_uv).rg;
+        vec2 off = ts * 0.5;
+        vec2 s0 = texture(src_tex, clamp(v_uv + vec2(-off.x, -off.y), vec2(0.001), vec2(0.999))).rg;
+        vec2 s1 = texture(src_tex, clamp(v_uv + vec2( off.x, -off.y), vec2(0.001), vec2(0.999))).rg;
+        vec2 s2 = texture(src_tex, clamp(v_uv + vec2(-off.x,  off.y), vec2(0.001), vec2(0.999))).rg;
+        vec2 s3 = texture(src_tex, clamp(v_uv + vec2( off.x,  off.y), vec2(0.001), vec2(0.999))).rg;
+        float ref_d = c0.g;
+        if (ref_d >= 50000.0) {
+            ref_d = min(min(s0.g, s1.g), min(s2.g, s3.g));
+        }
+        if (ref_d >= 50000.0) {
+            discard;
+        }
+        float tol = 0.06 * ref_d + 0.12;
+        float w0 = (s0.g < 50000.0) ? exp(-abs(s0.g - ref_d) / tol) : 0.0;
+        float w1 = (s1.g < 50000.0) ? exp(-abs(s1.g - ref_d) / tol) : 0.0;
+        float w2 = (s2.g < 50000.0) ? exp(-abs(s2.g - ref_d) / tol) : 0.0;
+        float w3 = (s3.g < 50000.0) ? exp(-abs(s3.g - ref_d) / tol) : 0.0;
+        float wc = (c0.g < 50000.0) ? 1.25 : 0.0;
+        float w_sum = wc + w0 + w1 + w2 + w3;
+        float ao = (w_sum > 1e-4) ? ((c0.r * wc + s0.r * w0 + s1.r * w1 + s2.r * w2 + s3.r * w3) / w_sum) : 1.0;
+        float dark = clamp(1.0 - ao, 0.0, 0.62);
+        if (dark < 0.002) {
+            discard;
+        }
+        // Standart alpha harmanlama ile saf çarpımsal temas gölgesi: dst = dst * (1 - dark)
+        out_color = vec4(0.0, 0.0, 0.0, dark);
+        return;
+    }
+
     if (mode == 4) {
         // Derinlik-duyarlı (bilateral) 5-örnekli yarım-çözünürlüklü bulut harmanlama:
         // Ağaç, kuş ve arazi kenarlarına bulutun veya gökyüzüne boşluğun sızmasını (mavimsi halo) engeller.

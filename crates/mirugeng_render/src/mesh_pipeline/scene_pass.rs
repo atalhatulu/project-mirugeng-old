@@ -437,6 +437,96 @@ impl VoxelMeshPipeline {
                 &vk::DependencyInfo::default().image_memory_barriers(&post_copy_barriers),
             );
 
+            // Pass 1A.5: Yarım çözünürlüklü GTAO temas gölgeleri (opak arazi, ağaç dipleri ve kaya oyukları)
+            if !wireframe {
+                let g_ext = self.post_process.gtao_raw.extent;
+                let gtao_init = vk::ImageMemoryBarrier2::default()
+                    .src_stage_mask(
+                        vk::PipelineStageFlags2::FRAGMENT_SHADER
+                            | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                    )
+                    .src_access_mask(vk::AccessFlags2::empty())
+                    .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                    .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                    .old_layout(vk::ImageLayout::UNDEFINED)
+                    .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .image(self.post_process.gtao_raw.image)
+                    .subresource_range(color_sub);
+                ctx.device.cmd_pipeline_barrier2(
+                    cmd,
+                    &vk::DependencyInfo::default()
+                        .image_memory_barriers(std::slice::from_ref(&gtao_init)),
+                );
+                let gtao_att = vk::RenderingAttachmentInfo::default()
+                    .image_view(self.post_process.gtao_raw.view)
+                    .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .load_op(vk::AttachmentLoadOp::DONT_CARE)
+                    .store_op(vk::AttachmentStoreOp::STORE);
+                let gtao_ri = vk::RenderingInfo::default()
+                    .render_area(vk::Rect2D {
+                        offset: vk::Offset2D { x: 0, y: 0 },
+                        extent: g_ext,
+                    })
+                    .layer_count(1)
+                    .color_attachments(std::slice::from_ref(&gtao_att));
+                let gtao_vp = vk::Viewport {
+                    x: 0.0,
+                    y: 0.0,
+                    width: g_ext.width as f32,
+                    height: g_ext.height as f32,
+                    min_depth: 0.0,
+                    max_depth: 1.0,
+                };
+                let gtao_sc = vk::Rect2D {
+                    offset: vk::Offset2D { x: 0, y: 0 },
+                    extent: g_ext,
+                };
+                ctx.device.cmd_begin_rendering(cmd, &gtao_ri);
+                ctx.device.cmd_set_viewport(cmd, 0, &[gtao_vp]);
+                ctx.device.cmd_set_scissor(cmd, 0, &[gtao_sc]);
+                ctx.device.cmd_bind_descriptor_sets(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.pipeline_layout,
+                    0,
+                    &[frame_desc_set],
+                    &[],
+                );
+                ctx.device.cmd_bind_pipeline(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.gtao_pipeline,
+                );
+                ctx.device.cmd_draw(cmd, 3, 1, 0, 0);
+                ctx.device.cmd_end_rendering(cmd);
+
+                self.post_process.blur_and_apply_gtao(
+                    ctx,
+                    cmd,
+                    self.color_target.view,
+                    ext,
+                    color_sub,
+                );
+
+                let post_gtao_color = vk::ImageMemoryBarrier2::default()
+                    .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                    .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                    .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                    .dst_access_mask(
+                        vk::AccessFlags2::COLOR_ATTACHMENT_READ
+                            | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+                    )
+                    .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .image(self.color_target.image)
+                    .subresource_range(color_sub);
+                ctx.device.cmd_pipeline_barrier2(
+                    cmd,
+                    &vk::DependencyInfo::default()
+                        .image_memory_barriers(std::slice::from_ref(&post_gtao_color)),
+                );
+            }
+
             // Su + hava parçacıkları geçişi (depth read-only: hem depth-test hem water shader derinlik okuması!)
             let water_color_att = vk::RenderingAttachmentInfo::default()
                 .image_view(self.color_target.view)

@@ -29,15 +29,19 @@ struct PostPushConstants {
 pub(super) struct PostProcessResources {
     pub(super) post_target: RenderTargetImage,
     pub(super) cloud_target: RenderTargetImage,
+    pub(super) gtao_raw: RenderTargetImage,
+    gtao_blur: RenderTargetImage,
     bloom_a: RenderTargetImage,
     bloom_b: RenderTargetImage,
     linear_sampler: vk::Sampler,
     dsl: vk::DescriptorSetLayout,
     pool: vk::DescriptorPool,
-    sets: [vk::DescriptorSet; 5],
+    sets: [vk::DescriptorSet; 8],
     pipeline_layout: vk::PipelineLayout,
     bloom_pipeline: vk::Pipeline,
     cloud_blend_pipeline: vk::Pipeline,
+    gtao_blur_pipeline: vk::Pipeline,
+    gtao_composite_pipeline: vk::Pipeline,
     final_pipeline: vk::Pipeline,
     smoothed_exposure: f32,
     exposure_initialized: bool,
@@ -95,6 +99,23 @@ impl PostProcessResources {
             vk::ImageAspectFlags::COLOR,
             "mesh_halfres_cloud_target",
         )?;
+        let gtao_format = vk::Format::R16G16_SFLOAT;
+        let gtao_raw = RenderTargetImage::create(
+            ctx,
+            c_ext,
+            gtao_format,
+            vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+            vk::ImageAspectFlags::COLOR,
+            "mesh_halfres_gtao_raw",
+        )?;
+        let gtao_blur = RenderTargetImage::create(
+            ctx,
+            c_ext,
+            gtao_format,
+            vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+            vk::ImageAspectFlags::COLOR,
+            "mesh_halfres_gtao_blur",
+        )?;
         let bloom_a = RenderTargetImage::create(
             ctx,
             b_ext,
@@ -150,18 +171,18 @@ impl PostProcessResources {
 
         let pool_size = vk::DescriptorPoolSize::default()
             .ty(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-            .descriptor_count(10);
+            .descriptor_count(16);
         let pool = unsafe {
             ctx.device
                 .create_descriptor_pool(
                     &vk::DescriptorPoolCreateInfo::default()
-                        .max_sets(5)
+                        .max_sets(8)
                         .pool_sizes(std::slice::from_ref(&pool_size)),
                     None,
                 )
                 .map_err(|e| format!("Post DescriptorPool hatasi: {e}"))?
         };
-        let layouts = [dsl; 5];
+        let layouts = [dsl; 8];
         let alloc_sets = unsafe {
             ctx.device
                 .allocate_descriptor_sets(
@@ -177,6 +198,9 @@ impl PostProcessResources {
             alloc_sets[2],
             alloc_sets[3],
             alloc_sets[4],
+            alloc_sets[5],
+            alloc_sets[6],
+            alloc_sets[7],
         ];
 
         let push_range = vk::PushConstantRange::default()
@@ -225,6 +249,34 @@ impl PostProcessResources {
             false,
             false,
         )?;
+        let gtao_blur_pipeline = build_graphics_pipeline(
+            ctx,
+            pipeline_layout,
+            sky_vs,
+            post_fs,
+            gtao_format,
+            vk::Format::UNDEFINED,
+            false,
+            vk::PolygonMode::FILL,
+            vk::CullModeFlags::NONE,
+            false,
+            false,
+            false,
+        )?;
+        let gtao_composite_pipeline = build_graphics_pipeline(
+            ctx,
+            pipeline_layout,
+            sky_vs,
+            post_fs,
+            hdr_format,
+            vk::Format::UNDEFINED,
+            false,
+            vk::PolygonMode::FILL,
+            vk::CullModeFlags::NONE,
+            false,
+            false,
+            true,
+        )?;
         let final_pipeline = build_graphics_pipeline(
             ctx,
             pipeline_layout,
@@ -246,6 +298,8 @@ impl PostProcessResources {
         let mut this = Self {
             post_target,
             cloud_target,
+            gtao_raw,
+            gtao_blur,
             bloom_a,
             bloom_b,
             linear_sampler,
@@ -255,6 +309,8 @@ impl PostProcessResources {
             pipeline_layout,
             bloom_pipeline,
             cloud_blend_pipeline,
+            gtao_blur_pipeline,
+            gtao_composite_pipeline,
             final_pipeline,
             smoothed_exposure: 0.95,
             exposure_initialized: false,
@@ -303,6 +359,27 @@ impl PostProcessResources {
                 depth_sampler,
                 vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
             ),
+            // sets[5]: GTAO H-blur (gtao_raw -> gtao_blur)
+            (
+                self.gtao_raw.view,
+                self.gtao_raw.view,
+                self.linear_sampler,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            ),
+            // sets[6]: GTAO V-blur (gtao_blur -> gtao_raw)
+            (
+                self.gtao_blur.view,
+                self.gtao_blur.view,
+                self.linear_sampler,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            ),
+            // sets[7]: GTAO tam çözünürlük harmanlama (gtao_raw + depth_tex -> color_target)
+            (
+                self.gtao_raw.view,
+                depth_view,
+                depth_sampler,
+                vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+            ),
         ];
         for (idx, (v0, v1, s1, l1)) in pairs.into_iter().enumerate() {
             let info0 = vk::DescriptorImageInfo::default()
@@ -341,6 +418,8 @@ impl PostProcessResources {
     ) -> Result<(), String> {
         self.post_target.destroy(ctx);
         self.cloud_target.destroy(ctx);
+        self.gtao_raw.destroy(ctx);
+        self.gtao_blur.destroy(ctx);
         self.bloom_a.destroy(ctx);
         self.bloom_b.destroy(ctx);
         let b_ext = bloom_extent(ext);
@@ -362,6 +441,22 @@ impl PostProcessResources {
             vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
             vk::ImageAspectFlags::COLOR,
             "mesh_halfres_cloud_target",
+        )?;
+        self.gtao_raw = RenderTargetImage::create(
+            ctx,
+            c_ext,
+            vk::Format::R16G16_SFLOAT,
+            vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+            vk::ImageAspectFlags::COLOR,
+            "mesh_halfres_gtao_raw",
+        )?;
+        self.gtao_blur = RenderTargetImage::create(
+            ctx,
+            c_ext,
+            vk::Format::R16G16_SFLOAT,
+            vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+            vk::ImageAspectFlags::COLOR,
+            "mesh_halfres_gtao_blur",
         )?;
         self.bloom_a = RenderTargetImage::create(
             ctx,
@@ -849,10 +944,198 @@ impl PostProcessResources {
         }
     }
 
+    /// Yarım çözünürlüklü GTAO çıktısını (`gtao_raw`) kenar-korumalı H+V bulanıklaştırır ve HDR `color_target` üzerine çarpımsal uygular.
+    pub(super) fn blur_and_apply_gtao(
+        &self,
+        ctx: &VulkanContext,
+        cmd: vk::CommandBuffer,
+        hdr_view: vk::ImageView,
+        full_ext: vk::Extent2D,
+        color_sub: vk::ImageSubresourceRange,
+    ) {
+        let g_ext = self.gtao_raw.extent;
+        let half_vp = vk::Viewport {
+            x: 0.0,
+            y: 0.0,
+            width: g_ext.width as f32,
+            height: g_ext.height as f32,
+            min_depth: 0.0,
+            max_depth: 1.0,
+        };
+        let half_sc = vk::Rect2D {
+            offset: vk::Offset2D { x: 0, y: 0 },
+            extent: g_ext,
+        };
+        let full_vp = vk::Viewport {
+            x: 0.0,
+            y: 0.0,
+            width: full_ext.width as f32,
+            height: full_ext.height as f32,
+            min_depth: 0.0,
+            max_depth: 1.0,
+        };
+        let full_sc = vk::Rect2D {
+            offset: vk::Offset2D { x: 0, y: 0 },
+            extent: full_ext,
+        };
+        let inv_w = 1.0 / g_ext.width.max(1) as f32;
+        let inv_h = 1.0 / g_ext.height.max(1) as f32;
+
+        unsafe {
+            // 1) gtao_raw -> READ, gtao_blur -> WRITE (Bilateral H-blur, mode 5)
+            let b1 = [
+                vk::ImageMemoryBarrier2::default()
+                    .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                    .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                    .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                    .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
+                    .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                    .image(self.gtao_raw.image)
+                    .subresource_range(color_sub),
+                vk::ImageMemoryBarrier2::default()
+                    .src_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                    .src_access_mask(vk::AccessFlags2::empty())
+                    .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                    .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                    .old_layout(vk::ImageLayout::UNDEFINED)
+                    .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .image(self.gtao_blur.image)
+                    .subresource_range(color_sub),
+            ];
+            ctx.device.cmd_pipeline_barrier2(
+                cmd,
+                &vk::DependencyInfo::default().image_memory_barriers(&b1),
+            );
+            let push_h = PostPushConstants {
+                params: [5.0, 0.0, 0.0, 0.0],
+                texel_fxaa: [inv_w, inv_h, 0.0, 0.0],
+                underwater: [0.0; 4],
+                sun_screen: [0.0; 4],
+            };
+            self.draw_fullscreen_pass(
+                ctx,
+                cmd,
+                self.gtao_blur.view,
+                g_ext,
+                half_vp,
+                half_sc,
+                self.gtao_blur_pipeline,
+                self.sets[5],
+                &push_h,
+            );
+
+            // 2) gtao_blur -> READ, gtao_raw -> WRITE (Bilateral V-blur, mode 6)
+            let b2 = [
+                vk::ImageMemoryBarrier2::default()
+                    .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                    .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                    .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                    .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
+                    .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                    .image(self.gtao_blur.image)
+                    .subresource_range(color_sub),
+                vk::ImageMemoryBarrier2::default()
+                    .src_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                    .src_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
+                    .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                    .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                    .old_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                    .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .image(self.gtao_raw.image)
+                    .subresource_range(color_sub),
+            ];
+            ctx.device.cmd_pipeline_barrier2(
+                cmd,
+                &vk::DependencyInfo::default().image_memory_barriers(&b2),
+            );
+            let push_v = PostPushConstants {
+                params: [6.0, 0.0, 0.0, 0.0],
+                texel_fxaa: [inv_w, inv_h, 0.0, 0.0],
+                underwater: [0.0; 4],
+                sun_screen: [0.0; 4],
+            };
+            self.draw_fullscreen_pass(
+                ctx,
+                cmd,
+                self.gtao_raw.view,
+                g_ext,
+                half_vp,
+                half_sc,
+                self.gtao_blur_pipeline,
+                self.sets[6],
+                &push_v,
+            );
+
+            // 3) gtao_raw -> READ, tam çözünürlük HDR color_target üzerine çarpımsal uygula (mode 7)
+            let b3 = vk::ImageMemoryBarrier2::default()
+                .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
+                .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                .image(self.gtao_raw.image)
+                .subresource_range(color_sub);
+            ctx.device.cmd_pipeline_barrier2(
+                cmd,
+                &vk::DependencyInfo::default()
+                    .image_memory_barriers(std::slice::from_ref(&b3)),
+            );
+            let att = vk::RenderingAttachmentInfo::default()
+                .image_view(hdr_view)
+                .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                .load_op(vk::AttachmentLoadOp::LOAD)
+                .store_op(vk::AttachmentStoreOp::STORE);
+            let ri = vk::RenderingInfo::default()
+                .render_area(vk::Rect2D {
+                    offset: vk::Offset2D { x: 0, y: 0 },
+                    extent: full_ext,
+                })
+                .layer_count(1)
+                .color_attachments(std::slice::from_ref(&att));
+            let push_comp = PostPushConstants {
+                params: [7.0, 0.0, 0.0, 0.0],
+                texel_fxaa: [inv_w, inv_h, 0.0, 0.0],
+                underwater: [0.0; 4],
+                sun_screen: [0.0; 4],
+            };
+            ctx.device.cmd_begin_rendering(cmd, &ri);
+            ctx.device.cmd_set_viewport(cmd, 0, &[full_vp]);
+            ctx.device.cmd_set_scissor(cmd, 0, &[full_sc]);
+            ctx.device.cmd_bind_pipeline(
+                cmd,
+                vk::PipelineBindPoint::GRAPHICS,
+                self.gtao_composite_pipeline,
+            );
+            ctx.device.cmd_bind_descriptor_sets(
+                cmd,
+                vk::PipelineBindPoint::GRAPHICS,
+                self.pipeline_layout,
+                0,
+                &[self.sets[7]],
+                &[],
+            );
+            ctx.device.cmd_push_constants(
+                cmd,
+                self.pipeline_layout,
+                vk::ShaderStageFlags::FRAGMENT,
+                0,
+                bytemuck::bytes_of(&push_comp),
+            );
+            ctx.device.cmd_draw(cmd, 3, 1, 0, 0);
+            ctx.device.cmd_end_rendering(cmd);
+        }
+    }
+
     pub(super) fn destroy(&mut self, ctx: &VulkanContext) {
         unsafe {
             ctx.device.destroy_pipeline(self.bloom_pipeline, None);
             ctx.device.destroy_pipeline(self.cloud_blend_pipeline, None);
+            ctx.device.destroy_pipeline(self.gtao_blur_pipeline, None);
+            ctx.device
+                .destroy_pipeline(self.gtao_composite_pipeline, None);
             ctx.device.destroy_pipeline(self.final_pipeline, None);
             ctx.device
                 .destroy_pipeline_layout(self.pipeline_layout, None);
@@ -862,6 +1145,8 @@ impl PostProcessResources {
         }
         self.post_target.destroy(ctx);
         self.cloud_target.destroy(ctx);
+        self.gtao_raw.destroy(ctx);
+        self.gtao_blur.destroy(ctx);
         self.bloom_a.destroy(ctx);
         self.bloom_b.destroy(ctx);
     }
