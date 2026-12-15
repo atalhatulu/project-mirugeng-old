@@ -313,7 +313,7 @@ impl VoxelMeshPipeline {
                     let sh_dir_mask = shadow_face_dir_mask(ray_dir);
                     let shadow_lod_allowed = |lod: u8| -> bool {
                         if ci == 0 {
-                            lod <= 2
+                            lod <= 3
                         } else {
                             lod <= 5
                         }

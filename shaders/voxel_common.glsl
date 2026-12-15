@@ -291,9 +291,14 @@ float compute_csm_shadow(vec3 world_pos, vec3 normal, vec3 light_dir, float ndot
     float horizon_fade = smoothstep(0.06, 0.14, light_dir.y);
     float s;
     if (is_water) {
-        int ci = (dist < c0_end) ? 0 : 1;
-        s = sample_cascade_pcf(ci, world_pos, normal, light_dir, ndotl, true);
-        if (ci == 1) {
+        if (dist < c0_end * 0.80) {
+            s = sample_cascade_pcf(0, world_pos, normal, light_dir, ndotl, true);
+        } else if (dist < c0_end) {
+            float s0 = sample_cascade_pcf(0, world_pos, normal, light_dir, ndotl, true);
+            float s1 = sample_cascade_pcf(1, world_pos, normal, light_dir, ndotl, true);
+            s = mix(s0, s1, smoothstep(c0_end * 0.80, c0_end, dist));
+        } else {
+            s = sample_cascade_pcf(1, world_pos, normal, light_dir, ndotl, true);
             float far_fade = smoothstep(c1_end * 0.82, c1_end, dist);
             s = mix(s, 1.0, far_fade);
         }

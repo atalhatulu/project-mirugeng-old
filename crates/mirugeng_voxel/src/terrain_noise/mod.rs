@@ -957,10 +957,9 @@ fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
     let detail = fbm2(wx * 0.0155 - 5.4, wz * 0.0155 + 2.8, seed ^ 0x1511, 2);
     let micro = vnoise2(wx * 0.042, wz * 0.042, seed ^ 0x1512);
 
-    // Temiz, pürüzsüz, düz/yumuşak eğimli deniz tabanı (gereksiz Worley tümsekleri/kabartmaları yok!):
-    // Kıyıdan açıldıkça yumuşakça 36 m derinliğe iner; Greedy Mesher düz tabanı tek quad'a (2 üçgen) sıkıştırır.
-    let shoal_ring = smoothstep_f32(-0.32, 0.0, signed_land);
-    let sea_floor = 28.0 + shoal_ring * (28.5 + rolling * 3.5);
+    // Temiz, pürüzsüz, derinleşen deniz tabanı (gereksiz kabartma yok; Greedy Mesher büyük quad'a sıkıştırır)
+    let shoal_ring = smoothstep_f32(-0.26, 0.0, signed_land);
+    let sea_floor = 18.0 + shoal_ring * (34.0 + rolling * 3.0);
 
     let raw_meadow = rolling * 0.75 + detail * 0.25;
     let meadow_terraced = raw_meadow * 0.68 + smooth_terrace(raw_meadow, 4.0, 0.24) * 0.32;
@@ -1056,7 +1055,7 @@ fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
         let basin_n = fbm2(bx_w * 0.0023 + 11.4, bz_w * 0.0023 - 8.2, seed ^ 0xB453, 3);
         if basin_n < 0.36 && inner_mask > 0.14 {
             let basin_t = smoothstep_f32(0.36, 0.19, basin_n) * lowland * smoothstep_f32(0.14, 0.38, inner_mask);
-            let pond_bed = 49.0 + smoothstep_f32(0.19, 0.36, basin_n) * 12.5 + detail * 2.0;
+            let pond_bed = 42.0 + smoothstep_f32(0.19, 0.36, basin_n) * 14.0 + detail * 2.0;
             h = h * (1.0 - basin_t) + pond_bed * basin_t;
             river_factor = river_factor.max(basin_t * 0.85);
         }
@@ -1073,10 +1072,10 @@ fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
                 h = h * (1.0 - valley_t * 0.82) + bank_target * (valley_t * 0.82);
             }
         }
-        // Yumuşak tabanlı doğal dere yatağı
-        if river_field < 0.028 {
-            let carve = smoothstep_f32(0.028, 0.005, river_field) * lowland;
-            let bed = 59.8 + detail * 1.4;
+        // Derin ve doğal tabanlı nehir/dere yatağı (~8-10 m derinlik)
+        if river_field < 0.032 {
+            let carve = smoothstep_f32(0.032, 0.005, river_field) * lowland;
+            let bed = 53.5 + detail * 1.6;
             h = h * (1.0 - carve) + bed * carve;
             river_factor = river_factor.max(carve);
         }

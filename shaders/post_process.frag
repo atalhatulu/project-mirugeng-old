@@ -480,21 +480,21 @@ void main() {
     if (uw_sub > 0.001) {
         float aspect = ts.y / max(ts.x, 1e-6);
         float day_t = pc.sun_screen.w;
-        // Beer-Lambert derinlik soğurması: yüzeyde parlak kristal turkuaz -> derinde zengin safir-teal
-        vec3 shallow_tint = vec3(0.86, 1.03, 1.02);
-        vec3 deep_absorb = exp(-max(uw_depth, 0.5) * vec3(0.038, 0.0085, 0.009));
-        vec3 deep_tint = max(deep_absorb, vec3(0.22, 0.68, 0.78));
-        vec3 target_tint = mix(shallow_tint, deep_tint, smoothstep(0.0, 22.0, uw_depth));
-        uw_tint = mix(vec3(1.0), target_tint, uw_sub * 0.48);
+        // Beer-Lambert derinlik soğurması: yüzeyde berrak soğuk Alp mavisi -> derinde koyu fiyort derinliği
+        vec3 shallow_tint = vec3(0.80, 0.94, 1.00);
+        vec3 deep_absorb = exp(-max(uw_depth, 0.5) * vec3(0.045, 0.014, 0.010));
+        vec3 deep_tint = max(deep_absorb, vec3(0.10, 0.34, 0.52));
+        vec3 target_tint = mix(shallow_tint, deep_tint, smoothstep(0.0, 24.0, uw_depth));
+        uw_tint = mix(vec3(1.0), target_tint, uw_sub * 0.54);
 
-        uw_add = uw_god_rays(base_uv, aspect, uw_depth, uw_time, uw_sub) * 1.25
+        uw_add = uw_god_rays(base_uv, aspect, uw_depth, uw_time, uw_sub) * 0.85
                + uw_motes(v_uv, aspect, uw_time, day_t, uw_depth, uw_sub);
 
         vec2 dv_uw = v_uv - vec2(0.5);
         float d2_uw = dot(dv_uw, dv_uw);
         float depth_frac = clamp(uw_depth / 30.0, 0.0, 1.0);
-        uw_vig_mix = clamp(d2_uw * (0.34 + 0.34 * depth_frac) * uw_sub, 0.0, 0.26);
-        uw_vig_col = mix(vec3(0.008, 0.048, 0.068), vec3(0.025, 0.195, 0.215), day_t * (1.0 - depth_frac * 0.55));
+        uw_vig_mix = clamp(d2_uw * (0.34 + 0.34 * depth_frac) * uw_sub, 0.0, 0.28);
+        uw_vig_col = mix(vec3(0.006, 0.028, 0.052), vec3(0.014, 0.088, 0.145), day_t * (1.0 - depth_frac * 0.55));
     }
 
     vec2 dv = v_uv - vec2(0.5);
