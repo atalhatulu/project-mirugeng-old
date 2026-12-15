@@ -651,10 +651,12 @@ void main() {
             }
         }
         if (!is_snow_mat && !is_ice_mat) {
-            float shore_wet = smoothstep(64.85, 64.02, v_world_pos.y);
-            float wet_darken = is_sand_mat ? 0.68 : 0.78;
+            // Dalgalı doğal ıslak kıyı kuşağı (64.0..65.15 m): su çizgisinde koyulaşmış ve parlak ıslak kaya/kum
+            float wet_wave = (noise2(v_world_pos.xz * 0.55) - 0.5) * 0.32;
+            float shore_wet = smoothstep(65.15 + wet_wave, 64.04, v_world_pos.y);
+            float wet_darken = is_sand_mat ? 0.54 : (is_rock_mat ? 0.60 : 0.68);
             tex_col *= mix(1.0, wet_darken, shore_wet);
-            wet_spec = max(wet_spec, shore_wet * (is_sand_mat ? 0.52 : 0.34));
+            wet_spec = max(wet_spec, shore_wet * (is_sand_mat ? 0.68 : (is_rock_mat ? 0.60 : 0.42)));
         }
     }
 
@@ -1139,25 +1141,25 @@ void main() {
             float shallow_band = 1.0 - smoothstep(0.3, 8.5, vert_depth);
             float shoal_macro = noise2(wp * 0.008) * 0.65 + noise2(wp * 0.025) * 0.35;
 
-            // Fiziksel Beer-Lambert soğurma: kristal berrak turkuaz sığ -> canlı zümrüt-teal orta -> derin safir/petrol okyanus
+            // Fiziksel Beer-Lambert soğurma: berrak soğuk buzul sığlığı -> derin Kuzey fiyort mavisi -> koyu arduvaz derinlik
             float eff_ray_depth = max(ray_depth, vert_depth * 0.85);
-            vec3 beer_t = exp(-eff_ray_depth * vec3(0.36, 0.082, 0.098));
-            float mid_weight = exp(-vert_depth * 0.085);
+            vec3 beer_t = exp(-eff_ray_depth * vec3(0.46, 0.16, 0.13));
+            float mid_weight = exp(-vert_depth * 0.095);
             float shallow_weight = clamp(max(shallow_band, river_t * 0.55), 0.0, 1.0);
 
-            vec3 shallow_col = mix(vec3(0.010, 0.055, 0.062), vec3(0.055, 0.72, 0.68), day_t);
-            vec3 mid_col     = mix(vec3(0.005, 0.036, 0.046), vec3(0.014, 0.42, 0.44), day_t);
-            vec3 deep_col    = mix(vec3(0.002, 0.014, 0.032), vec3(0.005, 0.095, 0.195), day_t);
+            vec3 shallow_col = mix(vec3(0.010, 0.036, 0.048), vec3(0.055, 0.25, 0.30), day_t);
+            vec3 mid_col     = mix(vec3(0.005, 0.022, 0.038), vec3(0.016, 0.125, 0.195), day_t);
+            vec3 deep_col    = mix(vec3(0.002, 0.010, 0.024), vec3(0.006, 0.036, 0.088), day_t);
             vec3 water_col = mix(deep_col, mid_col, clamp(mid_weight + shoal_macro * 0.14, 0.0, 1.0));
-            water_col = mix(water_col, shallow_col, clamp(shallow_band * 0.94, 0.0, 1.0));
-            vec3 water_body = water_col * (0.50 + 0.50 * shadow);
+            water_col = mix(water_col, shallow_col, clamp(shallow_band * 0.90, 0.0, 1.0));
+            vec3 water_body = water_col * (0.48 + 0.52 * shadow);
 
-            // Dalga tepelerinden arkadan süzülen canlı turkuaz-zümrüt subsurface scattering (SSS)
+            // Dalga tepelerinden arkadan süzülen serin buzul-yeşim subsurface scattering (SSS)
             float wave_crest_h = clamp((w1 + w2) * 14.0 * dist_norm_damp + 0.5, 0.0, 1.0);
             float sss_back = pow(max(dot(-view_dir, light_dir), 0.0), 3.2);
             float sss_graz = pow(1.0 - ndotv, 2.2);
             float sss_amt = (sss_back * 0.72 + sss_graz * 0.28) * wave_crest_h * shadow * active_int;
-            vec3 water_sss = mix(vec3(0.015, 0.16, 0.18), vec3(0.060, 0.80, 0.70), day_t) * sss_amt * (0.40 + 0.28 * shallow_weight);
+            vec3 water_sss = mix(vec3(0.012, 0.09, 0.12), vec3(0.045, 0.28, 0.34), day_t) * sss_amt * (0.38 + 0.28 * shallow_weight);
             water_body += water_sss;
 
             // Sığ suda ve berrak kumsalda yüzeyden görünen Voronoi kostik parıltısı
@@ -1165,22 +1167,25 @@ void main() {
             if (caust_vis > 0.05 && dist < 130.0) {
                 vec2 sc_pair = dual_voronoi_caustics(wp * 0.95, time);
                 float sc_fade = 1.0 - smoothstep(55.0, 130.0, dist);
-                vec3 sc_col = light_col * vec3(sc_pair.x * 0.82, (sc_pair.x + sc_pair.y) * 0.64, sc_pair.y * 0.98);
-                water_body += sc_col * caust_vis * shadow * active_int * 0.30 * sc_fade;
+                vec3 sc_col = light_col * vec3(sc_pair.x * 0.78, (sc_pair.x + sc_pair.y) * 0.68, sc_pair.y * 1.04);
+                water_body += sc_col * caust_vis * shadow * active_int * 0.28 * sc_fade;
             }
 
             // Kırılmış su altı görüntüsü ile su gövdesinin fiziksel Beer-Lambert birleşimi
             vec3 refr_lit = underwater_bg * beer_t + water_body * (1.0 - beer_t);
 
-            // İnce organik kıyı dalga köpüğü (kalın beyaz çerçeve yok: gürültüyle kırılmış, hareketli ince dantel köpük)
-            float shore_zone = (1.0 - smoothstep(0.03, 0.68, vert_depth)) * smoothstep(0.0, 0.06, vert_depth);
-            float lap_wave = sin(vert_depth * 8.5 - time * 2.1 + coast_n * 5.2);
-            float foam_lace = noise2(wp * 2.8 - w_drift * 0.45) * 0.6 + noise2(wp * 7.2 + w_drift * 0.35) * 0.4;
-            float shore_foam = shore_zone
-                * smoothstep(0.28, 0.86, lap_wave * 0.5 + 0.5)
-                * smoothstep(0.46, 0.78, foam_lace)
-                * (1.0 - smoothstep(90.0, 210.0, dist))
-                * 0.58;
+            // Organik kıyı temas köpüğü + hareketli dantel dalga izleri (0..1.15 m sığlık)
+            float contact_line = (1.0 - smoothstep(0.02, 0.26, vert_depth + (coast_n - 0.5) * 0.10))
+                * smoothstep(0.0, 0.04, vert_depth);
+            float shore_zone = (1.0 - smoothstep(0.06, 1.15, vert_depth + (coast_n - 0.5) * 0.18))
+                * smoothstep(0.0, 0.06, vert_depth);
+            float lap_wave = sin(vert_depth * 7.8 - time * 2.1 + coast_n * 5.2);
+            float foam_lace = noise2(wp * 2.4 - w_drift * 0.45) * 0.58 + noise2(wp * 6.4 + w_drift * 0.35) * 0.42;
+            float foam_dist_fade = 1.0 - smoothstep(130.0, 260.0, dist);
+            float shore_foam = (
+                contact_line * smoothstep(0.32, 0.68, foam_lace) * 0.78
+                + shore_zone * smoothstep(0.18, 0.80, lap_wave * 0.5 + 0.5) * smoothstep(0.40, 0.74, foam_lace) * 0.72
+            ) * foam_dist_fade;
 
             float wind_gust = smoothstep(5.5, 10.5, wind_spd);
             float crest = smoothstep(
@@ -1190,13 +1195,13 @@ void main() {
             );
             float whitecap = crest * wind_gust * (1.0 - smoothstep(120.0, 320.0, dist)) * 0.42;
             float foam_mask = clamp(shore_foam + ripple_foam * 0.55 + whitecap, 0.0, 1.0);
-            vec3 foam_col = mix(vec3(0.16, 0.24, 0.32), vec3(0.95, 0.99, 1.00), day_t) * (0.62 + 0.38 * shadow);
+            vec3 foam_col = mix(vec3(0.18, 0.25, 0.34), vec3(0.92, 0.96, 0.99), day_t) * (0.62 + 0.38 * shadow);
 
-            // Kıyının tam ucunda yumuşak Fresnel sönümü -> kumla su arasında sıfır sert kenar
-            float edge_fade = smoothstep(0.0, 0.42, vert_depth);
-            vec3 surf_lit = mix(refr_lit, refl_col, clamp(fresnel * 0.84 * edge_fade, 0.0, 0.88));
+            // Kıyının tam ucunda yumuşak Fresnel sönümü -> taş/kum ile su arasında doğal geçiş
+            float edge_fade = smoothstep(0.0, 0.36, vert_depth);
+            vec3 surf_lit = mix(refr_lit, refl_col, clamp(fresnel * 0.88 * edge_fade, 0.0, 0.90));
             surf_lit += light_col * (spec_sparkle * 2.8 + spec_tight * 1.45 + spec_broad) * edge_fade;
-            surf_lit = mix(surf_lit, foam_col, foam_mask * 0.72);
+            surf_lit = mix(surf_lit, foam_col, foam_mask * 0.82);
 
             float surf_alpha = 1.0;
 
