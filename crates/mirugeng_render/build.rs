@@ -42,10 +42,12 @@ fn compile_shader(manifest_dir: &PathBuf, out_dir: &PathBuf, name: &str) {
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
-    println!(
-        "cargo:rerun-if-changed={}",
-        manifest_dir.join("../../shaders/common_atmo.glsl").display()
-    );
+    for common_hdr in ["common_atmo.glsl", "voxel_common.glsl", "water_surface.glsl"] {
+        println!(
+            "cargo:rerun-if-changed={}",
+            manifest_dir.join("../../shaders").join(common_hdr).display()
+        );
+    }
 
     // Opak arazi (su kodsuz) ve su (opak arazi kodsuz) ayri SPIR-V olarak derlenir -> dusuk register baskisi!
     compile_shader_ex(
@@ -66,7 +68,8 @@ fn main() {
     for shader in [
         "voxel_mesh.vert",
         "sky_hud.vert",
-        "sky_hud.frag",
+        "sky.frag",
+        "hud.frag",
         "shadow_depth.vert",
         "volumetric_clouds.frag",
         "flora.vert",

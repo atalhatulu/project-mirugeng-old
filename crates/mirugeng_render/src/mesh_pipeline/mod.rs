@@ -714,7 +714,11 @@ impl VoxelMeshPipeline {
         )?;
         let sky_fs = create_shader_module(
             ctx,
-            include_bytes!(concat!(env!("OUT_DIR"), "/sky_hud.frag.spv")),
+            include_bytes!(concat!(env!("OUT_DIR"), "/sky.frag.spv")),
+        )?;
+        let hud_fs = create_shader_module(
+            ctx,
+            include_bytes!(concat!(env!("OUT_DIR"), "/hud.frag.spv")),
         )?;
         let cloud_fs = create_shader_module(
             ctx,
@@ -903,7 +907,7 @@ impl VoxelMeshPipeline {
             ctx,
             pipeline_layout,
             sky_vs,
-            sky_fs,
+            hud_fs,
             ldr_format,
             vk::Format::UNDEFINED,
             false,
@@ -929,6 +933,7 @@ impl VoxelMeshPipeline {
             ctx.device.destroy_shader_module(water_fs, None);
             ctx.device.destroy_shader_module(sky_vs, None);
             ctx.device.destroy_shader_module(sky_fs, None);
+            ctx.device.destroy_shader_module(hud_fs, None);
             ctx.device.destroy_shader_module(cloud_fs, None);
             ctx.device.destroy_shader_module(gtao_fs, None);
             ctx.device.destroy_shader_module(flora_vs, None);
