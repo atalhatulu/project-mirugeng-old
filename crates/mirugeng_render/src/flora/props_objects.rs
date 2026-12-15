@@ -24,11 +24,149 @@ pub(super) fn append_props_and_objects(
         })
     };
 
-    // 45..49: 4 Prosedürel Çöl Kaktüsü varyantı
+    // 45..49: 0..1 = 2 Nadir 6.25 cm Yosunlu Kuzey Odak Noktası (Eski Taş Sunak/Harabe + Taş Sınır Anıtı), 2..3 = Çöl Kaktüsü
     for vi in 0..PROP_CACTUS_VARIANTS {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
+        if vi == 0 {
+            // ODak Noktası 1: Yosunlu Eski Taş Sunak / Harabe Kemeri (gerçek 6.25 cm VoxelPropGrid, scale=1.0)
+            const V: f32 = 0.0625;
+            let mut g = VoxelPropGrid::new();
+            let stone_dark = [0.22, 0.25, 0.27];
+            let stone_mid = [0.32, 0.36, 0.38];
+            let stone_hi = [0.42, 0.46, 0.48];
+            let moss_dark = [0.11, 0.24, 0.17];
+            let moss_mid = [0.16, 0.32, 0.22];
+            // 2 basamaklı yosunlu taş kaide (36x24 küp = 2.25 m x 1.50 m)
+            for iy in -2..4i32 {
+                let shrink = if iy >= 2 { 4 } else { 0 };
+                for iz in (-12 + shrink)..=(12 - shrink) {
+                    for ix in (-18 + shrink)..=(18 - shrink) {
+                        let h = ((ix * 73 ^ iz * 199 ^ iy * 31) & 255) as f32 / 255.0;
+                        // Kırık/aşınmış köşeler
+                        if iy >= 2 && ix.abs() > 11 && iz.abs() > 6 && h > 0.65 {
+                            continue;
+                        }
+                        let col = if iy == 3 && h > 0.52 {
+                            if h > 0.76 { moss_mid } else { moss_dark }
+                        } else if h > 0.65 {
+                            stone_hi
+                        } else if h < 0.28 {
+                            stone_dark
+                        } else {
+                            stone_mid
+                        };
+                        g.set(ix, iy, iz, col, 0.35, 0.0);
+                    }
+                }
+            }
+            // İki aşınmış taş sütun (x = -10 ve x = +10, yükseklik 38 küp = 2.38 m)
+            for &px in &[-10i32, 10i32] {
+                let top_h = if px < 0 { 38 } else { 36 };
+                for iy in 4..top_h {
+                    let cap = if iy <= 7 || iy >= top_h - 3 { 1 } else { 0 };
+                    for dz in (-2 - cap)..=(2 + cap) {
+                        for dx in (-2 - cap)..=(2 + cap) {
+                            let ix = px + dx;
+                            let h = ((ix * 53 ^ dz * 131 ^ iy * 29) & 255) as f32 / 255.0;
+                            if dx.abs() == 2 + cap && dz.abs() == 2 + cap && h > 0.55 {
+                                continue;
+                            }
+                            let mossy = (iy >= top_h - 6 && h > 0.45) || (iy <= 10 && h > 0.72);
+                            let col = if mossy {
+                                if h > 0.78 { moss_mid } else { moss_dark }
+                            } else if h > 0.68 {
+                                stone_hi
+                            } else if h < 0.30 {
+                                stone_dark
+                            } else {
+                                stone_mid
+                            };
+                            g.set(ix, iy, dz, col, 0.35, 0.0);
+                        }
+                    }
+                }
+            }
+            // Kırık üst taş kiriş (lintel: sol sütundan sağa doğru uzanır, sağ ucu hafif kırık + yosunlu)
+            for iy in 36..42i32 {
+                for iz in -3..=3i32 {
+                    for ix in -14..=12i32 {
+                        let h = ((ix * 41 ^ iz * 97 ^ iy * 61) & 255) as f32 / 255.0;
+                        if ix > 7 && iy >= 39 && h > 0.35 {
+                            continue;
+                        }
+                        let col = if iy == 41 && h > 0.32 {
+                            if h > 0.68 { moss_mid } else { moss_dark }
+                        } else if h > 0.62 {
+                            stone_hi
+                        } else if h < 0.28 {
+                            stone_dark
+                        } else {
+                            stone_mid
+                        };
+                        g.set(ix, iy, iz, col, 0.35, 0.0);
+                    }
+                }
+            }
+            // Orta küçük sunak taşı
+            for iy in 4..13i32 {
+                for iz in -3..=3i32 {
+                    for ix in -4..=4i32 {
+                        let h = ((ix * 19 ^ iz * 83 ^ iy * 47) & 255) as f32 / 255.0;
+                        let col = if iy == 12 && h > 0.45 { moss_mid } else if h > 0.60 { stone_hi } else { stone_mid };
+                        g.set(ix, iy, iz, col, 0.35, 0.0);
+                    }
+                }
+            }
+            g.emit(verts, idxs, base_v, V);
+            finish_species(ranges, SPECIES_PROP_CACTUS_BASE + vi, vs, is, idxs);
+            continue;
+        }
+        if vi == 1 {
+            // Odak Noktası 2: Yosunlu Kuzey Taş Sınır Anıtı (Waymarker Stone Cairn — 6.25 cm VoxelPropGrid, 2.2 m)
+            const V: f32 = 0.0625;
+            let mut g = VoxelPropGrid::new();
+            let stone_dark = [0.21, 0.24, 0.27];
+            let stone_mid = [0.31, 0.35, 0.38];
+            let stone_hi = [0.43, 0.47, 0.50];
+            let moss_col = [0.14, 0.29, 0.20];
+            // 5 katmanlı üst üste dizilmiş asimetrik granit taş blokları
+            let tiers: &[(i32, i32, i32, i32, i32, i32)] = &[
+                (-2, 7, 0, 0, 12, 10),
+                (7, 15, 1, -1, 9, 8),
+                (15, 22, -1, 1, 7, 6),
+                (22, 29, 1, 0, 5, 5),
+                (29, 35, 0, 0, 3, 3),
+            ];
+            for &(y0, y1, ox, oz, rx, rz) in tiers {
+                for iy in y0..y1 {
+                    for iz in (oz - rz)..=(oz + rz) {
+                        for ix in (ox - rx)..=(ox + rx) {
+                            let dx = (ix - ox) as f32 / (rx as f32 + 0.5);
+                            let dz = (iz - oz) as f32 / (rz as f32 + 0.5);
+                            let h = ((ix * 67 ^ iz * 149 ^ iy * 37) & 255) as f32 / 255.0;
+                            if dx * dx + dz * dz > 1.05 - h * 0.22 {
+                                continue;
+                            }
+                            let col = if iy == y1 - 1 && h > 0.42 {
+                                moss_col
+                            } else if h > 0.68 {
+                                stone_hi
+                            } else if h < 0.28 {
+                                stone_dark
+                            } else {
+                                stone_mid
+                            };
+                            g.set(ix, iy, iz, col, 0.35, 0.0);
+                        }
+                    }
+                }
+            }
+            g.emit(verts, idxs, base_v, V);
+            finish_species(ranges, SPECIES_PROP_CACTUS_BASE + vi, vs, is, idxs);
+            continue;
+        }
         let mut rnd = prop_rng(0xCA00 + vi as u64 * 97);
         let stem_h = 1.65 + (vi as f32) * 0.42 + rnd() * 0.35;
         let stem_r = 0.17 + (vi % 2) as f32 * 0.03;

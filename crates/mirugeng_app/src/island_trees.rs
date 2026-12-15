@@ -161,14 +161,27 @@ pub fn generate_island_trees(
             let tint_g = 0.92 + (((h1 >> 48) & 0xFF) as f32 / 255.0) * 0.16;
             let tint_b = 0.88 + (((h1 >> 56) & 0xFF) as f32 / 255.0) * 0.18;
 
-            let variant_idx = if blue_grove > 0.60 && r_kind < 0.55 {
-                6 + (r_var % 2) // Mavi Ladin (2 varyasyon)
-            } else if (tall_grove > 0.58 || near_lake) && r_kind < 0.36 {
-                8 + (r_var % 2) // Uzun Yaşlı Ladin (2 varyasyon)
-            } else if r_kind < 0.55 {
-                r_var % 3 // Derin Orman Ladini (3 varyasyon)
+            let variant_idx = if r_kind < 0.070 {
+                7 // Kabuğu soyulmuş kuru ölü ağaç (%7 — gökyüzü çizgisine yaş ve ritim katar)
+            } else if r_kind < 0.095 && h < 118.0 {
+                9 // Nadir yıldırım çarpmış yaşlı kuru gövde (%2.5 — hikaye odak noktası)
+            } else if blue_grove > 0.60 && r_kind < 0.58 {
+                6 // Buzul-Mavi Ladin
+            } else if (tall_grove > 0.58 || near_lake) && r_kind < 0.40 {
+                8 // Uzun Yaşlı Dev Ladin
+            } else if r_kind < 0.56 {
+                r_var % 3 // Genç/İnce Kuzey Ladini (3 varyasyon)
             } else {
-                3 + (r_var % 3) // Sıcak Alp Çamı (3 varyasyon)
+                3 + (r_var % 3) // Geniş Dallı Yaşlı Alp Çamı (3 varyasyon)
+            };
+            let (tint_r, tint_g, tint_b) = if variant_idx == 7 {
+                // Kurumuş gri-kahve çıplak ağaç kabuğu
+                (0.76 + r_fine * 0.14, 0.74 + r_fine * 0.12, 0.72 + r_fine * 0.12)
+            } else if variant_idx == 9 {
+                // Yıldırım çarpmış koyu kömürleşmiş/kül gövde
+                (0.42 + r_fine * 0.12, 0.41 + r_fine * 0.12, 0.44 + r_fine * 0.12)
+            } else {
+                (tint_r, tint_g, tint_b)
             };
 
             let scale = pick_size_class_scale(r_class, r_fine);
@@ -345,6 +358,16 @@ pub fn generate_island_trees(
             let r1 = (((h0 >> 48) & 0xFFFF) as f32) / 65535.0;
             let yaw = r0 * std::f32::consts::TAU;
             let forest_d = fbm2(wx * 0.0068 - 4.1, wz * 0.0068 + 6.3, seed ^ 0xF0AE);
+
+            // 0. Nadir Odak Noktaları (2 Landmark — %1.5 ihtimalle düz açıklıklarda yosunlu taş sunak veya sınır anıtı)
+            if h >= LANDSCAPE_WATER_Y_M + 2.5 && h <= 122.0 && slope < 0.20 && r0 > 0.985 {
+                let lm_vi = ((h0 >> 22) as usize) % 2;
+                lists[mirugeng_render::flora::SPECIES_PROP_CACTUS_BASE + lm_vi].push(FloraInstance {
+                    pos_scale: [wx, h - 0.125, wz, 1.0],
+                    rot_color: [yaw, 0.88 + r1 * 0.14, 0.92 + r1 * 0.10, 0.94 + r1 * 0.10],
+                });
+                continue;
+            }
 
             // 1. Alp kayaları & yosunlu orman taşları (kıyı, orman ve dağ etekleri)
             let rock_patch = smooth_noise2(wx * 0.024 - 6.2, wz * 0.024 + 11.8, seed ^ 0x80C7);

@@ -132,7 +132,10 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
     let mut rng = 0xA1B2_C3D4_0000_0001u64
         .wrapping_add((variant_idx as u64 + 1).wrapping_mul(0xD1B5_4A32_D192_ED03));
 
-    // 10 farklı boy, genişlik, etek başlangıcı ve eğim profili (sabit klon yok; +1.6 m temiz alt gövde)
+    let is_dead_snag = variant_idx == 7 || variant_idx == 9;
+    let is_charred_snag = variant_idx == 9;
+
+    // 10 farklı boy, genişlik, etek başlangıcı ve eğim profili (7=kuru ölü ağaç, 9=yıldırım çarpmış yaşlı gövde)
     let (tree_h, crown_y0, base_r, trunk_base_r) = match variant_idx {
         0 => (15.8f32, 3.0f32, 2.25f32, 0.28f32),
         1 => (18.0, 3.4, 2.45, 0.31),
@@ -141,9 +144,9 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
         4 => (18.8, 4.0, 2.55, 0.33),
         5 => (15.0, 3.1, 2.15, 0.26),
         6 => (16.4, 3.2, 2.10, 0.27),
-        7 => (13.8, 2.9, 1.90, 0.24),
+        7 => (10.6, 3.2, 2.10, 0.27), // Kabuğu soyulmuş kuru ölü ağaç
         8 => (20.4, 4.2, 2.65, 0.36),
-        _ => (19.2, 3.8, 2.50, 0.34),
+        _ => (12.8, 3.6, 2.50, 0.42), // Yıldırım çarpmış kömürleşmiş/kırık dev gövde
     };
 
     let mut nodes: Vec<BranchNode> = Vec::with_capacity(260);
@@ -151,7 +154,11 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
 
     // 1. Hafif organik eğimli merkezi ladin gövdesi (-1.10 m kök ankrajı -> tree_h)
     let lean_ang = rng_range(&mut rng, 0.0, std::f32::consts::TAU);
-    let lean_amp = rng_range(&mut rng, 0.014, 0.038);
+    let lean_amp = if is_dead_snag {
+        rng_range(&mut rng, 0.065, 0.125)
+    } else {
+        rng_range(&mut rng, 0.014, 0.038)
+    };
     let trunk_step = 0.65f32;
     let trunk_steps = ((tree_h + 1.10) / trunk_step).ceil() as usize;
     let mut cur_pos = Vec3::new(0.0, -1.10, 0.0);
@@ -185,7 +192,62 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
         trunk_indices.push(nodes.len() - 1);
     }
 
-    // 2. Doğal dal çelenkleri (whorls): aşağıdan sivri tepeye doğru altın açılı dönen aşağı süpüren ladin dalları
+    // 2. Kuru/yıldırım çarpmış ölü ağaçlar için çıplak kırık dallar, canlı ladinler için dal çelenkleri
+    if is_dead_snag {
+        let limb_count = if is_charred_snag { 7usize } else { 9usize };
+        let golden_angle = 2.399_963_2f32;
+        let mut limb_phase = rng_range(&mut rng, 0.0, std::f32::consts::TAU);
+        for li in 0..limb_count {
+            let t = (li as f32 + 0.3) / limb_count as f32;
+            let y_limb = crown_y0 + t * (tree_h - crown_y0 - 0.8);
+            let trunk_i = trunk_indices
+                .iter()
+                .copied()
+                .min_by(|&a, &b| {
+                    (nodes[a].pos.y - y_limb)
+                        .abs()
+                        .partial_cmp(&(nodes[b].pos.y - y_limb).abs())
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .unwrap_or(0);
+            let origin = Vec3::new(nodes[trunk_i].pos.x, y_limb, nodes[trunk_i].pos.z);
+            let ang = limb_phase + rng_range(&mut rng, -0.35, 0.35);
+            let len_b = base_r * (1.0 - t * 0.45) * rng_range(&mut rng, 0.65, 1.15);
+            let rise = rng_range(&mut rng, 0.12, 0.58);
+            let dir1 = Vec3::new(ang.cos(), rise, ang.sin()).normalize();
+            let mid_pos = origin + dir1 * (len_b * 0.55);
+            let ang2 = ang + rng_range(&mut rng, -0.55, 0.55);
+            let dir2 = Vec3::new(ang2.cos(), rise + rng_range(&mut rng, 0.15, 0.55), ang2.sin()).normalize();
+            let tip_pos = mid_pos + dir2 * (len_b * 0.52);
+
+            let br_r = (trunk_base_r * 0.42 * (1.0 - t * 0.45)).max(0.068);
+            let mid_idx = nodes.len();
+            nodes.push(BranchNode {
+                pos: mid_pos,
+                parent: Some(trunk_i),
+                radius: br_r,
+                depth: nodes[trunk_i].depth + 1,
+            });
+            nodes.push(BranchNode {
+                pos: tip_pos,
+                parent: Some(mid_idx),
+                radius: (br_r * 0.58).max(0.052),
+                depth: nodes[trunk_i].depth + 2,
+            });
+            // Çatallanan kırık yan dal (kuru ağaç silüetini belirginleştirir)
+            if li % 2 == 0 {
+                let fork_ang = ang + if li % 4 == 0 { 0.72 } else { -0.72 };
+                let fork_dir = Vec3::new(fork_ang.cos(), rise + 0.38, fork_ang.sin()).normalize();
+                nodes.push(BranchNode {
+                    pos: mid_pos + fork_dir * (len_b * 0.38),
+                    parent: Some(mid_idx),
+                    radius: (br_r * 0.52).max(0.050),
+                    depth: nodes[trunk_i].depth + 2,
+                });
+            }
+            limb_phase += golden_angle;
+        }
+    } else {
     let golden_angle = 2.399_963_2f32;
     let mut whorl_phase = rng_range(&mut rng, 0.0, std::f32::consts::TAU);
     let mut y_cur = crown_y0;
@@ -269,7 +331,7 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
         y_cur += dy_step;
     }
 
-    // 3. Sivri Alp ladini zirve iğnesi (üst dal çelengine kesintisiz kaynaşan konik tepe)
+    // 3. Sivri Alp ladini zirve iğnesi (üst dal çelengine kesintisiz kaynaşan konik tepe — kuru ağaçta atlanır)
     let top_pos = nodes[*trunk_indices.last().unwrap_or(&0)].pos;
     clusters.push(LeafCluster {
         center: top_pos - Vec3::new(0.0, 0.15, 0.0),
@@ -283,6 +345,7 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
         alt_tone: true,
         hang_len: 0.0,
     });
+    }
 
     let mut max_r = 2.0f32;
     let mut max_y = 6.0f32;
@@ -422,7 +485,7 @@ pub fn bake_space_colonization_atlas() -> SpaceTreeAtlas {
                                     a.x.abs().max(a.z.abs()) < 0.75 && b.x.abs().max(b.z.abs()) < 0.75;
                                 let ra = skel.nodes[pi].radius.max(min_r);
                                 let rb = nd.radius.max(min_r);
-                                if is_coarse && !is_central_trunk {
+                                if is_coarse && !is_central_trunk && !skel.clusters.is_empty() {
                                     continue;
                                 }
                                 let r_pad = ra.max(rb) + vox_m;
