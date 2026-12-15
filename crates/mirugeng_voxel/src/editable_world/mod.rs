@@ -518,7 +518,8 @@ impl EditableMicroWorld {
         }
     }
 
-    /// Kamera ışınıyla katı arazi yüzeyini `6.25 cm` hassasiyetle bulur -> `(hit_pos, hit_normal)`.
+    /// Tam Amanatides-Woo 3B DDA voksel ışın taraması (`6.25 cm` ızgara):
+    /// 1 voksellik ince kenarları/köşeleri asla atlamaz ve kesin temas yüzeyi normalini döner.
     pub fn raycast_solid_f64(
         &self,
         origin: DVec3,
@@ -529,23 +530,60 @@ impl EditableMicroWorld {
         if d.length_squared() < 0.5 {
             return None;
         }
-        let step = MICRO_VOXEL_M as f64;
-        let max_steps = (max_dist_m / step).ceil() as usize;
-        let mut prev = origin;
-        for i in 1..=max_steps {
-            let p = origin + d * (i as f64 * step);
-            if self.is_solid_at_f64(p) {
-                let dp = prev - p;
-                let normal = if dp.x.abs() >= dp.y.abs() && dp.x.abs() >= dp.z.abs() {
-                    Vec3::new(dp.x.signum() as f32, 0.0, 0.0)
-                } else if dp.y.abs() >= dp.z.abs() {
-                    Vec3::new(0.0, dp.y.signum() as f32, 0.0)
-                } else {
-                    Vec3::new(0.0, 0.0, dp.z.signum() as f32)
-                };
-                return Some((p, normal));
+        let vox = MICRO_VOXEL_M as f64;
+        let inv_vox = 1.0 / vox;
+
+        let mut vx = (origin.x * inv_vox).floor() as i32;
+        let mut vy = (origin.y * inv_vox).floor() as i32;
+        let mut vz = (origin.z * inv_vox).floor() as i32;
+
+        let step_x = if d.x > 0.0 { 1 } else if d.x < 0.0 { -1 } else { 0 };
+        let step_y = if d.y > 0.0 { 1 } else if d.y < 0.0 { -1 } else { 0 };
+        let step_z = if d.z > 0.0 { 1 } else if d.z < 0.0 { -1 } else { 0 };
+
+        let t_delta_x = if step_x != 0 { (vox / d.x).abs() } else { f64::INFINITY };
+        let t_delta_y = if step_y != 0 { (vox / d.y).abs() } else { f64::INFINITY };
+        let t_delta_z = if step_z != 0 { (vox / d.z).abs() } else { f64::INFINITY };
+
+        let next_bx = if step_x > 0 { (vx + 1) as f64 * vox } else { vx as f64 * vox };
+        let next_by = if step_y > 0 { (vy + 1) as f64 * vox } else { vy as f64 * vox };
+        let next_bz = if step_z > 0 { (vz + 1) as f64 * vox } else { vz as f64 * vox };
+
+        let mut t_max_x = if step_x != 0 { (next_bx - origin.x) / d.x } else { f64::INFINITY };
+        let mut t_max_y = if step_y != 0 { (next_by - origin.y) / d.y } else { f64::INFINITY };
+        let mut t_max_z = if step_z != 0 { (next_bz - origin.z) / d.z } else { f64::INFINITY };
+
+        let max_steps = ((max_dist_m * inv_vox) * 3.0).ceil() as usize + 8;
+        for _ in 0..max_steps {
+            let (t_hit, normal) = if t_max_x <= t_max_y && t_max_x <= t_max_z {
+                let t = t_max_x;
+                vx += step_x;
+                t_max_x += t_delta_x;
+                (t, Vec3::new(-step_x as f32, 0.0, 0.0))
+            } else if t_max_y <= t_max_z {
+                let t = t_max_y;
+                vy += step_y;
+                t_max_y += t_delta_y;
+                (t, Vec3::new(0.0, -step_y as f32, 0.0))
+            } else {
+                let t = t_max_z;
+                vz += step_z;
+                t_max_z += t_delta_z;
+                (t, Vec3::new(0.0, 0.0, -step_z as f32))
+            };
+
+            if t_hit > max_dist_m {
+                break;
             }
-            prev = p;
+            let voxel_center = DVec3::new(
+                (vx as f64 + 0.5) * vox,
+                (vy as f64 + 0.5) * vox,
+                (vz as f64 + 0.5) * vox,
+            );
+            if self.is_solid_at_f64(voxel_center) {
+                let hit_pos = origin + d * t_hit;
+                return Some((hit_pos, normal));
+            }
         }
         None
     }
