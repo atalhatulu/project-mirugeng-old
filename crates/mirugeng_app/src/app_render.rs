@@ -364,7 +364,24 @@ impl MirugengApp {
         state.pipeline.update_scene(&state.ctx, &ubo);
         state
             .pipeline
-            .set_ambient_weather(self.weather.ambient_params());
+            .set_ambient_weather({
+                // Soğuk Kuzey ormanı (Taiga/Tundra) kırağı zerreleri + yüksek sırt (y > 126 m) kar tozu.
+                // Yağmur/kar yağarken ortam zerreleri sönümlenir; hava açıkken seyrek kalır.
+                use mirugeng_voxel::biome_gen::BiomeId;
+                let cold = matches!(
+                    self.weather.active_biome,
+                    BiomeId::Taiga | BiomeId::Tundra
+                );
+                let alpine = ((eye.y - 120.0) / 8.0).clamp(0.0, 1.0);
+                let precip = self.weather.rain_intensity.max(self.weather.snow_intensity);
+                let dens = (if cold { 0.4f32 } else { 0.0 }).max(0.34 * alpine)
+                    * (1.0 - precip).clamp(0.0, 1.0);
+                if dens > 0.0 {
+                    [dens, 0.0, 0.0, 1.0]
+                } else {
+                    self.weather.ambient_params()
+                }
+            });
 
         let eff_shadows = shadows_enabled;
         let eff_clouds = cloud_mode;

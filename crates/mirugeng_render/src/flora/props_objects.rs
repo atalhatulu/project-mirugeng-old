@@ -165,10 +165,10 @@ pub(super) fn append_props_and_objects(
         let mut rnd = prop_rng(0x80C4 + vi as u64 * 131);
         const V: f32 = 0.0625;
         let (rx_v, ry_v, rz_v, flat_top): (f32, f32, f32, bool) = match vi {
-            0 => (7.5, 5.2, 6.4, false),
-            1 => (6.6, 6.8, 5.8, false),
-            2 => (8.8, 3.8, 7.2, true),
-            _ => (5.6, 8.2, 5.4, false),
+            0 => (10.4, 7.2, 8.8, false),
+            1 => (9.0, 9.4, 8.0, false),
+            2 => (12.0, 5.2, 9.8, true),
+            _ => (7.6, 11.2, 7.4, false),
         };
         let gx_min = -(rx_v.ceil() as i32) - 2;
         let gx_max = (rx_v.ceil() as i32) + 2;
@@ -206,7 +206,7 @@ pub(super) fn append_props_and_objects(
                         let h_t = ((y + 2) as f32 / (gy_max + 3) as f32).clamp(0.0, 1.0);
                         let jitter = (((x * 37 ^ y * 17 ^ z * 53) & 15) as f32 / 15.0 - 0.5) * 0.12;
                         let shade = (0.48 + h_t * 0.26 + jitter).clamp(0.38, 0.80);
-                        g.set(x, y, z, [shade * 0.96, shade * 0.98, shade * 1.04], 1.0, 0.0);
+                        g.set(x, y, z, [shade * 0.92, shade * 0.97, shade * 1.06], 1.0, 0.0);
                     }
                 }
             }
@@ -219,7 +219,7 @@ pub(super) fn append_props_and_objects(
                     for x in gx_min..=gx_max {
                         if g.contains(x, y, z) && !g.contains(x, y + 1, z) {
                             let moss_n = (x as f32 * 0.48 + p1).sin() * (z as f32 * 0.44 + p0).cos();
-                            if moss_n > 0.12 {
+                            if moss_n > -0.10 {
                                 moss_coords.push((x, y, z));
                             }
                         }
@@ -229,7 +229,7 @@ pub(super) fn append_props_and_objects(
             for (x, y, z) in moss_coords {
                 let jitter = (((x * 37 ^ y * 17 ^ z * 53) & 15) as f32 / 15.0 - 0.5) * 0.12;
                 let m_sh = (0.86 + jitter).clamp(0.72, 1.06);
-                g.set(x, y, z, [0.19 * m_sh, 0.29 * m_sh, 0.12 * m_sh], 0.0, 0.0);
+                g.set(x, y, z, [0.13 * m_sh, 0.30 * m_sh, 0.21 * m_sh], 0.0, 0.0);
             }
         }
         g.emit(verts, idxs, base_v, V);
@@ -278,20 +278,20 @@ pub(super) fn append_props_and_objects(
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let bark_lo = [0.22, 0.14, 0.09];
-        let bark_hi = [0.31, 0.21, 0.13];
-        let heart = [0.54, 0.39, 0.23];
-        let moss_lo = [0.16, 0.26, 0.11];
-        let moss_hi = [0.23, 0.35, 0.14];
+        let bark_lo = [0.17, 0.17, 0.19];
+        let bark_hi = [0.26, 0.26, 0.28];
+        let heart = [0.52, 0.50, 0.48];
+        let moss_lo = [0.11, 0.26, 0.19];
+        let moss_hi = [0.17, 0.34, 0.25];
 
         if vi == 0 {
-            let half_len = 20i32;
-            let rad = 3.2f32;
+            let half_len = 28i32;
+            let rad = 3.9f32;
             for ix in -half_len..=half_len {
                 let end_cut = ix.abs() == half_len;
-                for iy in -1..=6i32 {
-                    for iz in -4..=4i32 {
-                        let dy = iy as f32 - 2.2;
+                for iy in -1..=8i32 {
+                    for iz in -5..=5i32 {
+                        let dy = iy as f32 - 2.8;
                         let dz = iz as f32;
                         let r = (dy * dy + dz * dz).sqrt();
                         let bark_n = ((ix * 19 ^ iy * 31 ^ iz * 13) & 7) as f32 * 0.06;
@@ -299,9 +299,9 @@ pub(super) fn append_props_and_objects(
                             continue;
                         }
                         let is_top_moss = !end_cut
-                            && iy >= 4
-                            && dz.abs() <= 2.0
-                            && ((ix as f32 * 0.38).sin() + (iz as f32 * 0.7).cos()) > 0.05;
+                            && iy >= 5
+                            && dz.abs() <= 3.0
+                            && ((ix as f32 * 0.38).sin() + (iz as f32 * 0.7).cos()) > -0.45;
                         let (col, tint_mask) = if is_top_moss {
                             (if (ix + iz) & 1 == 0 { moss_lo } else { moss_hi }, 0.0)
                         } else if end_cut && r < rad - 0.75 {

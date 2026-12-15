@@ -86,8 +86,8 @@ vec3 star_layer(vec3 rd, float scale, float time, float boost) {
         return vec3(0.0);
     }
     float radius = mix(0.020, 0.068, bright);
-    float core = pow(smoothstep(radius, radius * 0.08, d), 1.4);
-    float twinkle = 0.78 + 0.22 * sin(time * (1.6 + rnd.x * 3.8) + rnd.y * 62.8);
+    float core = pow(smoothstep(radius, radius * 0.08, d), 1.4) + 0.12 * exp(-d * d / (radius * radius * 4.0));
+    float twinkle = 0.88 + 0.12 * sin(time * (1.6 + rnd.x * 3.8) + rnd.y * 62.8) * sin(time * 0.7 + rnd.z * 40.0);
     // O/B mavi-beyaz, A saf beyaz, G/K sıcak kehribar yıldız spektrumu
     vec3 warm_star = vec3(1.00, 0.72, 0.44);
     vec3 white_star = vec3(0.96, 0.97, 1.00);
@@ -96,6 +96,26 @@ vec3 star_layer(vec3 rd, float scale, float time, float boost) {
         ? mix(warm_star, white_star, rnd.x / 0.45)
         : mix(white_star, cool_star, (rnd.x - 0.45) / 0.55);
     return star_col * core * pow(bright, 1.25) * twinkle * boost;
+}
+
+// Nordik Aurora Borealis: kuzeyde (-Z) yüksekte, yavaşça dalgalanan, saydam zümrüt-turkuaz -> mor-mavi şerit
+vec3 aurora_ribbon(vec3 rd, float time) {
+    if (rd.y < 0.04) {
+        return vec3(0.0);
+    }
+    float t = 1.0 / (rd.y + 0.18);
+    vec2 q = rd.xz * t;
+    float wave = sin(q.x * 0.55 + time * 0.07) * 0.55 + sin(q.x * 1.30 - time * 0.11) * 0.22
+               + (vnoise2(vec2(q.x * 0.35 + time * 0.03, 1.7)) - 0.5) * 0.9;
+    float d = q.y + 2.3 + wave;
+    float band = exp(-d * d * 0.85);
+    float rays = 0.55 + 0.45 * vnoise2(vec2(q.x * 3.4 + time * 0.05, d * 0.7));
+    float h_t = clamp(d * 0.5 + 0.5, 0.0, 1.0);
+    vec3 col = mix(vec3(0.10, 0.95, 0.62), vec3(0.12, 0.62, 0.85), smoothstep(0.0, 0.55, h_t));
+    col = mix(col, vec3(0.45, 0.38, 0.95), smoothstep(0.55, 1.0, h_t));
+    float fade = smoothstep(0.04, 0.30, rd.y) * (1.0 - smoothstep(0.78, 1.0, rd.y));
+    float pulse = 0.82 + 0.18 * sin(time * 0.23 + q.x * 0.4);
+    return col * band * rays * fade * pulse * 0.075;
 }
 
 // Ay diski üzerinde prosedürel krater kabartması (Voronoi çember + aydınlık kenar halkası)
@@ -293,6 +313,12 @@ void main() {
                 + star_layer(rd, 210.0, time, 1.35) * mw_star_boost
                 + star_layer(rd, 340.0, time, 0.72) * (1.0 + mw_band * 1.8);
             col += (stars + milky_way) * star_vis;
+        }
+
+        // Aurora Borealis: yalnızca gece (gündüz/gün batımında sıfır), yağışta sönük
+        float aurora_vis = smoothstep(0.02, -0.20, sun_dir.y) * (1.0 - precip_overcast * 0.9);
+        if (aurora_vis > 0.005) {
+            col += aurora_ribbon(rd, time) * aurora_vis;
         }
 
         // Net, okunaklı Güneş diski + sıkı altın korona (30° beyaz patlama yapmadan belirgin güneş!)

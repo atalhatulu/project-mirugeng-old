@@ -1231,16 +1231,15 @@ pub(crate) fn sample_landscape_full_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
         if r_norm < 1.12 {
             local_water_y = local_water_y.max(lake_y);
         }
-        if r_norm < 1.08 {
-            let bowl = smoothstep_f32(1.06, 0.18, r_norm);
-            let target_bed = lake_y - lake_depth * bowl;
-            let carve_t = smoothstep_f32(1.08, 0.58, r_norm);
-            h = h * (1.0 - carve_t) + target_bed * carve_t;
-        }
-        let rim_guard =
-            smoothstep_f32(0.96, 1.10, r_norm) * (1.0 - smoothstep_f32(1.18, 1.36, r_norm));
-        if rim_guard > 0.001 {
-            h = h.max(lake_y + 1.15 * rim_guard);
+        if r_norm < 1.34 {
+            // Yumuşak kıyı: dik çanak duvarı yerine geniş, kademeli eğim (shore_t) ve
+            // suya doğru üstel olmayan, kıyıdan derine uzanan kaşık profili.
+            let bowl = smoothstep_f32(1.08, 0.12, r_norm);
+            let target_bed = lake_y - lake_depth * bowl * bowl.sqrt();
+            let shore_h = lake_y + 1.15 * smoothstep_f32(1.34, 1.0, r_norm);
+            let target = if r_norm < 1.08 { target_bed } else { shore_h };
+            let carve_t = smoothstep_f32(1.34, 0.62, r_norm);
+            h = h * (1.0 - carve_t) + target * carve_t;
         }
     }
 

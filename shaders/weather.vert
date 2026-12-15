@@ -116,6 +116,15 @@ void main() {
             float drift_z = cos(t * (0.65 + r2 * 0.5) + r1 * 19.0) * 0.32;
             float lift_y = sin(t * (0.55 + r4 * 0.5) + r2 * 15.0) * 0.18 + 0.06;
             vel = vec3(wind.x * 0.52 + drift_x, lift_y, wind.y * 0.52 + drift_z);
+            // Soğuk orman: çok yavaş süzülen buz/kırağı zerresi; yüksek sırtlar (y > 126 m): rüzgarla savrulan kar tozu
+            float alp = pc.origin_scale.w * smoothstep(118.0, 128.0, cam_pos.y);
+            if (pc.origin_scale.w > 0.5) {
+                vec2 wd = (length(wind) > 0.05) ? normalize(wind) : normalize(vec2(1.0, 0.35));
+                float gust = 0.5 + 0.5 * sin(t * 0.45 + r0 * 3.0 + dot(base_pos.xz, wd) * 0.05);
+                vec3 slow_v = vec3(drift_x * 0.45 + wind.x * 0.12, lift_y * 0.35 - 0.03, drift_z * 0.45 + wind.y * 0.12);
+                vec3 spin_v = vec3(wd.x * (2.4 + 3.0 * gust) + drift_x, -0.10 + lift_y * 0.3, wd.y * (2.4 + 3.0 * gust) + drift_z);
+                vel = mix(slow_v, spin_v, alp);
+            }
             v_kind = 2u;
             vec3 pollen_col = vec3(0.46, 0.40, 0.16);
             vec3 dust_col = vec3(0.38, 0.30, 0.18);
@@ -190,6 +199,13 @@ void main() {
     float near_cut = far_layer ? smoothstep(5.5, 9.5, dist) : smoothstep(1.15, 2.4, dist);
     float dist_fade = (1.0 - smoothstep(start_fade_d, max_fade_d, dist)) * near_cut;
     v_alpha = dist_fade * clamp(intensity, 0.0, 1.0) * alt_fade;
+    if (kind == 2u && v_kind == 2u && pc.origin_scale.w > 0.5) {
+        // Kırağı zerreleri seyrek ve yumuşakça parıldar; kar tozu daha soluk, rüzgar esintisiyle belirir
+        float alp_a = smoothstep(118.0, 128.0, cam_pos.y);
+        float twinkle = 0.55 + 0.45 * sin(t * (0.9 + r2 * 1.3) + r0 * 40.0);
+        v_alpha *= mix(twinkle, 0.55 + 0.45 * twinkle, alp_a);
+        v_tint.rgb = mix(v_tint.rgb, vec3(0.62, 0.68, 0.76), alp_a);
+    }
 
     gl_Position = scene.view_proj * vec4(v_rel, 1.0);
 }

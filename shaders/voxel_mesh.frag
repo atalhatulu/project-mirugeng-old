@@ -233,6 +233,26 @@ float ggx_spec(vec3 N, vec3 V, vec3 L, float rough, float F0) {
 }
 
 // 5-ornekli piksel-basi dondurulmus donanim PCF (su icin 1-tap hizli yol; egim ve LOD duyarli sikilastirilmis bias)
+// Nordik Aurora Borealis: kuzeyde (-Z) yüksekte, yavaşça dalgalanan, saydam zümrüt-turkuaz -> mor-mavi şerit
+vec3 water_aurora_ribbon(vec3 rd, float time) {
+    if (rd.y < 0.04) {
+        return vec3(0.0);
+    }
+    float t = 1.0 / (rd.y + 0.18);
+    vec2 q = rd.xz * t;
+    float wave = sin(q.x * 0.55 + time * 0.07) * 0.55 + sin(q.x * 1.30 - time * 0.11) * 0.22
+               + (noise2(vec2(q.x * 0.35 + time * 0.03, 1.7)) - 0.5) * 0.9;
+    float d = q.y + 2.3 + wave;
+    float band = exp(-d * d * 0.85);
+    float rays = 0.55 + 0.45 * noise2(vec2(q.x * 3.4 + time * 0.05, d * 0.7));
+    float h_t = clamp(d * 0.5 + 0.5, 0.0, 1.0);
+    vec3 col = mix(vec3(0.10, 0.95, 0.62), vec3(0.12, 0.62, 0.85), smoothstep(0.0, 0.55, h_t));
+    col = mix(col, vec3(0.45, 0.38, 0.95), smoothstep(0.55, 1.0, h_t));
+    float fade = smoothstep(0.04, 0.30, rd.y) * (1.0 - smoothstep(0.78, 1.0, rd.y));
+    float pulse = 0.82 + 0.18 * sin(time * 0.23 + q.x * 0.4);
+    return col * band * rays * fade * pulse * 0.075;
+}
+
 float sample_cascade_pcf(int ci, vec3 world_pos, vec3 normal, vec3 light_dir, float ndotl, bool fast_water) {
     float sun_slope = clamp(1.0 - max(dot(normal, light_dir), 0.0), 0.0, 1.0);
     float cascade_span = (ci == 0) ? max(scene.shadow_params.x * 2.0, 64.0) : max(scene.shadow_params.y * 2.0, 256.0);
@@ -1098,6 +1118,19 @@ void main() {
                 r_cl_col = mix(r_cl_col, vec3(0.32, 0.36, 0.44) * mix(0.12, 1.0, day_t), r_overcast * 0.60)
                          + vec3(0.55, 0.72, 1.0) * scene.wind_params.w * 0.55;
                 refl_col = mix(refl_col, r_cl_col, r_cl * mix(0.48, 0.78, r_overcast));
+            }
+
+            // Gece: gümüş-mavi ay yolu + yansıyan aurora tonu (gündüz suyu etkilenmez)
+            float water_night = smoothstep(0.02, -0.20, sun_dir.y) * (1.0 - clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0) * 0.9);
+            if (water_night > 0.005) {
+                vec3 moon_ref = -sun_dir;
+                float m_rd = max(dot(refl_dir, moon_ref), 0.0);
+                float moon_up = smoothstep(-0.02, 0.10, moon_ref.y);
+                float moon_path = (pow(m_rd, 900.0) * 3.0 + pow(m_rd, 120.0) * 0.55 + pow(m_rd, 14.0) * 0.05) * moon_up;
+                refl_col += vec3(0.62, 0.78, 1.0) * moon_path * water_night * shadow * 0.6;
+                if (refl_dir.y > 0.04) {
+                    refl_col += water_aurora_ribbon(refl_dir, time) * water_night * 0.85;
+                }
             }
 
             // Keskin güneş parıltıları (sparkle glint + dar + geniş güneş yolu)

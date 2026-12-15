@@ -348,16 +348,19 @@ pub fn generate_island_trees(
 
             // 1. Alp kayaları & yosunlu orman taşları (kıyı, orman ve dağ etekleri)
             let rock_patch = smooth_noise2(wx * 0.024 - 6.2, wz * 0.024 + 11.8, seed ^ 0x80C7);
+            // Göl kıyısı (su+3 m altı) ve dağ eteği (>96 m) daha sık, dramatik kayalar
             let rock_prob = if h > 118.0 || h < LANDSCAPE_WATER_Y_M + 3.0 {
-                0.32
+                0.40
+            } else if h > 96.0 {
+                0.26
             } else {
-                0.15
+                0.19
             };
             if slope < 0.92 && rock_patch > 0.48 && r1 < rock_prob {
                 let vi = ((h0 >> 20) as usize) % PROP_ROCK_VARIANTS;
                 let mossy = h < 115.0 && forest_d > 0.48;
                 let (tr, tg, tb) = if mossy {
-                    (0.74 + r1 * 0.14, 0.80 + r0 * 0.14, 0.72 + r1 * 0.12)
+                    (0.72 + r1 * 0.12, 0.82 + r0 * 0.14, 0.78 + r1 * 0.12)
                 } else {
                     (0.78 + r1 * 0.16, 0.80 + r1 * 0.16, 0.84 + r0 * 0.14)
                 };
@@ -373,11 +376,11 @@ pub fn generate_island_trees(
             }
 
             // 2. Devrilmiş orman kütükleri (scale = 1.0 sabit -> tam 6.25 cm küp)
-            if forest_d > 0.50 && slope < 0.28 && r1 > 0.94 {
+            if forest_d > 0.42 && slope < 0.30 && r1 > 0.90 {
                 let vi = ((h0 >> 24) as usize) % PROP_LOG_VARIANTS;
                 lists[SPECIES_PROP_LOG_BASE + vi].push(FloraInstance {
                     pos_scale: [wx, h - 0.0625, wz, 1.0],
-                    rot_color: [yaw, 0.88 + r1 * 0.14, 0.86 + r0 * 0.14, 0.84 + r1 * 0.12],
+                    rot_color: [yaw, 0.86 + r1 * 0.14, 0.88 + r0 * 0.14, 0.90 + r1 * 0.12],
                 });
                 continue;
             }

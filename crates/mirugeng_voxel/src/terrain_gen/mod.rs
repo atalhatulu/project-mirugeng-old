@@ -275,6 +275,11 @@ pub fn generate_landscape_chunk_ex(
                 };
                 let rock_moss_patch =
                     ((wx * 0.17).sin() * (wz * 0.19).cos() + (wx * 0.07 - wz * 0.11).sin()) * 0.5;
+                let lake_rim_soft = local_water_y > LANDSCAPE_WATER_Y_M + 0.5
+                    && !is_river_bed
+                    && surf_h > local_water_y
+                    && surf_h <= local_water_y + 6.0 + rock_moss_patch * 2.0
+                    && slope < 1.0;
                 let volcanic_fissure = ((wx * 0.11 + (wz * 0.07).sin() * 2.4).sin()
                     + (wz * 0.13 - (wx * 0.05).cos() * 2.2).cos())
                     * 0.5;
@@ -448,7 +453,15 @@ pub fn generate_landscape_chunk_ex(
                             } else {
                                 material::WET_GRAVEL
                             }
-                        } else if slope > island_slope_thresh
+                        } else if lake_rim_soft && depth < 1.8 && surf_h < local_water_y + 2.2 {
+                            if rock_moss_patch > 0.25 {
+                                material::MOSS_STONE
+                            } else if rock_moss_patch < -0.2 {
+                                material::DIRT
+                            } else {
+                                material::WET_GRAVEL
+                            }
+                        } else if (slope > island_slope_thresh && !(lake_rim_soft && slope < 0.9))
                             || surf_h > island_grass_max_h
                             || depth > surf_thick.max(2.0)
                         {

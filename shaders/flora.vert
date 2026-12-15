@@ -286,6 +286,36 @@ void main() {
         rot_n = normalize(vec3(n_loc.x * cy - n_loc.z * sy, n_loc.y, n_loc.x * sy + n_loc.z * cy));
     }
 
+    // Koherent makro rüzgar: dünya uzayında ilerleyen esinti dalgaları.
+    // Yalnızca 6.25 cm çayır/çalı uçları ve ladin dal uçları sallanır; gövde ve katı nesneler sabit kalır.
+    if (!is_solid_prop && !is_placed_obj && !is_billboard && tag >= 0.0) {
+        float w_coef = 0.0;
+        if (is_atomic_tree) {
+            // Gövde (tint maskesi 0) rijit; yalnızca yaprak/iğne uçları, gövde eksenine uzaklık ve yükseklikle ağırlıklı
+            float foliage = step(0.5, in_color_tint.a) * step(in_color_tint.a, 1.5);
+            w_coef = foliage * smoothstep(0.6, 3.2, length(local.xz)) * smoothstep(1.0, 6.0, local.y) * 0.55;
+        } else {
+            w_coef = in_pos_wind.w;
+        }
+        if (w_coef > 0.001) {
+            vec2 wv = scene.wind_params.xy;
+            float wl = length(wv);
+            vec2 wdir = (wl > 0.05) ? (wv / wl) : normalize(vec2(1.0, 0.35));
+            vec2 wperp = vec2(-wdir.y, wdir.x);
+            vec2 wp = world_base.xz;
+            float along = dot(wp, wdir);
+            float across = dot(wp, wperp);
+            float ph = along * 0.045 - time * 1.1 + 0.9 * sin(across * 0.021 + time * 0.13);
+            float gust = pow(0.5 + 0.5 * sin(ph), 2.0) * (0.55 + 0.45 * sin(along * 0.013 - time * 0.37));
+            float flutter = sin(time * 2.3 + dot(wp, vec2(0.9, 0.7)) * 0.8) * 0.12;
+            float strength = 0.55 + min(wl, 6.0) * 0.12;
+            float amp = w_coef * strength * (0.015 + 0.10 * clamp(gust, 0.0, 1.0) + 0.02 * flutter);
+            rot_p.xz += wdir * amp;
+            rot_p.y -= abs(amp) * 0.22;
+            rot_p.xz += wperp * amp * 0.18 * flutter;
+        }
+    }
+
     float firefly_pulse = 0.95;
     if (is_bird) {
         // Kuş: gökyüzünde dairesel süzülme (kanat çırpma yukarıda omuz menteşesinden uygulandı)
