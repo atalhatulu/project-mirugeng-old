@@ -937,19 +937,15 @@ fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
     let bay_cut = smoothstep_f32(bp.bay1.2, 84.0, d_bay1) * bp.bay1.3
         + smoothstep_f32(bp.bay2.2, 68.0, d_bay2) * bp.bay2.3;
 
-    let d_islet1 = ((lx - bp.islet1.0).powi(2) + (lz - bp.islet1.1).powi(2)).sqrt();
-    let d_islet2 = ((lx - bp.islet2.0).powi(2) + (lz - bp.islet2.1).powi(2)).sqrt();
-    let islet_lift = smoothstep_f32(bp.islet1.2, 24.0, d_islet1) * 0.56
-        + smoothstep_f32(bp.islet2.2, 20.0, d_islet2) * 0.48;
-
     let cliff_n = fbm2(wx * 0.0032 + 11.2, wz * 0.0032 - 8.7, seed ^ 0xC11F, 2);
     let bay_soft = smoothstep_f32(bp.bay1.2 + 110.0, 190.0, d_bay1)
         .max(smoothstep_f32(bp.bay2.2 + 90.0, 160.0, d_bay2) * 0.85);
     let cliff_strength =
         (smoothstep_f32(0.46, 0.72, cliff_n) * (1.0 - bay_soft * 0.92)).clamp(0.0, 1.0);
 
-    let outer_cap = smoothstep_f32(1180.0, 950.0, r);
-    let signed_land = ((1.0 - lobe_d - bay_cut + islet_lift) * outer_cap).clamp(-0.6, 1.0);
+    // Dış sınır yumuşak çöküşü: çarpma değil çıkarma (negatif denizi 0'a çekip 1.1 km'de halka ada yapmaz!)
+    let outer_falloff = smoothstep_f32(860.0, 1120.0, r) * 1.25;
+    let signed_land = (1.0 - lobe_d - bay_cut - outer_falloff).clamp(-0.6, 1.0);
     let edge_lo = -0.06 - (1.0 - cliff_strength) * 0.11;
     let edge_hi = 0.09 + (1.0 - cliff_strength) * 0.14;
     let island_mask = smoothstep_f32(edge_lo, edge_hi, signed_land);
