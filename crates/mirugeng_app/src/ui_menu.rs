@@ -471,10 +471,10 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     canvas.draw_hud_bar_right(114, &r_ms, HUD_CYAN);
     canvas.draw_hud_bar_right(132, &r_sys, HUD_MUTED);
 
-    // Elde tutulan Gravity Gun bloğunun canlı voksel sayacı (hud.frag 3b slotu: satır 176..200 -> tam crosshair sağ kenarı, F3 HUD teması!)
+    // Elde tutulan Gravity Gun bloğunun canlı voksel sayacı (hud.frag 3b slotu -> tam crosshair sağ kenarı, F3 HUD teması!)
     if let Some(vox_cnt) = h.held_voxels {
         let label = format!("{vox_cnt} VOXEL");
-        canvas.draw_hud_bar_left(179, &label, HUD_WHITE);
+        canvas.draw_crosshair_bar(&label, HUD_WHITE);
     }
 }
 

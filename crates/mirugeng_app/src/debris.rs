@@ -399,12 +399,27 @@ impl DebrisSystem {
             }
 
             if self.falling_bodies[i].crumble_stage > 0 {
-                // Yüksek hızlı çarpma sonrası 3 aşamalı kademeli ufalanma animasyonu!
-                let ready = {
+                // Ufalanırken havada donmaz: yerçekimiyle düşmeye/kaymaya devam ederken 5 aşamada parçalanır!
+                let (ready, moved_subs) = {
                     let b = &mut self.falling_bodies[i];
+                    b.vel.y = (b.vel.y + GRAVITY_MPS2 * step_dt).max(-22.0);
+                    let mut next = b.origin + b.vel * step_dt;
+                    if b.vel.y < 0.0 && bottom_supported(next, b.size_m, &is_solid_at) {
+                        next.y = b.origin.y;
+                        b.vel.y = 0.0;
+                        b.vel.x *= 0.80;
+                        b.vel.z *= 0.80;
+                    }
+                    b.origin = next;
                     b.crumble_timer -= step_dt;
-                    b.crumble_timer <= 0.0
+                    let subs: Vec<_> = b
+                        .sub_chunks
+                        .iter()
+                        .map(|&(k, off, sp)| (k, (b.origin + off).to_array(), sp))
+                        .collect();
+                    (b.crumble_timer <= 0.0, subs)
                 };
+                moved.extend(moved_subs);
                 if !ready {
                     i += 1;
                     continue;
@@ -551,12 +566,20 @@ impl DebrisSystem {
                 let shatter_all = speed >= 12.0;
 
                 if shatter_all {
-                    // Tek karede yok olmak yerine 3 aşamalı kademeli ufalanma başlat!
+                    // Çarpma anında havada donmadan hafif sekme/kayma hızıyla 5 aşamalı kademeli ufalanma başlat!
                     let (body_id, orig, size_m, dom_mat) = {
                         let b = &mut self.falling_bodies[i];
                         b.crumble_stage = 1;
                         b.crumble_timer = 0.0;
-                        b.vel = Vec3::ZERO;
+                        if hit_front {
+                            b.vel = Vec3::new(
+                                -b.vel.x * 0.16,
+                                (b.vel.y * 0.20 + 1.5).clamp(-1.5, 3.0),
+                                -b.vel.z * 0.16,
+                            );
+                        } else {
+                            b.vel = Vec3::new(b.vel.x * 0.35, 1.4, b.vel.z * 0.35);
+                        }
                         b.resting = false;
                         (b.id, b.origin, b.size_m, b.dominant_material)
                     };
