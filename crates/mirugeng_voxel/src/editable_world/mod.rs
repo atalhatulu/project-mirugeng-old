@@ -1133,12 +1133,22 @@ impl EditableMicroWorld {
 
         for vz in z0..=z1 {
             for vx in x0..=x1 {
-                let nx = ((vx as f32 - cx) / hx).abs();
-                let nz = ((vz as f32 - cz) / hz).abs();
-                let edge_f = (1.0 - (nx.max(nz) * 0.65)).clamp(0.25, 1.0);
+                let nx = (vx as f32 - cx) / hx;
+                let nz = (vz as f32 - cz) / hz;
+                let r_norm = (nx * nx + nz * nz).sqrt();
                 let h = ((vx as u64).wrapping_mul(73856093) ^ (vz as u64).wrapping_mul(83492791)) % 100;
-                let col_depth = ((depth as f32 * edge_f * (0.60 + (h as f32 / 100.0) * 0.65)).round() as i32)
-                    .clamp(1, depth);
+                let n01 = h as f32 * 0.01;
+                // Organik, girintili çıkıntılı radyal aşınma (düz kare kesim yok!)
+                let rim_cut = 0.78 + n01 * 0.32;
+                if r_norm > rim_cut {
+                    continue;
+                }
+                let radial_f = (1.0 - (r_norm / rim_cut)).powf(0.85);
+                let col_depth = ((depth as f32 * radial_f * (0.55 + n01 * 0.80)).round() as i32)
+                    .clamp(0, depth);
+                if col_depth == 0 {
+                    continue;
+                }
                 // Bloğun alt tabanı zeminin 1 voksel üstünde durduğu için gerçek zemin yüzeyini (top_vy-1..top_vy-2) bul!
                 let mut start_vy = top_vy - 1;
                 if start_vy > 1 {
@@ -1851,6 +1861,7 @@ impl EditableMicroWorld {
             return false;
         }
         ch.set(lx + 1, ly + 1, lz + 1, mat);
+        self.record_delta((cx, cy, cz), lx, ly, lz, mat);
         dirty_keys.insert((cx, cy, cz));
 
         let ox_range = if lx == 0 {
@@ -1874,6 +1885,7 @@ impl EditableMicroWorld {
         } else {
             0..=0
         };
+        let seed = self.seed;
         for ncz in oz_range {
             for ncy in oy_range.clone() {
                 for ncx in ox_range.clone() {
@@ -1881,6 +1893,21 @@ impl EditableMicroWorld {
                         continue;
                     }
                     let nkey = (cx + ncx, cy + ncy, cz + ncz);
+                    // Hava açılarak bir komşu chunk yüzeyi ortaya çıktıysa ve henüz bellekte yoksa
+                    // yeraltı taşı dolu olarak üret (alt chunk eksik kalıp mavi boşluk açmaz!)
+                    if mat == material::AIR && !create_missing && !self.chunks.contains_key(&nkey) {
+                        let gen = crate::greedy_mesher::generate_landscape_chunk_ex(
+                            nkey.0,
+                            nkey.1,
+                            nkey.2,
+                            MICRO_VOXEL_M,
+                            seed,
+                            false,
+                            true,
+                            false,
+                        );
+                        self.chunks.insert(nkey, gen);
+                    }
                     if let Some(nch) = self.chunks.get_mut(&nkey) {
                         let nlx = (lx as i32 + 1 - ncx * cs) as usize;
                         let nly = (ly as i32 + 1 - ncy * cs) as usize;
