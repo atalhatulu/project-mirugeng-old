@@ -86,7 +86,7 @@ float cloud_macro_2d(vec2 xz) {
     return giant * 0.56 + med * 0.28 + small * 0.16;
 }
 
-// Sıkı, kabartmalı, tok pamuksu 3B prosedürel kümülüs & fırtına örsü
+// Sıkı, kabartmalı, çok katmanlı 3B kümülüs + alçak bulut denizi (stratus) yoğunluğu
 float sample_cloud_density(vec3 pos, float min_y, float max_y, float time, float coverage, float overcast, bool fine_detail) {
     if (pos.y <= min_y || pos.y >= max_y) {
         return 0.0;
@@ -97,61 +97,94 @@ float sample_cloud_density(vec3 pos, float min_y, float max_y, float time, float
     vec3 wind = vec3(wind_vel.x * time, 0.0, wind_vel.y * time);
     vec3 pw = pos + wind;
 
-    float macro = cloud_macro_2d(pw.xz);
-    float threshold = 1.0 - coverage * 0.82;
-    float island = smoothstep(threshold - 0.02, threshold + 0.12, macro);
-    if (island < 0.005) {
-        return 0.0;
-    }
-
-    // Her bulut kütlesine geniş Y irtifa farkı (260..545 m arası farklı katmanlar) ve kalınlık çeşitliliği!
-    float alt_rnd = noise2(pw.xz * 0.00085 + vec2(41.2, -19.7)) * 0.70
-                  + noise2(pw.xz * 0.00220 - vec2(15.3, 27.1)) * 0.30;
-    float thick_rnd = noise2(pw.xz * 0.00110 - vec2(12.5, 31.4));
     float span_y = max(max_y - min_y, 240.0);
-    float local_min_y = mix(min_y, min_y + span_y * 0.60, alt_rnd) * (1.0 - overcast * 0.08);
-    float storm_boost = mix(1.0, 1.24, overcast * smoothstep(0.45, 0.90, island));
-    float local_thick = mix(span_y * 0.22, span_y * 0.78, thick_rnd * (0.35 + 0.65 * island)) * storm_boost;
-    float local_max_y = min(local_min_y + local_thick, max_y);
+    float h_shell = clamp((pos.y - min_y) / span_y, 0.0, 1.0);
 
-    float h = (pos.y - local_min_y) / max(local_max_y - local_min_y, 1.0);
-    if (h <= 0.001 || h >= 0.999) {
+    float macro = cloud_macro_2d(pw.xz);
+    float eff_cov = clamp(coverage + overcast * 0.14, 0.05, 0.96);
+    float threshold = 1.0 - eff_cov * 0.80;
+    float island = smoothstep(threshold - 0.06, threshold + 0.16, macro);
+
+    // Alçak Alp zirvelerini (~180..240 m) yumuşakça saran puslu bulut denizi (stratus) katmanı
+    float sea_mask = 0.0;
+    if (h_shell < 0.44) {
+        float sea_n = noise2(pw.xz * 0.00062 + vec2(37.1, -24.8)) * 0.65
+                    + noise2(pw.xz * 0.00175 - vec2(14.2, 29.6)) * 0.35;
+        float sea_macro = mix(macro, sea_n, 0.45);
+        float sea_th = 1.0 - clamp(eff_cov * 0.92 + 0.08, 0.10, 0.96);
+        float sea_cov = smoothstep(sea_th - 0.10, sea_th + 0.18, sea_macro);
+        float sea_v = smoothstep(0.0, 0.14, h_shell) * (1.0 - smoothstep(0.18, 0.44, h_shell));
+        sea_mask = sea_cov * sea_v;
+    }
+
+    // Boşluk erken çıkışı: hiçbir 3B gürültü hesaplamadan atla!
+    if (island < 0.005 && sea_mask < 0.005) {
         return 0.0;
     }
 
-    // Düz tabanlı, yukarıda sıkı kubbeli karnabahar kümülüs + fırtına örsü
-    float top_h = mix(0.56, 1.0, island);
-    float bottom_flat = smoothstep(0.0, 0.12, h);
-    float dome_top = 1.0 - smoothstep(top_h * 0.48, top_h, h);
-    float anvil_band = smoothstep(0.64, 0.86, h) * (1.0 - smoothstep(0.90, 1.0, h));
-    float anvil_strength = (overcast * 0.42 + smoothstep(0.68, 0.95, island) * 0.18) * anvil_band;
-    float vertical_mask = clamp(bottom_flat * dome_top + anvil_strength, 0.0, 1.0);
-    if (vertical_mask < 0.005) {
-        return 0.0;
+    float cum_dens = 0.0;
+    if (island >= 0.005) {
+        // Her bulut kütlesine geniş Y irtifa farkı ve kalınlık çeşitliliği
+        float alt_rnd = noise2(pw.xz * 0.00085 + vec2(41.2, -19.7)) * 0.70
+                      + noise2(pw.xz * 0.00220 - vec2(15.3, 27.1)) * 0.30;
+        float thick_rnd = noise2(pw.xz * 0.00110 - vec2(12.5, 31.4));
+        float local_min_y = mix(min_y + span_y * 0.08, min_y + span_y * 0.48, alt_rnd) * (1.0 - overcast * 0.08);
+        float storm_boost = mix(1.0, 1.24, overcast * smoothstep(0.45, 0.90, island));
+        float local_thick = mix(span_y * 0.28, span_y * 0.84, thick_rnd * (0.35 + 0.65 * island)) * storm_boost;
+        float local_max_y = min(local_min_y + local_thick, max_y);
+
+        float h = (pos.y - local_min_y) / max(local_max_y - local_min_y, 1.0);
+        if (h > 0.001 && h < 0.999) {
+            // Puslu yumuşak taban + yukarıda sıkı kubbeli karnabahar kümülüs + fırtına örsü
+            float top_h = mix(0.60, 1.0, island);
+            float bottom_soft = smoothstep(0.0, 0.20, h);
+            float dome_top = 1.0 - smoothstep(top_h * 0.42, top_h, h);
+            float anvil_band = smoothstep(0.62, 0.86, h) * (1.0 - smoothstep(0.90, 1.0, h));
+            float anvil_strength = (overcast * 0.42 + smoothstep(0.68, 0.95, island) * 0.20) * anvil_band;
+            float vertical_mask = clamp(bottom_soft * dome_top + anvil_strength, 0.0, 1.0);
+            if (vertical_mask > 0.005) {
+                // Çok oktavlı kabartmalı pamuksu erozyon (220 m ana lob + 82 m kümeler + ULTRA 34 m kıvrımlar)
+                vec3 evo0 = vec3(0.0, time * 0.036, time * 0.015);
+                vec3 evo1 = vec3(-time * 0.024, time * 0.055, 0.0);
+                float p0 = noise3(pw * vec3(0.0042, 0.0058, 0.0042) + evo0);
+                float p1 = noise3(pw * vec3(0.0112, 0.0142, 0.0112) + vec3(11.7, -4.3, 8.2) + evo1);
+                float b0 = pow(clamp(1.0 - abs(p0 * 2.0 - 1.0), 0.0, 1.0), 0.78);
+                float b1 = 1.0 - abs(p1 * 2.0 - 1.0);
+                float b2 = 0.5;
+                if (fine_detail) {
+                    float p2 = noise3(pw * vec3(0.0255, 0.0305, 0.0255) + vec3(-6.1, 14.9, -3.4));
+                    b2 = 1.0 - abs(p2 * 2.0 - 1.0);
+                }
+                float billow_fbm = b0 * 0.58 + b1 * 0.28 + b2 * 0.14;
+                // Altta daha puslu yumuşak erozyon, üstte belirgin karnabahar tepeleri
+                float height_erode = mix(0.46, 0.34, smoothstep(0.12, 0.65, h));
+                float base_shape = vertical_mask * mix(island, max(island, 0.58), anvil_strength);
+                float eroded = base_shape - (1.0 - billow_fbm) * height_erode;
+                cum_dens = smoothstep(0.04, 0.52, eroded);
+            }
+        }
     }
 
-    // Çok ölçekli sıkı pamuksu kabartı (200 m lob + 75 m kümeler + ULTRA modda 30 m kenar kıvrımı)
-    vec3 evo0 = vec3(0.0, time * 0.042, time * 0.018);
-    vec3 evo1 = vec3(-time * 0.028, time * 0.065, 0.0);
-    float p0 = noise3(pw * vec3(0.0044, 0.0062, 0.0044) + evo0);
-    float p1 = noise3(pw * vec3(0.0115, 0.0150, 0.0115) + vec3(11.7, -4.3, 8.2) + evo1);
-    float b0 = pow(clamp(1.0 - abs(p0 * 2.0 - 1.0), 0.0, 1.0), 0.85);
-    float b1 = (1.0 - abs(p1 * 2.0 - 1.0)) * 0.34;
-    float b2 = 0.06;
-    if (fine_detail) {
-        float p2 = noise3(pw * vec3(0.0270, 0.0320, 0.0270) + vec3(-6.1, 14.9, -3.4));
-        b2 = (1.0 - abs(p2 * 2.0 - 1.0)) * 0.14;
+    float sea_dens = 0.0;
+    if (sea_mask >= 0.005) {
+        // Yatay esnetilmiş ipeksi bulut denizi dalgaları
+        vec3 sea_evo = vec3(time * 0.014, time * 0.020, -time * 0.012);
+        float s0 = noise3(pw * vec3(0.0034, 0.0095, 0.0034) + vec3(21.4, -7.2, 13.8) + sea_evo);
+        float sb0 = pow(clamp(1.0 - abs(s0 * 2.0 - 1.0), 0.0, 1.0), 0.85);
+        float sb1 = 0.5;
+        if (fine_detail) {
+            float s1 = noise3(pw * vec3(0.0098, 0.0220, 0.0098) + vec3(-9.3, 5.1, -17.6));
+            sb1 = 1.0 - abs(s1 * 2.0 - 1.0);
+        }
+        float sea_wisp = sb0 * 0.68 + sb1 * 0.32;
+        sea_dens = smoothstep(0.10, 0.62, sea_mask * (0.52 + 0.68 * sea_wisp)) * 0.62;
     }
 
-    float shape = vertical_mask * mix(island, max(island, 0.56), anvil_strength)
-        + (b0 - 0.48) * 0.26
-        + (b1 - 0.16)
-        + (b2 - 0.06);
-    // Temiz, tok ama dilimlenmeyen pamuklu siluet
-    return smoothstep(0.26, 0.48, shape);
+    // Kümülüs kuleleri bulut denizinin içinden doğal biçimde yükselir
+    return clamp(cum_dens + sea_dens * (1.0 - cum_dens * 0.72), 0.0, 1.0);
 }
 
-// Hızlı öz-gölge örneği (hafif 2-oktav 2B makro + isteğe bağlı 1x noise3)
+// Hızlı öz-gölge örneği (hafif 2-oktav 2B makro + bulut denizi + isteğe bağlı 1x noise3)
 float sample_cloud_occ(vec3 pos, float min_y, float max_y, float time, float coverage, float overcast, bool use_3d) {
     if (pos.y <= min_y || pos.y >= max_y) {
         return 0.0;
@@ -161,23 +194,28 @@ float sample_cloud_occ(vec3 pos, float min_y, float max_y, float time, float cov
     vec3 pw = pos + vec3(wind_vel.x * time, 0.0, wind_vel.y * time);
     float macro = noise2(pw.xz * 0.00195) * 0.65
                 + noise2(pw.xz * 0.00440 + vec2(17.3, -9.1)) * 0.35;
-    float threshold = 1.0 - coverage * 0.82;
-    float island = smoothstep(threshold - 0.03, threshold + 0.13, macro);
-    if (island < 0.005) {
-        return 0.0;
-    }
+    float eff_cov = clamp(coverage + overcast * 0.14, 0.05, 0.96);
+    float threshold = 1.0 - eff_cov * 0.80;
+    float island = smoothstep(threshold - 0.06, threshold + 0.16, macro);
     float span_y = max(max_y - min_y, 100.0);
     float h = clamp((pos.y - min_y) / span_y, 0.0, 1.0);
-    float v_mask = smoothstep(0.0, 0.14, h) * (1.0 - smoothstep(0.50, 1.0, h));
-    if (v_mask < 0.005) {
+    float sea_occ = (h < 0.44)
+        ? smoothstep(0.0, 0.14, h) * (1.0 - smoothstep(0.18, 0.44, h)) * smoothstep(threshold - 0.16, threshold + 0.14, macro) * 0.48
+        : 0.0;
+    if (island < 0.005 && sea_occ < 0.005) {
+        return 0.0;
+    }
+    float v_mask = smoothstep(0.0, 0.18, h) * (1.0 - smoothstep(0.46, 1.0, h));
+    float base = max(v_mask * island, sea_occ);
+    if (base < 0.005) {
         return 0.0;
     }
     if (!use_3d) {
-        return smoothstep(0.22, 0.55, v_mask * island);
+        return smoothstep(0.10, 0.56, base);
     }
-    float p0 = noise3(pw * vec3(0.0044, 0.0062, 0.0044) + vec3(0.0, time * 0.042, time * 0.018));
-    float b0 = pow(clamp(1.0 - abs(p0 * 2.0 - 1.0), 0.0, 1.0), 0.85);
-    return smoothstep(0.26, 0.48, v_mask * island + (b0 - 0.48) * 0.24);
+    float p0 = noise3(pw * vec3(0.0042, 0.0058, 0.0042) + vec3(0.0, time * 0.036, time * 0.015));
+    float b0 = pow(clamp(1.0 - abs(p0 * 2.0 - 1.0), 0.0, 1.0), 0.78);
+    return smoothstep(0.08, 0.52, base - (1.0 - b0) * 0.30);
 }
 
 // Orta İrtifa 3B Altokümülüs / Örs Katmanı (5,200..6,500 m — zamanla evrilen jet-stream üst tabakası)
@@ -245,11 +283,15 @@ float sample_csm_visibility(vec3 world_pos, float dist) {
     return mix(1.0, raw_vis, box_fade * dist_fade);
 }
 
-// Henyey-Greenstein ileri güneş saçılımı
+// Henyey-Greenstein ileri/geri güneş saçılımı (çift loblu çoklu-saçılım için)
 float hg_phase(float cos_theta, float g) {
     float g2 = g * g;
     float denom = max(1.0 + g2 - 2.0 * g * cos_theta, 0.001);
     return (1.0 - g2) / (4.0 * 3.14159265 * pow(denom, 1.5));
+}
+
+float dual_lobe_hg(float cos_theta, float g_fwd, float g_back, float back_weight) {
+    return mix(hg_phase(cos_theta, g_fwd), hg_phase(cos_theta, g_back), back_weight);
 }
 
 void main() {
@@ -301,28 +343,34 @@ void main() {
     float sunset_t = smoothstep(-0.14, 0.08, sun_dir.y) * (1.0 - smoothstep(0.14, 0.42, sun_dir.y));
 
     float cos_th = dot(rd, light_dir);
-    float cloud_phase = mix(hg_phase(cos_th, 0.72), hg_phase(cos_th, -0.22), 0.34);
+    // 3 oktavlı çoklu-saçılım faz fonksiyonları (çift loblu HG + izotropik iç parıltı)
+    float phase_ms0 = min(dual_lobe_hg(cos_th, 0.76, -0.24, 0.28), 1.45);
+    float phase_ms1 = dual_lobe_hg(cos_th, 0.42, -0.12, 0.34);
+    const float phase_ms2 = 0.079577;
+    float cloud_phase = phase_ms0;
+    float powder_angle = smoothstep(-0.35, 0.75, cos_th);
     float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
     float lightning = scene.wind_params.w;
 
-    // TerraForged tarzı parlak gümüş-beyaz güneş kenarlı, derin serin Alp mavi-gri gölgeli bulutlar
+    // Ultra bulut paleti: sıcak kremsi/şeftali güneşli sırtlar + yumuşak lavanta-mavi gölgeli vadiler
     vec3 sun_warm = mix(
-        vec3(0.032, 0.052, 0.115),
-        mix(vec3(1.36, 1.22, 1.06), vec3(1.32, 0.58, 0.24), sunset_t),
+        vec3(0.034, 0.056, 0.125),
+        mix(vec3(1.42, 1.28, 1.10), vec3(1.52, 0.72, 0.38), sunset_t),
         day_t
-    ) * (1.0 - overcast * 0.50);
+    ) * (1.0 - overcast * 0.48);
     vec3 sky_top = mix(
-        vec3(0.008, 0.014, 0.036),
-        mix(vec3(0.78, 0.88, 0.98), vec3(0.84, 0.54, 0.50), sunset_t),
+        vec3(0.010, 0.016, 0.042),
+        mix(vec3(0.76, 0.88, 1.02), vec3(0.92, 0.58, 0.56), sunset_t),
         day_t
     );
     vec3 shadow_cool = mix(
-        vec3(0.0025, 0.0045, 0.014),
-        mix(vec3(0.24, 0.34, 0.54), vec3(0.22, 0.17, 0.32), sunset_t),
+        vec3(0.004, 0.007, 0.020),
+        mix(vec3(0.28, 0.36, 0.58), vec3(0.28, 0.22, 0.44), sunset_t),
         day_t
     );
-    sky_top = mix(sky_top, shadow_cool * 0.80, overcast * 0.56);
-    shadow_cool *= (1.0 - overcast * 0.42);
+    vec3 ms_tint = mix(vec3(1.0), mix(vec3(1.04, 0.96, 0.90), vec3(1.18, 0.76, 0.58), sunset_t), 0.65);
+    sky_top = mix(sky_top, shadow_cool * 0.82, overcast * 0.54);
+    shadow_cool *= (1.0 - overcast * 0.38);
 
     // sky_hud.frag Rayleigh + Mie gökyüzü ile uyumlu ufuk harmanlaması (lineer HDR)
     float space_t = smoothstep(8000.0, 55000.0, cam_pos.y);
@@ -445,7 +493,7 @@ void main() {
         if (do_mid) {
             if (!hit_mid || mode <= 1) continue;
             float march_len = min(t1_mid - t0_mid, 6800.0);
-            int steps = (mode >= 3) ? 8 : 6;
+            int steps = (mode >= 2) ? 8 : 6;
             float base_dt = march_len / float(steps);
             for (int i = 0; i < steps; ++i) {
                 if (transmittance < 0.02) break;
@@ -464,13 +512,15 @@ void main() {
                     float occ_near = sample_mid_cloud_density(pos + light_dir * 45.0, MID_MIN_Y, MID_MAX_Y, time);
                     float occ_far = sample_mid_cloud_density(pos + light_dir * 165.0, MID_MIN_Y, MID_MAX_Y, time);
                     float sun_occ = occ_near * 0.85 + occ_far * 1.15;
-                    float sun_face = clamp((dens - occ_near) * 2.2 + 0.35, 0.0, 1.0);
-                    float beer = exp(-sun_occ * 1.95);
-                    float light_energy = max(beer * 1.15 * mix(0.60, 1.22, sun_face), 0.12);
+                    float sun_face = clamp((dens - occ_near) * 2.2 + 0.38, 0.0, 1.0);
+                    float beer0 = exp(-sun_occ * 1.85);
+                    float beer1 = exp(-sun_occ * 0.65);
+                    float light_energy = clamp(beer0 * 0.68 + beer1 * 0.32, 0.0, 1.0);
                     float h_frac = clamp((pos.y - MID_MIN_Y) / (MID_MAX_Y - MID_MIN_Y), 0.0, 1.0);
-                    vec3 direct = sun_warm * (0.75 + 1.50 * cloud_phase) * light_energy;
-                    vec3 amb = mix(shadow_cool * 0.36, sky_top * 0.96, clamp(light_energy * 1.1, 0.0, 1.0) * pow(h_frac, 0.62));
-                    vec3 scatter = (direct + amb) * 0.80;
+                    vec3 direct = sun_warm * (vec3(beer0 * (0.55 + 1.85 * phase_ms0) * mix(0.65, 1.24, sun_face))
+                                + ms_tint * (beer1 * (0.48 + 1.15 * phase_ms1) * 0.55));
+                    vec3 amb = mix(shadow_cool * 0.52, sky_top * 1.02, clamp(light_energy * 1.1, 0.0, 1.0) * pow(h_frac, 0.58));
+                    vec3 scatter = (direct + amb) * 0.78;
                     scatter += vec3(0.62, 0.78, 1.05) * lightning * (0.28 + 0.55 * (1.0 - h_frac));
                     float dist_fade = exp(-t * 0.00010);
                     scatter = mix(sky_hor_exact, scatter, dist_fade);
@@ -484,56 +534,86 @@ void main() {
             }
         } else {
             if (!hit_lo) continue;
-            float march_len = min(t1_lo - t0_lo, 2200.0);
-            int max_steps = (mode >= 3) ? 40 : ((mode == 2) ? 32 : 20);
-            int steps = max(16, int(ceil(float(max_steps) * clamp(march_len / 1350.0, 0.58, 1.0))));
+            float march_len = min(t1_lo - t0_lo, 2800.0);
+            int max_steps = (mode >= 2) ? 42 : 24;
+            int steps = max(18, int(ceil(float(max_steps) * clamp(march_len / 1450.0, 0.58, 1.0))));
             float base_dt = march_len / float(steps);
             bool fine_det = (mode >= 2);
+            float t_curr = t0_lo;
+            float t_limit = min(t_scene, t0_lo + march_len);
+            int empty_streak = 0;
             for (int i = 0; i < steps; ++i) {
-                if (transmittance < 0.02) break;
-                float t_start = t0_lo + float(i) * base_dt;
-                if (t_start >= t_scene) break;
-                float t_end = min(t_start + base_dt, t_scene);
-                float dt = max(t_end - t_start, 0.25);
-                float t = t_start + dither * dt;
+                if (transmittance < 0.02 || t_curr >= t_limit) break;
+                // Ucuz boşluk atlama (empty-space skipping): 2+ boş adımdan sonra 2x adım at
+                float stride = (empty_streak >= 2) ? 2.0 : 1.0;
+                float step_len = base_dt * stride;
+                float t_end = min(t_curr + step_len, t_limit);
+                float dt = max(t_end - t_curr, 0.25);
+                float t = t_curr + dither * dt;
 
                 vec3 pos_raw = cam_pos + rd * t;
                 vec2 rel_xz = pos_raw.xz - cam_pos.xz;
                 float sph_alt = length(vec3(rel_xz.x, PLANET_R + pos_raw.y, rel_xz.y)) - PLANET_R;
                 vec3 pos = vec3(pos_raw.x, sph_alt, pos_raw.z);
-                float dens = sample_cloud_density(pos, min_y, max_y, time, coverage, overcast, fine_det);
-                if (dens > 0.004) {
-                    float occ_near = sample_cloud_occ(pos + light_dir * 20.0, min_y, max_y, time, coverage, overcast, true);
-                    float occ_far = (transmittance > 0.14)
-                        ? sample_cloud_occ(pos + light_dir * 135.0, min_y, max_y, time, coverage, overcast, false)
-                        : occ_near;
-                    float sun_occ = occ_near * 1.15 + occ_far * 1.65;
-
-                    // Güneşe dönük lob yüzeyi (gradient) + Beer-Lambert + powder kenar parıltısı
-                    float sun_face = clamp((dens - occ_near) * 2.4 + 0.35, 0.0, 1.0);
-                    float beer = max(exp(-sun_occ * (2.25 + overcast * 0.55)), exp(-sun_occ * 0.52) * 0.16);
-                    float powder = 1.0 - 0.65 * exp(-dens * 4.2);
-                    float light_energy = max(beer * mix(0.45, 1.48, powder) * mix(0.55, 1.25, sun_face), 0.05);
-
-                    float h_frac = clamp((pos.y - min_y) / max(max_y - min_y, 1.0), 0.0, 1.0);
-                    vec3 direct = sun_warm * (0.88 + 2.35 * cloud_phase) * light_energy;
-                    vec3 anvil_base = mix(shadow_cool * 0.22, shadow_cool * 0.36, h_frac);
-                    vec3 sky_lit = mix(shadow_cool * 0.52, sky_top * 0.96, pow(h_frac, 0.72));
-                    float amb_lit = mix(0.28, 1.0, clamp(light_energy * 1.15, 0.0, 1.0));
-                    vec3 amb = mix(mix(shadow_cool * 0.28, anvil_base, overcast), sky_lit, amb_lit * pow(h_frac, 0.55));
-                    vec3 scatter = (direct + amb) * 0.82;
-                    scatter += vec3(0.62, 0.78, 1.05) * lightning * (0.28 + 0.55 * (1.0 - h_frac));
-
-                    float dist_fade = exp(-t * 0.00013);
-                    scatter = mix(sky_hor_exact, scatter, dist_fade);
-
-                    float near_fade = smoothstep(3.0, 16.0, t);
-                    float far_fade = (1.0 - smoothstep(13500.0, 22500.0, t)) * smoothstep(0.0, 0.035, max(rd.y, 0.0) + 0.014);
-                    float step_ext = min(dens * near_fade * far_fade * dt * 0.020, 0.72);
-                    float step_trans = exp(-step_ext);
-                    accum_light += transmittance * scatter * (1.0 - step_trans);
-                    transmittance *= step_trans;
+                float dens = sample_cloud_density(pos, min_y, max_y, time, coverage, overcast, fine_det && (stride < 1.5));
+                if (dens <= 0.004) {
+                    empty_streak++;
+                    t_curr += step_len;
+                    continue;
                 }
+                if (stride > 1.5) {
+                    // Kaba adımda buluta girildi: yarım adım geri sar ve ince 1x adımla pürüzsüz işle
+                    t_curr = max(t0_lo, t_curr - base_dt * 0.5);
+                    empty_streak = 0;
+                    continue;
+                }
+                empty_streak = 0;
+
+                float occ_near = sample_cloud_occ(pos + light_dir * 22.0, min_y, max_y, time, coverage, overcast, true);
+                float occ_far = (transmittance > 0.14)
+                    ? sample_cloud_occ(pos + light_dir * 140.0, min_y, max_y, time, coverage, overcast, false)
+                    : occ_near;
+                float sun_occ = occ_near * 1.10 + occ_far * 1.55;
+
+                // Güneşe dönük lob yüzeyi + 3-oktavlı çoklu-saçılım + Beer-Powder kenar parıltısı
+                float sun_face = clamp((dens - occ_near) * 2.5 + 0.38, 0.0, 1.0);
+                float ext_scale = 2.15 + overcast * 0.50;
+                float beer0 = exp(-sun_occ * ext_scale);
+                float beer1 = exp(-sun_occ * ext_scale * 0.42);
+                float beer2 = exp(-sun_occ * ext_scale * 0.16);
+                float powder_raw = 1.0 - 0.74 * exp(-dens * 4.8 - sun_occ * 1.15);
+                float powder = mix(mix(0.86, 1.18, sun_face), mix(0.55, 1.55, powder_raw), powder_angle);
+
+                float e0 = beer0 * (0.45 + 3.10 * phase_ms0) * powder * mix(0.62, 1.28, sun_face);
+                float e1 = beer1 * (0.55 + 1.85 * phase_ms1) * 0.62;
+                float e2 = beer2 * (0.65 + 1.20 * phase_ms2) * 0.34;
+                vec3 direct = sun_warm * (vec3(e0) + ms_tint * (e1 + e2));
+
+                float h_frac = clamp((pos.y - min_y) / max(max_y - min_y, 1.0), 0.0, 1.0);
+                float light_energy = clamp(beer0 * 0.65 + beer1 * 0.35, 0.0, 1.0);
+                vec3 valley_col = mix(shadow_cool * 0.48, shadow_cool * 0.72, smoothstep(0.0, 0.45, h_frac));
+                vec3 anvil_base = mix(shadow_cool * 0.28, shadow_cool * 0.44, h_frac);
+                vec3 sky_lit = mix(shadow_cool * 0.66, sky_top * 1.04, pow(h_frac, 0.62));
+                float amb_lit = mix(0.32, 1.0, light_energy);
+                vec3 amb = mix(mix(valley_col, anvil_base, overcast), sky_lit, amb_lit * pow(h_frac, 0.48));
+                // Gün doğumu/batımında bulut alt yüzeylerinde sıcak şeftali sekme parıltısı
+                amb += sun_warm * (0.065 * sunset_t * (1.0 - h_frac) * (0.4 + 0.6 * beer2));
+
+                vec3 scatter = (direct + amb) * 0.78;
+                scatter += vec3(0.62, 0.78, 1.05) * lightning * (0.28 + 0.55 * (1.0 - h_frac));
+
+                float dist_fade = exp(-t * 0.00012);
+                scatter = mix(sky_hor_exact, scatter, dist_fade);
+
+                float near_fade = smoothstep(3.0, 18.0, t);
+                // Dağ sırtlarına değen bulut denizinde keskin kesişim çizgisini önleyen yumuşak temas geçişi
+                float contact_fade = smoothstep(0.0, 24.0, t_scene - t);
+                float far_fade = (1.0 - smoothstep(13500.0, 22500.0, t)) * smoothstep(0.0, 0.035, max(rd.y, 0.0) + 0.014);
+                float step_ext = min(dens * near_fade * contact_fade * far_fade * dt * 0.020, 0.72);
+                float step_trans = exp(-step_ext);
+                accum_light += transmittance * scatter * (1.0 - step_trans);
+                transmittance *= step_trans;
+                t_curr += step_len;
             }
         }
     }

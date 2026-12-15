@@ -14,41 +14,72 @@ layout(push_constant) uniform PostPush {
 
 layout(location = 0) out vec4 out_color;
 
-vec3 aces_tonemap(vec3 x) {
-    const float a = 2.51;
-    const float b = 0.03;
-    const float c = 2.43;
-    const float d = 0.59;
-    const float e = 0.14;
-    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+// AgX filmik ton haritalama (Blender 4.x / Troy Sobotka uyumlu):
+// Sıcak güneş ve bulut parlamalarını kremamsı doğal beyaza yumuşakça yuvarlar,
+// doygun yeşil ve beyazları sertçe kesmeden (clipping) resimsel geçiş verir.
+// Çıktı doğrudan sRGB (ekran gama) uzayındadır.
+vec3 agx_default_contrast_approx(vec3 x) {
+    vec3 x2 = x * x;
+    vec3 x4 = x2 * x2;
+    return + 15.5     * x4 * x2
+           - 40.14    * x4 * x
+           + 31.96    * x4
+           - 6.868    * x2 * x
+           + 0.4298   * x2
+           + 0.1191   * x
+           - 0.00232;
+}
+
+vec3 agx_tonemap_srgb(vec3 hdr) {
+    const mat3 agx_mat = mat3(
+        0.842479062253094, 0.0423282422610123, 0.0423756549057051,
+        0.0784335999999992, 0.878468636469772, 0.0784336,
+        0.0792237451477643, 0.0791661274605434, 0.879142973793104
+    );
+    const mat3 agx_mat_inv = mat3(
+        1.19687900512017, -0.0528968517574562, -0.0529716355144438,
+        -0.0980208811401368, 1.15190312990417, -0.0980434501171241,
+        -0.0990297440797205, -0.0989611768448433, 1.15107367264116
+    );
+    const float min_ev = -12.47393;
+    const float max_ev = 4.026069;
+
+    // ACES'ten AgX'e geçişte orta ton parlaklığını dengeli tutan hafif pozlama uyumu
+    vec3 val = max(hdr, vec3(0.0)) * 1.22;
+    val = agx_mat * val;
+    val = clamp(log2(max(val, vec3(1e-10))), min_ev, max_ev);
+    val = (val - min_ev) / (max_ev - min_ev);
+    val = agx_default_contrast_approx(val);
+    val = agx_mat_inv * val;
+    return clamp(val, 0.0, 1.0);
 }
 
 float luma_srgb(vec3 c) {
     return dot(c, vec3(0.299, 0.587, 0.114));
 }
 
-// Stilize sinematik renk derecelendirme (perceptual/sRGB uzayında):
-// soğuk safir gölgeler + sıcak altın ışıklar + dengeli doygunluk + gece korumalı S-eğrisi
+// Yumuşak resimsel renk derecelendirme (perceptual/sRGB uzayında, AgX sonrası):
+// kaldırılmış doğal gölgeler + sıcak altın ışıklar + dengeli doygunluk + gece korumalı hafif S-eğrisi
 vec3 apply_stylized_grade(vec3 srgb) {
     float day_t = pc.sun_screen.w;
     float luma = dot(srgb, vec3(0.2126, 0.7152, 0.0722));
-    // Aşırı doygun ham RGB (neon yeşil/turuncu) uçlarını yumuşatan olgun Lay of the Land canlılığı
+    // Aşırı doygun ham RGB uçlarını yumuşatan doğal Lay of the Land canlılığı
     float max_c = max(srgb.r, max(srgb.g, srgb.b));
     float min_c = min(srgb.r, min(srgb.g, srgb.b));
     float sat = max_c - min_c;
-    float sat_scale = mix(1.02, 0.82, smoothstep(0.26, 0.72, sat));
+    float sat_scale = mix(1.04, 0.88, smoothstep(0.32, 0.76, sat));
     vec3 c = max(mix(vec3(luma), srgb, sat_scale), vec3(0.0));
 
-    // Gölge / parlak alan ayrımı (TerraForged split-toning): derin serin Alp mavisi gölgeler + sıcak altın güneş
-    float sh_w = (1.0 - smoothstep(0.04, 0.44, luma)) * day_t;
-    float hi_w = smoothstep(0.50, 0.95, luma) * day_t;
-    c *= mix(vec3(1.0), vec3(0.90, 0.96, 1.07), sh_w * 0.52);
-    c *= mix(vec3(1.0), vec3(1.08, 1.02, 0.91), hi_w * 0.46);
+    // Yumuşak sıcak-nötr gölge dengesi + altın güneş parlaklığı (gölgeleri sert maviye çekmez)
+    float sh_w = (1.0 - smoothstep(0.05, 0.42, luma)) * day_t;
+    float hi_w = smoothstep(0.52, 0.94, luma) * day_t;
+    c *= mix(vec3(1.0), vec3(0.99, 0.985, 1.01), sh_w * 0.25);
+    c *= mix(vec3(1.0), vec3(1.04, 1.01, 0.95), hi_w * 0.32);
 
-    // Hafif filmik S-eğrisi kontrastı (gece gölge ezilmesini önlemek için day_t ile sönümlenir)
+    // Çok hafif filmik S-eğrisi (kaldırılmış gölgeleri ezmeden derinlik korur)
     vec3 cc = clamp(c, 0.0, 1.0);
     vec3 s_curve = cc * cc * (3.0 - 2.0 * cc);
-    float s_amt = mix(0.04, 0.20, day_t);
+    float s_amt = mix(0.02, 0.09, day_t);
     return clamp(mix(cc, s_curve, s_amt), 0.0, 1.0);
 }
 
@@ -90,8 +121,7 @@ vec3 above_water_god_rays(vec2 uv) {
 
 vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
     vec3 hdr = max(texture(src_tex, uv).rgb, vec3(0.0)) * exposure + bloom_and_rays;
-    vec3 tm = aces_tonemap(hdr);
-    vec3 srgb = pow(max(tm, vec3(0.0)), vec3(1.0 / 2.2));
+    vec3 srgb = agx_tonemap_srgb(hdr);
     return apply_stylized_grade(srgb);
 }
 
@@ -194,8 +224,7 @@ vec3 sample_ldr_uw(vec2 uv, vec3 bloom_val, float exposure, vec3 uw_tint, vec3 u
         raw_hdr = vec3(mix(raw_hdr.r, r_ch, 0.55), raw_hdr.g, mix(raw_hdr.b, b_ch, 0.55));
     }
     vec3 hdr = (raw_hdr * exposure + bloom_val) * uw_tint + uw_add;
-    vec3 tm = aces_tonemap(hdr);
-    vec3 srgb = pow(max(tm, vec3(0.0)), vec3(1.0 / 2.2));
+    vec3 srgb = agx_tonemap_srgb(hdr);
     return apply_stylized_grade(srgb);
 }
 
@@ -258,15 +287,16 @@ void main() {
     }
 
     if (mode == 0) {
-        // 1/4 çözünürlüklü Bloom ön-filtreleme (4 bilinear örnek = 16 piksel kutu + yumuşak eşik)
+        // 1/4 çözünürlüklü yumuşak düşük-eşikli Bloom ön-filtreleme (4 bilinear örnek + geniş yumuşak diz):
+        // Çimen uçları, su parıltısı, ufuk ve bulutlarda kör edici neon lekeler olmadan rüya gibi ılık güneş halesi
         float exposure = pc.params.y;
-        float thresh = pc.params.w;
-        const float knee = 0.20;
+        float thresh = max(pc.params.w * 0.56, 0.42);
+        const float knee = 0.55;
 
-        vec3 c0 = min(max(texture(src_tex, v_uv + vec2(-1.0, -1.0) * ts).rgb, vec3(0.0)), vec3(14.0));
-        vec3 c1 = min(max(texture(src_tex, v_uv + vec2( 1.0, -1.0) * ts).rgb, vec3(0.0)), vec3(14.0));
-        vec3 c2 = min(max(texture(src_tex, v_uv + vec2(-1.0,  1.0) * ts).rgb, vec3(0.0)), vec3(14.0));
-        vec3 c3 = min(max(texture(src_tex, v_uv + vec2( 1.0,  1.0) * ts).rgb, vec3(0.0)), vec3(14.0));
+        vec3 c0 = min(max(texture(src_tex, v_uv + vec2(-1.0, -1.0) * ts).rgb, vec3(0.0)), vec3(10.0));
+        vec3 c1 = min(max(texture(src_tex, v_uv + vec2( 1.0, -1.0) * ts).rgb, vec3(0.0)), vec3(10.0));
+        vec3 c2 = min(max(texture(src_tex, v_uv + vec2(-1.0,  1.0) * ts).rgb, vec3(0.0)), vec3(10.0));
+        vec3 c3 = min(max(texture(src_tex, v_uv + vec2( 1.0,  1.0) * ts).rgb, vec3(0.0)), vec3(10.0));
 
         // Karis benzeri parlak nokta söndürme ağırlıkları (1 px ateşböceği/yıldız titremesini önler)
         float w0 = 1.0 / (1.0 + max(c0.r, max(c0.g, c0.b)));
@@ -280,23 +310,28 @@ void main() {
         float rq = clamp(br - (thresh - knee), 0.0, 2.0 * knee);
         rq = (rq * rq) / (4.0 * knee + 1e-5);
         float weight = max(rq, br - thresh) / max(br, 1e-5);
-        out_color = vec4(avg * clamp(weight, 0.0, 1.0), 1.0);
+        vec3 extracted = avg * clamp(weight, 0.0, 1.0);
+        // Aşırı parlak uçları yumuşakça sıkıştır (neon parlaması yerine ipeksi geniş hale)
+        extracted = extracted / (1.0 + extracted * 0.16);
+        out_color = vec4(extracted, 1.0);
         return;
     }
 
     if (mode == 1 || mode == 2) {
-        // Ayrılabilir 9-örnekli (5 bilinear) Gauss bulanıklaştırma
+        // Geniş ve ipeksi ayrılabilir 13-örnekli (7 bilinear) Gauss bulanıklaştırma
         vec2 dir = (mode == 1) ? vec2(ts.x, 0.0) : vec2(0.0, ts.y);
-        vec3 sum = texture(src_tex, v_uv).rgb * 0.22702703;
-        sum += texture(src_tex, v_uv + dir * 1.38461538).rgb * 0.31621622;
-        sum += texture(src_tex, v_uv - dir * 1.38461538).rgb * 0.31621622;
-        sum += texture(src_tex, v_uv + dir * 3.23076923).rgb * 0.07027027;
-        sum += texture(src_tex, v_uv - dir * 3.23076923).rgb * 0.07027027;
+        vec3 sum = texture(src_tex, v_uv).rgb * 0.180;
+        sum += texture(src_tex, v_uv + dir * 1.42).rgb * 0.215;
+        sum += texture(src_tex, v_uv - dir * 1.42).rgb * 0.215;
+        sum += texture(src_tex, v_uv + dir * 3.36).rgb * 0.130;
+        sum += texture(src_tex, v_uv - dir * 3.36).rgb * 0.130;
+        sum += texture(src_tex, v_uv + dir * 5.45).rgb * 0.065;
+        sum += texture(src_tex, v_uv - dir * 5.45).rgb * 0.065;
         out_color = vec4(sum, 1.0);
         return;
     }
 
-    // Mod 3: Lineer HDR + Bloom -> Auto-Exposure -> ACES Filmic + Gamma 2.2 -> FXAA (+ Su Altı Efektleri)
+    // Mod 3: Lineer HDR + Yumuşak Sıcak Bloom -> AgX Filmic (sRGB) -> FXAA (+ Su Altı Efektleri)
     float exposure = pc.params.y;
     float bloom_str = pc.params.z;
     float uw_sub = pc.underwater.w;
@@ -304,8 +339,9 @@ void main() {
     float uw_time = pc.underwater.z;
 
     vec2 base_uv = (uw_sub > 0.001) ? uw_refract_uv(v_uv, uw_depth, uw_time, uw_sub) : v_uv;
+    vec3 bloom_warm_tint = mix(vec3(1.0), vec3(1.05, 0.98, 0.88), pc.sun_screen.w * (1.0 - uw_sub) * 0.45);
     vec3 bloom_val = (bloom_str > 0.0001)
-        ? max(texture(aux_tex, base_uv).rgb, vec3(0.0)) * bloom_str
+        ? max(texture(aux_tex, base_uv).rgb, vec3(0.0)) * bloom_warm_tint * (bloom_str * 0.85)
         : vec3(0.0);
     vec3 god_rays = (uw_sub > 0.001) ? vec3(0.0) : above_water_god_rays(base_uv);
     vec3 bloom_and_rays = bloom_val + god_rays;

@@ -278,14 +278,33 @@ pub fn generate_landscape_chunk_ex(
                 let volcanic_fissure = ((wx * 0.11 + (wz * 0.07).sin() * 2.4).sin()
                     + (wz * 0.13 - (wx * 0.05).cos() * 2.2).cos())
                     * 0.5;
-                let (island_slope_thresh, island_grass_max_h, island_snow_h) = if is_island_mode {
+                let (
+                    island_slope_thresh,
+                    island_grass_max_h,
+                    island_snow_h,
+                    island_snow_macro_n,
+                    island_snow_ledge_n,
+                    island_rock_var_n,
+                ) = if is_island_mode {
+                    let snow_macro_n = organic_edge_noise(wx, wz, seed ^ 0x5A0A);
+                    let (snow_ledge_n, rock_var_n) = if surf_h > 112.0 {
+                        (
+                            organic_edge_noise(wx * 2.1 + 31.4, wz * 2.1 - 19.7, seed ^ 0x5A0B),
+                            organic_edge_noise(wx * 1.4 - 11.2, wz * 1.4 + 23.8, seed ^ 0x5A0C),
+                        )
+                    } else {
+                        (0.0, 0.0)
+                    };
                     (
                         0.72 + organic_edge_noise(wx, wz, seed ^ 0x510E) * 0.15,
                         134.0 + organic_edge_noise(wx, wz, seed ^ 0x510F) * 11.0,
-                        138.0 + organic_edge_noise(wx, wz, seed ^ 0x5A0A) * 10.0 + slope * 14.0,
+                        136.0 + snow_macro_n * 14.0 + slope * 12.0,
+                        snow_macro_n,
+                        snow_ledge_n,
+                        rock_var_n,
                     )
                 } else {
-                    (1.48, 440.0, 440.0)
+                    (1.48, 440.0, 440.0, 0.0, 0.0, 0.0)
                 };
                 // Yüzey modunda eğimsiz sütunlarda ve kıyı/su kenarlarında 3B mağara oyuğunu tamamen atla
                 let col_caves_possible = caves_enabled
@@ -435,10 +454,41 @@ pub fn generate_landscape_chunk_ex(
                         {
                             if is_island_mode {
                                 // Doğal Alp dağı katmanlaşması (0 kare sınır, 0 zebra şeridi):
-                                // Yüksek + az eğimli sırtlarda organik kar, dik yamaçlarda temiz Alp graniti, çok dik uçurumda koyu bazalt.
-                                if surf_h > island_snow_h && slope < 1.05 && depth < 1.8 {
+                                // - Yüksek, az eğimli sırt/çanaklarda kar örtüsü
+                                // - Dik ve sarp kaya yüzeylerinde raflara/çatlaklara tutunan organik serpme kar tozu
+                                // - Çok dik/kırık uçurumlarda koyu Alp bazaltı ve açık granit kontrastı
+                                let alt_t = ((surf_h - 128.0) / 85.0).clamp(0.0, 1.0);
+                                let blanket_slope_max = 0.88
+                                    + alt_t * 0.28
+                                    + island_snow_macro_n * 0.14
+                                    + island_snow_ledge_n * 0.12;
+                                let dust_slope_max =
+                                    1.15 + alt_t * 0.58 + island_snow_ledge_n * 0.22;
+                                let is_snow_blanket =
+                                    surf_h > island_snow_h && slope < blanket_slope_max && depth < 1.8;
+                                let is_snow_dusted = !is_snow_blanket
+                                    && surf_h > island_snow_h + 6.0
+                                    && slope < dust_slope_max
+                                    && depth < 1.15
+                                    && {
+                                        let ledge_band = (wy * 0.22
+                                            + island_snow_macro_n * 3.2
+                                            + island_snow_ledge_n * 2.4)
+                                            .sin();
+                                        let dust_score = island_snow_ledge_n * 0.65
+                                            + ledge_band * 0.35
+                                            + alt_t * 0.30
+                                            - (slope - 0.85).max(0.0) * 0.45;
+                                        dust_score > 0.28
+                                    };
+                                if is_snow_blanket || is_snow_dusted {
                                     material::SNOW
-                                } else if wy < 46.0 || slope > 1.55 {
+                                } else if wy < 46.0
+                                    || slope > 1.48 - island_rock_var_n * 0.24
+                                    || (surf_h > 155.0
+                                        && slope > 1.05
+                                        && island_rock_var_n > 0.42)
+                                {
                                     material::BASALT
                                 } else {
                                     material::STONE

@@ -17,21 +17,23 @@ pub(super) fn append_plants_and_trees(
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let col_root = [0.15, 0.23, 0.09];
-        let col_mid = [0.22, 0.34, 0.13];
-        let col_tip = [0.31, 0.44, 0.17];
-        let col_sun = [0.40, 0.50, 0.20];
+        let col_root = [0.18, 0.21, 0.12];
+        let col_mid = [0.26, 0.30, 0.17];
+        let col_tip = [0.38, 0.40, 0.23];
+        let col_dry_beige = [0.64, 0.56, 0.38]; // Güneş görmüş sıcak kuru ot / bej uç
+        let col_dry_amber = [0.60, 0.47, 0.29]; // Sıcak kehribar-tarçın kuru uç
 
         let mut st = 0x5EED_6AA5_0001u64;
         let mut next_u = || -> u64 {
             st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             st >> 32
         };
-        for _ in 0..26 {
+        for blade_i in 0..26 {
             let x0 = (next_u() % 25) as i32 - 12;
             let z0 = (next_u() % 25) as i32 - 12;
             let h_vox = 7 + (next_u() % 6) as i32; // 7..12 küp = 44..75 cm dik uzun ot!
             let lean_dir = (next_u() % 4) as i32;
+            let dry_kind = blade_i % 5;
             let (dx, dz) = match lean_dir {
                 0 => (1, 0),
                 1 => (-1, 0),
@@ -42,22 +44,30 @@ pub(super) fn append_plants_and_trees(
             let mut cz = z0;
             for iy in 0..h_vox {
                 let t = (iy as f32 + 0.5) / h_vox as f32;
-                let col = if iy < 2 {
-                    col_root
+                let (col, tint_mask) = if iy < 2 {
+                    (col_root, 1.0)
                 } else if iy + 2 < h_vox {
-                    col_mid
-                } else if h_vox >= 10 && iy + 1 == h_vox {
-                    col_sun
+                    (col_mid, 1.0)
+                } else if iy + 1 == h_vox {
+                    if dry_kind == 0 || dry_kind == 2 {
+                        (col_dry_beige, 0.15)
+                    } else if dry_kind == 1 || (h_vox >= 10 && dry_kind == 3) {
+                        (col_dry_amber, 0.15)
+                    } else {
+                        (col_tip, 0.75)
+                    }
+                } else if h_vox >= 10 && dry_kind == 0 {
+                    (col_dry_beige, 0.25)
                 } else {
-                    col_tip
+                    (col_tip, 0.85)
                 };
                 let w = (t * t).clamp(0.0, 1.0);
-                g.set(cx, iy, cz, col, 1.0, w);
+                g.set(cx, iy, cz, col, tint_mask, w);
                 // Sadece tepeden 2 küp aşağıda 1 küp zarif eğim (dik silüet korunur, 0 kopuk küp)
                 if h_vox >= 9 && iy == h_vox - 2 {
                     cx += dx;
                     cz += dz;
-                    g.set(cx, iy, cz, col, 1.0, w);
+                    g.set(cx, iy, cz, col, tint_mask, w);
                 }
             }
         }
@@ -72,10 +82,11 @@ pub(super) fn append_plants_and_trees(
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let leaf_lo = [0.17, 0.28, 0.11];
-        let leaf_hi = [0.25, 0.38, 0.15];
-        let petal_col = [0.96, 0.96, 0.94];
-        let center_col = [0.96, 0.80, 0.22];
+        let leaf_lo = [0.19, 0.24, 0.13];
+        let leaf_hi = [0.29, 0.33, 0.19];
+        let leaf_dry = [0.56, 0.48, 0.32];
+        let petal_col = [0.94, 0.92, 0.86];
+        let center_col = [0.88, 0.72, 0.28];
 
         // Çevrede kısa 6.25 cm çimen yaprakları (çiçekler çıplak sap gibi durmaz!)
         for &(gx, gz, gh) in &[
@@ -83,7 +94,14 @@ pub(super) fn append_plants_and_trees(
             (-6, 3, 3), (-1, 5, 2), (5, 5, 3), (2, -1, 2),
         ] {
             for iy in 0..gh {
-                g.set(gx, iy, gz, if iy == 0 { leaf_lo } else { leaf_hi }, 1.0, (iy as f32 / gh as f32) * 0.55);
+                let (col, tint_mask) = if iy == 0 {
+                    (leaf_lo, 1.0)
+                } else if iy + 1 == gh && gh >= 3 && (gx + gz) % 2 == 0 {
+                    (leaf_dry, 0.20)
+                } else {
+                    (leaf_hi, 1.0)
+                };
+                g.set(gx, iy, gz, col, tint_mask, (iy as f32 / gh as f32) * 0.55);
             }
         }
 
@@ -115,9 +133,10 @@ pub(super) fn append_plants_and_trees(
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let fern_core = [0.13, 0.22, 0.09];
-        let fern_mid = [0.20, 0.33, 0.13];
-        let fern_tip = [0.29, 0.43, 0.17];
+        let fern_core = [0.16, 0.20, 0.12];
+        let fern_mid = [0.24, 0.29, 0.16];
+        let fern_tip = [0.35, 0.38, 0.22];
+        let fern_dry = [0.54, 0.42, 0.27]; // Sıcak tarçın-kum rengi kurumuş eğrelti ucu
 
         // İnce merkez kök (1x2x1 — kaba blok topağı yok!)
         g.set(0, 0, 0, fern_core, 1.0, 0.0);
@@ -132,7 +151,7 @@ pub(super) fn append_plants_and_trees(
             (4.22, 7, 3.5),
             (5.26, 6, 3.1),
         ];
-        for &(ang, segs, max_h_v) in fronds {
+        for (frond_i, &(ang, segs, max_h_v)) in fronds.iter().enumerate() {
             let ca = ang.cos();
             let sa = ang.sin();
             let px = -sa;
@@ -145,27 +164,29 @@ pub(super) fn append_plants_and_trees(
                 let ix = (ca * r).round() as i32;
                 let iy = (arch * max_h_v).round() as i32;
                 let iz = (sa * r).round() as i32;
-                let col = if s < 2 {
-                    fern_core
+                let (col, tint_mask) = if s < 2 {
+                    (fern_core, 1.0)
                 } else if s + 2 < segs {
-                    fern_mid
+                    (fern_mid, 1.0)
+                } else if s + 1 == segs && frond_i % 2 == 0 {
+                    (fern_dry, 0.20)
                 } else {
-                    fern_tip
+                    (fern_tip, 0.85)
                 };
                 // Önceki küple kopukluk olmasın diye ara bağlantı küpü
                 if let Some((bx, by, bz)) = prev {
                     if (ix - bx).abs() + (iy - by).abs() + (iz - bz).abs() > 1 {
-                        g.set(ix, by, iz, col, 1.0, t * 0.75);
+                        g.set(ix, by, iz, col, tint_mask, t * 0.75);
                     }
                 }
-                g.set(ix, iy, iz, col, 1.0, t * 0.80);
+                g.set(ix, iy, iz, col, tint_mask, t * 0.80);
                 prev = Some((ix, iy, iz));
                 // Orta segmentlerde ince yan yaprakçıklar
                 if s >= 2 && s + 1 < segs {
                     for &side in &[-1.0f32, 1.0f32] {
                         let wx = (ca * r + px * side * 1.1).round() as i32;
                         let wz = (sa * r + pz * side * 1.1).round() as i32;
-                        g.set(wx, iy, wz, fern_tip, 1.0, t * 0.84);
+                        g.set(wx, iy, wz, fern_tip, 0.85, t * 0.84);
                     }
                 }
             }
@@ -181,10 +202,11 @@ pub(super) fn append_plants_and_trees(
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let col_root = [0.16, 0.24, 0.09];
-        let col_mid = [0.24, 0.36, 0.14];
-        let col_tip = [0.35, 0.46, 0.18];
-        let col_wheat = [0.74, 0.64, 0.32]; // Sıcak altın-buğday çayır başağı
+        let col_root = [0.18, 0.22, 0.12];
+        let col_mid = [0.27, 0.31, 0.18];
+        let col_tip = [0.42, 0.43, 0.25];
+        let col_wheat = [0.72, 0.63, 0.42]; // Sıcak kuru bej-buğday çayır başağı
+        let col_cinnamon = [0.58, 0.43, 0.27]; // Yumuşak tarçın-kehribar kuru uç
 
         let mut st = 0x5EED_6AA5_0002u64;
         let mut next_u = || -> u64 {
@@ -209,13 +231,15 @@ pub(super) fn append_plants_and_trees(
                 let t = (iy as f32 + 0.5) / h_vox as f32;
                 let is_head = has_seed_head && iy >= h_vox - 2;
                 let (col, tint_mask) = if is_head {
-                    (col_wheat, 0.0)
+                    (if i % 2 == 0 { col_wheat } else { col_cinnamon }, 0.0)
                 } else if iy < 2 {
                     (col_root, 1.0)
                 } else if iy + 3 < h_vox {
                     (col_mid, 1.0)
+                } else if iy + 1 == h_vox && i % 2 == 1 {
+                    (if i % 4 == 1 { col_wheat } else { col_cinnamon }, 0.18)
                 } else {
-                    (col_tip, 1.0)
+                    (col_tip, 0.85)
                 };
                 let w = (t * t).clamp(0.0, 1.0);
                 g.set(cx, iy, cz, col, tint_mask, w);
@@ -237,9 +261,10 @@ pub(super) fn append_plants_and_trees(
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let stalk_lo = [0.16, 0.26, 0.10];
-        let stalk_hi = [0.24, 0.36, 0.14];
-        let head_c = [0.36, 0.21, 0.11];
+        let stalk_lo = [0.18, 0.24, 0.13];
+        let stalk_hi = [0.28, 0.33, 0.19];
+        let stalk_dry = [0.58, 0.50, 0.34];
+        let head_c = [0.38, 0.25, 0.16];
 
         for &(ang, h_v) in &[(0.4f32, 10i32), (1.7, 8), (3.0, 11), (4.2, 9), (5.5, 8)] {
             let ca = ang.cos();
@@ -247,12 +272,19 @@ pub(super) fn append_plants_and_trees(
             for iy in 0..h_v {
                 let t = iy as f32 / h_v as f32;
                 let r = 0.8 + t * t * 3.0;
+                let (col, tint_mask) = if iy < 3 {
+                    (stalk_lo, 1.0)
+                } else if iy + 2 >= h_v {
+                    (stalk_dry, 0.20)
+                } else {
+                    (stalk_hi, 1.0)
+                };
                 g.set(
                     (ca * r).round() as i32,
                     iy,
                     (sa * r).round() as i32,
-                    if iy < 3 { stalk_lo } else { stalk_hi },
-                    1.0,
+                    col,
+                    tint_mask,
                     t * t * 0.95,
                 );
             }
@@ -311,9 +343,11 @@ pub(super) fn append_plants_and_trees(
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let col_root = [0.13, 0.21, 0.09];
-        let col_mid = [0.21, 0.33, 0.13];
-        let col_tip = [0.30, 0.43, 0.17];
+        let col_root = [0.17, 0.20, 0.12];
+        let col_mid = [0.26, 0.30, 0.17];
+        let col_tip = [0.38, 0.40, 0.23];
+        let col_dry_beige = [0.63, 0.54, 0.37];
+        let col_dry_cinnamon = [0.56, 0.42, 0.27];
 
         let mut st = 0x5EED_6AA5_0003u64;
         let mut next_u = || -> u64 {
@@ -322,33 +356,40 @@ pub(super) fn append_plants_and_trees(
         };
         // 4 doğal alt demet merkezi: her demetten 6 dik sap fışkırır (toplam 24 sap)
         let clumps: &[(i32, i32)] = &[(-7, -6), (7, -5), (-5, 7), (6, 6)];
-        for &(bx, bz) in clumps {
-            for _ in 0..6 {
+        for (clump_i, &(bx, bz)) in clumps.iter().enumerate() {
+            for blade_j in 0..6 {
                 let ox = (next_u() % 5) as i32 - 2;
                 let oz = (next_u() % 5) as i32 - 2;
                 let h_vox = 6 + (next_u() % 6) as i32; // 6..11 küp = 38..69 cm
                 let dx = ox.signum();
                 let dz = oz.signum();
+                let dry_kind = (clump_i * 6 + blade_j) % 4;
                 let mut cx = bx + ox;
                 let mut cz = bz + oz;
                 for iy in 0..h_vox {
                     let t = (iy as f32 + 0.5) / h_vox as f32;
-                    let col = if iy < 2 {
-                        col_root
+                    let (col, tint_mask) = if iy < 2 {
+                        (col_root, 1.0)
                     } else if iy + 2 < h_vox {
-                        col_mid
+                        (col_mid, 1.0)
+                    } else if iy + 1 == h_vox && dry_kind == 0 {
+                        (col_dry_beige, 0.15)
+                    } else if iy + 1 == h_vox && dry_kind == 2 {
+                        (col_dry_cinnamon, 0.15)
+                    } else if iy + 2 == h_vox && h_vox >= 9 && dry_kind == 0 {
+                        (col_dry_beige, 0.25)
                     } else {
-                        col_tip
+                        (col_tip, 0.85)
                     };
                     let w = (t * t).clamp(0.0, 1.0);
-                    g.set(cx, iy, cz, col, 1.0, w);
+                    g.set(cx, iy, cz, col, tint_mask, w);
                     if h_vox >= 8 && iy == h_vox - 2 && (dx != 0 || dz != 0) {
                         if dx != 0 {
                             cx += dx;
                         } else {
                             cz += dz;
                         }
-                        g.set(cx, iy, cz, col, 1.0, w);
+                        g.set(cx, iy, cz, col, tint_mask, w);
                     }
                 }
             }
@@ -410,8 +451,8 @@ pub(super) fn append_plants_and_trees(
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        let col_lo = [0.16, 0.48, 0.24];
-        let col_hi = [0.24, 0.66, 0.34];
+        let col_lo = [0.18, 0.38, 0.24];
+        let col_hi = [0.26, 0.50, 0.32];
         add_voxel_box(verts, idxs, base_v, 0.0, 0.0, 0.048, 0.048, 0.0, 0.36, 0.0, 0.22, 0.55, 0.72, col_lo, 2.0);
         add_voxel_box(verts, idxs, base_v, 0.03, 0.02, 0.056, 0.036, 0.34, 0.74, 0.22, 0.52, 0.72, 0.86, col_hi, 2.0);
         add_voxel_box(verts, idxs, base_v, -0.03, -0.02, 0.054, 0.034, 0.72, 1.14, 0.52, 0.86, 0.84, 0.96, col_hi, 2.0);

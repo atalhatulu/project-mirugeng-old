@@ -168,8 +168,7 @@ use super::*;
             }
         }
         let (player_pos, cx, cy, cz) = found.expect("En az bir sirt-gizli konum bulunmali");
-        let empty_loaded = HashSet::new();
-        let empty_bounds = HashMap::new();
+        let empty_covered = HashSet::new();
         let lod0_bounds = [0.0; 6];
         let occluded_job = make_stream_job(
             seed,
@@ -180,8 +179,7 @@ use super::*;
             Vec3::Z,
             None,
             lod0_bounds,
-            &empty_loaded,
-            &empty_bounds,
+            &empty_covered,
         );
         // Same distance, but raised high above the ridge (sky-visible)
         let visible_job = make_stream_job(
@@ -193,8 +191,7 @@ use super::*;
             Vec3::Z,
             None,
             lod0_bounds,
-            &empty_loaded,
-            &empty_bounds,
+            &empty_covered,
         );
         assert!(
             occluded_job.tier >= 40 && occluded_job.tier < 50,
@@ -408,8 +405,7 @@ use super::*;
             Vec3::NEG_Z,
             None,
             [-4.0, 4.0, -4.0, 4.0, 0.0, 8.0],
-            &streamer.loaded,
-            &streamer.col_bounds,
+            &streamer.true_covered_parents,
         );
         let behind_cave = make_stream_job(
             seed,
@@ -420,8 +416,7 @@ use super::*;
             Vec3::NEG_Z,
             None,
             [-4.0, 4.0, -4.0, 4.0, 0.0, 8.0],
-            &streamer.loaded,
-            &streamer.col_bounds,
+            &streamer.true_covered_parents,
         );
         let far_surface = make_stream_job(
             seed,
@@ -432,8 +427,7 @@ use super::*;
             Vec3::NEG_Z,
             None,
             [-4.0, 4.0, -4.0, 4.0, 0.0, 8.0],
-            &streamer.loaded,
-            &streamer.col_bounds,
+            &streamer.true_covered_parents,
         );
         assert!(
             fwd_cave > behind_cave,

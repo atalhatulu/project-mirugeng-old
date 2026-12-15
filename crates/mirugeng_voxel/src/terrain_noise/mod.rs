@@ -972,7 +972,7 @@ fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
         land_h += cliff_strength * coast_rim * (12.0 + crag_cl * 11.0);
     }
 
-    // 3. Tek parça, kesintisiz Alp zirve sırtları (TerraForged tarzı alan-bükümlü Ridged Multifractal — 0 yumurta kartonu!)
+    // 3. Keskin, kayalık ve erozyonlu Alp zirve sırtları (çok ölçekli alan-bükümlü Ridged Multifractal + buzul olukları + kaya basamakları)
     let m_warp_x = (fbm2(wx * 0.0024, wz * 0.0024, seed ^ 0xD461, 2) - 0.5) * 145.0;
     let m_warp_z = (fbm2(wx * 0.0024 + 9.3, wz * 0.0024 - 4.7, seed ^ 0xD462, 2) - 0.5) * 145.0;
     let mx = lx + m_warp_x;
@@ -988,20 +988,56 @@ fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
         * smoothstep_f32(0.06, 0.36, signed_land);
 
     if mtn_env > 0.002 {
-        // Geniş 400 m ana Alp sırt hatları + 170 m yan buzul vadileri/olukları (hücresel tümsek yok!)
-        let rw_x = wx + m_warp_x * 0.45;
-        let rw_z = wz + m_warp_z * 0.45;
-        let ridge_macro = ridged_fbm2(rw_x * 0.0024 + 2.3, rw_z * 0.0024 - 4.1, seed ^ 0xA1D9, 4);
-        let ridge_spur = ridged_fbm2(rw_x * 0.0058 - 6.1, rw_z * 0.0058 + 1.9, seed ^ 0xA1DA, 3);
-        let rock_chisel = (fbm2(wx * 0.020 + 1.7, wz * 0.020 - 3.3, seed ^ 0xA1DB, 2) - 0.5) * 4.5;
+        // İkinci aşama yüksek frekanslı alan bükümü: sırtların ızgara hizalı değil organik kırık hatlar çizmesini sağlar
+        let crag_wx = (fbm2(wx * 0.0095 + 4.3, wz * 0.0095 - 7.1, seed ^ 0xA1DC, 2) - 0.5) * 44.0;
+        let crag_wz = (fbm2(wx * 0.0095 - 8.2, wz * 0.0095 + 3.6, seed ^ 0xA1DD, 2) - 0.5) * 44.0;
+        let rw_x = wx + m_warp_x * 0.55 + crag_wx;
+        let rw_z = wz + m_warp_z * 0.55 + crag_wz;
+        // Yan payandalar ve buzul olukları için döndürülmüş koordinat ekseni (doğal çapraz dallanma)
+        let rot_x = rw_x * 0.80 - rw_z * 0.60;
+        let rot_z = rw_x * 0.60 + rw_z * 0.80;
 
-        // Piramidal Alp yükselişi: tabandan yumuşak başlar, yukarıda keskin sırt ve zirveye uzanır
-        let peak_curve = mtn_env.powf(1.38);
-        let spine = 0.42 + 0.58 * ridge_macro;
-        let spurs = ridge_spur.powf(1.25) * 26.0 * mtn_env;
-        let mtn_lift = (peak_curve * spine * 138.0 + spurs + rock_chisel * peak_curve)
-            .max(0.0)
-            * cfg.mountain_scale();
+        // 1) Ana bıçak sırtı Alp arête hatları (5 oktav keskin sırt)
+        let ridge_macro = ridged_fbm2(rw_x * 0.0030 + 2.3, rw_z * 0.0030 - 4.1, seed ^ 0xA1D9, 5);
+        let spine_sharp = ridge_macro.powf(1.45);
+        // 2) Çapraz kaya payandaları / çıkıntılı yan sırtlar (buttresses)
+        let ridge_spur = ridged_fbm2(rot_x * 0.0068 - 6.1, rot_z * 0.0068 + 1.9, seed ^ 0xA1DA, 4);
+        let buttress = ridge_spur.powf(1.55);
+        // 3) Üst zirve dişleri ve sarp kaya kuleleri (spires & crags)
+        let ridge_crag = ridged_fbm2(
+            (wx + crag_wx * 0.5) * 0.0155 + 3.7,
+            (wz + crag_wz * 0.5) * 0.0155 - 5.2,
+            seed ^ 0xA1DE,
+            3,
+        );
+        // 4) Aşınmış yamaç olukları / çığ kulvarları (couloirs & gullies)
+        let gully_n = ridged_fbm2(rot_x * 0.0115 + 11.2, rot_z * 0.0115 - 8.4, seed ^ 0xA1DF, 3);
+        let gully_cut = smoothstep_f32(0.46, 0.08, gully_n).powf(1.5);
+        let rock_chisel = (fbm2(wx * 0.028 + 1.7, wz * 0.028 - 3.3, seed ^ 0xA1DB, 2) - 0.5) * 7.5;
+
+        // Zarf profili: eteklerde çayırdan yumuşak yükselir, yukarıda keskin sırtlara ve sarp sivri zirvelere dönüşür
+        let peak_curve = mtn_env.powf(1.28);
+        let high_env = smoothstep_f32(0.20, 0.92, mtn_env);
+        let spire_env = smoothstep_f32(0.48, 1.12, mtn_env);
+        let flank_mask =
+            smoothstep_f32(0.14, 0.45, mtn_env) * (1.0 - smoothstep_f32(0.85, 1.18, mtn_env) * 0.55);
+
+        let spine = 0.24 + 0.76 * spine_sharp;
+        let main_mass = peak_curve * spine * 148.0;
+        let spurs = buttress * 36.0 * mtn_env.powf(0.95);
+        let crag_spires = ridge_crag.powf(1.6) * (16.0 * high_env + 24.0 * spire_env);
+        let gully_carve = gully_cut * 22.0 * flank_mask;
+        let raw_lift = (main_mass + spurs + crag_spires - gully_carve).max(0.0);
+
+        // Eğimli, kırık jeolojik kaya rafları (karın tutunabileceği doğal Alp çıkıntıları, yatay halka yok)
+        let ledge_warp = (fbm2(wx * 0.014 - 2.1, wz * 0.014 + 6.4, seed ^ 0xA1E0, 2) - 0.5) * 9.0;
+        let ledge_base = (raw_lift + ledge_warp).max(0.0);
+        let terraced_lift = smooth_terrace(ledge_base / 180.0, 11.0, 0.22) * 180.0;
+        let ledge_mask = smoothstep_f32(0.24, 0.72, mtn_env) * (0.28 + 0.34 * ridge_crag);
+        let sculpted_lift = raw_lift + (terraced_lift - ledge_base) * ledge_mask * 0.38;
+
+        let chisel_mask = smoothstep_f32(0.18, 0.75, mtn_env);
+        let mtn_lift = (sculpted_lift + rock_chisel * chisel_mask).max(0.0) * cfg.mountain_scale();
         land_h += mtn_lift;
     }
 

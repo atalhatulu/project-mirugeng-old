@@ -581,10 +581,10 @@ void main() {
             vec3 snow_fresh = tex_col * vec3(0.99, 0.995, 1.00);
             tex_col = mix(snow_packed, snow_fresh, smoothstep(0.22, 0.78, drift_macro * 0.72 + drift_wave * 0.28));
 
-            // Her 6.25 cm kar bloğu arasında zarif, beyaza sadık mikro-ton ayrımı
+            // Her 6.25 cm kar bloğu arasında zarif, beyaza sadık mikro-ton ayrımı (dama tahtası olmadan)
             float s_hue = fract(v_rnd * 5.73);
-            vec3 s_tint = mix(vec3(0.975, 0.99, 1.015), vec3(1.01, 1.005, 0.995), s_hue);
-            tex_col *= (0.955 + 0.085 * v_rnd) * s_tint;
+            vec3 s_tint = mix(vec3(0.985, 0.992, 1.008), vec3(1.008, 1.004, 0.996), s_hue);
+            tex_col *= (0.970 + 0.055 * v_rnd) * s_tint;
             mat_spec = 0.14;
             mat_rough = 0.50;
             mat_f0 = 0.025;
@@ -808,8 +808,8 @@ void main() {
 
     // Per-vertex Voxel AO temas gölgeleri + yakın mesafe 12.5 cm mikro-voksel kenar pahı
     float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
-    float ao_floor = mix(0.28, mix(0.40, 0.52, overcast), steep_cliff);
-    float ao_pow = mix(1.48, mix(1.18, 0.98, overcast), steep_cliff);
+    float ao_floor = mix(0.40, mix(0.48, 0.58, overcast), steep_cliff);
+    float ao_pow = mix(1.15, mix(1.02, 0.92, overcast), steep_cliff);
     float ao_lin = pow(clamp(v_ao, ao_floor, 1.0), ao_pow);
     float bevel_fade = (1.0 - smoothstep(10.0, 26.0, dist)) * (1.0 - smoothstep(0.18, 0.40, v_voxel_m));
     float bevel_edge = 0.0;
@@ -828,30 +828,33 @@ void main() {
     vec3 lit = vec3(0.0);
     if (!is_water && !is_emissive) {
         float hemi = n_lit.y * 0.5 + 0.5;
-        // TerraForged tarzı serin Alp mavisi gökyüzü gölgeleri + temiz orman taban sekmesi + okunaklı ay ışıklı gece
-        vec3 sky_amb = mix(vec3(0.016, 0.028, 0.064), vec3(0.20, 0.38, 0.74) * 1.26, day_t);
-        vec3 ground_amb = mix(vec3(0.006, 0.010, 0.020), vec3(0.11, 0.13, 0.11) * 1.18, day_t);
-        vec3 overcast_sky_amb = mix(vec3(0.020, 0.028, 0.048), vec3(0.32, 0.37, 0.44), day_t);
-        vec3 overcast_ground_amb = mix(vec3(0.009, 0.012, 0.020), vec3(0.19, 0.21, 0.22), day_t);
+        // Sıcak, kaldırılmış Lay of the Land ortam ışığı: yumuşak soluk gökyüzü + sıcak toprak sekmesi + okunaklı gece
+        vec3 sky_day = mix(vec3(0.36, 0.49, 0.70), vec3(0.56, 0.40, 0.36), sunset_t * 0.55) * 1.18;
+        vec3 ground_day = mix(vec3(0.24, 0.21, 0.15), vec3(0.32, 0.20, 0.13), sunset_t * 0.45) * 1.24;
+        vec3 sky_amb = mix(vec3(0.020, 0.032, 0.068), sky_day, day_t);
+        vec3 ground_amb = mix(vec3(0.009, 0.012, 0.022), ground_day, day_t);
+        vec3 overcast_sky_amb = mix(vec3(0.022, 0.030, 0.050), vec3(0.40, 0.43, 0.48), day_t);
+        vec3 overcast_ground_amb = mix(vec3(0.011, 0.014, 0.022), vec3(0.25, 0.24, 0.21), day_t);
         sky_amb = mix(sky_amb, overcast_sky_amb, overcast * 0.48);
         ground_amb = mix(ground_amb, overcast_ground_amb, overcast * 0.48);
-        vec3 ambient = mix(ground_amb, sky_amb, hemi) * mix(0.46, mix(0.64, 0.80, overcast), day_t);
+        vec3 ambient = mix(ground_amb, sky_amb, hemi) * mix(0.50, mix(0.76, 0.88, overcast), day_t);
         float bounce = max(dot(n_lit, normalize(vec3(-light_dir.x, 0.32, -light_dir.z))), 0.0);
-        ambient += light_col * bounce * (is_day ? mix(0.14, 0.05, overcast) : 0.026);
+        vec3 warm_bounce_col = is_day ? mix(light_col, vec3(1.06, 0.90, 0.68), 0.35) : light_col;
+        ambient += warm_bounce_col * bounce * (is_day ? mix(0.18, 0.07, overcast) : 0.028);
         if (!is_underside) {
             float sky_vis_amb = smoothstep(0.25, 0.72, v_ao);
             vec3 vert_sky_col = mix(
-                vec3(0.010, 0.016, 0.032),
-                mix(vec3(0.22, 0.28, 0.38), vec3(0.31, 0.35, 0.40), overcast),
+                vec3(0.012, 0.018, 0.036),
+                mix(vec3(0.28, 0.31, 0.36), vec3(0.35, 0.37, 0.40), overcast),
                 day_t
             );
             float rock_boost = is_rock_mat ? 1.15 : 1.0;
-            float vert_bounce_str = mix(0.22, 0.64, overcast) * mix(0.45, 1.0, sky_vis_amb) * rock_boost;
+            float vert_bounce_str = mix(0.26, 0.66, overcast) * mix(0.52, 1.0, sky_vis_amb) * rock_boost;
             ambient += vert_sky_col * steep_cliff * vert_bounce_str;
         }
-        // Bulut altındaki ortam ışığını hafif serinletip yumuşakça kısarak doğal bulut gölgesi ver
-        vec3 cloud_shadow_tint = mix(vec3(0.86, 0.92, 1.08), vec3(1.0), cloud_shadow);
-        ambient *= mix(0.80, 1.0, cloud_shadow) * mix(vec3(1.0), cloud_shadow_tint, day_t);
+        // Bulut altındaki ortam ışığını sert soğutmadan yumuşakça kısarak doğal bulut gölgesi ver
+        vec3 cloud_shadow_tint = mix(vec3(0.92, 0.95, 1.04), vec3(1.0), cloud_shadow);
+        ambient *= mix(0.84, 1.0, cloud_shadow) * mix(vec3(1.0), cloud_shadow_tint, day_t);
         // Yeraltında (mağara/tünel içi) gökyüzü ortam ışığını karart
         ambient *= mix(1.0, mix(0.04, 0.28, shadow), cave_dark);
 
@@ -874,10 +877,10 @@ void main() {
         float lightning = scene.wind_params.w * smoothstep(0.35, 0.75, v_ao);
         vec3 snow_amb = ambient;
         if (is_snow_mat && !is_underside) {
-            // Çok hafif serin gölge saçılımı (maviye boyamadan sadece kirli griyi kırar)
-            vec3 glacier_fill = mix(vec3(0.016, 0.028, 0.058), vec3(0.24, 0.34, 0.48), day_t);
+            // Temiz beyaz Alp karı: gölgede kirli griye çökmeden hafif ferah gökyüzü dolgusu
+            vec3 snow_sky_fill = mix(vec3(0.018, 0.030, 0.060), vec3(0.32, 0.36, 0.42), day_t);
             float shadow_mask = 1.0 - clamp(ndotl * shadow, 0.0, 1.0);
-            snow_amb = mix(ambient, ambient * vec3(0.95, 0.99, 1.06) + glacier_fill * 0.09, shadow_mask * 0.45);
+            snow_amb = mix(ambient, ambient * vec3(0.98, 0.99, 1.03) + snow_sky_fill * 0.12, shadow_mask * 0.48);
         }
         lit = eff_albedo * (snow_amb * ao_lin + direct * mix(0.64, 1.0, ao_lin) + vec3(0.55, 0.72, 1.0) * lightning * (0.35 + 0.65 * max(n_lit.y, 0.15)));
         if (bevel_edge > 0.005) {
@@ -1275,6 +1278,7 @@ void main() {
     float base_sigma = scene.fog_color_density.w;
     float fog_t = 0.0;
     float valley_optical = 0.0;
+    float mid_haze_opt = 0.0;
     float valley_mist_opt = 0.0;
     float total_optical = 0.0;
     float hor_end = 24000.0;
@@ -1282,10 +1286,10 @@ void main() {
     float hor_fade = 0.0;
     float twilight_mist = smoothstep(-0.14, 0.06, sun_dir.y) * (1.0 - smoothstep(0.16, 0.48, sun_dir.y));
     if (base_sigma > 0.000005) {
-        // Yoğun siste (YUKSEK) sis daha yakından başlar; DUSUK'te uzak ufukta yumuşak kalır
-        // 3-Katmanlı Adaptif Sis:
-        // (1) Yakın orman derinliği (> 28 m), (2) Alçak vadi & göl pusu (> 45 m, Y=64..98 m), (3) Uzak Alp hava perspektifi (> 120 m)
-        float fog_start = mix(52.0, 26.0, clamp((base_sigma - 0.0003) / 0.0012, 0.0, 1.0));
+        // 4-Katmanlı Sıcak Atmosferik Derinlik Sisi (flora.frag ile %100 senkron):
+        // (1) Yakın-orta orman geçişi (> 40 m), (2) Orta-mesafe sıcak pus (> 35 m, yumuşak ramp),
+        // (3) Alçak vadi & göl pusu (> 45 m), (4) Uzak dağ silüeti hava perspektifi (> 110 m)
+        float fog_start = mix(40.0, 24.0, clamp((base_sigma - 0.0003) / 0.0012, 0.0, 1.0));
         float fog_dist = max(dist - fog_start, 0.0);
 
         const float H_FALLOFF = 0.0042;
@@ -1297,7 +1301,24 @@ void main() {
             : 1.0 - 0.5 * b_dy;
         valley_optical = fog_dist * (base_sigma * 0.92) * exp(-H_FALLOFF * cam_h) * clamp(height_integral, 0.0, 2.4);
 
-        // Katman 2: Alçak vadi ve göl tabanlarına çöken, rüzgârla yavaşça akan canlı pus katmanı
+        float user_fog_scale = clamp(base_sigma / 0.00055, 0.0, 4.0);
+        float strato_thin = exp(-max(cam_pos.y - 1400.0, 0.0) / 7500.0);
+
+        // Katman 2: Orta-mesafe sıcak tozlu-altın atmosferik pus (ön planı bozmadan 35-55 m'den itibaren derinlik katmanları ayırır)
+        if (dist > 35.0) {
+            const float MID_H_FALLOFF = 0.0105;
+            float mid_b_dy = MID_H_FALLOFF * dy;
+            float mid_integral = (abs(mid_b_dy) > 0.001)
+                ? (1.0 - exp(-mid_b_dy)) / mid_b_dy
+                : 1.0 - 0.5 * mid_b_dy;
+            float mid_ramp = smoothstep(35.0, 72.0, dist);
+            float mid_sigma = 0.00115 * clamp(user_fog_scale, 0.45, 2.8)
+                            * (1.0 + twilight_mist * 0.45 + overcast * 0.35);
+            mid_haze_opt = (dist - 35.0) * mid_ramp * mid_sigma
+                         * exp(-MID_H_FALLOFF * cam_h) * clamp(mid_integral, 0.0, 2.2) * strato_thin;
+        }
+
+        // Katman 3: Alçak vadi ve göl tabanlarına çöken, rüzgârla yavaşça akan canlı pus katmanı
         if (dist > 45.0) {
             float mist_boost = 1.25 + twilight_mist * 0.85 + scene.weather_params.x * 0.75 + scene.weather_params.y * 0.85;
             const float MIST_H_FALLOFF = 0.0240;
@@ -1309,22 +1330,20 @@ void main() {
             float mist_wisp = 0.62
                 + 0.44 * noise2(v_world_pos.xz * 0.0075 + mist_drift)
                 + 0.28 * noise2(v_world_pos.xz * 0.022 - mist_drift * 1.5);
-            float user_fog_scale = clamp(base_sigma / 0.00055, 0.0, 4.0);
-            float ground_haze_sigma = 0.00038 * user_fog_scale * mist_boost * mist_wisp * exp(-max(cam_pos.y - 64.0, 0.0) * 0.0038);
+            float ground_haze_sigma = 0.00042 * user_fog_scale * mist_boost * mist_wisp * exp(-max(cam_pos.y - 64.0, 0.0) * 0.0038);
             valley_mist_opt = (dist - 45.0)
                 * ground_haze_sigma
                 * exp(-MIST_H_FALLOFF * cam_h) * clamp(mist_integral, 0.0, 1.85);
         }
 
-        float strato_thin = exp(-max(cam_pos.y - 1400.0, 0.0) / 7500.0);
-        float aerial_optical = max(dist - 110.0, 0.0) * (base_sigma * 0.78) * strato_thin;
-        total_optical = valley_optical + valley_mist_opt + aerial_optical;
+        float aerial_optical = max(dist - 110.0, 0.0) * (base_sigma * 0.82) * strato_thin;
+        total_optical = valley_optical + mid_haze_opt + valley_mist_opt + aerial_optical;
         float base_hor_end = 2.05 / max(base_sigma, 0.00010);
         float high_alt_hor = smoothstep(900.0, 2600.0, cam_pos.y);
         hor_end = mix(base_hor_end, max(base_hor_end, 24000.0), high_alt_hor);
         low_alt_hor_mask = 1.0 - smoothstep(3000.0, 9000.0, cam_pos.y);
         hor_fade = smoothstep(hor_end * 0.62, hor_end * 0.94, horiz_d) * low_alt_hor_mask;
-        fog_t = max(min(1.0 - exp(-total_optical), 0.56), hor_fade);
+        fog_t = max(min(1.0 - exp(-total_optical), 0.72), hor_fade);
     }
 
     // <95m yakın piksellerde fog_t <= 0.0005 iken pahalı Rayleigh/Mie sky_exact hesabını tamamen atla!
@@ -1382,20 +1401,26 @@ void main() {
         }
 
         float sun_lit_gate = clamp(shadow * smoothstep(-0.02, 0.28, ndotl), 0.0, 1.0);
-        float air_scatter_gate = mix(0.25, 1.0, sun_lit_gate);
-        float mie_forward = clamp(pow(max(dot(rd_sky, light_dir), 0.0), 5.0) * 0.65 + hg_mie * 0.16, 0.0, 1.0);
+        float air_scatter_gate = mix(0.42, 1.0, sun_lit_gate);
+        float mie_forward = clamp(pow(max(dot(rd_sky, light_dir), 0.0), 3.0) * 0.62 + hg_mie * 0.22, 0.0, 1.0);
         float sun_scatter = mie_forward * air_scatter_gate;
 
-        vec3 alpine_cool = mix(vec3(0.008, 0.015, 0.036), vec3(0.42, 0.58, 0.84), day_t);
-        vec3 mist_sun_tint = mix(vec3(0.76, 0.82, 0.90), vec3(1.04, 0.84, 0.62), (0.35 + 0.65 * twilight_mist) * smoothstep(-0.25, 0.85, sdot_sky_raw));
+        // Sıcak tozlu-altın / sıcak-gri orta-mesafe pus + uzak dağlarda yumuşak tozlu-mavi hava perspektifi
+        vec3 alpine_far = mix(vec3(0.008, 0.015, 0.036), vec3(0.48, 0.56, 0.68), day_t);
+        vec3 warm_haze_day = mix(vec3(0.62, 0.59, 0.54), vec3(0.96, 0.80, 0.56), (0.30 + 0.55 * twilight_mist) * smoothstep(-0.30, 0.85, sdot_sky_raw));
+        vec3 warm_haze_col = mix(vec3(0.010, 0.017, 0.036), warm_haze_day, day_t);
+        vec3 mist_sun_tint = mix(vec3(0.76, 0.74, 0.70), vec3(1.04, 0.86, 0.62), (0.38 + 0.62 * twilight_mist) * smoothstep(-0.25, 0.85, sdot_sky_raw));
         vec3 valley_mist_col = mix(vec3(0.010, 0.018, 0.040), mist_sun_tint, day_t);
         vec3 scatter_col = is_day
-            ? mix(vec3(1.08, 0.92, 0.68), vec3(1.12, 0.58, 0.24), sunset_t) * mix(0.60, 1.22, clamp(sun_trans.r * 1.4, 0.0, 1.0))
+            ? mix(vec3(1.06, 0.90, 0.66), vec3(1.08, 0.58, 0.28), sunset_t) * mix(0.65, 1.18, clamp(sun_trans.r * 1.4, 0.0, 1.0))
             : vec3(0.14, 0.22, 0.44);
+        float mid_ratio = clamp((mid_haze_opt + valley_optical * 0.5) / max(total_optical, 0.0001), 0.0, 1.0);
         float valley_ratio = clamp((valley_optical + valley_mist_opt) / max(total_optical, 0.0001), 0.0, 1.0);
-        vec3 base_fog_col = mix(mix(fog_lin, alpine_cool, 0.50), valley_mist_col, valley_ratio * (0.48 + 0.26 * twilight_mist));
+        vec3 far_base = mix(fog_lin, alpine_far, 0.42);
+        vec3 base_fog_col = mix(far_base, warm_haze_col, mid_ratio * 0.68);
+        base_fog_col = mix(base_fog_col, valley_mist_col, valley_ratio * (0.44 + 0.26 * twilight_mist));
         if (precip_overcast > 0.01) {
-            vec3 storm_fog_col = mix(vec3(0.022, 0.028, 0.042), vec3(0.26, 0.29, 0.34), day_t);
+            vec3 storm_fog_col = mix(vec3(0.022, 0.028, 0.042), vec3(0.28, 0.30, 0.34), day_t);
             base_fog_col = mix(base_fog_col, storm_fog_col, precip_overcast * 0.55);
         }
         if (scene.wind_params.w > 0.001) {

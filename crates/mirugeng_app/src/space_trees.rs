@@ -101,21 +101,21 @@ fn hash3_f32(x: i32, y: i32, z: i32, seed: u64) -> f32 {
 
 #[inline]
 fn mat_srgb_and_flags(m: u8) -> ([f32; 3], bool) {
-    // Voxelbit Alp Ladini / Çam renk kartelası (4 doğal iğne yaprak tonu + koyu ladin kabuğu)
+    // Voxelbit Alp Ladini / Çam renk kartelası (4 doğal düşük doygunluklu iğne yaprak tonu + ladin kabuğu)
     match m {
-        VOX_OAK_WOOD => ([74.0 / 255.0, 50.0 / 255.0, 34.0 / 255.0], true),
-        VOX_OAK_LEAF_A => ([38.0 / 255.0, 68.0 / 255.0, 34.0 / 255.0], false), // Derin Orman Ladini
-        VOX_OAK_LEAF_B => ([54.0 / 255.0, 88.0 / 255.0, 42.0 / 255.0], false),
-        VOX_PINE_WOOD => ([80.0 / 255.0, 54.0 / 255.0, 36.0 / 255.0], true),
-        VOX_PINE_LEAF_A => ([52.0 / 255.0, 82.0 / 255.0, 36.0 / 255.0], false), // Sıcak Alp Çamı
-        VOX_PINE_LEAF_B => ([72.0 / 255.0, 104.0 / 255.0, 44.0 / 255.0], false),
-        VOX_BIRCH_WOOD => ([68.0 / 255.0, 48.0 / 255.0, 36.0 / 255.0], true),
-        VOX_BIRCH_MARK => ([54.0 / 255.0, 38.0 / 255.0, 28.0 / 255.0], true),
-        VOX_BIRCH_LEAF_A => ([42.0 / 255.0, 70.0 / 255.0, 58.0 / 255.0], false), // Mavi Ladin (Blue Spruce)
-        VOX_BIRCH_LEAF_B => ([58.0 / 255.0, 88.0 / 255.0, 74.0 / 255.0], false),
-        VOX_WILLOW_WOOD => ([66.0 / 255.0, 44.0 / 255.0, 30.0 / 255.0], true),
-        VOX_WILLOW_LEAF_A => ([34.0 / 255.0, 60.0 / 255.0, 32.0 / 255.0], false), // Yaşlı Dev Ladin
-        VOX_WILLOW_LEAF_B => ([48.0 / 255.0, 78.0 / 255.0, 38.0 / 255.0], false),
+        VOX_OAK_WOOD => ([76.0 / 255.0, 58.0 / 255.0, 44.0 / 255.0], true),
+        VOX_OAK_LEAF_A => ([48.0 / 255.0, 66.0 / 255.0, 44.0 / 255.0], false), // Derin Puslu Çam (Deep Dusty Pine)
+        VOX_OAK_LEAF_B => ([68.0 / 255.0, 84.0 / 255.0, 54.0 / 255.0], false),
+        VOX_PINE_WOOD => ([84.0 / 255.0, 64.0 / 255.0, 48.0 / 255.0], true),
+        VOX_PINE_LEAF_A => ([62.0 / 255.0, 78.0 / 255.0, 48.0 / 255.0], false), // Sıcak Zeytin-Adaçayı Ladini
+        VOX_PINE_LEAF_B => ([86.0 / 255.0, 98.0 / 255.0, 60.0 / 255.0], false),
+        VOX_BIRCH_WOOD => ([72.0 / 255.0, 58.0 / 255.0, 48.0 / 255.0], true),
+        VOX_BIRCH_MARK => ([58.0 / 255.0, 46.0 / 255.0, 38.0 / 255.0], true),
+        VOX_BIRCH_LEAF_A => ([52.0 / 255.0, 68.0 / 255.0, 62.0 / 255.0], false), // Yumuşak Arduvaz-Mavi Ladin
+        VOX_BIRCH_LEAF_B => ([70.0 / 255.0, 86.0 / 255.0, 78.0 / 255.0], false),
+        VOX_WILLOW_WOOD => ([68.0 / 255.0, 52.0 / 255.0, 40.0 / 255.0], true),
+        VOX_WILLOW_LEAF_A => ([44.0 / 255.0, 58.0 / 255.0, 40.0 / 255.0], false), // Topraksı Kereste Ladini (Earthy Timber Spruce)
+        VOX_WILLOW_LEAF_B => ([64.0 / 255.0, 76.0 / 255.0, 50.0 / 255.0], false),
         _ => ([0.0; 3], true),
     }
 }

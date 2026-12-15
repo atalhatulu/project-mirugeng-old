@@ -237,12 +237,12 @@ pub(crate) fn material_color_rgba(mat: u8, world_y_m: f32, normal_id: u32) -> [u
     match mat {
         material::GRASS => {
             if normal_id == 2 {
-                [54, 76, 36, 0] // GORSEL_DIL: koyu Alp ormanı yosun-çimen yeşili (parlak/neon değil)
+                [68, 76, 48, 0] // GORSEL_DIL: yumuşak, sıcak zeytin-adaçayı Alp çimeni (doygun/neon değil)
             } else {
-                [42, 60, 28, 0]
+                [54, 62, 40, 0]
             }
         }
-        material::DIRT => [72, 54, 38, 0], // koyu nemli orman humusu
+        material::DIRT => [82, 68, 52, 0], // yumuşak sıcak orman toprağı / humusu
         material::STONE => {
             // GORSEL_DIL: koyu Alp graniti / serin dağ kayası katmanları (6 bant)
             let band = ((world_y_m * 0.09).floor() as i32).rem_euclid(6);
@@ -258,30 +258,30 @@ pub(crate) fn material_color_rgba(mat: u8, world_y_m: f32, normal_id: u32) -> [u
         material::BASALT => [82, 82, 84, 0],    // serin koyu arduvaz/dağ kayası
         material::SAND => [162, 150, 122, 0],   // doğal mat çakıl-kum kıyısı
         material::WOOD => [74, 50, 34, 0],      // koyu Alp ladini kabuğu
-        material::LEAVES => [44, 68, 34, 4],    // derin koyu orman yaprağı (bit2 = foliage)
+        material::LEAVES => [54, 68, 44, 4],    // yumuşak zeytin-çam orman yaprağı (bit2 = foliage)
         material::CRYSTAL => [255, 194, 72, 2], // bit1 = emissive
         material::WATER => [26, 134, 138, 1],   // bit0 = water (derin buzul zümrüt-turkuaz)
         material::SNOW => [232, 238, 246, 0],
         // Ek bitki/çiçek ve biyom zemin kimlikleri (11..18)
-        material::LIGHT_GRASS => [60, 82, 40, 4],     // koyu zeminle uyumlu çimen tutamı
+        material::LIGHT_GRASS => [76, 84, 54, 4],     // sıcak zeytin-adaçayı çimen tutamı
         material::RED_FLOWER => [192, 54, 48, 4],     // kırmızı çiçek
         material::YELLOW_FLOWER => [204, 162, 48, 4], // sarı çiçek
         material::PURPLE_FLOWER => [142, 78, 186, 4], // mor çiçek
-        material::REED_LILY => [46, 78, 38, 4],       // koyu gölet sazlığı
+        material::REED_LILY => [62, 76, 48, 4],       // yumuşak zeytin gölet sazlığı
         material::MOSS_TURF => {
             if normal_id == 2 {
-                [48, 68, 34, 0]
+                [60, 70, 46, 0]
             } else {
-                [38, 54, 26, 0]
+                [48, 56, 38, 0]
             }
         }
         material::VOLCANIC_SAND => [34, 38, 44, 0], // siyah volkanik kum
         material::WET_GRAVEL => [72, 74, 76, 0],    // ıslak kıyı/nehir çakılı
         material::BIRCH_WOOD => [206, 200, 188, 0], // sıcak krem-beyaz huş gövdesi
-        material::BIRCH_LEAVES => [78, 104, 42, 4], // olgun huş yaprağı
+        material::BIRCH_LEAVES => [92, 104, 60, 4], // yumuşak sıcak huş yaprağı
         material::AUTUMN_LEAVES => [172, 98, 32, 4], // sıcak sonbahar kehribar yaprağı
         material::CHERRY_LEAVES => [238, 152, 184, 4], // kiraz çiçeği pembe yaprağı (bit2 = foliage)
-        material::MOSS_STONE => [64, 82, 48, 0],       // koyu yosunlu orman taşı/kütüğü
+        material::MOSS_STONE => [74, 82, 58, 0],       // yumuşak yosunlu orman taşı/kütüğü
         material::MUSHROOM_CAP => [182, 56, 48, 0],   // doğal kırmızı orman mantarı şapkası
         material::CAMPFIRE_EMBER => [255, 118, 28, 2], // parlayan kamp ateşi koru (emissive)
         material::SAVANNA_GRASS => {
@@ -293,9 +293,9 @@ pub(crate) fn material_color_rgba(mat: u8, world_y_m: f32, normal_id: u32) -> [u
         }
         material::TAIGA_GRASS => {
             if normal_id == 2 {
-                [52, 86, 46, 0] // koyu boreal tayga zemini
+                [64, 78, 54, 0] // yumuşak boreal adaçayı-zeytin tayga zemini
             } else {
-                [46, 76, 42, 0]
+                [54, 66, 48, 0]
             }
         }
         material::TUNDRA_GROUND => {
@@ -307,9 +307,9 @@ pub(crate) fn material_color_rgba(mat: u8, world_y_m: f32, normal_id: u32) -> [u
         }
         material::JUNGLE_GRASS => {
             if normal_id == 2 {
-                [86, 122, 46, 0] // güneşli gür orman zemini (koyu çamur yerine sıcak zeytin)
+                [94, 114, 62, 0] // doğal sıcak zeytin orman zemini
             } else {
-                [74, 104, 42, 0]
+                [80, 98, 54, 0]
             }
         }
         material::RED_SANDSTONE => [162, 96, 60, 0], // kızıl çöl/kanyon kumtaşı
