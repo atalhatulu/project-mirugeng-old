@@ -232,6 +232,77 @@ void main() {
     int mode = int(pc.params.x + 0.5);
     vec2 ts = pc.texel_fxaa.xy;
 
+    if (mode == 8) {
+        // Yarım çözünürlüklü 28-adımlı derinlik + bulut maskeli Alp güneş huzmeleri (God Rays -> gtao_raw)
+        float sun_vis = pc.sun_screen.z;
+        float day_t = pc.sun_screen.w;
+        if (sun_vis <= 0.015 || day_t <= 0.03) {
+            out_color = vec4(0.0, 0.0, 0.0, 1.0);
+            return;
+        }
+        vec2 sun_uv = pc.sun_screen.xy;
+        float aspect = pc.texel_fxaa.y / max(pc.texel_fxaa.x, 1e-6);
+        float sd = length((v_uv - sun_uv) * vec2(aspect, 1.0));
+        if (sd > 1.38) {
+            out_color = vec4(0.0, 0.0, 0.0, 1.0);
+            return;
+        }
+        bool has_clouds = (pc.params.w > 0.5);
+        vec2 delta = (sun_uv - v_uv) * (0.88 / 28.0);
+        float jitter = ign_dither(gl_FragCoord.xy);
+        vec2 cur = v_uv + delta * jitter;
+        float decay = 1.0;
+        float accum = 0.0;
+        for (int i = 0; i < 28; ++i) {
+            if (cur.x <= 0.001 || cur.x >= 0.999 || cur.y <= 0.001 || cur.y >= 0.999) {
+                break;
+            }
+            float d = texture(aux_tex, cur).r;
+            float open_sky = step(0.9999995, d);
+            if (open_sky > 0.5 && has_clouds) {
+                float cloud_a = clamp(texture(src_tex, cur).a, 0.0, 1.0);
+                open_sky *= (1.0 - cloud_a * 0.78);
+            }
+            accum += open_sky * decay;
+            decay *= 0.935;
+            cur += delta;
+        }
+        float d0 = texture(aux_tex, v_uv).r;
+        float fg_boost = (d0 >= 0.9999995) ? 0.52 : 1.0;
+        float radial = exp(-sd * 1.48) * smoothstep(1.38, 0.02, sd);
+        float shaft = clamp((accum / 12.0) * radial * fg_boost, 0.0, 1.5);
+        out_color = vec4(shaft, 0.0, 0.0, 1.0);
+        return;
+    }
+
+    if (mode == 9) {
+        // Yarım çözünürlüklü 5-örnekli huzme yumuşatma (IGN titreşimini ipeksi eritir -> gtao_blur)
+        vec2 off = ts * 1.25;
+        float s = texture(src_tex, v_uv).r * 0.36;
+        s += texture(src_tex, clamp(v_uv + vec2(-off.x, -off.y), vec2(0.001), vec2(0.999))).r * 0.16;
+        s += texture(src_tex, clamp(v_uv + vec2( off.x, -off.y), vec2(0.001), vec2(0.999))).r * 0.16;
+        s += texture(src_tex, clamp(v_uv + vec2(-off.x,  off.y), vec2(0.001), vec2(0.999))).r * 0.16;
+        s += texture(src_tex, clamp(v_uv + vec2( off.x,  off.y), vec2(0.001), vec2(0.999))).r * 0.16;
+        out_color = vec4(s, 0.0, 0.0, 1.0);
+        return;
+    }
+
+    if (mode == 10) {
+        // Tam çözünürlüklü toplamalı (additive) soğuk Alp güneş huzmeleri (HDR color_target += shaft_rgb)
+        float shaft = texture(src_tex, v_uv).r;
+        if (shaft < 0.0015) {
+            discard;
+        }
+        float sunset_t = clamp(pc.params.y, 0.0, 1.0);
+        float sun_vis = pc.sun_screen.z;
+        float day_t = pc.sun_screen.w;
+        vec3 shaft_col = mix(vec3(0.84, 0.93, 1.05), vec3(1.12, 0.78, 0.56), sunset_t);
+        float strength = (0.30 + 0.28 * sunset_t) * sun_vis * day_t;
+        // Premultiplied pipeline (ONE, ONE_MINUS_SRC_ALPHA) + alpha=0 -> saf toplamalı HDR ışık!
+        out_color = vec4(shaft_col * (shaft * strength), 0.0);
+        return;
+    }
+
     if (mode == 5 || mode == 6) {
         // GTAO ayrılabilir kenar-korumalı (bilateral) Gauss bulanıklaştırma (mode 5 = H, mode 6 = V)
         vec2 c0 = texture(src_tex, v_uv).rg;
@@ -402,12 +473,12 @@ void main() {
     float uw_time = pc.underwater.z;
 
     vec2 base_uv = (uw_sub > 0.001) ? uw_refract_uv(v_uv, uw_depth, uw_time, uw_sub) : v_uv;
-    vec3 bloom_warm_tint = mix(vec3(1.0), vec3(1.05, 0.98, 0.88), pc.sun_screen.w * (1.0 - uw_sub) * 0.45);
+    vec3 bloom_cool_tint = mix(vec3(1.0), vec3(0.96, 1.00, 1.05), pc.sun_screen.w * (1.0 - uw_sub) * 0.45);
     vec3 bloom_val = (bloom_str > 0.0001)
-        ? max(texture(aux_tex, base_uv).rgb, vec3(0.0)) * bloom_warm_tint * (bloom_str * 0.85)
+        ? max(texture(aux_tex, base_uv).rgb, vec3(0.0)) * bloom_cool_tint * (bloom_str * 0.85)
         : vec3(0.0);
-    vec3 god_rays = (uw_sub > 0.001) ? vec3(0.0) : above_water_god_rays(base_uv);
-    vec3 bloom_and_rays = bloom_val + god_rays;
+    // Su üstü güneş huzmeleri artık derinlik + bulut maskeli HDR geçişinde (mode 8-10) hesaplanır
+    vec3 bloom_and_rays = bloom_val;
 
     vec3 uw_tint = vec3(1.0);
     vec3 uw_add = vec3(0.0);

@@ -769,6 +769,40 @@ impl VoxelMeshPipeline {
                     color_sub,
                     below_clouds,
                 );
+
+                // Pass 1C: Derinlik + bulut maskeli soğuk Alp güneş huzmeleri (God Rays)
+                if self.last_cam_depth >= -0.5 {
+                    let pre_rays_color = vk::ImageMemoryBarrier2::default()
+                        .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                        .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                        .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                        .dst_access_mask(
+                            vk::AccessFlags2::COLOR_ATTACHMENT_READ
+                                | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+                        )
+                        .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                        .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                        .image(self.color_target.image)
+                        .subresource_range(color_sub);
+                    ctx.device.cmd_pipeline_barrier2(
+                        cmd,
+                        &vk::DependencyInfo::default()
+                            .image_memory_barriers(std::slice::from_ref(&pre_rays_color)),
+                    );
+                    let sun_y = self.last_sun_y;
+                    let sunset_t = ((sun_y + 0.14) / 0.22).clamp(0.0, 1.0)
+                        * (1.0 - ((sun_y - 0.14) / 0.28).clamp(0.0, 1.0));
+                    self.post_process.render_god_rays(
+                        ctx,
+                        cmd,
+                        self.color_target.view,
+                        ext,
+                        color_sub,
+                        self.last_sun_screen,
+                        sunset_t,
+                        true,
+                    );
+                }
             }
             if self.timestamp_pool != vk::QueryPool::null() {
                 ctx.device.cmd_write_timestamp2(
