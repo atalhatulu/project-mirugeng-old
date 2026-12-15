@@ -103,6 +103,7 @@ impl InfiniteChunkStreamer {
                 let span = GREEDY_CHUNK_SIZE as f32 * vox_m;
                 let origin = [cx as f32 * span, cy as f32 * span, cz as f32 * span];
                 let detail_flora = lod == 0;
+                let _ = job.caves_allowed;
                 let padded = generate_landscape_chunk_ex(
                     cx,
                     cy,
@@ -111,7 +112,7 @@ impl InfiniteChunkStreamer {
                     seed,
                     detail_flora,
                     false,
-                    job.caves_allowed,
+                    false, // Eski prosedürel yer altı mağaraları kapalı (kazılan yerler dolu kaya kalır)
                 );
                 let mesh = greedy_mesh_chunk(&padded, origin[1], vox_m);
                 let padded_lod0 = if lod == 0 && !mesh.is_empty() {

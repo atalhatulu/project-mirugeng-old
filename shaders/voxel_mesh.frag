@@ -907,20 +907,20 @@ void main() {
     }
 #endif
 
-    // Kırılacak gerçek arazi voksellerinin yüzeyi üzerinde eksen-hizalı küp önizleme çerçevesi (varsayılan 1 m)
+    // Kırılacak arazi küpünün yalnızca DIŞ HAT çerçevesi (iç 6.25 cm ızgara çizilmez, temiz dış sınır)
     if (!is_water && scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 3.25) {
         float half_sz = max(scene.point_light_meta.y, 0.0625);
-        vec3 cell_idx = floor(v_tex_pos - raw_n * 0.25);
-        vec3 cell_center_rel = v_rel_pos + ((cell_idx + 0.5) - v_tex_pos) * v_voxel_m;
-        vec3 dv = abs(cell_center_rel - scene.brush_sphere.xyz);
-        if (dv.x <= half_sz && dv.y <= half_sz && dv.z <= half_sz) {
-            vec3 fv_hl = fract(v_tex_pos);
-            vec3 ed_hl = min(fv_hl, 1.0 - fv_hl);
-            float min_e = (abs(raw_n.y) > 0.5)
-                ? min(ed_hl.x, ed_hl.z)
-                : ((abs(raw_n.x) > 0.5) ? min(ed_hl.y, ed_hl.z) : min(ed_hl.x, ed_hl.y));
-            float vox_wire = 1.0 - smoothstep(0.02, 0.08, min_e);
-            col = mix(col, vec3(0.96, 0.98, 0.95), 0.10 + vox_wire * 0.65);
+        vec3 dv = abs(v_rel_pos - scene.brush_sphere.xyz);
+        if (dv.x <= half_sz + 0.004 && dv.y <= half_sz + 0.004 && dv.z <= half_sz + 0.004) {
+            float border_w = clamp(half_sz * 0.065, 0.016, 0.042);
+            // Yüzeye paralel 2 eksende kutunun dış kenarına olan mesafe -> yalnızca tek temiz dış çerçeve
+            float face_edge = (abs(raw_n.y) > 0.5)
+                ? (half_sz - max(dv.x, dv.z))
+                : ((abs(raw_n.x) > 0.5) ? (half_sz - max(dv.y, dv.z)) : (half_sz - max(dv.x, dv.y)));
+            float outer_line = 1.0 - smoothstep(border_w * 0.45, border_w, face_edge);
+            if (outer_line > 0.01) {
+                col = mix(col, vec3(0.96, 0.99, 0.96), outer_line * 0.85);
+            }
         }
     }
 

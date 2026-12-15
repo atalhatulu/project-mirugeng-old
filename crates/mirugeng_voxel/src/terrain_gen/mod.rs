@@ -123,12 +123,8 @@ pub fn generate_landscape_chunk_ex(
     if base_y > max_h.max(max_water_y) + sky_margin {
         return chunk;
     }
-    let caves_enabled = if caves_allowed {
-        voxel_m <= 1.05
-    } else {
-        // Yüzey modunda LOD 1+ mağaralar kapalı; LOD 0'da yalnızca yüzey yakını eğimli girişler
-        voxel_m <= 0.15
-    };
+    // Eski prosedürel yer altı mağaraları yalnızca caves_allowed=true iken aktif (ada modunda tamamen kapalı)
+    let caves_enabled = caves_allowed && voxel_m <= 1.05;
     let is_below_skipped = |top_y: f32, bot_y: f32| -> bool {
         if !caves_enabled {
             top_y < nbr_min_h - voxel_m * 2.5

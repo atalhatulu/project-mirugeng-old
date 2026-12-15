@@ -405,12 +405,14 @@ impl EditableMicroWorld {
                     let (ckey, (lx, ly, lz)) = Self::voxel_to_chunk_local(vx, vy, vz);
                     let seed = self.seed;
                     let ch = self.chunks.entry(ckey).or_insert_with(|| {
-                        crate::greedy_mesher::generate_landscape_chunk(
+                        crate::greedy_mesher::generate_landscape_chunk_ex(
                             ckey.0,
                             ckey.1,
                             ckey.2,
                             MICRO_VOXEL_M,
                             seed,
+                            false,
+                            true,
                             false,
                         )
                     });
@@ -461,12 +463,14 @@ impl EditableMicroWorld {
                                 }
                                 let nkey = (cx + ncx, cy + ncy, cz + ncz);
                                 let nch = self.chunks.entry(nkey).or_insert_with(|| {
-                                    crate::greedy_mesher::generate_landscape_chunk(
+                                    crate::greedy_mesher::generate_landscape_chunk_ex(
                                         nkey.0,
                                         nkey.1,
                                         nkey.2,
                                         MICRO_VOXEL_M,
                                         seed,
+                                        false,
+                                        true,
                                         false,
                                     )
                                 });
@@ -597,12 +601,14 @@ impl EditableMicroWorld {
                     let (ckey, (lx, ly, lz)) = Self::voxel_to_chunk_local(vx, vy, vz);
                     let seed = self.seed;
                     let ch = self.chunks.entry(ckey).or_insert_with(|| {
-                        crate::greedy_mesher::generate_landscape_chunk(
+                        crate::greedy_mesher::generate_landscape_chunk_ex(
                             ckey.0,
                             ckey.1,
                             ckey.2,
                             MICRO_VOXEL_M,
                             seed,
+                            false,
+                            true,
                             false,
                         )
                     });
@@ -652,12 +658,14 @@ impl EditableMicroWorld {
                                 }
                                 let nkey = (cx + ncx, cy + ncy, cz + ncz);
                                 let nch = self.chunks.entry(nkey).or_insert_with(|| {
-                                    crate::greedy_mesher::generate_landscape_chunk(
+                                    crate::greedy_mesher::generate_landscape_chunk_ex(
                                         nkey.0,
                                         nkey.1,
                                         nkey.2,
                                         MICRO_VOXEL_M,
                                         seed,
+                                        false,
+                                        true,
                                         false,
                                     )
                                 });
