@@ -21,8 +21,30 @@ struct DebrisCube {
     max_age: f32,
 }
 
+pub struct FallingClusterBody {
+    pub key: (u8, i32, i32, i32),
+    pub origin: Vec3,
+    pub size_m: Vec3,
+    pub span_m: f32,
+    pub vel_y: f32,
+    pub voxel_count: usize,
+    pub dominant_material: u8,
+    pub sample_offsets: Vec<([f32; 3], u8)>,
+    pub age: f32,
+}
+
+pub struct ClusterImpact {
+    pub key: (u8, i32, i32, i32),
+    pub impact_center: DVec3,
+    pub crater_radius_m: f32,
+    pub can_carve_stone: bool,
+    pub dominant_material: u8,
+}
+
 pub struct DebrisSystem {
     cubes: Vec<DebrisCube>,
+    falling_bodies: Vec<FallingClusterBody>,
+    next_body_id: i32,
     rng: u64,
     dirty_gpu: bool,
 }
@@ -31,9 +53,124 @@ impl DebrisSystem {
     pub fn new(seed: u64) -> Self {
         Self {
             cubes: Vec::with_capacity(256),
+            falling_bodies: Vec::new(),
+            next_body_id: 1,
             rng: seed ^ 0xD3B1_5A91_7C33_4421,
             dirty_gpu: false,
         }
+    }
+
+    /// Kopan katı greedy-meshed voksel kütlesini yerçekimi takibine alır ve benzersiz GPU anahtarı döner.
+    pub fn register_falling_body(
+        &mut self,
+        origin: [f32; 3],
+        size_m: [f32; 3],
+        span_m: f32,
+        voxel_count: usize,
+        dominant_material: u8,
+        sample_offsets: Vec<([f32; 3], u8)>,
+    ) -> (u8, i32, i32, i32) {
+        let id = self.next_body_id;
+        self.next_body_id = self.next_body_id.wrapping_add(1).max(1);
+        let key = (0u8, -950_000 - id, 0, 0);
+        self.falling_bodies.push(FallingClusterBody {
+            key,
+            origin: Vec3::from_array(origin),
+            size_m: Vec3::from_array(size_m),
+            span_m,
+            vel_y: -0.4,
+            voxel_count,
+            dominant_material,
+            sample_offsets,
+            age: 0.0,
+        });
+        key
+    }
+
+    /// Düşen katı voksel kütlelerini yerçekimiyle ilerletir; hareket edenlerin yeni konumlarını
+    /// ve zemine çarpanların çarpma/aşındırma olaylarını döndürür.
+    pub fn update_falling_bodies<F>(
+        &mut self,
+        dt: f32,
+        is_solid_at: F,
+    ) -> (Vec<((u8, i32, i32, i32), [f32; 3], f32)>, Vec<ClusterImpact>)
+    where
+        F: Fn(DVec3) -> bool,
+    {
+        let mut moved = Vec::new();
+        let mut impacts = Vec::new();
+        if self.falling_bodies.is_empty() {
+            return (moved, impacts);
+        }
+        let step_dt = dt.clamp(0.0, 0.05);
+        let mut i = 0;
+        while i < self.falling_bodies.len() {
+            let b = &mut self.falling_bodies[i];
+            b.age += step_dt;
+            b.vel_y = (b.vel_y + GRAVITY_MPS2 * step_dt).max(-28.0);
+            let next_y = b.origin.y + b.vel_y * step_dt;
+
+            // Alt tabanın merkezi + 4 köşesinde zemin çarpışması kontrolü
+            let cx = b.origin.x + b.size_m.x * 0.5;
+            let cz = b.origin.z + b.size_m.z * 0.5;
+            let probe_y = (next_y - 0.03) as f64;
+            let hit_ground = is_solid_at(DVec3::new(cx as f64, probe_y, cz as f64))
+                || is_solid_at(DVec3::new((b.origin.x + 0.06) as f64, probe_y, (b.origin.z + 0.06) as f64))
+                || is_solid_at(DVec3::new((b.origin.x + b.size_m.x - 0.06) as f64, probe_y, (b.origin.z + b.size_m.z - 0.06) as f64))
+                || b.age > 8.0
+                || next_y <= 0.1;
+
+            if hit_ground {
+                let body = self.falling_bodies.swap_remove(i);
+                let speed = body.vel_y.abs();
+                let density = material_impact_density(body.dominant_material);
+                let energy = (body.voxel_count as f32).cbrt() * density * speed;
+                let crater_radius_m = if energy > 28.0 {
+                    ((energy - 24.0) * 0.011).clamp(0.16, 1.35)
+                } else {
+                    0.0
+                };
+                let can_carve_stone =
+                    density >= 1.1 && body.voxel_count >= 450 && speed >= 7.5;
+                let center = Vec3::new(
+                    body.origin.x + body.size_m.x * 0.5,
+                    body.origin.y + body.size_m.y * 0.25,
+                    body.origin.z + body.size_m.z * 0.5,
+                );
+                // Çarpma anında kütlenin kendi parçalarını 6.25 cm enkaz olarak dağıt
+                let world_samples: Vec<([f32; 3], u8)> = body
+                    .sample_offsets
+                    .iter()
+                    .map(|&(off, m)| {
+                        (
+                            [
+                                body.origin.x + off[0],
+                                body.origin.y + off[1],
+                                body.origin.z + off[2],
+                            ],
+                            m,
+                        )
+                    })
+                    .collect();
+                self.spawn_carve_debris(&world_samples, center);
+                impacts.push(ClusterImpact {
+                    key: body.key,
+                    impact_center: DVec3::new(
+                        (body.origin.x + body.size_m.x * 0.5) as f64,
+                        body.origin.y as f64,
+                        (body.origin.z + body.size_m.z * 0.5) as f64,
+                    ),
+                    crater_radius_m,
+                    can_carve_stone,
+                    dominant_material: body.dominant_material,
+                });
+            } else {
+                b.origin.y = next_y;
+                moved.push((b.key, b.origin.to_array(), b.span_m));
+                i += 1;
+            }
+        }
+        (moved, impacts)
     }
 
     #[inline]
@@ -248,6 +385,18 @@ impl DebrisSystem {
                 rot_color: [c.yaw, c.color[0], c.color[1], c.color[2]],
             });
         }
+    }
+}
+
+/// Çarpma anında malzeme sertliğine/yoğunluğuna göre zemini aşındırma/kırma katsayısı.
+fn material_impact_density(mat: u8) -> f32 {
+    match mat {
+        material::BASALT => 1.35,
+        material::STONE | material::MOSS_STONE | material::WET_GRAVEL => 1.15,
+        material::WOOD | material::BIRCH_WOOD => 0.75,
+        material::DIRT | material::GRASS | material::SAND => 0.55,
+        material::SNOW | material::LEAVES | material::BIRCH_LEAVES | material::AUTUMN_LEAVES => 0.25,
+        _ => 0.85,
     }
 }
 

@@ -29,13 +29,50 @@ impl MirugengApp {
                 |p| world_ref.is_water_at(p),
                 |x, z| sample_landscape_height_m(x, z, seed),
             );
-            if self.debris.update(dt, |p| world_ref.is_solid_at_f64(p)) {
-                let p_slot = mirugeng_render::flora::SPECIES_PARTICLE_CUBE;
-                self.debris.write_instances(&mut self.flora_lists[p_slot]);
-                if let Some(state) = self.render.as_mut() {
+            let (moved_bodies, cluster_impacts) = self
+                .debris
+                .update_falling_bodies(dt, |p| world_ref.is_solid_at_f64(p));
+            let debris_dirty = self.debris.update(dt, |p| world_ref.is_solid_at_f64(p));
+            if let Some(state) = self.render.as_mut() {
+                for (key, new_origin, span_m) in moved_bodies {
+                    state
+                        .pipeline
+                        .move_dynamic_chunk_origin(key, new_origin, span_m);
+                }
+                if !cluster_impacts.is_empty() {
+                    let evict_keys: Vec<_> = cluster_impacts.iter().map(|im| im.key).collect();
+                    state.pipeline.evict_chunks(&state.ctx, &evict_keys);
+                }
+                if debris_dirty || !cluster_impacts.is_empty() {
+                    let p_slot = mirugeng_render::flora::SPECIES_PARTICLE_CUBE;
+                    self.debris.write_instances(&mut self.flora_lists[p_slot]);
                     state
                         .pipeline
                         .update_dynamic_flora_instances(&self.flora_lists);
+                }
+            }
+            for im in cluster_impacts {
+                if im.crater_radius_m > 0.05 {
+                    let crater = self.world.carve_sphere_f64(
+                        im.impact_center,
+                        im.crater_radius_m,
+                        im.can_carve_stone,
+                    );
+                    if crater.carved_voxels > 0 {
+                        self.apply_carve_result(crater, im.impact_center.as_vec3());
+                    }
+                } else {
+                    let sfx = if matches!(
+                        im.dominant_material,
+                        mirugeng_voxel::material::STONE
+                            | mirugeng_voxel::material::MOSS_STONE
+                            | mirugeng_voxel::material::BASALT
+                    ) {
+                        crate::audio::SoundId::HitStone
+                    } else {
+                        crate::audio::SoundId::HitDirt
+                    };
+                    self.audio.play(sfx);
                 }
             }
         }

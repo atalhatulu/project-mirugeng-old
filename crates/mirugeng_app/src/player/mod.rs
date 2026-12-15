@@ -177,8 +177,8 @@ impl PlayerController {
         let alt_agl = (eye_y - ground_y).max(0.0);
         let (forward, _, up) = self.basis();
         let view = Mat4::look_to_rh(Vec3::ZERO, forward, up);
-        // 0.10 m yakın düzlem köşe mesafesi (~0.17 m) < PLAYER_HALF_WIDTH (0.36 m) -> taş/duvar içi kesilme 0!
-        let z_near = (0.10 + (alt_agl - 400.0).max(0.0) * 0.002).min(250.0);
+        // 0.06 m yakın düzlem köşe mesafesi (~0.10 m) -> kazılan dar tünellerde tavan/duvar içi kesilme 0!
+        let z_near = (0.06 + (alt_agl - 400.0).max(0.0) * 0.002).min(250.0);
         let z_far = (110_000.0 + eye_y.max(0.0) * 12.0).min(25_000_000.0);
         let mut proj = Mat4::perspective_rh(self.fov_y_radians, aspect.max(0.1), z_near, z_far);
         proj.y_axis.y *= -1.0; // Vulkan NDC Y-down

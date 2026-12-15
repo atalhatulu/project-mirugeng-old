@@ -199,13 +199,35 @@ impl MirugengApp {
         if res.carved_voxels == 0 {
             return;
         }
-        self.debris
-            .spawn_carve_debris(&res.debris_samples, center.as_vec3());
+        self.apply_carve_result(res, center.as_vec3());
+    }
+
+    /// Kazı veya düşen kütle çarpması sonucunu GPU chunk'larına, 6.25 cm enkaz parçacıklarına
+    /// ve katı düşen voksel gövdelerine aktarır.
+    pub(crate) fn apply_carve_result(
+        &mut self,
+        res: mirugeng_voxel::editable_world::CarveResult,
+        center: Vec3,
+    ) {
+        self.debris.spawn_carve_debris(&res.debris_samples, center);
         if !res.detached_voxels.is_empty() {
             self.debris.spawn_falling_cluster(&res.detached_voxels);
         }
+        let mut rigid_keys = Vec::with_capacity(res.detached_clusters.len());
+        for cl in &res.detached_clusters {
+            let key = self.debris.register_falling_body(
+                cl.origin,
+                cl.size_m,
+                cl.span_m,
+                cl.voxel_count,
+                cl.dominant_material,
+                cl.sample_offsets.clone(),
+            );
+            rigid_keys.push(key);
+        }
         if let Some(state) = self.render.as_mut() {
-            let mut uploads = Vec::with_capacity(res.dirty_chunks.len());
+            let mut uploads =
+                Vec::with_capacity(res.dirty_chunks.len() + res.detached_clusters.len());
             let mut evicts = Vec::new();
             for (key, origin, mesh) in &res.dirty_chunks {
                 if mesh.is_empty() {
@@ -233,6 +255,35 @@ impl MirugengApp {
                         water_index_bytes: bytemuck::cast_slice(&mesh.water_indices),
                         water_index_count: mesh.water_indices.len() as u32,
                         voxel_count: mesh.naive_quad_count / 6,
+                    });
+                }
+            }
+            for (cl, &key) in res.detached_clusters.iter().zip(&rigid_keys) {
+                let origin = cl.origin;
+                let mesh = &cl.mesh;
+                if !mesh.is_empty() {
+                    uploads.push(DynamicChunkUpload {
+                        key,
+                        origin,
+                        voxel_m: mirugeng_voxel::MICRO_VOXEL_M,
+                        aabb_min: [
+                            origin[0] + mesh.local_aabb_min[0],
+                            origin[1] + mesh.local_aabb_min[1],
+                            origin[2] + mesh.local_aabb_min[2],
+                        ],
+                        aabb_max: [
+                            origin[0] + mesh.local_aabb_max[0],
+                            origin[1] + mesh.local_aabb_max[1],
+                            origin[2] + mesh.local_aabb_max[2],
+                        ],
+                        vertex_bytes: bytemuck::cast_slice(&mesh.vertices),
+                        index_bytes: bytemuck::cast_slice(&mesh.indices),
+                        index_count: mesh.indices.len() as u32,
+                        dir_index_counts: mesh.dir_index_counts,
+                        water_vertex_bytes: bytemuck::cast_slice(&mesh.water_vertices),
+                        water_index_bytes: bytemuck::cast_slice(&mesh.water_indices),
+                        water_index_count: mesh.water_indices.len() as u32,
+                        voxel_count: cl.voxel_count as u32,
                     });
                 }
             }
