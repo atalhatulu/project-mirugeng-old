@@ -240,3 +240,103 @@
         let (dirty, _) = world.stamp_cluster_f64(land_origin, &cl.voxels, 0.0);
         assert!(!dirty.is_empty(), "Yere oturtma kirli chunk uretmeli");
     }
+
+    #[test]
+    fn test_normalize_cluster_voxels_tightens_origin_and_size() {
+        let origin = Vec3::new(10.0, 20.0, 30.0);
+
+        // Boş liste origin'i koruyup sıfır boyut dönmeli
+        let mut empty: Vec<([u16; 3], u8)> = Vec::new();
+        let (o0, s0) = normalize_cluster_voxels(origin, &mut empty);
+        assert_eq!(o0, origin);
+        assert_eq!(s0, Vec3::ZERO);
+
+        // Min koordinat > 0 olan vokseller (0,0,0)'a kaydırılmalı ve origin ileri alınmalı
+        let mut voxels = vec![
+            ([2, 3, 4], material::STONE),
+            ([5, 4, 6], material::DIRT),
+            ([3, 3, 5], material::GRASS),
+        ];
+        let (o1, s1) = normalize_cluster_voxels(origin, &mut voxels);
+        let expected_origin = origin + Vec3::new(2.0, 3.0, 4.0) * MICRO_VOXEL_M;
+        let expected_size = Vec3::new(4.0, 2.0, 3.0) * MICRO_VOXEL_M;
+        assert!((o1 - expected_origin).length() < 1e-6);
+        assert!((s1 - expected_size).length() < 1e-6);
+        assert_eq!(voxels[0], ([0, 0, 0], material::STONE));
+        assert_eq!(voxels[1], ([3, 1, 2], material::DIRT));
+        assert_eq!(voxels[2], ([1, 0, 1], material::GRASS));
+
+        // Zaten normalize edilmiş listede origin değişmemeli
+        let (o2, s2) = normalize_cluster_voxels(o1, &mut voxels);
+        assert_eq!(o2, o1);
+        assert_eq!(s2, s1);
+    }
+
+    #[test]
+    fn test_erode_side_face_f64_erodes_wall_and_protects_bedrock_water_stone() {
+        let mut ch = PaddedChunk::new_empty();
+        // Dikey toprak duvar: vx = 16..=22, vy = 0..=20, vz = 8..=24
+        for vz in 8..=24usize {
+            for vy in 0..=20usize {
+                for vx in 16..=22usize {
+                    ch.set(vx + 1, vy + 1, vz + 1, material::DIRT);
+                }
+            }
+        }
+        let mut map = HashMap::new();
+        map.insert((0, 0, 0), ch);
+        let mut world = EditableMicroWorld::new_from_chunks(99, map);
+
+        // Sıfır yön veya sıfır derinlik güvenli şekilde boş dönmeli
+        let origin = Vec3::new(8.0, 6.0, 12.0) * MICRO_VOXEL_M;
+        let size_m = Vec3::splat(8.0 * MICRO_VOXEL_M);
+        let noop = world.erode_side_face_f64(origin, size_m, Vec3::ZERO, 3, false);
+        assert_eq!(noop.carved_voxels, 0);
+        let noop_d = world.erode_side_face_f64(origin, size_m, Vec3::X, 0, false);
+        assert_eq!(noop_d.carved_voxels, 0);
+
+        // +X yönünde sürtme duvarın ön yüzünü aşındırmalı ama derin iç kısmı (vx=21) korumalı
+        let res = world.erode_side_face_f64(origin, size_m, Vec3::X, 3, false);
+        assert!(
+            res.carved_voxels > 10,
+            "yan yuzey asindirmasi duvar voksellerini oymali: {}",
+            res.carved_voxels
+        );
+        assert!(!res.dirty_chunks.is_empty());
+        assert!(!res.debris_samples.is_empty());
+        assert_eq!(world.get_voxel(16, 10, 16), material::AIR);
+        assert_eq!(world.get_voxel(21, 10, 16), material::DIRT);
+
+        // Taban kayası (vy = 0) y = 0 hizasında sürtünmede bile korunmalı
+        let low_origin = Vec3::new(8.0, 0.0, 12.0) * MICRO_VOXEL_M;
+        let _ = world.erode_side_face_f64(low_origin, size_m, Vec3::X, 3, true);
+        assert_eq!(world.get_voxel(16, 0, 16), material::DIRT);
+
+        // Su ve sert taş (can_erode_stone = false) korunmalı
+        let mut ch2 = PaddedChunk::new_empty();
+        for vz in 10..=22usize {
+            for vy in 4..=16usize {
+                for vx in 16..=20usize {
+                    let mat = if vz <= 15 {
+                        material::WATER
+                    } else {
+                        material::STONE
+                    };
+                    ch2.set(vx + 1, vy + 1, vz + 1, mat);
+                }
+            }
+        }
+        let mut map2 = HashMap::new();
+        map2.insert((0, 0, 0), ch2);
+        let mut world2 = EditableMicroWorld::new_from_chunks(101, map2);
+        let res_no_stone = world2.erode_side_face_f64(origin, size_m, Vec3::X, 2, false);
+        assert_eq!(res_no_stone.carved_voxels, 0);
+        assert!(res_no_stone.hit_hard_rock);
+        assert_eq!(world2.get_voxel(16, 10, 13), material::WATER);
+        assert_eq!(world2.get_voxel(16, 10, 18), material::STONE);
+
+        // can_erode_stone = true ile taş aşındırılabilmeli, su yine korunmalı
+        let res_stone = world2.erode_side_face_f64(origin, size_m, Vec3::X, 2, true);
+        assert!(res_stone.carved_voxels > 0);
+        assert_eq!(world2.get_voxel(16, 10, 13), material::WATER);
+    }

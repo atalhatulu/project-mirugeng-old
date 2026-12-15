@@ -21,11 +21,12 @@ impl MirugengApp {
         let ui_blocking = self.menu_open;
         if !ui_blocking {
             let world_ref = &self.world;
+            let debris_ref = &self.debris;
             let seed = self.seed;
             self.player.update_with_terrain_queries_f64(
                 dt,
                 &self.pressed_keys,
-                |p| world_ref.is_solid_at_f64(p),
+                |p| world_ref.is_solid_at_f64(p) || debris_ref.is_point_in_resting_body(p.x, p.y, p.z),
                 |p| world_ref.is_water_at(p),
                 |x, z| sample_landscape_height_m(x, z, seed),
             );
@@ -63,6 +64,7 @@ impl MirugengApp {
                 }
             }
             for sc in scrape_events {
+                let mut terrain_eroded = false;
                 if sc.ground_erode_vox > 0 {
                     let eroded = self.world.erode_footprint_f64(
                         sc.origin,
@@ -71,16 +73,35 @@ impl MirugengApp {
                         false,
                     );
                     if eroded.carved_voxels > 0 {
+                        terrain_eroded = true;
                         self.apply_carve_result(
                             eroded,
                             sc.origin + Vec3::new(sc.size_m.x * 0.5, 0.0, sc.size_m.z * 0.5),
                         );
                     }
                 }
+                if let Some(dir_xz) = sc.side_dir_xz {
+                    if sc.side_erode_vox > 0 {
+                        let eroded = self.world.erode_side_face_f64(
+                            sc.origin,
+                            sc.size_m,
+                            dir_xz,
+                            sc.side_erode_vox,
+                            sc.can_erode_stone,
+                        );
+                        if eroded.carved_voxels > 0 {
+                            terrain_eroded = true;
+                            let hit_c = sc.origin
+                                + sc.size_m * 0.5
+                                + dir_xz * (sc.size_m.x.max(sc.size_m.z) * 0.5);
+                            self.apply_carve_result(eroded, hit_c);
+                        }
+                    }
+                }
                 if sc.remesh_body {
                     self.remesh_settled_body(sc.body_id, sc.origin, true);
                 }
-                if sc.ground_erode_vox == 0 && sc.remesh_body {
+                if !terrain_eroded && sc.remesh_body {
                     let sfx = if matches!(
                         sc.dominant_material,
                         mirugeng_voxel::material::STONE
@@ -274,14 +295,28 @@ impl MirugengApp {
         let mut brush_sphere = [0.0f32; 4];
         let mut brush_half_m = 0.0f32;
         if self.cursor_locked && !self.menu_open {
-            if let Some((hit_pos, hit_normal, tree_hit)) = self.raycast_break_target() {
+            let (cy, sy) = (self.player.yaw.cos() as f64, self.player.yaw.sin() as f64);
+            let (cp, sp) = (self.player.pitch.cos() as f64, self.player.pitch.sin() as f64);
+            let fwd_f64 = glam::DVec3::new(cy * cp, sp, sy * cp).normalize_or_zero();
+            let world_hit = self.raycast_break_target();
+            let world_t = world_hit
+                .as_ref()
+                .map(|(p, _, _)| (*p - eye_f64).length())
+                .unwrap_or(19.0);
+            let body_hit = self.debris.raycast_resting_body(eye_f64, fwd_f64, 18.0);
+            let chosen = match (body_hit, world_hit) {
+                (Some((_, bp, bn, bt)), _) if bt < world_t => Some((bp, bn, false)),
+                (_, Some((wp, wn, th))) => Some((wp, wn, th.is_some())),
+                _ => None,
+            };
+            if let Some((hit_pos, hit_normal, is_tree)) = chosen {
                 let sz = self.carve_size_m();
                 let inset = if sz <= mirugeng_voxel::MICRO_VOXEL_M * 1.1 {
                     mirugeng_voxel::MICRO_VOXEL_M as f64 * 0.45
                 } else {
                     sz as f64 * 0.25
                 };
-                let center = if tree_hit.is_some() {
+                let center = if is_tree {
                     hit_pos
                 } else {
                     hit_pos - hit_normal.as_dvec3() * inset

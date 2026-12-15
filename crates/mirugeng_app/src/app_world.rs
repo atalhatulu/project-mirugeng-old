@@ -151,9 +151,67 @@ impl MirugengApp {
         terrain_hit.map(|(hp, hn)| (hp, hn, None))
     }
 
-    /// Sol tıkla hedef alınan ağacı veya `carve_size_m` boyutunda (varsayılan 1 m) arazi küpünü kırar.
+    /// Sol tıkla hedef alınan duran bloğu, ağacı veya `carve_size_m` boyutunda (varsayılan 1 m) arazi küpünü kırar.
     pub(crate) fn perform_box_break(&mut self) {
-        let Some((hit_pos, hit_normal, tree_hit)) = self.raycast_break_target() else {
+        let eye = self.player.eye_position_f64();
+        let (cy, sy) = (self.player.yaw.cos() as f64, self.player.yaw.sin() as f64);
+        let (cp, sp) = (self.player.pitch.cos() as f64, self.player.pitch.sin() as f64);
+        let fwd = DVec3::new(cy * cp, sp, sy * cp).normalize_or_zero();
+        let max_dist = 18.0f64;
+
+        let world_hit = self.raycast_break_target();
+        let world_t = world_hit
+            .as_ref()
+            .map(|(p, _, _)| (*p - eye).length())
+            .unwrap_or(max_dist + 1.0);
+
+        if let Some((body_id, body_hit_pos, body_normal, body_t)) =
+            self.debris.raycast_resting_body(eye, fwd, max_dist)
+        {
+            if body_t < world_t {
+                let size_m = self.carve_size_m();
+                let inset = if size_m <= mirugeng_voxel::MICRO_VOXEL_M * 1.1 {
+                    mirugeng_voxel::MICRO_VOXEL_M as f64 * 0.45
+                } else {
+                    size_m as f64 * 0.25
+                };
+                let center = body_hit_pos - body_normal.as_dvec3() * inset;
+                if let Some(res) = self.debris.carve_resting_body(
+                    body_id,
+                    center.as_vec3(),
+                    size_m,
+                    self.carve_sphere_mode,
+                ) {
+                    if let Some(state) = self.render.as_mut() {
+                        if !res.evict_keys.is_empty() {
+                            state.pipeline.evict_chunks(&state.ctx, &res.evict_keys);
+                        }
+                        let p_slot = mirugeng_render::flora::SPECIES_PARTICLE_CUBE;
+                        self.debris.write_instances(&mut self.flora_lists[p_slot]);
+                        state
+                            .pipeline
+                            .update_dynamic_flora_instances(&self.flora_lists);
+                    }
+                    if !res.destroyed {
+                        self.remesh_settled_body(res.body_id, res.new_origin, false);
+                    }
+                    let sfx = if matches!(
+                        res.dominant_material,
+                        mirugeng_voxel::material::STONE
+                            | mirugeng_voxel::material::MOSS_STONE
+                            | mirugeng_voxel::material::BASALT
+                    ) {
+                        crate::audio::SoundId::HitStone
+                    } else {
+                        crate::audio::SoundId::HitDirt
+                    };
+                    self.audio.play(sfx);
+                    return;
+                }
+            }
+        }
+
+        let Some((hit_pos, hit_normal, tree_hit)) = world_hit else {
             return;
         };
 

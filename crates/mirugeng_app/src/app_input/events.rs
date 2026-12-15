@@ -76,9 +76,13 @@ impl MirugengApp {
                 if !self.menu_open && self.cursor_locked {
                     let dy = match delta {
                         winit::event::MouseScrollDelta::LineDelta(_, y) => y,
-                        winit::event::MouseScrollDelta::PixelDelta(p) => p.y as f32,
+                        winit::event::MouseScrollDelta::PixelDelta(p) => (p.y as f32) * 0.05,
                     };
-                    if dy > 0.05 && self.carve_size_idx + 1 < crate::CARVE_BOX_SIZES_M.len() {
+                    if self.debris.has_held_body() {
+                        if dy.abs() > 0.05 {
+                            self.debris.adjust_hold_dist(dy.signum() as f64 * 0.55);
+                        }
+                    } else if dy > 0.05 && self.carve_size_idx + 1 < crate::CARVE_BOX_SIZES_M.len() {
                         self.carve_size_idx += 1;
                         println!("[Mirugeng] Kirma kutu boyutu: {:.2} m", self.carve_size_m());
                     } else if dy < -0.05 && self.carve_size_idx > 0 {
