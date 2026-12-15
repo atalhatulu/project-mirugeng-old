@@ -362,6 +362,8 @@ impl MirugengApp {
             "WALK".to_string()
         };
         self.sys_mon.poll();
+        let p_pos = self.player.feet_position_f32();
+        let ground_y = mirugeng_voxel::sample_landscape_height_m(p_pos.x, p_pos.z, self.seed);
         let view = HudViewState {
             seed: self.seed,
             fps: self.current_fps,
@@ -369,7 +371,7 @@ impl MirugengApp {
             frame_ms: self.current_frame_ms,
             extent_w,
             extent_h,
-            pos: self.player.feet_position_f32(),
+            pos: p_pos,
             mode_label: &mode_label,
             stats: self.last_stats,
             stream_loaded: self.stream_loaded,
@@ -393,6 +395,9 @@ impl MirugengApp {
             hw_vram_mb: self.sys_mon.hw_vram_mb,
             sun_angle: self.sun_angle,
             time_scale: self.time_scale,
+            yaw_deg: self.player.yaw.to_degrees(),
+            pitch_deg: self.player.pitch.to_degrees(),
+            ground_y,
         };
         draw_debug_hud(&mut self.hud_canvas, &view);
         if let Some(state) = self.render.as_mut() {
@@ -403,6 +408,8 @@ impl MirugengApp {
     pub(crate) fn refresh_profiler(&mut self, extent_w: u32, extent_h: u32) {
         self.sys_mon.poll();
         let mode_label = if self.player.fly_mode { "FLY" } else { "WALK" };
+        let p_pos = self.player.feet_position_f32();
+        let ground_y = mirugeng_voxel::sample_landscape_height_m(p_pos.x, p_pos.z, self.seed);
         let view = HudViewState {
             seed: self.seed,
             fps: self.current_fps,
@@ -410,7 +417,7 @@ impl MirugengApp {
             frame_ms: self.current_frame_ms,
             extent_w,
             extent_h,
-            pos: self.player.feet_position_f32(),
+            pos: p_pos,
             mode_label,
             stats: self.last_stats,
             stream_loaded: self.stream_loaded,
@@ -434,6 +441,9 @@ impl MirugengApp {
             hw_vram_mb: self.sys_mon.hw_vram_mb,
             sun_angle: self.sun_angle,
             time_scale: self.time_scale,
+            yaw_deg: self.player.yaw.to_degrees(),
+            pitch_deg: self.player.pitch.to_degrees(),
+            ground_y,
         };
         crate::ui_menu::draw_profiler_overlay(&mut self.hud_canvas, &view);
         if let Some(state) = self.render.as_mut() {

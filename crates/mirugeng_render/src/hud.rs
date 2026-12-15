@@ -5,7 +5,10 @@
 
 pub const HUD_WIDTH: usize = 512;
 pub const HUD_HEIGHT: usize = 480;
-pub const HUD_BYTES: usize = HUD_WIDTH * HUD_HEIGHT;
+/// Sağ üst debug HUD sütunu için ek şerit alanı (`y = 480..656`, menü ve hotbar'la sıfır çakışma).
+pub const HUD_RIGHT_Y: usize = HUD_HEIGHT;
+pub const HUD_TOTAL_HEIGHT: usize = HUD_HEIGHT + 176;
+pub const HUD_BYTES: usize = HUD_WIDTH * HUD_TOTAL_HEIGHT;
 
 pub const HUD_TRANSPARENT: u8 = 0;
 pub const HUD_BG: u8 = 1;
@@ -92,9 +95,77 @@ impl DebugHudCanvas {
 
     #[inline]
     fn set_px(&mut self, x: usize, y: usize, val: u8) {
-        if x < HUD_WIDTH && y < HUD_HEIGHT {
+        if x < HUD_WIDTH && y < HUD_TOTAL_HEIGHT {
             self.pixels[y * HUD_WIDTH + x] = val;
         }
+    }
+
+    fn draw_hud_bar_at(&mut self, x0: usize, y0: usize, text: &str, max_chars: usize, color: u8) {
+        let scale = 2usize;
+        let char_adv = 6 * scale; // 12 px
+        let pad_x = 5usize;
+        let pad_y = 2usize;
+        let visible_len = text.chars().count().min(max_chars);
+        let box_w = visible_len * char_adv + pad_x * 2 - scale;
+        let box_h = 7 * scale + pad_y * 2;
+        for py in y0..(y0 + box_h) {
+            for px in x0..(x0 + box_w).min(HUD_WIDTH) {
+                self.set_px(px, py, HUD_BG);
+            }
+        }
+        let tx = x0 + pad_x;
+        let ty = y0 + pad_y;
+        for (i, ch) in text.chars().take(visible_len).enumerate() {
+            let glyph = glyph_5x7(ch.to_ascii_uppercase());
+            let cx = tx + i * char_adv;
+            for (gy, &row_bits) in glyph.iter().enumerate() {
+                for gx in 0..5usize {
+                    if (row_bits & (1 << (4 - gx))) != 0 {
+                        let px = cx + gx * scale;
+                        let py = ty + gy * scale;
+                        for sy in 0..scale {
+                            for sx in 0..scale {
+                                self.set_px(px + sx + 1, py + sy + 1, HUD_SHADOW);
+                            }
+                        }
+                    }
+                }
+            }
+            for (gy, &row_bits) in glyph.iter().enumerate() {
+                for gx in 0..5usize {
+                    if (row_bits & (1 << (4 - gx))) != 0 {
+                        let px = cx + gx * scale;
+                        let py = ty + gy * scale;
+                        for sy in 0..scale {
+                            for sx in 0..scale {
+                                self.set_px(px + sx, py + sy, color);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Sol üst sütuna (y = 0..176) metin genişliğine tam oturan yarı saydam koyu şerit + gölgeli metin çizer.
+    pub fn draw_hud_bar_left(&mut self, y: usize, text: &str, color: u8) {
+        if text.is_empty() || y + 18 > 176 {
+            return;
+        }
+        let max_chars = (HUD_WIDTH.saturating_sub(22)) / 12;
+        self.draw_hud_bar_at(8, y, text, max_chars, color);
+    }
+
+    /// Sağ üst sütuna (`y_buf = 480 + y`, sağa yaslı) metin genişliğine tam oturan yarı saydam şerit + gölgeli metin çizer.
+    pub fn draw_hud_bar_right(&mut self, y: usize, text: &str, color: u8) {
+        if text.is_empty() || y + 18 > 176 {
+            return;
+        }
+        let max_chars = (HUD_WIDTH.saturating_sub(22)) / 12;
+        let visible_len = text.chars().count().min(max_chars);
+        let box_w = visible_len * 12 + 8;
+        let x0 = HUD_WIDTH.saturating_sub(8 + box_w);
+        self.draw_hud_bar_at(x0, HUD_RIGHT_Y + y, text, max_chars, color);
     }
 
     /// Belirtilen satıra (`0..9`) yarı saydam koyu şerit + gölgeli metin çizer (2x piksel ölçeği).

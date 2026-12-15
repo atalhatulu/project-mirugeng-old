@@ -817,14 +817,22 @@ void main() {
         }
     }
 
-    if (scene.screen_hud_params.z > 0.5 && pixel.x < 512 && pixel.y < 176) {
-        uint idx = uint(pixel.y * 512 + pixel.x);
-        uint code = (hud_data[idx >> 2u] >> ((idx & 3u) * 8u)) & 0xFFu;
+    // 4. Sol Üst (y=0..176) & Sağ Üst (y=480..656) Temiz İki Sütunlu Debug HUD (Voxelia / F3 tarzı)
+    if (scene.screen_hud_params.z > 0.5 && pixel.y < 176) {
+        uint code = 0u;
+        if (pixel.x < 512) {
+            uint idx = uint(pixel.y * 512 + pixel.x);
+            code = (hud_data[idx >> 2u] >> ((idx & 3u) * 8u)) & 0xFFu;
+        } else if (pixel.x >= img_size.x - 512) {
+            int rx = pixel.x - (img_size.x - 512);
+            uint idx = uint((480 + pixel.y) * 512 + rx);
+            code = (hud_data[idx >> 2u] >> ((idx & 3u) * 8u)) & 0xFFu;
+        }
         if (code == 1u) {
-            out_color = vec4(0.0, 0.0, 0.0, 0.68);
+            out_color = vec4(0.05, 0.07, 0.11, 0.56);
             return;
         } else if (code == 2u) {
-            out_color = vec4(0.0, 0.0, 0.0, 0.90);
+            out_color = vec4(0.0, 0.0, 0.0, 0.72);
             return;
         } else if (code == 3u) {
             out_color = vec4(0.96, 0.98, 1.00, 1.0);
@@ -834,6 +842,15 @@ void main() {
             return;
         } else if (code == 5u) {
             out_color = vec4(0.55, 1.00, 0.62, 1.0);
+            return;
+        } else if (code == 9u) {
+            out_color = vec4(0.98, 0.42, 0.38, 1.0);
+            return;
+        } else if (code == 11u) {
+            out_color = vec4(0.42, 0.90, 0.98, 1.0);
+            return;
+        } else if (code == 12u) {
+            out_color = vec4(0.76, 0.80, 0.88, 0.95);
             return;
         }
     }

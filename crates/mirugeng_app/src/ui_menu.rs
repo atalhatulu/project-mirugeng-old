@@ -81,6 +81,9 @@ pub struct HudViewState<'a> {
     pub hw_vram_mb: Option<f32>,
     pub sun_angle: f32,
     pub time_scale: f32,
+    pub yaw_deg: f32,
+    pub pitch_deg: f32,
+    pub ground_y: f32,
 }
 
 pub fn menu_hit_test(px: f32, py: f32, ext_w: u32, ext_h: u32) -> Option<usize> {
@@ -337,18 +340,14 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
 
 pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     let _ = (
-        h.seed,
         h.wireframe,
         h.cursor_locked,
         h.fps_cap,
         h.cloud_mode,
-        h.mode_label,
         h.weather_label,
         h.biome_label,
         h.shadows_enabled,
         h.greedy_ratio,
-        h.extent_w,
-        h.extent_h,
         h.stream_loaded,
         h.stream_vis_loaded,
         h.stream_vis_pending,
@@ -358,46 +357,44 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     );
 
     let frz_tag = if h.frustum_frozen { " [FRZ]" } else { "" };
-    let fps_col = if h.fps >= 90.0 {
-        HUD_GREEN
-    } else if h.fps >= 55.0 {
+    let fps_col = if h.fps >= 55.0 {
+        HUD_WHITE
+    } else if h.fps >= 35.0 {
         HUD_GOLD
     } else {
         HUD_RED
     };
 
-    let l0 = format!(
-        "FPS:{:.0} ({:.1}MS)  GPU:{:.1}MS{}",
+    // Sol üst — Grup 1: Motor, FPS ve GPU süresi
+    let l_top = format!(
+        "MIRUGENG | {:.0} FPS ({:.1} MS) | GPU {:.1} MS{}",
         h.fps, h.frame_ms, h.stats.gpu_ms_total, frz_tag
     );
 
-    let gpu_pct_str = h
-        .gpu_pct
-        .map(|g| format!("{g}%"))
-        .unwrap_or_else(|| "-".to_string());
-    let vram_gb = h.hw_vram_mb.unwrap_or(h.stats.vram_total_mb) / 1024.0;
-    let l1 = format!(
-        "CPU:{:.0}% GPU:{} RAM:{:.0}M VRAM:{:.1}G",
-        h.cpu_pct, gpu_pct_str, h.ram_mb, vram_gb
+    // Sol üst — Grup 2: Konum, 6.25 cm voksel bloğu ve bakış yönü
+    let bx = (h.pos.x / 0.0625).floor() as i64;
+    let by = (h.pos.y / 0.0625).floor() as i64;
+    let bz = (h.pos.z / 0.0625).floor() as i64;
+    let yaw_norm = h.yaw_deg.rem_euclid(360.0);
+    let dir_lbl = if !(45.0..315.0).contains(&yaw_norm) {
+        "DOGU (+X)"
+    } else if yaw_norm < 135.0 {
+        "GUNEY (+Z)"
+    } else if yaw_norm < 225.0 {
+        "BATI (-X)"
+    } else {
+        "KUZEY (-Z)"
+    };
+    let l_xyz = format!("XYZ: {:.1} / {:.1} / {:.1} M", h.pos.x, h.pos.y, h.pos.z);
+    let l_blk = format!("BLOK: {} {} {} (6.25 CM)", bx, by, bz);
+    let l_dir = format!(
+        "YON: {} | YAW {:.0} PITCH {:.0}",
+        dir_lbl, h.yaw_deg, h.pitch_deg
     );
 
-    let l2 = format!(
-        "SH:{:.1} TR:{:.1} WT:{:.1} CL:{:.1} PT:{:.1}",
-        h.stats.gpu_ms_shadow,
-        h.stats.gpu_ms_terrain,
-        h.stats.gpu_ms_water,
-        h.stats.gpu_ms_clouds,
-        h.stats.gpu_ms_post,
-    );
-
-    let l3 = format!(
-        "TRI:{}K  CHK:{}  Q:{}",
-        h.stats.rendered_triangles / 1000,
-        h.stats.total_chunks,
-        h.stream_pending,
-    );
-
-    let alt_msl = h.pos.y - mirugeng_voxel::LANDSCAPE_WATER_Y_M;
+    // Sol üst — Grup 3: Zemin yüksekliği, saat ve hareket modu
+    let gnd_msl = h.ground_y - mirugeng_voxel::LANDSCAPE_WATER_Y_M;
+    let above_gnd = (h.pos.y - h.ground_y).max(0.0);
     let total_hours = ((h.sun_angle / std::f32::consts::TAU) * 24.0 + 6.0).rem_euclid(24.0);
     let hh = total_hours.floor() as u32 % 24;
     let mm = ((total_hours.fract()) * 60.0).floor() as u32 % 60;
@@ -409,21 +406,69 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
         19..=20 => "AKSAM",
         _ => "GECE",
     };
-    let l4 = format!(
-        "{:02}:{:02} {} ({:.0}X)  POS:{:+.0} {:+.0}",
-        hh, mm, period, h.time_scale, h.pos.x, alt_msl
+    let l_gnd = format!("ZEMIN: {:+.1} M | YERDEN: {:.1} M", gnd_msl, above_gnd);
+    let l_time = format!(
+        "SAAT: {:02}:{:02} {} ({:.0}X) | {}",
+        hh, mm, period, h.time_scale, h.mode_label
     );
+    let l_keys = "T:HIZ  F1:PROFIL  R:ADA  ESC:MENU";
+
+    // Sağ üst — Grup 1: Bellek ve donanım
+    let gpu_pct_str = h
+        .gpu_pct
+        .map(|g| format!("{g}%"))
+        .unwrap_or_else(|| "-".to_string());
+    let vram_mb = h.hw_vram_mb.unwrap_or(h.stats.vram_total_mb);
+    let r_ram = format!("RAM: OYUN {:.0} MB | CPU {:.0}%", h.ram_mb, h.cpu_pct);
+    let r_gpu = if vram_mb >= 1024.0 {
+        format!("GPU: {} | VRAM: {:.2} GB", gpu_pct_str, vram_mb / 1024.0)
+    } else {
+        format!("GPU: {} | VRAM: {:.0} MB", gpu_pct_str, vram_mb)
+    };
+
+    // Sağ üst — Grup 2: Chunk, üçgen ve akış kuyruğu
+    let r_chk = format!(
+        "CHUNK: {} CIZILEN | {} YUKLU",
+        h.stats.rendered_chunks, h.stats.total_chunks
+    );
+    let tri_m = h.stats.rendered_triangles as f32 / 1_000_000.0;
+    let r_tri = format!(
+        "UCGEN: {:.2}M | HIZ ELENEN: {}",
+        tri_m, h.stats.hiz_culled_draws
+    );
+    let r_q = format!("AKIS KUYRUGU: {}", h.stream_pending);
+
+    // Sağ üst — Grup 3: GPU geçiş süreleri ve çözünürlük/seed
+    let r_ms = format!(
+        "GOLGE {:.1} | ARAZI {:.1} | BULUT {:.1} MS",
+        h.stats.gpu_ms_shadow, h.stats.gpu_ms_terrain, h.stats.gpu_ms_clouds
+    );
+    let r_sys = format!("{}X{} | SEED: {}", h.extent_w, h.extent_h, h.seed);
 
     canvas.clear();
-    canvas.draw_line(0, &l0, fps_col);
-    canvas.draw_line(1, &l1, HUD_WHITE);
-    canvas.draw_line(2, &l2, HUD_CYAN);
-    canvas.draw_line(3, &l3, HUD_GOLD);
-    canvas.draw_line(4, &l4, HUD_GREEN);
 
-    // Tek sade alt kontrol ipucu şeridi
-    canvas.fill_rect(6, 112, 460, 14, HUD_BG);
-    canvas.draw_text_at(10, 116, "T:HIZ(1..100X) F5:BULUT F1:PROFIL R:ADA ESC:MENU", HUD_MUTED, 1);
+    // Sol sütun çizimi (gruplar arası 8 px nefes boşluğu)
+    canvas.draw_hud_bar_left(8, &l_top, fps_col);
+
+    canvas.draw_hud_bar_left(34, &l_xyz, HUD_WHITE);
+    canvas.draw_hud_bar_left(52, &l_blk, HUD_WHITE);
+    canvas.draw_hud_bar_left(70, &l_dir, HUD_WHITE);
+
+    canvas.draw_hud_bar_left(96, &l_gnd, HUD_WHITE);
+    canvas.draw_hud_bar_left(114, &l_time, HUD_WHITE);
+
+    canvas.draw_hud_bar_left(140, l_keys, HUD_MUTED);
+
+    // Sağ sütun çizimi (sağa yaslı, gruplar arası 8 px nefes boşluğu)
+    canvas.draw_hud_bar_right(8, &r_ram, HUD_WHITE);
+    canvas.draw_hud_bar_right(26, &r_gpu, HUD_WHITE);
+
+    canvas.draw_hud_bar_right(52, &r_chk, HUD_WHITE);
+    canvas.draw_hud_bar_right(70, &r_tri, HUD_WHITE);
+    canvas.draw_hud_bar_right(88, &r_q, HUD_WHITE);
+
+    canvas.draw_hud_bar_right(114, &r_ms, HUD_CYAN);
+    canvas.draw_hud_bar_right(132, &r_sys, HUD_MUTED);
 }
 
 /// `F1` tuşuyla açılan canlı GPU zamanlama (ms & %) + sistem bazlı VRAM/RAM (MB) profil paneli.
