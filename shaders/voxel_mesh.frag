@@ -576,18 +576,18 @@ void main() {
             bump_x += drift_d * 0.82;
             bump_z += drift_d * 0.56;
 
-            // Sıkışmış serin buz-gri kar vs taze pudra kar yamaları (tek düz beyaz lekeyi kırar)
-            vec3 snow_packed = tex_col * vec3(0.74, 0.80, 0.90);
-            vec3 snow_fresh = tex_col * vec3(0.90, 0.92, 0.95);
+            // Temiz beyaz Alp karı: hafif serin gölgeli kırık beyaz vs saf taze kar (dama tahtası olmadan zarif ton farkı)
+            vec3 snow_packed = tex_col * vec3(0.92, 0.94, 0.97);
+            vec3 snow_fresh = tex_col * vec3(0.99, 0.995, 1.00);
             tex_col = mix(snow_packed, snow_fresh, smoothstep(0.22, 0.78, drift_macro * 0.72 + drift_wave * 0.28));
 
-            // Her 6.25 cm kar bloğu arasında temiz okunaklı ton & soğuk-nötr renk kırılımı
+            // Her 6.25 cm kar bloğu arasında zarif, beyaza sadık mikro-ton ayrımı
             float s_hue = fract(v_rnd * 5.73);
-            vec3 s_tint = mix(vec3(0.93, 0.97, 1.04), vec3(1.02, 1.01, 0.98), s_hue);
-            tex_col *= (0.86 + 0.22 * v_rnd) * s_tint;
-            mat_spec = 0.16;
-            mat_rough = 0.48;
-            mat_f0 = 0.028;
+            vec3 s_tint = mix(vec3(0.975, 0.99, 1.015), vec3(1.01, 1.005, 0.995), s_hue);
+            tex_col *= (0.955 + 0.085 * v_rnd) * s_tint;
+            mat_spec = 0.14;
+            mat_rough = 0.50;
+            mat_f0 = 0.025;
         } else if (is_ice_mat) {
             tex_col *= (0.95 + 0.10 * v_rnd);
             mat_spec = 0.90;
@@ -874,10 +874,10 @@ void main() {
         float lightning = scene.wind_params.w * smoothstep(0.35, 0.75, v_ao);
         vec3 snow_amb = ambient;
         if (is_snow_mat && !is_underside) {
-            // Kar içi ışık saçılımı (subsurface glacier-blue): gölgede kalan kar düz gri değil berrak buzul mavisi olur
-            vec3 glacier_fill = mix(vec3(0.016, 0.032, 0.072), vec3(0.18, 0.36, 0.66), day_t);
+            // Çok hafif serin gölge saçılımı (maviye boyamadan sadece kirli griyi kırar)
+            vec3 glacier_fill = mix(vec3(0.016, 0.028, 0.058), vec3(0.24, 0.34, 0.48), day_t);
             float shadow_mask = 1.0 - clamp(ndotl * shadow, 0.0, 1.0);
-            snow_amb = mix(ambient, ambient * vec3(0.86, 0.98, 1.20) + glacier_fill * 0.26, shadow_mask * 0.78);
+            snow_amb = mix(ambient, ambient * vec3(0.95, 0.99, 1.06) + glacier_fill * 0.09, shadow_mask * 0.45);
         }
         lit = eff_albedo * (snow_amb * ao_lin + direct * mix(0.64, 1.0, ao_lin) + vec3(0.55, 0.72, 1.0) * lightning * (0.35 + 0.65 * max(n_lit.y, 0.15)));
         if (bevel_edge > 0.005) {
