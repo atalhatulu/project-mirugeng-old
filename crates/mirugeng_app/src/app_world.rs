@@ -202,21 +202,28 @@ impl MirugengApp {
         self.apply_carve_result(res, center.as_vec3());
     }
 
-    /// Sağ tık Gravity Gun: elde tutulan kütle varsa nazikçe bırakır; yoksa seçili küre/kutu
-    /// içindeki vokselleri araziden koparıp kameranın önünde taşır!
+    /// Sağ tık Gravity Gun:
+    /// 1) Elde blok varsa bırakır.
+    /// 2) Yere düşmüş/bırakılmış bir bloğa bakıyorsa (küre/kare fark etmeksizin) o bloğu BÜTÜN halde tekrar alır.
+    /// 3) Aksi halde seçili küre/kutu boyutunu (`5 m`'ye kadar) araziden koparıp önünde taşır!
     pub(crate) fn perform_gravity_grab_or_drop(&mut self) {
         if self.debris.release_held_body() {
             return;
         }
         let eye_f64 = self.player.eye_position_f64();
+        let eye_f32 = eye_f64.as_vec3();
         let (forward, _, _) = self.player.basis();
+        if self.debris.grab_resting_body(eye_f32, forward, 18.0) {
+            self.audio.play(crate::audio::SoundId::HitStone);
+            return;
+        }
         let Some((hit_pos, hit_normal)) = self
             .world
             .raycast_solid_f64(eye_f64, forward.as_dvec3(), 18.0)
         else {
             return;
         };
-        let size_m = self.carve_size_m().min(1.9375);
+        let size_m = self.carve_size_m();
         let inset = if size_m <= mirugeng_voxel::MICRO_VOXEL_M * 1.1 {
             mirugeng_voxel::MICRO_VOXEL_M as f64 * 0.45
         } else {
@@ -231,22 +238,49 @@ impl MirugengApp {
         }
         self.apply_carve_result(res, center.as_vec3());
         if let Some(cl) = grabbed {
-            let hold_dist = (cl.span_m * 1.35 + 2.4).clamp(2.4, 6.2);
-            let key = self.debris.register_falling_body(
-                cl.origin,
-                cl.size_m,
-                cl.span_m,
-                cl.voxel_count,
-                cl.dominant_material,
-                cl.voxels,
-                cl.sample_offsets,
-                true,
-                hold_dist,
-            );
-            if let Some(state) = self.render.as_mut() {
-                let origin = cl.origin;
-                let mesh = &cl.mesh;
-                let up = DynamicChunkUpload {
+            let hold_dist = (cl.span_m * 1.15 + 2.2).clamp(2.4, 7.5);
+            self.spawn_rigid_cluster_on_gpu(cl, true, hold_dist);
+        }
+    }
+
+    /// Çoklu alt-chunk destekli katı voksel kütlesini GPU dinamik havuzuna yükler ve fiziğe kaydeder.
+    fn spawn_rigid_cluster_on_gpu(
+        &mut self,
+        cl: mirugeng_voxel::editable_world::DetachedCluster,
+        held: bool,
+        hold_dist: f32,
+    ) {
+        let mut sub_meta = Vec::with_capacity(cl.sub_chunks.len());
+        for &(off, sp, _) in &cl.sub_chunks {
+            let k = self.debris.alloc_sub_key();
+            sub_meta.push((k, Vec3::from_array(off), sp));
+        }
+        let overflow_evict = self.debris.register_falling_body(
+            cl.origin,
+            cl.size_m,
+            sub_meta.clone(),
+            cl.voxel_count,
+            cl.dominant_material,
+            cl.voxels,
+            cl.sample_offsets,
+            held,
+            hold_dist,
+        );
+        if let Some(state) = self.render.as_mut() {
+            if !overflow_evict.is_empty() {
+                state.pipeline.evict_chunks(&state.ctx, &overflow_evict);
+            }
+            let mut uploads = Vec::with_capacity(cl.sub_chunks.len());
+            for ((off, _, mesh), &(key, _, _)) in cl.sub_chunks.iter().zip(&sub_meta) {
+                if mesh.is_empty() {
+                    continue;
+                }
+                let origin = [
+                    cl.origin[0] + off[0],
+                    cl.origin[1] + off[1],
+                    cl.origin[2] + off[2],
+                ];
+                uploads.push(DynamicChunkUpload {
                     key,
                     origin,
                     voxel_m: mirugeng_voxel::MICRO_VOXEL_M,
@@ -267,10 +301,69 @@ impl MirugengApp {
                     water_vertex_bytes: bytemuck::cast_slice(&mesh.water_vertices),
                     water_index_bytes: bytemuck::cast_slice(&mesh.water_indices),
                     water_index_count: mesh.water_indices.len() as u32,
-                    voxel_count: cl.voxel_count as u32,
-                };
-                if let Err(e) = state.pipeline.update_dynamic_chunks(&state.ctx, &[up]) {
-                    eprintln!("[Mirugeng] Gravity Gun chunk yukleme hatasi: {e}");
+                    voxel_count: (mesh.naive_quad_count / 6).max(1),
+                });
+            }
+            if !uploads.is_empty() {
+                if let Err(e) = state.pipeline.update_dynamic_chunks(&state.ctx, &uploads) {
+                    eprintln!("[Mirugeng] Kati kutle chunk yukleme hatasi: {e}");
+                }
+            }
+        }
+    }
+
+    /// Çarpma sonrası kendini aşındıran uyuyan bloğu yeni konumuyla yeniden greedy-mesh edip GPU'ya yükler.
+    pub(crate) fn remesh_settled_body(&mut self, body_id: i32, new_origin: Vec3) {
+        let Some((_, vox_slice)) = self.debris.body_voxels(body_id) else {
+            return;
+        };
+        let sub_meshes =
+            mirugeng_voxel::editable_world::build_cluster_sub_meshes(vox_slice, new_origin.y);
+        let mut new_meta = Vec::with_capacity(sub_meshes.len());
+        for &(off, sp, _) in &sub_meshes {
+            let k = self.debris.alloc_sub_key();
+            new_meta.push((k, Vec3::from_array(off), sp));
+        }
+        self.debris
+            .apply_remeshed_body(body_id, new_origin, new_meta.clone());
+        if let Some(state) = self.render.as_mut() {
+            let mut uploads = Vec::with_capacity(sub_meshes.len());
+            for ((off, _, mesh), &(key, _, _)) in sub_meshes.iter().zip(&new_meta) {
+                if mesh.is_empty() {
+                    continue;
+                }
+                let origin = [
+                    new_origin.x + off[0],
+                    new_origin.y + off[1],
+                    new_origin.z + off[2],
+                ];
+                uploads.push(DynamicChunkUpload {
+                    key,
+                    origin,
+                    voxel_m: mirugeng_voxel::MICRO_VOXEL_M,
+                    aabb_min: [
+                        origin[0] + mesh.local_aabb_min[0],
+                        origin[1] + mesh.local_aabb_min[1],
+                        origin[2] + mesh.local_aabb_min[2],
+                    ],
+                    aabb_max: [
+                        origin[0] + mesh.local_aabb_max[0],
+                        origin[1] + mesh.local_aabb_max[1],
+                        origin[2] + mesh.local_aabb_max[2],
+                    ],
+                    vertex_bytes: bytemuck::cast_slice(&mesh.vertices),
+                    index_bytes: bytemuck::cast_slice(&mesh.indices),
+                    index_count: mesh.indices.len() as u32,
+                    dir_index_counts: mesh.dir_index_counts,
+                    water_vertex_bytes: bytemuck::cast_slice(&mesh.water_vertices),
+                    water_index_bytes: bytemuck::cast_slice(&mesh.water_indices),
+                    water_index_count: mesh.water_indices.len() as u32,
+                    voxel_count: (mesh.naive_quad_count / 6).max(1),
+                });
+            }
+            if !uploads.is_empty() {
+                if let Err(e) = state.pipeline.update_dynamic_chunks(&state.ctx, &uploads) {
+                    eprintln!("[Mirugeng] Asinmis kutle yeniden yukleme hatasi: {e}");
                 }
             }
         }
@@ -281,54 +374,6 @@ impl MirugengApp {
         let (forward, _, _) = self.player.basis();
         if self.debris.throw_held_body(forward) {
             self.audio.play(crate::audio::SoundId::HitStone);
-        }
-    }
-
-    /// Yere düşen katı voksel kütlesini gerçek araziye oturtup kenar/alt aşınmasından doğru renkli enkaz saçar.
-    pub(crate) fn stamp_landed_cluster(
-        &mut self,
-        land_origin: Vec3,
-        voxels: &[([u8; 3], u8)],
-        impact_center: Vec3,
-    ) {
-        let (dirty_chunks, chipped) = self.world.stamp_cluster_f64(land_origin, voxels, 0.20);
-        if !chipped.is_empty() {
-            self.debris.spawn_carve_debris(&chipped, impact_center);
-        }
-        if let Some(state) = self.render.as_mut() {
-            let mut uploads = Vec::with_capacity(dirty_chunks.len());
-            for (key, origin, mesh) in &dirty_chunks {
-                if !mesh.is_empty() {
-                    uploads.push(DynamicChunkUpload {
-                        key: *key,
-                        origin: *origin,
-                        voxel_m: mirugeng_voxel::MICRO_VOXEL_M,
-                        aabb_min: [
-                            origin[0] + mesh.local_aabb_min[0],
-                            origin[1] + mesh.local_aabb_min[1],
-                            origin[2] + mesh.local_aabb_min[2],
-                        ],
-                        aabb_max: [
-                            origin[0] + mesh.local_aabb_max[0],
-                            origin[1] + mesh.local_aabb_max[1],
-                            origin[2] + mesh.local_aabb_max[2],
-                        ],
-                        vertex_bytes: bytemuck::cast_slice(&mesh.vertices),
-                        index_bytes: bytemuck::cast_slice(&mesh.indices),
-                        index_count: mesh.indices.len() as u32,
-                        dir_index_counts: mesh.dir_index_counts,
-                        water_vertex_bytes: bytemuck::cast_slice(&mesh.water_vertices),
-                        water_index_bytes: bytemuck::cast_slice(&mesh.water_indices),
-                        water_index_count: mesh.water_indices.len() as u32,
-                        voxel_count: mesh.naive_quad_count / 6,
-                    });
-                }
-            }
-            if !uploads.is_empty() {
-                if let Err(e) = state.pipeline.update_dynamic_chunks(&state.ctx, &uploads) {
-                    eprintln!("[Mirugeng] Dusen blok yerlestirme hatasi: {e}");
-                }
-            }
         }
     }
 
@@ -343,24 +388,8 @@ impl MirugengApp {
         if !res.detached_voxels.is_empty() {
             self.debris.spawn_falling_cluster(&res.detached_voxels);
         }
-        let mut rigid_keys = Vec::with_capacity(res.detached_clusters.len());
-        for cl in &res.detached_clusters {
-            let key = self.debris.register_falling_body(
-                cl.origin,
-                cl.size_m,
-                cl.span_m,
-                cl.voxel_count,
-                cl.dominant_material,
-                cl.voxels.clone(),
-                cl.sample_offsets.clone(),
-                false,
-                3.5,
-            );
-            rigid_keys.push(key);
-        }
         if let Some(state) = self.render.as_mut() {
-            let mut uploads =
-                Vec::with_capacity(res.dirty_chunks.len() + res.detached_clusters.len());
+            let mut uploads = Vec::with_capacity(res.dirty_chunks.len());
             let mut evicts = Vec::new();
             for (key, origin, mesh) in &res.dirty_chunks {
                 if mesh.is_empty() {
@@ -391,35 +420,6 @@ impl MirugengApp {
                     });
                 }
             }
-            for (cl, &key) in res.detached_clusters.iter().zip(&rigid_keys) {
-                let origin = cl.origin;
-                let mesh = &cl.mesh;
-                if !mesh.is_empty() {
-                    uploads.push(DynamicChunkUpload {
-                        key,
-                        origin,
-                        voxel_m: mirugeng_voxel::MICRO_VOXEL_M,
-                        aabb_min: [
-                            origin[0] + mesh.local_aabb_min[0],
-                            origin[1] + mesh.local_aabb_min[1],
-                            origin[2] + mesh.local_aabb_min[2],
-                        ],
-                        aabb_max: [
-                            origin[0] + mesh.local_aabb_max[0],
-                            origin[1] + mesh.local_aabb_max[1],
-                            origin[2] + mesh.local_aabb_max[2],
-                        ],
-                        vertex_bytes: bytemuck::cast_slice(&mesh.vertices),
-                        index_bytes: bytemuck::cast_slice(&mesh.indices),
-                        index_count: mesh.indices.len() as u32,
-                        dir_index_counts: mesh.dir_index_counts,
-                        water_vertex_bytes: bytemuck::cast_slice(&mesh.water_vertices),
-                        water_index_bytes: bytemuck::cast_slice(&mesh.water_indices),
-                        water_index_count: mesh.water_indices.len() as u32,
-                        voxel_count: cl.voxel_count as u32,
-                    });
-                }
-            }
             if !evicts.is_empty() {
                 state.pipeline.evict_chunks(&state.ctx, &evicts);
             }
@@ -428,6 +428,9 @@ impl MirugengApp {
                     eprintln!("[Mirugeng] Kirma chunk yukleme hatasi: {e}");
                 }
             }
+        }
+        for cl in res.detached_clusters {
+            self.spawn_rigid_cluster_on_gpu(cl, false, 3.5);
         }
         let sfx = if matches!(
             res.dominant_material,

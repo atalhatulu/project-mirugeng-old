@@ -208,10 +208,16 @@
         );
         let res = world.carve_box_f64(cut_pos, MICRO_VOXEL_M, true);
         assert_eq!(res.carved_voxels, 1);
+        let detached_total = res.detached_voxels.len()
+            + res
+                .detached_clusters
+                .iter()
+                .map(|c| c.voxel_count)
+                .sum::<usize>();
         assert!(
-            res.detached_voxels.len() >= 10,
+            detached_total >= 10,
             "Havada kalan üst sütun + 2x2 başlık kopup düşmeli: got {}",
-            res.detached_voxels.len()
+            detached_total
         );
         assert_eq!(world.get_voxel(15, 7, 15), material::AIR);
         assert_eq!(world.get_voxel(15, 1, 15), material::STONE);
@@ -228,7 +234,7 @@
         assert!(res.carved_voxels > 0, "Koparma en az 1 voksel cikarmali");
         let cl = grabbed.expect("Koparilan kutle mesh uretmeli");
         assert!(!cl.voxels.is_empty());
-        assert!(!cl.mesh.is_empty());
+        assert!(!cl.sub_chunks.is_empty());
         // Aynı kütleyi biraz yukarıda havaya yerleştir (stamp_cluster_f64)
         let land_origin = Vec3::new(12.0, surf_y + 2.0, 12.0);
         let (dirty, _) = world.stamp_cluster_f64(land_origin, &cl.voxels, 0.0);

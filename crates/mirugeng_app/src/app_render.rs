@@ -45,8 +45,13 @@ impl MirugengApp {
                         .move_dynamic_chunk_origin(key, new_origin, span_m);
                 }
                 if !cluster_impacts.is_empty() {
-                    let evict_keys: Vec<_> = cluster_impacts.iter().map(|im| im.key).collect();
-                    state.pipeline.evict_chunks(&state.ctx, &evict_keys);
+                    let evict_keys: Vec<_> = cluster_impacts
+                        .iter()
+                        .flat_map(|im| im.evict_keys.iter().copied())
+                        .collect();
+                    if !evict_keys.is_empty() {
+                        state.pipeline.evict_chunks(&state.ctx, &evict_keys);
+                    }
                 }
                 if debris_dirty || !cluster_impacts.is_empty() {
                     let p_slot = mirugeng_render::flora::SPECIES_PARTICLE_CUBE;
@@ -57,26 +62,24 @@ impl MirugengApp {
                 }
             }
             for im in cluster_impacts {
-                if im.crater_radius_m > 0.05 {
-                    let crater = self.world.carve_sphere_f64(
-                        im.impact_center,
-                        im.crater_radius_m,
-                        im.can_carve_stone,
+                if im.erode_depth_vox > 0 {
+                    let eroded = self.world.erode_footprint_f64(
+                        im.land_origin,
+                        im.size_m,
+                        im.erode_depth_vox,
+                        im.can_erode_stone,
                     );
-                    if crater.carved_voxels > 0 {
-                        self.apply_carve_result(crater, im.impact_center.as_vec3());
+                    if eroded.carved_voxels > 0 {
+                        self.apply_carve_result(eroded, im.impact_center.as_vec3());
                     }
                 }
-                if !im.shatter_all && !im.voxels.is_empty() {
-                    let mut settled_origin = im.land_origin;
-                    settled_origin.y -= im.crater_radius_m * 0.45;
-                    self.stamp_landed_cluster(
-                        settled_origin,
-                        &im.voxels,
-                        im.impact_center.as_vec3(),
-                    );
+                if !im.shatter_all && im.remesh_body {
+                    let mut settled = im.land_origin;
+                    // Aşınan taban izin içine tam otursun (havada kalma 0!)
+                    settled.y -= (im.erode_depth_vox.max(0) as f32) * mirugeng_voxel::MICRO_VOXEL_M * 0.5;
+                    self.remesh_settled_body(im.body_id, settled);
                 }
-                if im.crater_radius_m <= 0.05 {
+                if im.erode_depth_vox == 0 {
                     let sfx = if matches!(
                         im.dominant_material,
                         mirugeng_voxel::material::STONE

@@ -22,35 +22,40 @@ struct DebrisCube {
 }
 
 pub struct FallingClusterBody {
-    pub key: (u8, i32, i32, i32),
+    pub id: i32,
+    /// `(gpu_chunk_key, yerel_ofset_m, alt_chunk_span_m)` — 5 m'ye kadar çoklu alt-chunk destekler.
+    pub sub_chunks: Vec<((u8, i32, i32, i32), Vec3, f32)>,
     pub origin: Vec3,
     pub size_m: Vec3,
-    pub span_m: f32,
     pub vel: Vec3,
     pub held: bool,
+    pub resting: bool,
     pub hold_dist: f32,
     pub voxel_count: usize,
     pub dominant_material: u8,
-    pub voxels: Vec<([u8; 3], u8)>,
+    pub voxels: Vec<([u16; 3], u8)>,
     pub sample_offsets: Vec<([f32; 3], u8)>,
     pub age: f32,
 }
 
 pub struct ClusterImpact {
-    pub key: (u8, i32, i32, i32),
+    pub body_id: i32,
+    pub evict_keys: Vec<(u8, i32, i32, i32)>,
     pub land_origin: Vec3,
+    pub size_m: Vec3,
     pub impact_center: DVec3,
-    pub crater_radius_m: f32,
-    pub can_carve_stone: bool,
+    pub erode_depth_vox: i32,
+    pub can_erode_stone: bool,
     pub shatter_all: bool,
+    pub remesh_body: bool,
     pub dominant_material: u8,
-    pub voxels: Vec<([u8; 3], u8)>,
 }
 
 pub struct DebrisSystem {
     cubes: Vec<DebrisCube>,
     falling_bodies: Vec<FallingClusterBody>,
     next_body_id: i32,
+    next_sub_id: i32,
     rng: u64,
     dirty_gpu: bool,
 }
@@ -61,6 +66,7 @@ impl DebrisSystem {
             cubes: Vec::with_capacity(256),
             falling_bodies: Vec::new(),
             next_body_id: 1,
+            next_sub_id: 1,
             rng: seed ^ 0xD3B1_5A91_7C33_4421,
             dirty_gpu: false,
         }
@@ -70,12 +76,44 @@ impl DebrisSystem {
         self.falling_bodies.iter().any(|b| b.held)
     }
 
+    /// Yere bırakılmış / düşmüş herhangi bir kütleye bakıyorsak şekilden bağımsız olarak BÜTÜN halde tekrar yakalar!
+    pub fn grab_resting_body(&mut self, eye: Vec3, forward: Vec3, max_dist: f32) -> bool {
+        let dir = forward.normalize_or_zero();
+        if dir.length_squared() < 0.5 {
+            return false;
+        }
+        let mut best_idx: Option<usize> = None;
+        let mut best_t = max_dist;
+        for (idx, b) in self.falling_bodies.iter().enumerate() {
+            if b.held {
+                continue;
+            }
+            if let Some(t) = ray_aabb_hit(eye, dir, b.origin, b.origin + b.size_m, best_t) {
+                best_t = t;
+                best_idx = Some(idx);
+            }
+        }
+        if let Some(idx) = best_idx {
+            let b = &mut self.falling_bodies[idx];
+            b.held = true;
+            b.resting = false;
+            b.vel = Vec3::ZERO;
+            b.age = 0.0;
+            let span = b.size_m.x.max(b.size_m.y).max(b.size_m.z);
+            b.hold_dist = (span * 1.15 + 2.2).clamp(2.4, 7.5);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Gravity Gun ile tutulan kütleyi serbest bırakır (hafif mevcut hızıyla düşer).
     pub fn release_held_body(&mut self) -> bool {
         if let Some(b) = self.falling_bodies.iter_mut().find(|b| b.held) {
             b.held = false;
+            b.resting = false;
             b.age = 0.0;
-            b.vel = b.vel.clamp_length_max(6.0);
+            b.vel = b.vel.clamp_length_max(5.5);
             true
         } else {
             false
@@ -86,6 +124,7 @@ impl DebrisSystem {
     pub fn throw_held_body(&mut self, forward: Vec3) -> bool {
         if let Some(b) = self.falling_bodies.iter_mut().find(|b| b.held) {
             b.held = false;
+            b.resting = false;
             b.age = 0.0;
             b.vel = forward.normalize_or_zero() * 21.0 + Vec3::new(0.0, 3.2, 0.0);
             true
@@ -94,30 +133,45 @@ impl DebrisSystem {
         }
     }
 
-    /// Kopan veya Gravity Gun ile tutulan katı greedy-meshed voksel kütlesini kaydeder.
+    /// Yeni bir alt-chunk GPU anahtarı üretir (`key.1 <= -900_000 -> is_phys = 1`).
+    pub fn alloc_sub_key(&mut self) -> (u8, i32, i32, i32) {
+        let sid = self.next_sub_id;
+        self.next_sub_id = self.next_sub_id.wrapping_add(1).max(1);
+        (0u8, -950_000 - sid, 0, 0)
+    }
+
+    /// Kopan veya Gravity Gun ile tutulan çoklu alt-chunk'lı katı voksel kütlesini kaydeder.
+    /// Aktif uyuyan gövde sayısı 24'ü aşarsa en eski uyuyan gövdenin GPU anahtarlarını temizlik için döndürür.
     #[allow(clippy::too_many_arguments)]
     pub fn register_falling_body(
         &mut self,
         origin: [f32; 3],
         size_m: [f32; 3],
-        span_m: f32,
+        sub_chunks: Vec<((u8, i32, i32, i32), Vec3, f32)>,
         voxel_count: usize,
         dominant_material: u8,
-        voxels: Vec<([u8; 3], u8)>,
+        voxels: Vec<([u16; 3], u8)>,
         sample_offsets: Vec<([f32; 3], u8)>,
         held: bool,
         hold_dist: f32,
-    ) -> (u8, i32, i32, i32) {
+    ) -> Vec<(u8, i32, i32, i32)> {
+        let mut overflow_evict = Vec::new();
+        if self.falling_bodies.len() >= 24 {
+            if let Some(pos) = self.falling_bodies.iter().position(|b| b.resting && !b.held) {
+                let old = self.falling_bodies.remove(pos);
+                overflow_evict.extend(old.sub_chunks.into_iter().map(|(k, _, _)| k));
+            }
+        }
         let id = self.next_body_id;
         self.next_body_id = self.next_body_id.wrapping_add(1).max(1);
-        let key = (0u8, -950_000 - id, 0, 0);
         self.falling_bodies.push(FallingClusterBody {
-            key,
+            id,
+            sub_chunks,
             origin: Vec3::from_array(origin),
             size_m: Vec3::from_array(size_m),
-            span_m,
             vel: if held { Vec3::ZERO } else { Vec3::new(0.0, -0.4, 0.0) },
             held,
+            resting: false,
             hold_dist,
             voxel_count,
             dominant_material,
@@ -125,10 +179,33 @@ impl DebrisSystem {
             sample_offsets,
             age: 0.0,
         });
-        key
+        overflow_evict
     }
 
-    /// Düşen/fırlatılan ve Gravity Gun ile tutulan katı voksel kütlelerini 3B fizikle günceller.
+    /// Çarpma sonrası kendini aşındırmış bir gövdenin yeni alt-chunk anahtarlarını ve yere oturmuş konumunu günceller.
+    pub fn apply_remeshed_body(
+        &mut self,
+        body_id: i32,
+        new_origin: Vec3,
+        new_sub_chunks: Vec<((u8, i32, i32, i32), Vec3, f32)>,
+    ) {
+        if let Some(b) = self.falling_bodies.iter_mut().find(|b| b.id == body_id) {
+            b.origin = new_origin;
+            b.sub_chunks = new_sub_chunks;
+            b.resting = true;
+            b.vel = Vec3::ZERO;
+        }
+    }
+
+    /// Gövdenin güncel voksel listesini ve konumunu okur (çarpma sonrası yeniden örüm için).
+    pub fn body_voxels(&self, body_id: i32) -> Option<(Vec3, &[([u16; 3], u8)])> {
+        self.falling_bodies
+            .iter()
+            .find(|b| b.id == body_id)
+            .map(|b| (b.origin, b.voxels.as_slice()))
+    }
+
+    /// Düşen/fırlatılan, uyuyan ve Gravity Gun ile tutulan katı voksel kütlelerini 3B fizikle günceller.
     pub fn update_falling_bodies<F>(
         &mut self,
         dt: f32,
@@ -147,60 +224,95 @@ impl DebrisSystem {
         let step_dt = dt.clamp(0.001, 0.05);
         let mut i = 0;
         while i < self.falling_bodies.len() {
-            let b = &mut self.falling_bodies[i];
-            if b.held {
-                let target_center = eye + forward * b.hold_dist;
-                let target_origin = target_center - b.size_m * 0.5;
+            if self.falling_bodies[i].held {
+                let b = &mut self.falling_bodies[i];
                 let old_origin = b.origin;
+                // Fiziksel çarpışmalı taşıma: duvarlara çarpınca geri çekilir, zeminin altına asla gömülmez!
+                let mut dist_t = b.hold_dist;
+                let min_d = (b.size_m.x.max(b.size_m.z) * 0.5 + 1.0).max(1.4);
+                let mut best_origin = eye + forward * min_d - b.size_m * 0.5;
+                for step in 0..8 {
+                    let frac = 1.0 - (step as f32 / 8.0) * 0.65;
+                    let d = (b.hold_dist * frac).max(min_d);
+                    let mut cand = eye + forward * d - b.size_m * 0.5;
+                    // Zemin içine giriyorsa yukarı kaydır (en fazla 1.6 m)
+                    let mut lift = 0;
+                    while lift < 26 && aabb_hits_solid(cand, b.size_m, &is_solid_at) {
+                        cand.y += 0.0625;
+                        lift += 1;
+                    }
+                    if !aabb_hits_solid(cand, b.size_m, &is_solid_at) {
+                        best_origin = cand;
+                        dist_t = d;
+                        break;
+                    }
+                }
+                let _ = dist_t;
                 let alpha = (step_dt * 14.0).min(1.0);
-                b.origin = b.origin.lerp(target_origin, alpha);
+                b.origin = b.origin.lerp(best_origin, alpha);
+                // Lerp sonrası hâlâ zemine değiyorsa yüzeye yasla
+                let mut guard = 0;
+                while guard < 16 && aabb_hits_solid(b.origin, b.size_m, &is_solid_at) {
+                    b.origin.y += 0.0625;
+                    guard += 1;
+                }
                 b.vel = (b.origin - old_origin) / step_dt;
-                moved.push((b.key, b.origin.to_array(), b.span_m));
+                for &(k, off, sp) in &b.sub_chunks {
+                    moved.push((k, (b.origin + off).to_array(), sp));
+                }
                 i += 1;
                 continue;
             }
 
-            b.age += step_dt;
-            b.vel.y = (b.vel.y + GRAVITY_MPS2 * step_dt).max(-30.0);
-            let next_origin = b.origin + b.vel * step_dt;
+            if self.falling_bodies[i].resting {
+                // Altındaki zemin sonradan kazıldıysa otomatik uyanıp tekrar düşsün!
+                let b = &mut self.falling_bodies[i];
+                if !bottom_supported(b.origin, b.size_m, &is_solid_at) {
+                    b.resting = false;
+                    b.vel = Vec3::new(0.0, -0.35, 0.0);
+                    b.age = 0.0;
+                }
+                i += 1;
+                continue;
+            }
 
-            // Alt taban + hareket yönü ön yüzünde 3B çarpışma kontrolü
-            let cx = next_origin.x + b.size_m.x * 0.5;
-            let cy = next_origin.y + b.size_m.y * 0.5;
-            let cz = next_origin.z + b.size_m.z * 0.5;
-            let bot_y = (next_origin.y - 0.03) as f64;
-            let hit_bot = is_solid_at(DVec3::new(cx as f64, bot_y, cz as f64))
-                || is_solid_at(DVec3::new((next_origin.x + 0.06) as f64, bot_y, (next_origin.z + 0.06) as f64))
-                || is_solid_at(DVec3::new((next_origin.x + b.size_m.x - 0.06) as f64, bot_y, (next_origin.z + b.size_m.z - 0.06) as f64));
-            let hit_front = if b.vel.x.abs() + b.vel.z.abs() > 1.5 {
-                let dir = b.vel.normalize_or_zero();
-                let fx = cx + dir.x * (b.size_m.x * 0.5 + 0.05);
-                let fy = cy + dir.y * (b.size_m.y * 0.5 + 0.05);
-                let fz = cz + dir.z * (b.size_m.z * 0.5 + 0.05);
-                is_solid_at(DVec3::new(fx as f64, fy as f64, fz as f64))
-            } else {
-                false
+            let (hit_bot, hit_front, next_origin, body_age_over) = {
+                let b = &mut self.falling_bodies[i];
+                b.age += step_dt;
+                b.vel.y = (b.vel.y + GRAVITY_MPS2 * step_dt).max(-30.0);
+                let next_origin = b.origin + b.vel * step_dt;
+                let hit_bot = bottom_supported(next_origin, b.size_m, &is_solid_at);
+                let hit_front = if b.vel.x.abs() + b.vel.z.abs() > 1.5 {
+                    let dir = b.vel.normalize_or_zero();
+                    let cx = next_origin.x + b.size_m.x * 0.5;
+                    let cy = next_origin.y + b.size_m.y * 0.5;
+                    let cz = next_origin.z + b.size_m.z * 0.5;
+                    let fx = cx + dir.x * (b.size_m.x * 0.5 + 0.05);
+                    let fy = cy + dir.y * (b.size_m.y * 0.5 + 0.05);
+                    let fz = cz + dir.z * (b.size_m.z * 0.5 + 0.05);
+                    is_solid_at(DVec3::new(fx as f64, fy as f64, fz as f64))
+                } else {
+                    false
+                };
+                (hit_bot, hit_front, next_origin, b.age > 8.0 || next_origin.y <= 0.1)
             };
 
-            if hit_bot || hit_front || b.age > 8.0 || next_origin.y <= 0.1 {
-                let body = self.falling_bodies.swap_remove(i);
-                let speed = body.vel.length();
-                let density = material_impact_density(body.dominant_material);
-                let energy = (body.voxel_count as f32).cbrt() * density * speed;
-                let crater_radius_m = if energy > 8.0 {
-                    ((energy - 6.0) * 0.015).clamp(0.12, 1.55)
+            if hit_bot || hit_front || body_age_over {
+                let speed = self.falling_bodies[i].vel.length();
+                let density = material_impact_density(self.falling_bodies[i].dominant_material);
+                let vox_cnt = self.falling_bodies[i].voxel_count;
+                let energy = (vox_cnt as f32).cbrt() * density * speed;
+                let erode_depth_vox = if energy > 10.0 {
+                    ((energy - 8.0) * 0.055).round().clamp(1.0, 4.0) as i32
                 } else {
-                    0.0
+                    0
                 };
-                let can_carve_stone =
-                    density >= 1.1 && body.voxel_count >= 250 && speed >= 5.5;
+                let can_erode_stone = density >= 1.1 && vox_cnt >= 250 && speed >= 5.5;
                 let shatter_all = speed >= 19.5;
+
                 if shatter_all {
-                    let center = Vec3::new(
-                        body.origin.x + body.size_m.x * 0.5,
-                        body.origin.y + body.size_m.y * 0.25,
-                        body.origin.z + body.size_m.z * 0.5,
-                    );
+                    let body = self.falling_bodies.swap_remove(i);
+                    let center = body.origin + body.size_m * 0.5;
                     let world_samples: Vec<([f32; 3], u8)> = body
                         .sample_offsets
                         .iter()
@@ -216,34 +328,99 @@ impl DebrisSystem {
                         })
                         .collect();
                     self.spawn_carve_debris(&world_samples, center);
-                }
-                let impact_pt = if hit_front {
-                    let dir = body.vel.normalize_or_zero();
-                    DVec3::new(
-                        (body.origin.x + body.size_m.x * 0.5 + dir.x * body.size_m.x * 0.45) as f64,
-                        (body.origin.y + body.size_m.y * 0.5 + dir.y * body.size_m.y * 0.45) as f64,
-                        (body.origin.z + body.size_m.z * 0.5 + dir.z * body.size_m.z * 0.45) as f64,
-                    )
+                    impacts.push(ClusterImpact {
+                        body_id: body.id,
+                        evict_keys: body.sub_chunks.into_iter().map(|(k, _, _)| k).collect(),
+                        land_origin: body.origin,
+                        size_m: body.size_m,
+                        impact_center: center.as_dvec3(),
+                        erode_depth_vox: erode_depth_vox.max(2),
+                        can_erode_stone,
+                        shatter_all: true,
+                        remesh_body: false,
+                        dominant_material: body.dominant_material,
+                    });
                 } else {
-                    DVec3::new(
-                        (body.origin.x + body.size_m.x * 0.5) as f64,
-                        body.origin.y as f64,
-                        (body.origin.z + body.size_m.z * 0.5) as f64,
-                    )
-                };
-                impacts.push(ClusterImpact {
-                    key: body.key,
-                    land_origin: body.origin,
-                    impact_center: impact_pt,
-                    crater_radius_m,
-                    can_carve_stone,
-                    shatter_all,
-                    dominant_material: body.dominant_material,
-                    voxels: body.voxels,
-                });
+                    // Düşen bloğun KENDİ alt köşe/kenarlarını çarpma enerjisine göre aşındır!
+                    let self_chip_layers = if energy > 12.0 {
+                        ((energy * 0.045) / density.max(0.35)).round().clamp(1.0, 3.0) as u16
+                    } else {
+                        0
+                    };
+                    let mut chipped_world: Vec<([f32; 3], u8)> = Vec::new();
+                    let (body_id, old_keys, land_origin, size_m, dom_mat, remesh_body) = {
+                        let b = &mut self.falling_bodies[i];
+                        let mut remesh = false;
+                        if self_chip_layers > 0 && b.voxels.len() > 24 {
+                            let max_x = b.voxels.iter().map(|v| v.0[0]).max().unwrap_or(1).max(1) as f32;
+                            let max_z = b.voxels.iter().map(|v| v.0[2]).max().unwrap_or(1).max(1) as f32;
+                            let orig = b.origin;
+                            b.voxels.retain(|&([lx, ly, lz], mat)| {
+                                if ly >= self_chip_layers {
+                                    return true;
+                                }
+                                let ex = (lx as f32 / max_x - 0.5).abs() * 2.0;
+                                let ez = (lz as f32 / max_z - 0.5).abs() * 2.0;
+                                let edge_p = (ex.max(ez) * 0.75 + 0.15).clamp(0.15, 0.90);
+                                let h = ((lx as u64).wrapping_mul(73856093)
+                                    ^ (ly as u64).wrapping_mul(19349663)
+                                    ^ (lz as u64).wrapping_mul(83492791))
+                                    % 100;
+                                if (h as f32 / 100.0) < edge_p {
+                                    if chipped_world.len() < 40 {
+                                        chipped_world.push((
+                                            [
+                                                orig.x + (lx as f32 + 0.5) * 0.0625,
+                                                orig.y + (ly as f32 + 0.5) * 0.0625,
+                                                orig.z + (lz as f32 + 0.5) * 0.0625,
+                                            ],
+                                            mat,
+                                        ));
+                                    }
+                                    false
+                                } else {
+                                    true
+                                }
+                            });
+                            b.voxel_count = b.voxels.len();
+                            remesh = !chipped_world.is_empty();
+                        }
+                        b.vel = Vec3::ZERO;
+                        b.resting = true;
+                        let old_keys = if remesh {
+                            b.sub_chunks.iter().map(|&(k, _, _)| k).collect()
+                        } else {
+                            Vec::new()
+                        };
+                        (b.id, old_keys, b.origin, b.size_m, b.dominant_material, remesh)
+                    };
+                    if !chipped_world.is_empty() {
+                        self.spawn_carve_debris(&chipped_world, land_origin + size_m * 0.5);
+                    }
+                    impacts.push(ClusterImpact {
+                        body_id,
+                        evict_keys: old_keys,
+                        land_origin,
+                        size_m,
+                        impact_center: DVec3::new(
+                            (land_origin.x + size_m.x * 0.5) as f64,
+                            land_origin.y as f64,
+                            (land_origin.z + size_m.z * 0.5) as f64,
+                        ),
+                        erode_depth_vox,
+                        can_erode_stone,
+                        shatter_all: false,
+                        remesh_body,
+                        dominant_material: dom_mat,
+                    });
+                    i += 1;
+                }
             } else {
+                let b = &mut self.falling_bodies[i];
                 b.origin = next_origin;
-                moved.push((b.key, b.origin.to_array(), b.span_m));
+                for &(k, off, sp) in &b.sub_chunks {
+                    moved.push((k, (b.origin + off).to_array(), sp));
+                }
                 i += 1;
             }
         }
@@ -475,6 +652,66 @@ fn material_impact_density(mat: u8) -> f32 {
         material::SNOW | material::LEAVES | material::BIRCH_LEAVES | material::AUTUMN_LEAVES => 0.25,
         _ => 0.85,
     }
+}
+
+fn ray_aabb_hit(origin: Vec3, dir: Vec3, bmin: Vec3, bmax: Vec3, max_t: f32) -> Option<f32> {
+    let mut tmin = 0.0f32;
+    let mut tmax = max_t;
+    for axis in 0..3 {
+        let d = dir[axis];
+        let o = origin[axis];
+        if d.abs() < 1e-6 {
+            if o < bmin[axis] || o > bmax[axis] {
+                return None;
+            }
+        } else {
+            let inv = 1.0 / d;
+            let mut t1 = (bmin[axis] - o) * inv;
+            let mut t2 = (bmax[axis] - o) * inv;
+            if t1 > t2 {
+                std::mem::swap(&mut t1, &mut t2);
+            }
+            tmin = tmin.max(t1);
+            tmax = tmax.min(t2);
+            if tmin > tmax {
+                return None;
+            }
+        }
+    }
+    Some(tmin)
+}
+
+fn bottom_supported<F: Fn(DVec3) -> bool>(origin: Vec3, size: Vec3, is_solid_at: &F) -> bool {
+    let py = (origin.y - 0.04) as f64;
+    let cx = origin.x + size.x * 0.5;
+    let cz = origin.z + size.z * 0.5;
+    let pad_x = (size.x * 0.42).min(0.12);
+    let pad_z = (size.z * 0.42).min(0.12);
+    is_solid_at(DVec3::new(cx as f64, py, cz as f64))
+        || is_solid_at(DVec3::new((origin.x + pad_x) as f64, py, (origin.z + pad_z) as f64))
+        || is_solid_at(DVec3::new((origin.x + size.x - pad_x) as f64, py, (origin.z + pad_z) as f64))
+        || is_solid_at(DVec3::new((origin.x + pad_x) as f64, py, (origin.z + size.z - pad_z) as f64))
+        || is_solid_at(DVec3::new(
+            (origin.x + size.x - pad_x) as f64,
+            py,
+            (origin.z + size.z - pad_z) as f64,
+        ))
+}
+
+fn aabb_hits_solid<F: Fn(DVec3) -> bool>(origin: Vec3, size: Vec3, is_solid_at: &F) -> bool {
+    let xs = [origin.x + 0.04, origin.x + size.x * 0.5, origin.x + size.x - 0.04];
+    let ys = [origin.y + 0.03, origin.y + size.y * 0.5, origin.y + size.y - 0.04];
+    let zs = [origin.z + 0.04, origin.z + size.z * 0.5, origin.z + size.z - 0.04];
+    for &y in &ys {
+        for &z in &zs {
+            for &x in &xs {
+                if is_solid_at(DVec3::new(x as f64, y as f64, z as f64)) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// Kırılan voksel malzemesinin soğuk Kuzey/Alp paletine uygun doğal renk tonu.
