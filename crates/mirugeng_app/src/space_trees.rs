@@ -132,33 +132,33 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
     let mut rng = 0xA1B2_C3D4_0000_0001u64
         .wrapping_add((variant_idx as u64 + 1).wrapping_mul(0xD1B5_4A32_D192_ED03));
 
-    // 10 farklı boy, genişlik, etek başlangıcı ve eğim profili (sabit klon yok!)
+    // 10 farklı boy, genişlik, etek başlangıcı ve eğim profili (sabit klon yok; +1.6 m temiz alt gövde)
     let (tree_h, crown_y0, base_r, trunk_base_r) = match variant_idx {
-        0 => (14.2f32, 1.4f32, 2.25f32, 0.28f32),
-        1 => (16.4, 1.8, 2.45, 0.31),
-        2 => (12.6, 1.2, 2.05, 0.25),
-        3 => (15.0, 2.0, 2.40, 0.29),
-        4 => (17.2, 2.4, 2.55, 0.33),
-        5 => (13.4, 1.5, 2.15, 0.26),
-        6 => (14.8, 1.6, 2.10, 0.27),
-        7 => (12.2, 1.3, 1.90, 0.24),
-        8 => (18.8, 2.6, 2.65, 0.36),
-        _ => (17.6, 2.2, 2.50, 0.34),
+        0 => (15.8f32, 3.0f32, 2.25f32, 0.28f32),
+        1 => (18.0, 3.4, 2.45, 0.31),
+        2 => (14.2, 2.8, 2.05, 0.25),
+        3 => (16.6, 3.6, 2.40, 0.29),
+        4 => (18.8, 4.0, 2.55, 0.33),
+        5 => (15.0, 3.1, 2.15, 0.26),
+        6 => (16.4, 3.2, 2.10, 0.27),
+        7 => (13.8, 2.9, 1.90, 0.24),
+        8 => (20.4, 4.2, 2.65, 0.36),
+        _ => (19.2, 3.8, 2.50, 0.34),
     };
 
     let mut nodes: Vec<BranchNode> = Vec::with_capacity(260);
     let mut clusters: Vec<LeafCluster> = Vec::with_capacity(180);
 
-    // 1. Hafif organik eğimli merkezi ladin gövdesi (-0.45 m -> tree_h)
+    // 1. Hafif organik eğimli merkezi ladin gövdesi (-1.10 m kök ankrajı -> tree_h)
     let lean_ang = rng_range(&mut rng, 0.0, std::f32::consts::TAU);
     let lean_amp = rng_range(&mut rng, 0.014, 0.038);
     let trunk_step = 0.65f32;
-    let trunk_steps = ((tree_h + 0.45) / trunk_step).ceil() as usize;
-    let mut cur_pos = Vec3::new(0.0, -0.45, 0.0);
+    let trunk_steps = ((tree_h + 1.10) / trunk_step).ceil() as usize;
+    let mut cur_pos = Vec3::new(0.0, -1.10, 0.0);
     nodes.push(BranchNode {
         pos: cur_pos,
         parent: None,
-        radius: trunk_base_r * 1.22,
+        radius: trunk_base_r * 1.24,
         depth: 0,
     });
 
@@ -172,8 +172,8 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
         cur_pos += dir * trunk_step;
         let parent = nodes.len() - 1;
         let mut r = trunk_base_r * (1.0 - tf * 0.84).max(0.14);
-        if cur_pos.y < 1.1 {
-            let flare = (1.0 - ((cur_pos.y + 0.45) / 1.55).clamp(0.0, 1.0)).powi(2);
+        if cur_pos.y < 1.5 {
+            let flare = (1.0 - ((cur_pos.y + 1.10) / 2.60).clamp(0.0, 1.0)).powi(2);
             r *= 1.0 + flare * 0.28;
         }
         nodes.push(BranchNode {
@@ -341,7 +341,7 @@ pub fn bake_space_colonization_atlas() -> SpaceTreeAtlas {
 
                         for (li, &vox_m) in LOD_VOXEL_M.iter().enumerate() {
                             let r_cells = (skel.max_r / vox_m).ceil() as i32 + 1;
-                            let y_min_c = (-0.5 / vox_m).floor() as i32;
+                            let y_min_c = (-1.15 / vox_m).floor() as i32;
                             let y_max_c = (skel.max_y / vox_m).ceil() as i32 + 1;
                             let nx = (r_cells * 2 + 1) as usize;
                             let ny = (y_max_c - y_min_c + 1) as usize;
