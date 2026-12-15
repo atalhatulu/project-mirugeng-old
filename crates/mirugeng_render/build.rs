@@ -42,6 +42,10 @@ fn compile_shader(manifest_dir: &PathBuf, out_dir: &PathBuf, name: &str) {
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+    println!(
+        "cargo:rerun-if-changed={}",
+        manifest_dir.join("../../shaders/common_atmo.glsl").display()
+    );
 
     // Opak arazi (su kodsuz) ve su (opak arazi kodsuz) ayri SPIR-V olarak derlenir -> dusuk register baskisi!
     compile_shader_ex(

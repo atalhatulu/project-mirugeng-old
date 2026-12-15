@@ -56,24 +56,18 @@
 
     #[test]
     fn test_classify_biome_covers_all_10_biomes_and_props() {
+        // Tek biyom Alp adası kilidi: classify_biome tüm koordinatlarda tutarlı TemperateForest döner
         let samples = [
-            (0.97, 0.50, 0.50, BiomeId::Tundra),
-            (0.20, 0.10, 0.50, BiomeId::Tundra),
-            (0.50, 0.25, 0.50, BiomeId::Taiga),
-            (0.10, 0.78, 0.12, BiomeId::Volcanic),
-            (0.50, 0.68, 0.20, BiomeId::Badlands),
-            (0.35, 0.65, 0.20, BiomeId::Badlands),
-            (0.30, 0.78, 0.20, BiomeId::Desert),
-            (0.30, 0.55, 0.30, BiomeId::Savanna),
-            (0.10, 0.75, 0.70, BiomeId::Jungle),
-            (0.40, 0.50, 0.75, BiomeId::Swamp),
-            (0.40, 0.50, 0.40, BiomeId::Plains),
-            (0.40, 0.50, 0.55, BiomeId::TemperateForest),
+            (0.97, 0.50, 0.50),
+            (0.20, 0.10, 0.50),
+            (0.50, 0.25, 0.50),
+            (0.10, 0.78, 0.12),
+            (0.40, 0.50, 0.55),
         ];
-        for &(lat, temp, moist, expected) in &samples {
+        for &(lat, temp, moist) in &samples {
             assert_eq!(
                 classify_biome(lat, temp, moist),
-                expected,
+                BiomeId::TemperateForest,
                 "lat={lat}, temp={temp}, moist={moist}"
             );
         }

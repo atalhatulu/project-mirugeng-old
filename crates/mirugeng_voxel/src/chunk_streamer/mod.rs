@@ -6,7 +6,8 @@ mod tests;
 
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::Arc;
+use parking_lot::{Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 
 use glam::Vec3;
@@ -85,9 +86,9 @@ impl InfiniteChunkStreamer {
             workers.push(thread::spawn(move || loop {
                 let job = {
                     let (lock, cvar) = &*jq;
-                    let mut guard = lock.lock().expect("Stream worker lock");
+                    let mut guard = lock.lock();
                     while guard.jobs.is_empty() && !guard.shutdown {
-                        guard = cvar.wait(guard).expect("Stream worker wait");
+                        cvar.wait(&mut guard);
                     }
                     if guard.shutdown {
                         break;
@@ -780,7 +781,7 @@ impl InfiniteChunkStreamer {
 
             // Bekleyen işlerin önceliklerini güncel kamera konumu & bakış yönüne göre yeniden hesapla (sadece heap işlemi)!
             let (lock, cvar) = &*self.job_queue;
-            let mut guard = lock.lock().expect("Stream queue retain lock");
+            let mut guard = lock.lock();
             let mut kept_vec: Vec<StreamJob> = guard
                 .jobs
                 .drain()
@@ -1047,11 +1048,10 @@ impl Drop for InfiniteChunkStreamer {
     fn drop(&mut self) {
         {
             let (lock, cvar) = &*self.job_queue;
-            if let Ok(mut guard) = lock.lock() {
-                guard.shutdown = true;
-                guard.jobs.clear();
-                cvar.notify_all();
-            }
+            let mut guard = lock.lock();
+            guard.shutdown = true;
+            guard.jobs.clear();
+            cvar.notify_all();
         }
         for w in self.workers.drain(..) {
             let _ = w.join();

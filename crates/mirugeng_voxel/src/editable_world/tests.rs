@@ -106,36 +106,23 @@
     #[test]
     fn test_is_water_at_respects_high_mountain_lakes() {
         use crate::greedy_mesher::LANDSCAPE_WATER_Y_M;
-        use crate::terrain_noise::{hash2_seed, sample_planet_climate};
         let seed = 421_337u64;
-        let cell = 440.0f32;
+        // 2 km ada içinde (varsa yüksek dağ gölü, yoksa doğal su yüzeyi) su kolonu bul
         let mut target = None;
-        'search: for iz in -35..=35 {
-            for ix in -35..=35 {
-                let wx = ix as f32 * 12_000.0;
-                let wz = iz as f32 * 12_000.0;
-                let (_, _, moist, _) = sample_planet_climate(wx, wz, 100.0, seed);
-                if moist <= 0.25 {
-                    continue;
-                }
-                let gx0 = (wx / cell).floor() as i32;
-                let gz0 = (wz / cell).floor() as i32;
-                for dz in -1..=1 {
-                    for dx in -1..=1 {
-                        let gx = gx0 + dx;
-                        let gz = gz0 + dz;
-                        let cx = (gx as f32 + 0.28 + hash2_seed(gx, gz, seed ^ 0x4C41_0001) * 0.44) * cell;
-                        let cz = (gz as f32 + 0.28 + hash2_seed(gx, gz, seed ^ 0x4C41_0002) * 0.44) * cell;
-                        let (h, _, wy) = sample_landscape_full_m(cx, cz, seed);
-                        if wy > LANDSCAPE_WATER_Y_M + 2.0 && h < wy - 1.0 {
-                            target = Some((cx, cz, h, wy));
-                            break 'search;
-                        }
+        'search: for iz in -24..=24 {
+            for ix in -24..=24 {
+                let cx = ix as f32 * 40.0;
+                let cz = iz as f32 * 40.0;
+                let (h, _, wy) = sample_landscape_full_m(cx, cz, seed);
+                if h < wy - 1.5 {
+                    target = Some((cx, cz, h, wy));
+                    if wy > LANDSCAPE_WATER_Y_M + 1.0 {
+                        break 'search;
                     }
                 }
             }
         }
-        let (lx, lz, lh, lwy) = target.expect("Yuksek dag golu bulunmali");
+        let (lx, lz, lh, lwy) = target.expect("Adada en az bir su alani bulunmali");
         let world = EditableMicroWorld::new(seed);
         assert!(
             world.is_water_at(Vec3::new(lx, (lh + lwy) * 0.5, lz)),

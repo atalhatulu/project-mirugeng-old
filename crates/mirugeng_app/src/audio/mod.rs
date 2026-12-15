@@ -15,7 +15,8 @@ mod tests;
 use mixer::MixerState;
 use synth::build_sound_bank;
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
@@ -170,7 +171,7 @@ impl AudioSystem {
             cpal::SampleFormat::F32 => device.build_output_stream(
                 &config.into(),
                 move |data: &mut [f32], _| {
-                    if let Ok(mut m) = mixer_cb.try_lock() {
+                    if let Some(mut m) = mixer_cb.try_lock() {
                         m.render_stereo_frames(data, channels);
                     } else {
                         data.fill(0.0);
@@ -183,7 +184,7 @@ impl AudioSystem {
                 &config.into(),
                 move |data: &mut [i16], _| {
                     let mut tmp = vec![0.0f32; data.len()];
-                    if let Ok(mut m) = mixer_cb.try_lock() {
+                    if let Some(mut m) = mixer_cb.try_lock() {
                         m.render_stereo_frames(&mut tmp, channels);
                     }
                     for (dst, &src) in data.iter_mut().zip(tmp.iter()) {
@@ -197,7 +198,7 @@ impl AudioSystem {
                 &config.into(),
                 move |data: &mut [u16], _| {
                     let mut tmp = vec![0.0f32; data.len()];
-                    if let Ok(mut m) = mixer_cb.try_lock() {
+                    if let Some(mut m) = mixer_cb.try_lock() {
                         m.render_stereo_frames(&mut tmp, channels);
                     }
                     for (dst, &src) in data.iter_mut().zip(tmp.iter()) {
@@ -250,17 +251,16 @@ impl AudioSystem {
             AudioBus::Ui => (0.02, 0.04),
             _ => (0.06, 0.14),
         };
-        if let Ok(mut m) = self.mixer.lock() {
-            m.spawn_voice(
-                buf,
-                id.bus(),
-                gain_scale.clamp(0.05, 1.6),
-                pan,
-                pitch_j,
-                gain_j,
-                id.duck_strength(),
-            );
-        }
+        let mut m = self.mixer.lock();
+        m.spawn_voice(
+            buf,
+            id.bus(),
+            gain_scale.clamp(0.05, 1.6),
+            pan,
+            pitch_j,
+            gain_j,
+            id.duck_strength(),
+        );
     }
 
     pub fn set_ambience(
@@ -270,49 +270,42 @@ impl AudioSystem {
         altitude_m: f32,
         underwater: bool,
     ) {
-        if let Ok(mut m) = self.mixer.lock() {
-            m.ambience.wind_target = (wind_speed / 12.0).clamp(0.08, 1.0);
-            m.ambience.rain_target = rain_intensity.clamp(0.0, 1.0);
-            m.ambience.altitude_target = altitude_m;
-            m.ambience.underwater_target = if underwater { 1.0 } else { 0.0 };
-        }
+        let mut m = self.mixer.lock();
+        m.ambience.wind_target = (wind_speed / 12.0).clamp(0.08, 1.0);
+        m.ambience.rain_target = rain_intensity.clamp(0.0, 1.0);
+        m.ambience.altitude_target = altitude_m;
+        m.ambience.underwater_target = if underwater { 1.0 } else { 0.0 };
     }
 
     pub fn adjust_master(&mut self, delta: f32) {
         self.master_volume = ((self.master_volume + delta) * 20.0).round() / 20.0;
         self.master_volume = self.master_volume.clamp(0.0, 1.0);
-        if let Ok(mut m) = self.mixer.lock() {
-            m.master_slider = self.master_volume;
-        }
+        self.mixer.lock().master_slider = self.master_volume;
     }
 
     pub fn adjust_sfx(&mut self, delta: f32) {
         self.sfx_volume = ((self.sfx_volume + delta) * 20.0).round() / 20.0;
         self.sfx_volume = self.sfx_volume.clamp(0.0, 1.0);
-        if let Ok(mut m) = self.mixer.lock() {
-            m.sfx_slider = self.sfx_volume;
-            m.ui_slider = (self.sfx_volume * 0.9).clamp(0.0, 1.0);
-        }
+        let mut m = self.mixer.lock();
+        m.sfx_slider = self.sfx_volume;
+        m.ui_slider = (self.sfx_volume * 0.9).clamp(0.0, 1.0);
     }
 
     pub fn adjust_ambience(&mut self, delta: f32) {
         self.ambience_volume = ((self.ambience_volume + delta) * 20.0).round() / 20.0;
         self.ambience_volume = self.ambience_volume.clamp(0.0, 1.0);
-        if let Ok(mut m) = self.mixer.lock() {
-            m.ambience_slider = self.ambience_volume;
-        }
+        self.mixer.lock().ambience_slider = self.ambience_volume;
     }
 
     pub fn reset_volumes(&mut self) {
         self.master_volume = 0.80;
         self.sfx_volume = 0.85;
         self.ambience_volume = 0.65;
-        if let Ok(mut m) = self.mixer.lock() {
-            m.master_slider = self.master_volume;
-            m.sfx_slider = self.sfx_volume;
-            m.ambience_slider = self.ambience_volume;
-            m.ui_slider = 0.75;
-        }
+        let mut m = self.mixer.lock();
+        m.master_slider = self.master_volume;
+        m.sfx_slider = self.sfx_volume;
+        m.ambience_slider = self.ambience_volume;
+        m.ui_slider = 0.75;
     }
 }
 

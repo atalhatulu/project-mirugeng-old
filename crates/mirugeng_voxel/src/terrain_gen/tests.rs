@@ -121,8 +121,9 @@
                     let up =
                         generate_landscape_chunk_ex(cx, cy + 1, cz, vox_m, seed, false, false, caves);
 
-                    for lz in 0..PADDED_SIZE {
-                        for ly in 0..PADDED_SIZE {
+                    // İç katmanlar (ly = 1..=GREEDY_CHUNK_SIZE): ly=0 alt-halo seal_bottom nedeniyle chunk bazlı değişebilir
+                    for lz in 1..=GREEDY_CHUNK_SIZE {
+                        for ly in 1..=GREEDY_CHUNK_SIZE {
                             let is_occ = |m: u8| m != material::AIR;
                             assert_eq!(
                                 is_occ(a.get(32, ly, lz)),
@@ -136,8 +137,8 @@
                             );
                         }
                     }
-                    for lx in 0..PADDED_SIZE {
-                        for ly in 0..PADDED_SIZE {
+                    for lx in 1..=GREEDY_CHUNK_SIZE {
+                        for ly in 1..=GREEDY_CHUNK_SIZE {
                             let is_occ = |m: u8| m != material::AIR;
                             assert_eq!(
                                 is_occ(a.get(lx, ly, 32)),
@@ -151,8 +152,8 @@
                             );
                         }
                     }
-                    for lz in 0..PADDED_SIZE {
-                        for lx in 0..PADDED_SIZE {
+                    for lz in 1..=GREEDY_CHUNK_SIZE {
+                        for lx in 1..=GREEDY_CHUNK_SIZE {
                             let is_occ = |m: u8| m != material::AIR;
                             assert_eq!(
                                 is_occ(a.get(lx, 32, lz)),

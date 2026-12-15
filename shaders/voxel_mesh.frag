@@ -233,25 +233,7 @@ float ggx_spec(vec3 N, vec3 V, vec3 L, float rough, float F0) {
 }
 
 // 5-ornekli piksel-basi dondurulmus donanim PCF (su icin 1-tap hizli yol; egim ve LOD duyarli sikilastirilmis bias)
-// Nordik Aurora Borealis: kuzeyde (-Z) yüksekte, yavaşça dalgalanan, saydam zümrüt-turkuaz -> mor-mavi şerit
-vec3 water_aurora_ribbon(vec3 rd, float time) {
-    if (rd.y < 0.04) {
-        return vec3(0.0);
-    }
-    float t = 1.0 / (rd.y + 0.18);
-    vec2 q = rd.xz * t;
-    float wave = sin(q.x * 0.55 + time * 0.07) * 0.55 + sin(q.x * 1.30 - time * 0.11) * 0.22
-               + (noise2(vec2(q.x * 0.35 + time * 0.03, 1.7)) - 0.5) * 0.9;
-    float d = q.y + 2.3 + wave;
-    float band = exp(-d * d * 0.85);
-    float rays = 0.55 + 0.45 * noise2(vec2(q.x * 3.4 + time * 0.05, d * 0.7));
-    float h_t = clamp(d * 0.5 + 0.5, 0.0, 1.0);
-    vec3 col = mix(vec3(0.10, 0.95, 0.62), vec3(0.12, 0.62, 0.85), smoothstep(0.0, 0.55, h_t));
-    col = mix(col, vec3(0.45, 0.38, 0.95), smoothstep(0.55, 1.0, h_t));
-    float fade = smoothstep(0.04, 0.30, rd.y) * (1.0 - smoothstep(0.78, 1.0, rd.y));
-    float pulse = 0.82 + 0.18 * sin(time * 0.23 + q.x * 0.4);
-    return col * band * rays * fade * pulse * 0.075;
-}
+#include "common_atmo.glsl"
 
 float sample_cascade_pcf(int ci, vec3 world_pos, vec3 normal, vec3 light_dir, float ndotl, bool fast_water) {
     float sun_slope = clamp(1.0 - max(dot(normal, light_dir), 0.0), 0.0, 1.0);
@@ -1129,7 +1111,7 @@ void main() {
                 float moon_path = (pow(m_rd, 900.0) * 3.0 + pow(m_rd, 120.0) * 0.55 + pow(m_rd, 14.0) * 0.05) * moon_up;
                 refl_col += vec3(0.62, 0.78, 1.0) * moon_path * water_night * shadow * 0.6;
                 if (refl_dir.y > 0.04) {
-                    refl_col += water_aurora_ribbon(refl_dir, time) * water_night * 0.85;
+                    refl_col += aurora_ribbon(refl_dir, time) * water_night * 0.85;
                 }
             }
 

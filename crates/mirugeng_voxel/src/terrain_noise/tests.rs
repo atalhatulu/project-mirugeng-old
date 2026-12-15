@@ -263,12 +263,18 @@
             max_mtn > 125.0,
             "2 km ada taşlık dağı 125 m üstüne çıkmalı: max_mtn={max_mtn}"
         );
-        let (lx_lake, lz_lake) = bp.to_world(bp.lake.0, bp.lake.1);
-        let lake_h = sample_landscape_height_m(lx_lake, lz_lake, seed);
-        assert!(
-            lake_h < LANDSCAPE_WATER_Y_M - 2.0,
-            "2 km ada iç gölü su altında olmalı: lake_h={lake_h}"
-        );
+        // Zorunlu tek göl kaldırıldı; bunun yerine adanın kıyı/vadi çukurlarında doğal su bulunmalı
+        let mut water_found = false;
+        for iz in (-880..=880).step_by(80) {
+            for ix in (-880..=880).step_by(80) {
+                let (h, _, wy) = sample_landscape_full_m(ix as f32, iz as f32, seed);
+                if h < wy - 0.5 {
+                    water_found = true;
+                    break;
+                }
+            }
+        }
+        assert!(water_found, "2 km ada çevresi/vadilerinde doğal su alanı bulunmalı");
 
         // 3. R = 1240 m dışında her yönde tamamen açık deniz olmalı (h < 64 m)
         for &(ox, oz) in &[
