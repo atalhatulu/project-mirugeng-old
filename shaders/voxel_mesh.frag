@@ -1195,46 +1195,36 @@ void main() {
             vec3 water_sss = mix(vec3(0.012, 0.09, 0.12), vec3(0.045, 0.28, 0.34), day_t) * sss_amt * (0.38 + 0.28 * shallow_weight);
             water_body += water_sss;
 
-            // Sığ suda ve berrak kumsalda yüzeyden görünen Voronoi kostik parıltısı
-            float caust_vis = clamp(max(shallow_band, max(river_t * 0.55, high_lake_t * 0.45)), 0.0, 1.0);
-            if (caust_vis > 0.05 && dist < 130.0) {
-                vec2 sc_pair = dual_voronoi_caustics(wp * 0.95, time);
-                float sc_fade = 1.0 - smoothstep(55.0, 130.0, dist);
-                vec3 sc_col = light_col * vec3(sc_pair.x * 0.78, (sc_pair.x + sc_pair.y) * 0.68, sc_pair.y * 1.04);
-                water_body += sc_col * caust_vis * shadow * active_int * 0.28 * sc_fade;
-            }
-
-            // Kırılmış su altı görüntüsü ile su gövdesinin fiziksel Beer-Lambert birleşimi
+            // Kırılmış su altı görüntüsü ile su gövdesinin sade, berrak Beer-Lambert birleşimi
+            // (Yüzeyde yapay Voronoi benek/kostik katmanı yok: gerçekçi sakin Alp suyu)
             vec3 refr_lit = underwater_bg * beer_t + water_body * (1.0 - beer_t);
 
-            // Organik kıyı temas köpüğü + hareketli dantel dalga izleri (0..1.15 m sığlık)
-            float contact_line = (1.0 - smoothstep(0.02, 0.26, vert_depth + (coast_n - 0.5) * 0.10))
-                * smoothstep(0.0, 0.04, vert_depth);
-            float shore_zone = (1.0 - smoothstep(0.06, 1.15, vert_depth + (coast_n - 0.5) * 0.18))
+            // Çok hafif, kırık doğal kıyı hareketi (kalın beyaz çerçeve yok!)
+            float shore_zone = (1.0 - smoothstep(0.04, 0.55, vert_depth + (coast_n - 0.5) * 0.14))
                 * smoothstep(0.0, 0.06, vert_depth);
-            float lap_wave = sin(vert_depth * 7.8 - time * 2.1 + coast_n * 5.2);
-            float foam_lace = noise2(wp * 2.4 - w_drift * 0.45) * 0.58 + noise2(wp * 6.4 + w_drift * 0.35) * 0.42;
-            float foam_dist_fade = 1.0 - smoothstep(130.0, 260.0, dist);
-            float shore_foam = (
-                contact_line * smoothstep(0.32, 0.68, foam_lace) * 0.78
-                + shore_zone * smoothstep(0.18, 0.80, lap_wave * 0.5 + 0.5) * smoothstep(0.40, 0.74, foam_lace) * 0.72
-            ) * foam_dist_fade;
+            float lap_wave = sin(vert_depth * 6.5 - time * 1.8 + coast_n * 4.5);
+            float foam_lace = noise2(wp * 2.2 - w_drift * 0.35) * 0.6 + noise2(wp * 5.8 + w_drift * 0.25) * 0.4;
+            float shore_foam = shore_zone
+                * smoothstep(0.45, 0.92, lap_wave * 0.5 + 0.5)
+                * smoothstep(0.58, 0.86, foam_lace)
+                * (1.0 - smoothstep(45.0, 110.0, dist))
+                * 0.18;
 
-            float wind_gust = smoothstep(5.5, 10.5, wind_spd);
+            float wind_gust = smoothstep(6.5, 11.5, wind_spd);
             float crest = smoothstep(
-                0.72,
-                0.92,
+                0.78,
+                0.95,
                 noise2(wp * 0.85 - w_drift * 0.75) * 0.6 + noise2(wp * 2.4 - w_drift * 1.1) * 0.4
             );
-            float whitecap = crest * wind_gust * (1.0 - smoothstep(120.0, 320.0, dist)) * 0.42;
-            float foam_mask = clamp(shore_foam + ripple_foam * 0.55 + whitecap, 0.0, 1.0);
-            vec3 foam_col = mix(vec3(0.18, 0.25, 0.34), vec3(0.92, 0.96, 0.99), day_t) * (0.62 + 0.38 * shadow);
+            float whitecap = crest * wind_gust * (1.0 - smoothstep(100.0, 260.0, dist)) * 0.22;
+            float foam_mask = clamp(shore_foam + ripple_foam * 0.35 + whitecap, 0.0, 1.0);
+            vec3 foam_col = mix(vec3(0.18, 0.25, 0.34), vec3(0.88, 0.93, 0.97), day_t) * (0.62 + 0.38 * shadow);
 
-            // Kıyının tam ucunda yumuşak Fresnel sönümü -> taş/kum ile su arasında doğal geçiş
-            float edge_fade = smoothstep(0.0, 0.36, vert_depth);
-            vec3 surf_lit = mix(refr_lit, refl_col, clamp(fresnel * 0.88 * edge_fade, 0.0, 0.90));
-            surf_lit += light_col * (spec_sparkle * 2.8 + spec_tight * 1.45 + spec_broad) * edge_fade;
-            surf_lit = mix(surf_lit, foam_col, foam_mask * 0.82);
+            // Kıyının tam ucunda yumuşak Fresnel sönümü -> taş/kum ile su arasında pürüzsüz geçiş
+            float edge_fade = smoothstep(0.0, 0.34, vert_depth);
+            vec3 surf_lit = mix(refr_lit, refl_col, clamp(fresnel * 0.90 * edge_fade, 0.0, 0.92));
+            surf_lit += light_col * (spec_sparkle * 1.8 + spec_tight * 1.25 + spec_broad * 0.85) * edge_fade;
+            surf_lit = mix(surf_lit, foam_col, foam_mask * 0.55);
 
             float surf_alpha = 1.0;
 
@@ -1287,11 +1277,13 @@ void main() {
                     mix(c_pair.x, c_pair.y, 0.5) * 1.18,
                     c_pair.y * 1.12 + c_pair.x * 0.14
                 );
-                lit += caustic_col * shadow * active_int * sun_elev * surf_face * depth_att * caust_dist_fade * 1.18 * lake_fade;
+                // Yüzeyden bakarken benekli leopar görünümü olmasın; su altında yumuşak doğal ışık kırılması
+                float caust_str = cam_in_water ? 0.24 : 0.07;
+                lit += caustic_col * shadow * active_int * sun_elev * surf_face * depth_att * caust_dist_fade * caust_str * lake_fade;
             }
-            vec3 absorb = exp(-depth_under * vec3(0.026, 0.0065, 0.0075));
-            lit *= mix(vec3(1.0), absorb, 0.48 * lake_fade);
-            vec3 uw_tint = mix(vec3(0.004, 0.022, 0.032), vec3(0.020, 0.165, 0.175), day_t);
+            vec3 absorb = exp(-depth_under * vec3(0.036, 0.012, 0.011));
+            lit *= mix(vec3(1.0), absorb, 0.56 * lake_fade);
+            vec3 uw_tint = mix(vec3(0.004, 0.018, 0.030), vec3(0.014, 0.072, 0.105), day_t);
             lit = mix(lit, uw_tint, d_frac * 0.22 * lake_fade);
         }
     }
