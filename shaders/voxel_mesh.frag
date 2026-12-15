@@ -907,22 +907,20 @@ void main() {
     }
 #endif
 
-    // Kırılacak gerçek arazi / ağaç voksellerinin yüzeyi üzerinde İŞARET-İÇİ ŞEFFAF, yalnızca ince kenar çizgisi!
+    // Kırılacak gerçek arazi voksellerinin yüzeyi üzerinde eksen-hizalı küp önizleme çerçevesi (varsayılan 1 m)
     if (!is_water && scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 3.25) {
-        float r = max(scene.point_light_meta.y, 0.16);
+        float half_sz = max(scene.point_light_meta.y, 0.0625);
         vec3 cell_idx = floor(v_tex_pos - raw_n * 0.25);
         vec3 cell_center_rel = v_rel_pos + ((cell_idx + 0.5) - v_tex_pos) * v_voxel_m;
-        vec3 dv = cell_center_rel - scene.brush_sphere.xyz;
-        if (dot(dv, dv) <= r * r) {
+        vec3 dv = abs(cell_center_rel - scene.brush_sphere.xyz);
+        if (dv.x <= half_sz && dv.y <= half_sz && dv.z <= half_sz) {
             vec3 fv_hl = fract(v_tex_pos);
             vec3 ed_hl = min(fv_hl, 1.0 - fv_hl);
             float min_e = (abs(raw_n.y) > 0.5)
                 ? min(ed_hl.x, ed_hl.z)
                 : ((abs(raw_n.x) > 0.5) ? min(ed_hl.y, ed_hl.z) : min(ed_hl.x, ed_hl.y));
-            float vox_wire = 1.0 - smoothstep(0.02, 0.075, min_e);
-            if (vox_wire > 0.01) {
-                col = mix(col, vec3(0.95, 0.97, 0.94), vox_wire * 0.72);
-            }
+            float vox_wire = 1.0 - smoothstep(0.02, 0.08, min_e);
+            col = mix(col, vec3(0.96, 0.98, 0.95), 0.10 + vox_wire * 0.65);
         }
     }
 

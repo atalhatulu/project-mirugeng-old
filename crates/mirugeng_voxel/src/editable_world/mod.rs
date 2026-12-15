@@ -514,6 +514,197 @@ impl EditableMicroWorld {
         }
     }
 
+    /// Kamera ışınıyla katı arazi yüzeyini `6.25 cm` hassasiyetle bulur -> `(hit_pos, hit_normal)`.
+    pub fn raycast_solid_f64(
+        &self,
+        origin: DVec3,
+        dir: DVec3,
+        max_dist_m: f64,
+    ) -> Option<(DVec3, Vec3)> {
+        let d = dir.normalize_or_zero();
+        if d.length_squared() < 0.5 {
+            return None;
+        }
+        let step = MICRO_VOXEL_M as f64;
+        let max_steps = (max_dist_m / step).ceil() as usize;
+        let mut prev = origin;
+        for i in 1..=max_steps {
+            let p = origin + d * (i as f64 * step);
+            if self.is_solid_at_f64(p) {
+                let dp = prev - p;
+                let normal = if dp.x.abs() >= dp.y.abs() && dp.x.abs() >= dp.z.abs() {
+                    Vec3::new(dp.x.signum() as f32, 0.0, 0.0)
+                } else if dp.y.abs() >= dp.z.abs() {
+                    Vec3::new(0.0, dp.y.signum() as f32, 0.0)
+                } else {
+                    Vec3::new(0.0, 0.0, dp.z.signum() as f32)
+                };
+                return Some((p, normal));
+            }
+            prev = p;
+        }
+        None
+    }
+
+    /// Belirtilen merkezde `size_m × size_m × size_m` eksen-hizalı küp oyuk açar (varsayılan 1.0 m, 0.125..4.0 m).
+    pub fn carve_box_f64(
+        &mut self,
+        center: DVec3,
+        size_m: f32,
+        can_carve_stone: bool,
+    ) -> CarveResult {
+        let half = (size_m.clamp(0.125, 4.0) * 0.5) as f64;
+        let vox_d = MICRO_VOXEL_M as f64;
+        let inv_vox_d = 1.0 / vox_d;
+        let min_vx = ((center.x - half) * inv_vox_d).floor() as i32;
+        let max_vx = ((center.x + half) * inv_vox_d).floor() as i32;
+        let min_vy = ((center.y - half) * inv_vox_d).floor() as i32;
+        let max_vy = ((center.y + half) * inv_vox_d).floor() as i32;
+        let min_vz = ((center.z - half) * inv_vox_d).floor() as i32;
+        let max_vz = ((center.z + half) * inv_vox_d).floor() as i32;
+        let cs = GREEDY_CHUNK_SIZE as i32;
+        let chunk_m = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
+
+        let mut dirty_keys: HashSet<(i32, i32, i32)> = HashSet::new();
+        let mut mat_counts = [0usize; 64];
+        let mut carved_voxels = 0usize;
+        let mut hit_hard_rock = false;
+
+        let is_hard_rock = |m: u8| {
+            matches!(
+                m,
+                material::STONE
+                    | material::MOSS_STONE
+                    | material::WET_GRAVEL
+                    | material::BASALT
+                    | material::VOLCANIC_SAND
+                    | material::CRYSTAL
+            )
+        };
+
+        for vz in min_vz..=max_vz {
+            for vy in min_vy..=max_vy {
+                for vx in min_vx..=max_vx {
+                    let wx = (vx as f64 + 0.5) * vox_d;
+                    let wy = (vy as f64 + 0.5) * vox_d;
+                    let wz = (vz as f64 + 0.5) * vox_d;
+                    if (wx - center.x).abs() > half
+                        || (wy - center.y).abs() > half
+                        || (wz - center.z).abs() > half
+                    {
+                        continue;
+                    }
+                    let (ckey, (lx, ly, lz)) = Self::voxel_to_chunk_local(vx, vy, vz);
+                    let seed = self.seed;
+                    let ch = self.chunks.entry(ckey).or_insert_with(|| {
+                        crate::greedy_mesher::generate_landscape_chunk(
+                            ckey.0,
+                            ckey.1,
+                            ckey.2,
+                            MICRO_VOXEL_M,
+                            seed,
+                            false,
+                        )
+                    });
+                    let m = ch.get(lx + 1, ly + 1, lz + 1);
+                    if m == material::AIR || m == material::WATER {
+                        continue;
+                    }
+                    if is_hard_rock(m) && !can_carve_stone {
+                        hit_hard_rock = true;
+                        continue;
+                    }
+                    ch.set(lx + 1, ly + 1, lz + 1, material::AIR);
+                    self.record_delta(ckey, lx, ly, lz, material::AIR);
+                    dirty_keys.insert(ckey);
+                    carved_voxels += 1;
+                    if (m as usize) < mat_counts.len() {
+                        mat_counts[m as usize] += 1;
+                    }
+
+                    let (cx, cy, cz) = ckey;
+                    let ox_range = if lx == 0 {
+                        -1..=0
+                    } else if lx == GREEDY_CHUNK_SIZE - 1 {
+                        0..=1
+                    } else {
+                        0..=0
+                    };
+                    let oy_range = if ly == 0 {
+                        -1..=0
+                    } else if ly == GREEDY_CHUNK_SIZE - 1 {
+                        0..=1
+                    } else {
+                        0..=0
+                    };
+                    let oz_range = if lz == 0 {
+                        -1..=0
+                    } else if lz == GREEDY_CHUNK_SIZE - 1 {
+                        0..=1
+                    } else {
+                        0..=0
+                    };
+                    for ncz in oz_range {
+                        for ncy in oy_range.clone() {
+                            for ncx in ox_range.clone() {
+                                if ncx == 0 && ncy == 0 && ncz == 0 {
+                                    continue;
+                                }
+                                let nkey = (cx + ncx, cy + ncy, cz + ncz);
+                                let nch = self.chunks.entry(nkey).or_insert_with(|| {
+                                    crate::greedy_mesher::generate_landscape_chunk(
+                                        nkey.0,
+                                        nkey.1,
+                                        nkey.2,
+                                        MICRO_VOXEL_M,
+                                        seed,
+                                        false,
+                                    )
+                                });
+                                let nlx = (lx as i32 + 1 - ncx * cs) as usize;
+                                let nly = (ly as i32 + 1 - ncy * cs) as usize;
+                                let nlz = (lz as i32 + 1 - ncz * cs) as usize;
+                                if nlx <= GREEDY_CHUNK_SIZE + 1
+                                    && nly <= GREEDY_CHUNK_SIZE + 1
+                                    && nlz <= GREEDY_CHUNK_SIZE + 1
+                                {
+                                    nch.set(nlx, nly, nlz, material::AIR);
+                                    dirty_keys.insert(nkey);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut dominant_material = material::GRASS;
+        let mut best_cnt = 0usize;
+        for (m, &cnt) in mat_counts.iter().enumerate() {
+            if m != material::AIR as usize && cnt > best_cnt {
+                best_cnt = cnt;
+                dominant_material = m as u8;
+            }
+        }
+
+        let mut dirty_chunks = Vec::with_capacity(dirty_keys.len());
+        for (cx, cy, cz) in dirty_keys {
+            self.edited_chunks.insert((cx, cy, cz));
+            if let Some(ch) = self.chunks.get(&(cx, cy, cz)) {
+                let origin = [cx as f32 * chunk_m, cy as f32 * chunk_m, cz as f32 * chunk_m];
+                let mesh = greedy_mesh_chunk(ch, origin[1], MICRO_VOXEL_M);
+                dirty_chunks.push(((0u8, cx, cy, cz), origin, mesh));
+            }
+        }
+
+        CarveResult {
+            carved_voxels,
+            dominant_material,
+            hit_hard_rock,
+            dirty_chunks,
+        }
+    }
+
     /// Ağaç gövdesini yatay testere/balta kesiği gibi (ince dikey `2*half_y` şerit, yatay `half_xz` derinlik)
     /// yalnızca odun/yaprak voksellerinden oyar.
     pub fn carve_horizontal_cut(

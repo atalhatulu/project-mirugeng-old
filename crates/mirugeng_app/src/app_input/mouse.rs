@@ -52,8 +52,12 @@ impl MirugengApp {
                     }
                     return;
                 }
-                if state == ElementState::Pressed && !self.cursor_locked {
-                    self.set_cursor_lock(true);
+                if state == ElementState::Pressed {
+                    if !self.cursor_locked {
+                        self.set_cursor_lock(true);
+                    } else {
+                        self.perform_box_break();
+                    }
                 }
             }
             _ => {}

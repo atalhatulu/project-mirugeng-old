@@ -76,6 +76,7 @@ impl MirugengApp {
                 state
                     .pipeline
                     .update_static_flora_instances(DVec3::ZERO, &tree_lists);
+                *self.flora_lists = tree_lists;
                 println!("[Mirugeng] Yeni 2 km Ada ormani: {} agac.", tree_count);
             }
         }
@@ -85,6 +86,156 @@ impl MirugengApp {
             new_seed,
             t0.elapsed().as_secs_f32() * 1000.0
         );
+    }
+
+    /// Nişangahın baktığı arazi veya ağacı 18 m menzilde tarar -> `(hit_world, hit_normal, Option<(tree_variant, inst_idx)>)`.
+    pub(crate) fn raycast_break_target(&self) -> Option<(DVec3, Vec3, Option<(usize, usize)>)> {
+        let eye = self.player.eye_position_f64();
+        let (cy, sy) = (self.player.yaw.cos() as f64, self.player.yaw.sin() as f64);
+        let (cp, sp) = (self.player.pitch.cos() as f64, self.player.pitch.sin() as f64);
+        let fwd = DVec3::new(cy * cp, sp, sy * cp).normalize_or_zero();
+        let max_dist = 18.0f64;
+
+        let terrain_hit = self.world.raycast_solid_f64(eye, fwd, max_dist);
+        let mut best_t = terrain_hit
+            .map(|(p, _)| (p - eye).length())
+            .unwrap_or(max_dist + 1.0);
+        let mut best_tree: Option<(DVec3, Vec3, usize, usize)> = None;
+
+        // Yakındaki ağaçları (gövde + taç silindiri) ışınla kontrol et
+        let tree_base = mirugeng_render::flora::SPECIES_TREE_BASE;
+        let lod_count = mirugeng_render::flora::TREE_LOD_COUNT;
+        let kind_count = mirugeng_render::flora::TREE_KIND_COUNT;
+        if self.flora_lists.len() >= tree_base + kind_count * lod_count {
+            for vi in 0..kind_count {
+                let list = &self.flora_lists[tree_base + vi * lod_count];
+                for (idx, inst) in list.iter().enumerate() {
+                    let tx = inst.pos_scale[0] as f64;
+                    let ty = inst.pos_scale[1] as f64;
+                    let tz = inst.pos_scale[2] as f64;
+                    let sc = (inst.pos_scale[3] as f64).clamp(0.5, 1.8);
+                    let dx = tx - eye.x;
+                    let dz = tz - eye.z;
+                    if dx * dx + dz * dz > (max_dist + 3.0) * (max_dist + 3.0) {
+                        continue;
+                    }
+                    // Işının (tx, tz) eksenine en yakın t noktası (XZ projeksiyonu)
+                    let f_xz2 = fwd.x * fwd.x + fwd.z * fwd.z;
+                    if f_xz2 < 1e-6 {
+                        continue;
+                    }
+                    let t_axis = (dx * fwd.x + dz * fwd.z) / f_xz2;
+                    if t_axis < 0.4 || t_axis >= best_t {
+                        continue;
+                    }
+                    let hit_p = eye + fwd * t_axis;
+                    let h_rel = hit_p.y - ty;
+                    if h_rel < -0.2 || h_rel > 18.0 * sc {
+                        continue;
+                    }
+                    let rad = if h_rel < 3.2 * sc { 0.55 * sc } else { 1.45 * sc };
+                    let rx = hit_p.x - tx;
+                    let rz = hit_p.z - tz;
+                    if rx * rx + rz * rz <= rad * rad {
+                        best_t = t_axis;
+                        let n = Vec3::new(rx as f32, 0.0, rz as f32).normalize_or_zero();
+                        best_tree = Some((hit_p, if n.length_squared() > 0.1 { n } else { Vec3::Y }, vi, idx));
+                    }
+                }
+            }
+        }
+
+        if let Some((hp, hn, vi, idx)) = best_tree {
+            return Some((hp, hn, Some((vi, idx))));
+        }
+        terrain_hit.map(|(hp, hn)| (hp, hn, None))
+    }
+
+    /// Sol tıkla hedef alınan ağacı veya `carve_size_m` boyutunda (varsayılan 1 m) arazi küpünü kırar.
+    pub(crate) fn perform_box_break(&mut self) {
+        let Some((hit_pos, hit_normal, tree_hit)) = self.raycast_break_target() else {
+            return;
+        };
+
+        if let Some((vi, idx)) = tree_hit {
+            let tree_base = mirugeng_render::flora::SPECIES_TREE_BASE;
+            let lod_count = mirugeng_render::flora::TREE_LOD_COUNT;
+            let base_slot = tree_base + vi * lod_count;
+            for lod in 0..lod_count {
+                if let Some(list) = self.flora_lists.get_mut(base_slot + lod) {
+                    if idx < list.len() {
+                        list.swap_remove(idx);
+                    }
+                }
+            }
+            if let Some(state) = self.render.as_mut() {
+                state
+                    .pipeline
+                    .update_static_flora_instances(DVec3::ZERO, &self.flora_lists);
+            }
+            self.audio.play(crate::audio::SoundId::HitWood);
+            return;
+        }
+
+        let size_m = self.carve_size_m();
+        // Kırma küpünü yüzeyin içine hafifçe oturt (tam 1 m blok temiz oyulsun)
+        let center = hit_pos - hit_normal.as_dvec3() * (size_m as f64 * 0.25);
+        let res = self.world.carve_box_f64(center, size_m, true);
+        if res.carved_voxels == 0 {
+            return;
+        }
+        if let Some(state) = self.render.as_mut() {
+            let mut uploads = Vec::with_capacity(res.dirty_chunks.len());
+            let mut evicts = Vec::new();
+            for (key, origin, mesh) in &res.dirty_chunks {
+                if mesh.is_empty() {
+                    evicts.push(*key);
+                } else {
+                    uploads.push(DynamicChunkUpload {
+                        key: *key,
+                        origin: *origin,
+                        voxel_m: mirugeng_voxel::MICRO_VOXEL_M,
+                        aabb_min: [
+                            origin[0] + mesh.local_aabb_min[0],
+                            origin[1] + mesh.local_aabb_min[1],
+                            origin[2] + mesh.local_aabb_min[2],
+                        ],
+                        aabb_max: [
+                            origin[0] + mesh.local_aabb_max[0],
+                            origin[1] + mesh.local_aabb_max[1],
+                            origin[2] + mesh.local_aabb_max[2],
+                        ],
+                        vertex_bytes: bytemuck::cast_slice(&mesh.vertices),
+                        index_bytes: bytemuck::cast_slice(&mesh.indices),
+                        index_count: mesh.indices.len() as u32,
+                        dir_index_counts: mesh.dir_index_counts,
+                        water_vertex_bytes: bytemuck::cast_slice(&mesh.water_vertices),
+                        water_index_bytes: bytemuck::cast_slice(&mesh.water_indices),
+                        water_index_count: mesh.water_indices.len() as u32,
+                        voxel_count: mesh.naive_quad_count / 6,
+                    });
+                }
+            }
+            if !evicts.is_empty() {
+                state.pipeline.evict_chunks(&state.ctx, &evicts);
+            }
+            if !uploads.is_empty() {
+                if let Err(e) = state.pipeline.update_dynamic_chunks(&state.ctx, &uploads) {
+                    eprintln!("[Mirugeng] Kirma chunk yukleme hatasi: {e}");
+                }
+            }
+        }
+        let sfx = if matches!(
+            res.dominant_material,
+            mirugeng_voxel::material::STONE
+                | mirugeng_voxel::material::MOSS_STONE
+                | mirugeng_voxel::material::BASALT
+        ) {
+            crate::audio::SoundId::HitStone
+        } else {
+            crate::audio::SoundId::HitDirt
+        };
+        self.audio.play(sfx);
     }
 
     pub(crate) fn pump_infinite_streaming(&mut self) {

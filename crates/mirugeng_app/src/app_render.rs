@@ -174,7 +174,21 @@ impl MirugengApp {
         let show_hud = self.show_hud;
         let shadows_enabled = self.shadows_enabled;
         let cloud_mode = self.cloud_mode;
-        let brush_sphere = [0.0f32; 4];
+        let mut brush_sphere = [0.0f32; 4];
+        let mut brush_half_m = 0.0f32;
+        if self.cursor_locked && !self.menu_open {
+            if let Some((hit_pos, hit_normal, tree_hit)) = self.raycast_break_target() {
+                let sz = self.carve_size_m();
+                let center = if tree_hit.is_some() {
+                    hit_pos
+                } else {
+                    hit_pos - hit_normal.as_dvec3() * (sz as f64 * 0.25)
+                };
+                let rel = (center - self.player.eye_position_f64()).as_vec3();
+                brush_sphere = [rel.x, rel.y, rel.z, 3.0];
+                brush_half_m = sz * 0.5;
+            }
+        }
 
         let Some(state) = self.render.as_mut() else {
             return;
@@ -303,7 +317,7 @@ impl MirugengApp {
             fog_rgb = fog_rgb.lerp(Vec3::new(0.014, 0.017, 0.024), cave_fog_t);
         }
 
-        let point_light_meta = [0.0f32; 4];
+        let point_light_meta = [0.0f32, brush_half_m, 0.0, 0.0];
         let point_lights_pos_rad = [[0.0f32; 4]; 32];
         let point_lights_col_int = [[0.0f32; 4]; 32];
         let point_lights_occ_a = [[0.0f32; 4]; 32];

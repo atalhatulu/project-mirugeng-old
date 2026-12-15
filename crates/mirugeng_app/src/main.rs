@@ -130,7 +130,11 @@ pub(crate) struct MirugengApp {
     pub(crate) total_frames: u64,
     pub(crate) max_frames: Option<u64>,
     pub(crate) screenshot_path: Option<String>,
+    pub(crate) flora_lists: Box<[Vec<mirugeng_render::flora::FloraInstance>; mirugeng_render::flora::FLORA_SPECIES_COUNT]>,
+    pub(crate) carve_size_idx: usize,
 }
+
+pub(crate) const CARVE_BOX_SIZES_M: [f32; 5] = [0.25, 0.50, 1.00, 1.50, 2.00];
 
 impl MirugengApp {
     fn new() -> Self {
@@ -290,7 +294,13 @@ impl MirugengApp {
             total_frames: 0,
             max_frames,
             screenshot_path,
+            flora_lists: Box::new(std::array::from_fn(|_| Vec::new())),
+            carve_size_idx: 2, // Varsayılan: 1.00 m küp kırma
         }
+    }
+
+    pub(crate) fn carve_size_m(&self) -> f32 {
+        CARVE_BOX_SIZES_M[self.carve_size_idx.min(CARVE_BOX_SIZES_M.len() - 1)]
     }
 
     pub(crate) fn set_cursor_lock(&mut self, lock: bool) {
@@ -382,6 +392,7 @@ impl ApplicationHandler for MirugengApp {
             let (tree_lists, tree_count) =
                 island_trees::generate_island_trees(self.seed, self.player.feet_position_f32());
             pipeline.update_static_flora_instances(DVec3::ZERO, &tree_lists);
+            *self.flora_lists = tree_lists;
             let atlas_tris_k = atlas.indices.len() / 3000;
             let atlas_mb = (atlas.vertices.len() * std::mem::size_of::<mirugeng_render::flora::FloraVertex>()
                 + atlas.indices.len() * 4) as f32
