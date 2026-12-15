@@ -179,13 +179,18 @@ impl MirugengApp {
         if self.cursor_locked && !self.menu_open {
             if let Some((hit_pos, hit_normal, tree_hit)) = self.raycast_break_target() {
                 let sz = self.carve_size_m();
+                let inset = if sz <= mirugeng_voxel::MICRO_VOXEL_M * 1.1 {
+                    mirugeng_voxel::MICRO_VOXEL_M as f64 * 0.45
+                } else {
+                    sz as f64 * 0.25
+                };
                 let center = if tree_hit.is_some() {
                     hit_pos
                 } else {
-                    hit_pos - hit_normal.as_dvec3() * (sz as f64 * 0.25)
+                    hit_pos - hit_normal.as_dvec3() * inset
                 };
                 let rel = (center - self.player.eye_position_f64()).as_vec3();
-                brush_sphere = [rel.x, rel.y, rel.z, 3.0];
+                brush_sphere = [rel.x, rel.y, rel.z, if self.carve_sphere_mode { 4.0 } else { 3.0 }];
                 brush_half_m = sz * 0.5;
             }
         }

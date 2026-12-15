@@ -907,19 +907,29 @@ void main() {
     }
 #endif
 
-    // Kırılacak arazi küpünün yalnızca DIŞ HAT çerçevesi (iç 6.25 cm ızgara çizilmez, temiz dış sınır)
-    if (!is_water && scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 3.25) {
-        float half_sz = max(scene.point_light_meta.y, 0.0625);
-        vec3 dv = abs(v_rel_pos - scene.brush_sphere.xyz);
-        if (dv.x <= half_sz + 0.004 && dv.y <= half_sz + 0.004 && dv.z <= half_sz + 0.004) {
-            float border_w = clamp(half_sz * 0.065, 0.016, 0.042);
-            // Yüzeye paralel 2 eksende kutunun dış kenarına olan mesafe -> yalnızca tek temiz dış çerçeve
-            float face_edge = (abs(raw_n.y) > 0.5)
-                ? (half_sz - max(dv.x, dv.z))
-                : ((abs(raw_n.x) > 0.5) ? (half_sz - max(dv.y, dv.z)) : (half_sz - max(dv.x, dv.y)));
-            float outer_line = 1.0 - smoothstep(border_w * 0.45, border_w, face_edge);
-            if (outer_line > 0.01) {
-                col = mix(col, vec3(0.96, 0.99, 0.96), outer_line * 0.85);
+    // Kırılacak arazi küpü (w=3.0) veya voksel küresi (w=4.0) için yalnızca DIŞ HAT çerçevesi
+    if (!is_water && scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 4.25) {
+        float half_sz = max(scene.point_light_meta.y, 0.03125);
+        float border_w = clamp(half_sz * 0.065, 0.012, 0.055);
+        if (scene.brush_sphere.w > 3.5) {
+            // Voksel küresi dış halka önizlemesi (yüzeyle kesişen temiz dış çember)
+            float r_dist = length(v_rel_pos - scene.brush_sphere.xyz);
+            float ring_d = abs(r_dist - half_sz);
+            float outer_ring = 1.0 - smoothstep(border_w * 0.45, border_w, ring_d);
+            if (outer_ring > 0.01) {
+                col = mix(col, vec3(0.96, 0.99, 0.96), outer_ring * 0.85);
+            }
+        } else {
+            // Küp dış hat çerçevesi
+            vec3 dv = abs(v_rel_pos - scene.brush_sphere.xyz);
+            if (dv.x <= half_sz + 0.004 && dv.y <= half_sz + 0.004 && dv.z <= half_sz + 0.004) {
+                float face_edge = (abs(raw_n.y) > 0.5)
+                    ? (half_sz - max(dv.x, dv.z))
+                    : ((abs(raw_n.x) > 0.5) ? (half_sz - max(dv.y, dv.z)) : (half_sz - max(dv.x, dv.y)));
+                float outer_line = 1.0 - smoothstep(border_w * 0.45, border_w, face_edge);
+                if (outer_line > 0.01) {
+                    col = mix(col, vec3(0.96, 0.99, 0.96), outer_line * 0.85);
+                }
             }
         }
     }

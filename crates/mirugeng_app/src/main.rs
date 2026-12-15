@@ -132,9 +132,10 @@ pub(crate) struct MirugengApp {
     pub(crate) screenshot_path: Option<String>,
     pub(crate) flora_lists: Box<[Vec<mirugeng_render::flora::FloraInstance>; mirugeng_render::flora::FLORA_SPECIES_COUNT]>,
     pub(crate) carve_size_idx: usize,
+    pub(crate) carve_sphere_mode: bool,
 }
 
-pub(crate) const CARVE_BOX_SIZES_M: [f32; 5] = [0.25, 0.50, 1.00, 1.50, 2.00];
+pub(crate) const CARVE_BOX_SIZES_M: [f32; 10] = [0.0625, 0.125, 0.25, 0.50, 1.00, 1.50, 2.00, 3.00, 4.00, 5.00];
 
 impl MirugengApp {
     fn new() -> Self {
@@ -295,7 +296,8 @@ impl MirugengApp {
             max_frames,
             screenshot_path,
             flora_lists: Box::new(std::array::from_fn(|_| Vec::new())),
-            carve_size_idx: 2, // Varsayılan: 1.00 m küp kırma
+            carve_size_idx: 4, // Varsayılan: 1.00 m (6.25 cm .. 5.00 m)
+            carve_sphere_mode: true, // Varsayılan: Voksel Küre (B ile Küp/Küre geçişi)
         }
     }
 

@@ -359,10 +359,11 @@ impl EditableMicroWorld {
         radius_m: f32,
         can_carve_stone: bool,
     ) -> CarveResult {
-        let r = radius_m.clamp(0.20, 2.50) as f64;
+        let r = radius_m.clamp(0.03125, 2.60) as f64;
         let vox_d = MICRO_VOXEL_M as f64;
         let inv_vox_d = 1.0 / vox_d;
-        let r_vox = (r * inv_vox_d).ceil() as i32;
+        let single_vox = r <= vox_d * 0.55;
+        let r_vox = if single_vox { 0 } else { (r * inv_vox_d).ceil() as i32 };
         let cvx = (center.x * inv_vox_d).floor() as i32;
         let cvy = (center.y * inv_vox_d).floor() as i32;
         let cvz = (center.z * inv_vox_d).floor() as i32;
@@ -399,7 +400,7 @@ impl EditableMicroWorld {
                     let dist2 = (wx - center.x).powi(2)
                         + (wy - center.y).powi(2)
                         + (wz - center.z).powi(2);
-                    if dist2 > r2 {
+                    if !single_vox && dist2 > r2 {
                         continue;
                     }
                     let (ckey, (lx, ly, lz)) = Self::voxel_to_chunk_local(vx, vy, vz);
@@ -595,15 +596,25 @@ impl EditableMicroWorld {
         size_m: f32,
         can_carve_stone: bool,
     ) -> CarveResult {
-        let half = (size_m.clamp(0.125, 4.0) * 0.5) as f64;
+        let half = (size_m.clamp(0.0625, 5.0) * 0.5) as f64;
         let vox_d = MICRO_VOXEL_M as f64;
         let inv_vox_d = 1.0 / vox_d;
-        let min_vx = ((center.x - half) * inv_vox_d).floor() as i32;
-        let max_vx = ((center.x + half) * inv_vox_d).floor() as i32;
-        let min_vy = ((center.y - half) * inv_vox_d).floor() as i32;
-        let max_vy = ((center.y + half) * inv_vox_d).floor() as i32;
-        let min_vz = ((center.z - half) * inv_vox_d).floor() as i32;
-        let max_vz = ((center.z + half) * inv_vox_d).floor() as i32;
+        let single_vox = size_m <= MICRO_VOXEL_M * 1.1;
+        let (min_vx, max_vx, min_vy, max_vy, min_vz, max_vz) = if single_vox {
+            let cx = (center.x * inv_vox_d).floor() as i32;
+            let cy = (center.y * inv_vox_d).floor() as i32;
+            let cz = (center.z * inv_vox_d).floor() as i32;
+            (cx, cx, cy, cy, cz, cz)
+        } else {
+            (
+                ((center.x - half) * inv_vox_d).floor() as i32,
+                ((center.x + half) * inv_vox_d).floor() as i32,
+                ((center.y - half) * inv_vox_d).floor() as i32,
+                ((center.y + half) * inv_vox_d).floor() as i32,
+                ((center.z - half) * inv_vox_d).floor() as i32,
+                ((center.z + half) * inv_vox_d).floor() as i32,
+            )
+        };
         let cs = GREEDY_CHUNK_SIZE as i32;
         let chunk_m = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
 
@@ -630,9 +641,10 @@ impl EditableMicroWorld {
                     let wx = (vx as f64 + 0.5) * vox_d;
                     let wy = (vy as f64 + 0.5) * vox_d;
                     let wz = (vz as f64 + 0.5) * vox_d;
-                    if (wx - center.x).abs() > half
-                        || (wy - center.y).abs() > half
-                        || (wz - center.z).abs() > half
+                    if !single_vox
+                        && ((wx - center.x).abs() > half
+                            || (wy - center.y).abs() > half
+                            || (wz - center.z).abs() > half)
                     {
                         continue;
                     }

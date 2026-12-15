@@ -178,9 +178,18 @@ impl MirugengApp {
         }
 
         let size_m = self.carve_size_m();
-        // Kırma küpünü yüzeyin içine hafifçe oturt (tam 1 m blok temiz oyulsun)
-        let center = hit_pos - hit_normal.as_dvec3() * (size_m as f64 * 0.25);
-        let res = self.world.carve_box_f64(center, size_m, true);
+        // 1-voksellik (6.25 cm) kırmada tam isabetli bloğun içine, büyük boyutlarda yüzey içine hafifçe oturt
+        let inset = if size_m <= mirugeng_voxel::MICRO_VOXEL_M * 1.1 {
+            mirugeng_voxel::MICRO_VOXEL_M as f64 * 0.45
+        } else {
+            size_m as f64 * 0.25
+        };
+        let center = hit_pos - hit_normal.as_dvec3() * inset;
+        let res = if self.carve_sphere_mode {
+            self.world.carve_sphere_f64(center, size_m * 0.5, true)
+        } else {
+            self.world.carve_box_f64(center, size_m, true)
+        };
         if res.carved_voxels == 0 {
             return;
         }

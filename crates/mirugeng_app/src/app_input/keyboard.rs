@@ -98,6 +98,15 @@ impl MirugengApp {
                                 self.menu_dirty = true;
                                 println!("[Mirugeng] Zaman hizi: {:.0}x (1 gun = 48 dk)", self.time_scale);
                             }
+                            KeyCode::KeyB => {
+                                self.carve_sphere_mode = !self.carve_sphere_mode;
+                                let shape = if self.carve_sphere_mode { "KURE" } else { "KUP" };
+                                println!(
+                                    "[Mirugeng] Kirma sekli: {} ({:.4} m)",
+                                    shape,
+                                    self.carve_size_m()
+                                );
+                            }
                             KeyCode::KeyV => self.debug_lod_colors = !self.debug_lod_colors,
                             KeyCode::KeyC => {
                                 self.random_face_colors = !self.random_face_colors
