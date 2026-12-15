@@ -771,7 +771,13 @@ impl VoxelMeshPipeline {
                 );
 
                 // Pass 1C: Derinlik + bulut maskeli soğuk Alp güneş huzmeleri (God Rays)
-                if self.last_cam_depth >= -0.5 {
+                // Yer altına kazılan kuyu/mağara içinde (cam_depth > 1.5 m) yapay huzmeyi yumuşakça söndür
+                let ug_ray_fade = if self.last_cam_depth > 1.5 {
+                    (1.0 - (self.last_cam_depth - 1.5) / 4.0).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                if self.last_cam_depth >= -0.5 && ug_ray_fade > 0.01 {
                     let pre_rays_color = vk::ImageMemoryBarrier2::default()
                         .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
                         .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
@@ -792,13 +798,15 @@ impl VoxelMeshPipeline {
                     let sun_y = self.last_sun_y;
                     let sunset_t = ((sun_y + 0.14) / 0.22).clamp(0.0, 1.0)
                         * (1.0 - ((sun_y - 0.14) / 0.28).clamp(0.0, 1.0));
+                    let mut sun_screen_ug = self.last_sun_screen;
+                    sun_screen_ug[3] *= ug_ray_fade;
                     self.post_process.render_god_rays(
                         ctx,
                         cmd,
                         self.color_target.view,
                         ext,
                         color_sub,
-                        self.last_sun_screen,
+                        sun_screen_ug,
                         sunset_t,
                         true,
                     );

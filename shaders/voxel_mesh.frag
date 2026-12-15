@@ -432,8 +432,8 @@ void main() {
         ao_lin *= mix(1.0, 0.82, bevel_edge * (1.0 - shadow * 0.55));
     }
 
-    float cave_dark = smoothstep(2.0, 22.0, scene.planet_seed_params.w);
-    active_int *= mix(1.0, 0.35, cave_dark);
+    float cave_dark = smoothstep(2.0, 16.0, scene.planet_seed_params.w);
+    active_int *= mix(1.0, 0.08, cave_dark);
 
     vec3 lit = vec3(0.0);
     if (!is_water && !is_emissive) {
@@ -466,7 +466,7 @@ void main() {
         vec3 cloud_shadow_tint = mix(vec3(0.92, 0.95, 1.04), vec3(1.0), cloud_shadow);
         ambient *= mix(0.84, 1.0, cloud_shadow) * mix(vec3(1.0), cloud_shadow_tint, day_t);
         // Yeraltında (mağara/tünel içi) gökyüzü ortam ışığını karart
-        ambient *= mix(1.0, mix(0.04, 0.28, shadow), cave_dark);
+        ambient *= mix(1.0, mix(0.03, 0.14, shadow), cave_dark);
 
         // Gece insan gozunun renk algisi (Purkinje): canli yesil/kirmizi gece serin mavi-griye doner
         float luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));

@@ -113,6 +113,7 @@ impl EditableMicroWorld {
         let chunk_m = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
         let mut dirty_chunks = Vec::with_capacity(dirty_keys.len());
         for (cx, cy, cz) in dirty_keys {
+            self.repair_seal_bottom_halo((cx, cy, cz));
             self.edited_chunks.insert((cx, cy, cz));
             if let Some(ch) = self.chunks.get(&(cx, cy, cz)) {
                 let origin = [cx as f32 * chunk_m, cy as f32 * chunk_m, cz as f32 * chunk_m];
@@ -248,6 +249,41 @@ impl EditableMicroWorld {
             return;
         }
         self.chunks.remove(&key);
+    }
+
+    /// Yüzey akışında `seal_bottom = true` ile üretilen chunk'ların alt halosu (`ly = 0`) yapay `AIR`
+    /// olarak kalır; ilk kazı anında alttaki gerçek katmanla (veya dolu taşla) onarılır ki aşağı kazınca
+    /// sahte taban boşluğu / gökyüzü sızıntısı oluşmasın.
+    fn repair_seal_bottom_halo(&mut self, key: (i32, i32, i32)) {
+        if self.edited_chunks.contains(&key) {
+            return;
+        }
+        let below_key = (key.0, key.1 - 1, key.2);
+        let below_top: Option<[[u8; GREEDY_CHUNK_SIZE]; GREEDY_CHUNK_SIZE]> =
+            self.chunks.get(&below_key).map(|bch| {
+                let mut slice = [[material::STONE; GREEDY_CHUNK_SIZE]; GREEDY_CHUNK_SIZE];
+                for z in 0..GREEDY_CHUNK_SIZE {
+                    for x in 0..GREEDY_CHUNK_SIZE {
+                        slice[z][x] = bch.get(x + 1, GREEDY_CHUNK_SIZE, z + 1);
+                    }
+                }
+                slice
+            });
+        if let Some(ch) = self.chunks.get_mut(&key) {
+            for z in 1..=GREEDY_CHUNK_SIZE {
+                for x in 1..=GREEDY_CHUNK_SIZE {
+                    if ch.get(x, 0, z) == material::AIR && ch.get(x, 1, z) != material::AIR {
+                        let fill = below_top
+                            .as_ref()
+                            .map(|s| s[z - 1][x - 1])
+                            .unwrap_or(material::STONE);
+                        if fill != material::AIR {
+                            ch.set(x, 0, z, fill);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[inline]
@@ -394,6 +430,10 @@ impl EditableMicroWorld {
                     let vx = cvx + dx;
                     let vy = cvy + dy;
                     let vz = cvz + dz;
+                    // Y <= 0.0 m ana kaya (bedrock) tabanı: boşluğa düşmeyi önlemek için kazılamaz
+                    if vy <= 0 {
+                        continue;
+                    }
                     let wx = (vx as f64 + 0.5) * vox_d;
                     let wy = (vy as f64 + 0.5) * vox_d;
                     let wz = (vz as f64 + 0.5) * vox_d;
@@ -503,6 +543,7 @@ impl EditableMicroWorld {
 
         let mut dirty_chunks = Vec::with_capacity(dirty_keys.len());
         for (cx, cy, cz) in dirty_keys {
+            self.repair_seal_bottom_halo((cx, cy, cz));
             self.edited_chunks.insert((cx, cy, cz));
             if let Some(ch) = self.chunks.get(&(cx, cy, cz)) {
                 let origin = [cx as f32 * chunk_m, cy as f32 * chunk_m, cz as f32 * chunk_m];
@@ -637,6 +678,9 @@ impl EditableMicroWorld {
 
         for vz in min_vz..=max_vz {
             for vy in min_vy..=max_vy {
+                if vy <= 0 {
+                    continue;
+                }
                 for vx in min_vx..=max_vx {
                     let wx = (vx as f64 + 0.5) * vox_d;
                     let wy = (vy as f64 + 0.5) * vox_d;
@@ -747,6 +791,7 @@ impl EditableMicroWorld {
 
         let mut dirty_chunks = Vec::with_capacity(dirty_keys.len());
         for (cx, cy, cz) in dirty_keys {
+            self.repair_seal_bottom_halo((cx, cy, cz));
             self.edited_chunks.insert((cx, cy, cz));
             if let Some(ch) = self.chunks.get(&(cx, cy, cz)) {
                 let origin = [cx as f32 * chunk_m, cy as f32 * chunk_m, cz as f32 * chunk_m];
@@ -833,6 +878,7 @@ impl EditableMicroWorld {
         let chunk_m = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
         let mut dirty_chunks = Vec::with_capacity(dirty_keys.len());
         for (cx, cy, cz) in dirty_keys {
+            self.repair_seal_bottom_halo((cx, cy, cz));
             self.edited_chunks.insert((cx, cy, cz));
             if let Some(ch) = self.chunks.get(&(cx, cy, cz)) {
                 let origin = [cx as f32 * chunk_m, cy as f32 * chunk_m, cz as f32 * chunk_m];
@@ -1230,6 +1276,7 @@ impl EditableMicroWorld {
         let chunk_m = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
         let mut dirty_chunks = Vec::with_capacity(dirty_keys.len());
         for (cx, cy, cz) in dirty_keys {
+            self.repair_seal_bottom_halo((cx, cy, cz));
             self.edited_chunks.insert((cx, cy, cz));
             if let Some(ch) = self.chunks.get(&(cx, cy, cz)) {
                 let origin = [cx as f32 * chunk_m, cy as f32 * chunk_m, cz as f32 * chunk_m];
@@ -1261,6 +1308,7 @@ impl EditableMicroWorld {
         let chunk_m = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
         let mut dirty_chunks = Vec::with_capacity(dirty_keys.len());
         for (cx, cy, cz) in dirty_keys {
+            self.repair_seal_bottom_halo((cx, cy, cz));
             self.edited_chunks.insert((cx, cy, cz));
             if let Some(ch) = self.chunks.get(&(cx, cy, cz)) {
                 let origin = [cx as f32 * chunk_m, cy as f32 * chunk_m, cz as f32 * chunk_m];
@@ -1287,6 +1335,7 @@ impl EditableMicroWorld {
         let chunk_m = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
         let mut dirty_chunks = Vec::with_capacity(dirty_keys.len());
         for (cx, cy, cz) in dirty_keys {
+            self.repair_seal_bottom_halo((cx, cy, cz));
             self.edited_chunks.insert((cx, cy, cz));
             if let Some(ch) = self.chunks.get(&(cx, cy, cz)) {
                 let origin = [cx as f32 * chunk_m, cy as f32 * chunk_m, cz as f32 * chunk_m];

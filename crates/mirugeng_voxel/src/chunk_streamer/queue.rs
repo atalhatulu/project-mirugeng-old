@@ -62,7 +62,13 @@ pub fn lod_cy_range(lod: usize, ccy: i32) -> (i32, i32) {
     let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod.min(LOD_COUNT - 1)];
     let min_p = ((MIN_WORLD_Y_M / span).floor() as i32).div_euclid(2);
     match lod {
-        0 | 1 => {
+        0 => {
+            let p = ccy.div_euclid(2);
+            let pmin = (p - 3).max(min_p);
+            let pmax = pmin + 7;
+            (pmin * 2, (pmax + 1) * 2 - 1)
+        }
+        1 => {
             let p = ccy.div_euclid(2);
             let pmin = (p - 2).max(min_p);
             let pmax = pmin + 6;

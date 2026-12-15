@@ -240,7 +240,8 @@ float sample_cascade_pcf(int ci, vec3 world_pos, vec3 normal, vec3 light_dir, fl
     float cascade_span = (ci == 0) ? max(scene.shadow_params.x * 2.0, 64.0) : max(scene.shadow_params.y * 2.0, 256.0);
     float texel_world = cascade_span * scene.shadow_params.w;
     float vox_bias = min(v_voxel_m * 0.34, (ci == 0) ? 0.18 : 0.54);
-    float n_bias = max(texel_world * 1.05, vox_bias) * (0.68 + 1.10 * sun_slope);
+    float ug_tight = mix(1.0, 0.52, smoothstep(2.0, 10.0, scene.planet_seed_params.w));
+    float n_bias = max(texel_world * 1.05, vox_bias) * (0.68 + 1.10 * sun_slope) * ug_tight;
     vec3 p_bias = world_pos + normal * n_bias + light_dir * (n_bias * 0.28);
     vec4 ls = scene.light_vp[ci] * vec4(p_bias, 1.0);
     vec3 proj = ls.xyz / ls.w;

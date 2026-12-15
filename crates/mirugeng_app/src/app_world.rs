@@ -304,6 +304,16 @@ impl MirugengApp {
             let mut gpu_evict = Vec::with_capacity(tick.evicted.len());
             for &(lod, cx, cy, cz) in &tick.evicted {
                 if lod == 0 {
+                    if self.world.is_edited_lod0((cx, cy, cz)) {
+                        // Kazılmış yer altı / yüzey chunk'ları oyuncu yakınındayken (<= 192 m) VRAM'den silinmez
+                        let ch_span = mirugeng_voxel::GREEDY_CHUNK_SIZE as f32
+                            * mirugeng_voxel::MICRO_VOXEL_M;
+                        let dx = (cx as f32 + 0.5) * ch_span - feet_p.x;
+                        let dz = (cz as f32 + 0.5) * ch_span - feet_p.z;
+                        if dx * dx + dz * dz <= 192.0 * 192.0 {
+                            continue;
+                        }
+                    }
                     self.world.evict_lod0((cx, cy, cz));
                 }
                 gpu_evict.push((lod, cx, cy, cz));

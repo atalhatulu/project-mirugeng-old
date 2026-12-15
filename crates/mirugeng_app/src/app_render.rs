@@ -393,13 +393,21 @@ impl MirugengApp {
                 );
                 let alpine = ((eye.y - 120.0) / 8.0).clamp(0.0, 1.0);
                 let precip = self.weather.rain_intensity.max(self.weather.snow_intensity);
+                let ug_fade = if cam_depth > 1.5 {
+                    (1.0 - (cam_depth - 1.5) / 2.0).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
                 let dens = (if cold { 0.42f32 } else { 0.34f32 }).max(0.38 * alpine)
-                    * (1.0 - precip).clamp(0.0, 1.0);
+                    * (1.0 - precip).clamp(0.0, 1.0)
+                    * ug_fade;
                 let twig_ratio = 0.30 * (1.0 - alpine);
-                if dens > 0.0 {
+                if dens > 0.001 {
                     [dens, twig_ratio, 0.0, 1.0]
                 } else {
-                    self.weather.ambient_params()
+                    let mut ap = self.weather.ambient_params();
+                    ap[0] *= ug_fade;
+                    ap
                 }
             });
 
@@ -416,7 +424,7 @@ impl MirugengApp {
             props_enabled: self.props_enabled,
             creatures_enabled: self.creatures_enabled,
             water_enabled: self.water_enabled,
-            suppress_weather_particles: overhead_cover,
+            suppress_weather_particles: overhead_cover || cam_depth > 2.2,
         });
         self.last_stats = state.pipeline.record_and_blit(
             &state.ctx,
