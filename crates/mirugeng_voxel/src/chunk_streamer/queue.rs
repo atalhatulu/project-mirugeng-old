@@ -456,7 +456,22 @@ pub(super) fn make_stream_job(
     } else {
         1.0
     };
-    let eff_d2 = d2 * cone_w + (lod as f32) * 4.0;
+    let eff_d2 = if lod <= 1 && underground == 0 && zoom_focus.is_none() {
+        // LOD 3 (16×16 m) ebeveyn hücresi bazlı gruplama: dağınık sıralamak yerine
+        // en yakın LOD 3 hücresinin tüm çocuklarını (64/64) arka arkaya bitirip yakından uzağa açar!
+        let shift = 3 - lod;
+        let l3_cx = cx.div_euclid(1 << shift);
+        let l3_cz = cz.div_euclid(1 << shift);
+        let l3_span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[3];
+        let p_dx = (l3_cx as f32 + 0.5) * l3_span - player_pos.x;
+        let p_dz = (l3_cz as f32 + 0.5) * l3_span - player_pos.z;
+        let p_d2 = p_dx * p_dx + p_dz * p_dz;
+        let p_dir = Vec3::new(p_dx, 0.0, p_dz).normalize_or_zero();
+        let p_cone_w = (1.15 - 0.55 * p_dir.dot(fwd_xz).max(0.0)).max(0.45);
+        (p_d2 * p_cone_w).floor() * 1024.0 + d2.min(1000.0)
+    } else {
+        d2 * cone_w + (lod as f32) * 4.0
+    };
     StreamJob {
         key,
         tier,

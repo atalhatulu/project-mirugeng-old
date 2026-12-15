@@ -730,7 +730,7 @@ impl InfiniteChunkStreamer {
                 self.last_zoom_centers = zoom_centers;
             }
 
-            let r0_use = self.lod_radii[0].min(3);
+            let r0_use = self.lod_radii[0];
             let (x0_min, x0_max) = lod_aligned_xz_range_r(0, centers[0].0, r0_use);
             let (z0_min, z0_max) = lod_aligned_xz_range_r(0, centers[0].2, r0_use);
             let (cy0_min, cy0_max) = lod_cy_range(0, centers[0].1);
