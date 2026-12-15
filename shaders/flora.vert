@@ -125,6 +125,7 @@ void main() {
 
     bool is_atomic_tree = (pc.cascade_pad.y == 1u);
     bool is_placed_obj = (pc.cascade_pad.y == 2u);
+    bool is_solid_prop = (pc.cascade_pad.y == 3u);
     vec3 base_rel = pc.anchor_fade.xyz + inst_pos_scale.xyz;
     float dist = length(base_rel);
     float max_d = (pc.anchor_fade.w > 1.0) ? pc.anchor_fade.w : (is_bird ? 280.0 : 160.0);
@@ -338,12 +339,14 @@ void main() {
     v_local_vox = vec4(in_pos_wind.xyz / tree_vox_m, float(pc.cascade_pad.z));
     v_local_norm = in_norm_ao.xyz;
     v_ao = is_billboard ? 0.88 : (is_firefly ? firefly_pulse : (is_creature ? 0.95 : in_norm_ao.w));
-    v_translucency = is_placed_obj ? 0.0 : (is_billboard ? 0.25 : min(in_color_tint.a, 1.0));
+    v_translucency = (is_placed_obj || is_solid_prop) ? 0.0 : (is_billboard ? 0.25 : min(in_color_tint.a, 1.0));
     if (is_placed_obj) {
         bool is_emissive_obj = (inst_pos_scale.w < 0.0) || (in_color_tint.a > 2.5);
         v_uv_kind = vec3(in_pos_wind.x + 0.5, in_pos_wind.y, is_emissive_obj ? 5.0 : 4.0);
     } else if (is_atomic_tree) {
         v_uv_kind = vec3(0.5, 1.0, 6.0);
+    } else if (is_solid_prop) {
+        v_uv_kind = vec3(0.5, 1.0, 7.0);
     } else if (is_billboard) {
         float bb_v = (tag >= 11.5) ? clamp(tag - 12.0, 0.0, 1.0) : clamp(tag - 10.0, 0.0, 1.0);
         float bb_kind = (tag >= 11.5) ? 11.0 : 10.0;

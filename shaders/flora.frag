@@ -141,6 +141,7 @@ void main() {
     vec3 base_col = v_color;
     float dist_pre = length(v_rel_pos);
     bool is_atomic_tree_f = (v_uv_kind.z > 5.5 && v_uv_kind.z < 6.5);
+    bool is_solid_prop_f = (v_uv_kind.z > 6.5 && v_uv_kind.z < 7.5);
     if (is_atomic_tree_f && (dist_pre < 58.0 || abs(scene.planet_seed_params.z - 1.0) < 0.25)) {
         vec3 ln = normalize(v_local_norm);
         vec3 vox_cell = floor(v_local_vox.xyz - ln * 0.25);
@@ -148,7 +149,7 @@ void main() {
         vec3 ed = min(frac_d, 1.0 - frac_d);
         float min_ed = (abs(ln.y) > 0.5) ? min(ed.x, ed.z) : ((abs(ln.x) > 0.5) ? min(ed.y, ed.z) : min(ed.x, ed.y));
         if (abs(scene.planet_seed_params.z - 1.0) < 0.25) {
-            // V (LOD Hata Ayıklama) modu: dokunulmamış ağaçlar da voxel_mesh.frag ile birebir aynı 12.5 cm voksel ızgarasını gösterir!
+            // V (LOD Hata Ayıklama) modu: dokunulmamış ağaçlar da voxel_mesh.frag ile birebir aynı 6.25 cm voksel ızgarasını gösterir!
             float dbg_rnd = fract(sin(dot(vox_cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 2.0 - 1.0;
             float grid_line = mix(0.62, 1.0, smoothstep(0.0, 0.08, min_ed));
             base_col = clamp(base_col * (0.92 + 0.16 * dbg_rnd) * grid_line, 0.0, 1.0);
@@ -167,11 +168,27 @@ void main() {
                 base_col = clamp(base_col * (1.0 + h_val * 0.18) * leaf_shift, 0.01, 1.0);
             }
         }
-    } else if (v_uv_kind.z >= 0.5 && v_uv_kind.z < 2.5) {
-        // Çimen, kaya, çalı ve çiçek voksellerinde yerel uzayda temiz voksel-hizalı renk kırılımı (döndürülen objelerde bozulma yok!)
-        vec3 gcell = floor(v_local_vox.xyz + 0.001);
+    } else if (is_solid_prop_f || (v_uv_kind.z >= -0.05 && v_uv_kind.z < 2.5)) {
+        // 6.25 cm tam-küp hizalı temiz voksel kırılımı (-ln*0.25 -> sıfır yüzey/kenar texture kayması!)
+        vec3 ln = normalize(v_local_norm);
+        vec3 gcell = floor(v_local_vox.xyz - ln * 0.25);
         float gh = fract(sin(dot(gcell, vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 2.0 - 1.0;
-        base_col = clamp(base_col * (1.0 + gh * 0.06), 0.01, 1.0);
+        float g_hue = fract(sin(dot(gcell, vec3(93.989, 67.345, 41.231))) * 43758.5453);
+        if (abs(scene.planet_seed_params.z - 1.0) < 0.25) {
+            vec3 frac_d = fract(v_local_vox.xyz);
+            vec3 ed = min(frac_d, 1.0 - frac_d);
+            float min_ed = (abs(ln.y) > 0.5) ? min(ed.x, ed.z) : ((abs(ln.x) > 0.5) ? min(ed.y, ed.z) : min(ed.x, ed.y));
+            float grid_line = mix(0.62, 1.0, smoothstep(0.0, 0.08, min_ed));
+            base_col = clamp(base_col * (0.92 + 0.16 * gh) * grid_line, 0.0, 1.0);
+        } else if (is_solid_prop_f) {
+            // Kaya, devrilmiş kütük ve mantar: net 6.25 cm mineral/kabuk ton kırılımı
+            vec3 prop_shift = mix(vec3(0.93, 0.96, 1.03), vec3(1.06, 1.01, 0.93), g_hue);
+            base_col = clamp(base_col * (1.0 + gh * 0.14) * prop_shift, 0.01, 1.0);
+        } else {
+            // Çimen, eğrelti, çiçek, sazlık: 6.25 cm yaprak ton & hafif soğuk/sıcak yeşil kırılımı
+            vec3 foliage_shift = mix(vec3(0.92, 0.97, 1.02), vec3(1.08, 1.02, 0.90), g_hue);
+            base_col = clamp(base_col * (1.0 + gh * 0.12) * foliage_shift, 0.01, 1.0);
+        }
     }
 
     vec3 n = normalize(v_normal);

@@ -1,6 +1,6 @@
 use crate::vox_loader::{mesh_vox_to_flora, VoxMeshConfig};
 use super::{
-    add_voxel_box, finish_species, try_load_vox, FloraMeshRange, FloraVertex,
+    add_voxel_box, finish_species, try_load_vox, FloraMeshRange, FloraVertex, VoxelPropGrid,
     PROP_CACTUS_VARIANTS, PROP_LOG_VARIANTS, PROP_MUSHROOM_VARIANTS, PROP_ROCK_VARIANTS,
     SPECIES_OBJ_CAMPFIRE, SPECIES_OBJ_CUBE, SPECIES_OBJ_FURNACE, SPECIES_OBJ_LAMP,
     SPECIES_OBJ_TORCH, SPECIES_OBJ_WORKBENCH, SPECIES_PROP_CACTUS_BASE, SPECIES_PROP_LOG_BASE,
@@ -157,7 +157,7 @@ pub(super) fn append_props_and_objects(
         finish_species(ranges, SPECIES_PROP_CACTUS_BASE + vi, vs, is, idxs);
     }
 
-    // 49..53: SIFIRDAN 4 Prosedürel 6.25 cm Yosunlu Alp Kayası (gerçek 6.25 cm çözünürlük, üstte yosun + 3B komşuluk AO)
+    // 49..53: TAM 6.25 cm VOKSEL KÜP YOSUNLU ALP KAYALARI (VoxelPropGrid — 0 iç yüz, 3B komşuluk AO, üst yosun!)
     for vi in 0..PROP_ROCK_VARIANTS {
         let vs = verts.len();
         let is = idxs.len();
@@ -165,10 +165,10 @@ pub(super) fn append_props_and_objects(
         let mut rnd = prop_rng(0x80C4 + vi as u64 * 131);
         const V: f32 = 0.0625;
         let (rx_v, ry_v, rz_v, flat_top): (f32, f32, f32, bool) = match vi {
-            0 => (7.5, 5.2, 6.4, false), // Dolgun Alp orman kayası
-            1 => (6.6, 6.8, 5.8, false), // Katmanlı yüksek granit blok
-            2 => (8.8, 3.8, 7.2, true),  // Yassı kıyı / dere taşı
-            _ => (5.6, 8.2, 5.4, false), // Köşeli sivri dağ kayası
+            0 => (7.5, 5.2, 6.4, false),
+            1 => (6.6, 6.8, 5.8, false),
+            2 => (8.8, 3.8, 7.2, true),
+            _ => (5.6, 8.2, 5.4, false),
         };
         let gx_min = -(rx_v.ceil() as i32) - 2;
         let gx_max = (rx_v.ceil() as i32) + 2;
@@ -176,24 +176,10 @@ pub(super) fn append_props_and_objects(
         let gz_max = (rz_v.ceil() as i32) + 2;
         let gy_max = (ry_v.ceil() as i32) + 1;
 
-        let nx = (gx_max - gx_min + 1) as usize;
-        let ny = (gy_max + 3) as usize; // y = -2..=gy_max
-        let nz = (gz_max - gz_min + 1) as usize;
-        let mut grid = vec![false; nx * ny * nz];
-        let gidx = |x: i32, y: i32, z: i32| -> Option<usize> {
-            let ix = x - gx_min;
-            let iy = y + 2;
-            let iz = z - gz_min;
-            if ix < 0 || iy < 0 || iz < 0 || ix as usize >= nx || iy as usize >= ny || iz as usize >= nz {
-                None
-            } else {
-                Some(((iy as usize) * nz + (iz as usize)) * nx + (ix as usize))
-            }
-        };
-
         let p0 = rnd() * 6.28;
         let p1 = rnd() * 6.28;
         let p2 = rnd() * 6.28;
+        let mut g = VoxelPropGrid::new();
         for y in -2..=gy_max {
             for z in gz_min..=gz_max {
                 for x in gx_min..=gx_max {
@@ -208,7 +194,6 @@ pub(super) fn append_props_and_objects(
                     if flat_top && y as f32 > ry_v * 0.62 {
                         d += 0.36;
                     }
-                    // İkincil yan kaya omuzu (doğal küme silüeti)
                     let side_d = if vi <= 1 {
                         let sx = (x as f32 - rx_v * 0.62) / (rx_v * 0.56);
                         let sy = (y.max(0) as f32) / (ry_v * 0.54);
@@ -218,176 +203,81 @@ pub(super) fn append_props_and_objects(
                         9.0
                     };
                     if d <= 0.96 || side_d <= 0.90 {
-                        if let Some(i) = gidx(x, y, z) {
-                            grid[i] = true;
-                        }
-                    }
-                }
-            }
-        }
-
-        let is_solid = |x: i32, y: i32, z: i32| -> bool {
-            gidx(x, y, z).is_some_and(|i| grid[i])
-        };
-
-        for y in -2..=gy_max {
-            for z in gz_min..=gz_max {
-                for x in gx_min..=gx_max {
-                    if !is_solid(x, y, z) {
-                        continue;
-                    }
-                    let top_open = !is_solid(x, y + 1, z);
-                    let exposed = top_open
-                        || !is_solid(x + 1, y, z)
-                        || !is_solid(x - 1, y, z)
-                        || !is_solid(x, y - 1, z)
-                        || !is_solid(x, y, z + 1)
-                        || !is_solid(x, y, z - 1);
-                    if !exposed {
-                        continue;
-                    }
-                    let h_t = ((y + 2) as f32 / (gy_max + 3) as f32).clamp(0.0, 1.0);
-                    let jitter = (((x * 37 ^ y * 17 ^ z * 53) & 15) as f32 / 15.0 - 0.5) * 0.12;
-                    // Üst açık yüzlerde doğal koyu Alp yosunu yamaları (varyant 0, 1 ve 2'de)
-                    let moss_n = (x as f32 * 0.48 + p1).sin() * (z as f32 * 0.44 + p0).cos();
-                    let is_moss_cap = vi < 3 && top_open && y >= 1 && moss_n > 0.12;
-                    let (col, tint_mask) = if is_moss_cap {
-                        let m_sh = (0.85 + jitter).clamp(0.72, 1.05);
-                        ([0.19 * m_sh, 0.29 * m_sh, 0.12 * m_sh], 0.0)
-                    } else {
+                        let h_t = ((y + 2) as f32 / (gy_max + 3) as f32).clamp(0.0, 1.0);
+                        let jitter = (((x * 37 ^ y * 17 ^ z * 53) & 15) as f32 / 15.0 - 0.5) * 0.12;
                         let shade = (0.48 + h_t * 0.26 + jitter).clamp(0.38, 0.80);
-                        ([shade * 0.96, shade * 0.98, shade * 1.04], 1.0)
-                    };
-                    // 3B komşuluk AO: alt ve girintili taş yüzeyleri koyu, tepe kenarları aydınlık
-                    let mut occ = 0u32;
-                    for &(ox, oz) in &[(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                        if is_solid(x + ox, y + 1, z + oz) {
-                            occ += 1;
-                        }
+                        g.set(x, y, z, [shade * 0.96, shade * 0.98, shade * 1.04], 1.0, 0.0);
                     }
-                    let ao_base = (0.44 + h_t * 0.36 - occ as f32 * 0.07).clamp(0.32, 0.92);
-                    let ao_top = (ao_base + 0.14).clamp(0.42, 1.0);
-                    add_voxel_box(
-                        verts,
-                        idxs,
-                        base_v,
-                        x as f32 * V,
-                        z as f32 * V,
-                        V * 0.5,
-                        V * 0.5,
-                        y as f32 * V,
-                        (y + 1) as f32 * V,
-                        0.0,
-                        0.0,
-                        ao_base,
-                        ao_top,
-                        col,
-                        tint_mask,
-                    );
                 }
             }
         }
+        // Üst açık yüzlerde doğal koyu Alp yosunu şapkası (varyant 0, 1, 2)
+        if vi < 3 {
+            let mut moss_coords = Vec::new();
+            for y in 1..=gy_max {
+                for z in gz_min..=gz_max {
+                    for x in gx_min..=gx_max {
+                        if g.contains(x, y, z) && !g.contains(x, y + 1, z) {
+                            let moss_n = (x as f32 * 0.48 + p1).sin() * (z as f32 * 0.44 + p0).cos();
+                            if moss_n > 0.12 {
+                                moss_coords.push((x, y, z));
+                            }
+                        }
+                    }
+                }
+            }
+            for (x, y, z) in moss_coords {
+                let jitter = (((x * 37 ^ y * 17 ^ z * 53) & 15) as f32 / 15.0 - 0.5) * 0.12;
+                let m_sh = (0.86 + jitter).clamp(0.72, 1.06);
+                g.set(x, y, z, [0.19 * m_sh, 0.29 * m_sh, 0.12 * m_sh], 0.0, 0.0);
+            }
+        }
+        g.emit(verts, idxs, base_v, V);
         finish_species(ranges, SPECIES_PROP_ROCK_BASE + vi, vs, is, idxs);
     }
 
-    // 53..57: SIFIRDAN 4 Prosedürel 6.25 cm Orman Mantarı Kümesi (kubbeli şapka, kavisli sap, alt gölge)
+    // 53..57: TAM 6.25 cm VOKSEL KÜP ORMAN MANTARI KÜMELERİ (VoxelPropGrid)
     for vi in 0..PROP_MUSHROOM_VARIANTS {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
         const V: f32 = 0.0625;
+        let mut g = VoxelPropGrid::new();
         let stem = [0.86, 0.81, 0.72];
-        let cap = [0.88, 0.84, 0.78]; // Örnek tint (tarçın / krem / kahve) ile renklenir
-        let gill = [0.52, 0.45, 0.36];
-        let specs: &[(f32, f32, i32, f32)] = match vi {
-            0 => &[(0.0, 0.0, 4, 2.2), (-2.6, 1.6, 2, 1.3), (2.2, 1.9, 3, 1.5)],
-            1 => &[(0.0, 0.0, 5, 1.7), (2.0, -1.4, 4, 1.4), (-1.8, -1.6, 3, 1.2)],
-            2 => &[(0.0, 0.0, 3, 2.8), (-3.0, -1.2, 2, 1.5)],
-            _ => &[(0.0, 0.0, 3, 1.6), (1.9, 1.3, 2, 1.2), (-1.6, 1.5, 3, 1.4), (-0.7, -1.9, 2, 1.1)],
+        let cap = [0.88, 0.84, 0.78];
+        let specs: &[(i32, i32, i32, i32)] = match vi {
+            0 => &[(0, 0, 3, 2), (-3, 2, 2, 1), (2, 2, 2, 1)],
+            1 => &[(0, 0, 4, 1), (2, -2, 3, 1), (-2, -2, 2, 1)],
+            2 => &[(0, 0, 2, 2), (-3, -1, 2, 1)],
+            _ => &[(0, 0, 3, 1), (2, 1, 2, 1), (-2, 2, 2, 1), (-1, -2, 2, 1)],
         };
         for &(mx, mz, mh, cap_r) in specs {
-            // Sap
-            add_voxel_box(
-                verts,
-                idxs,
-                base_v,
-                mx * V,
-                mz * V,
-                V * 0.48,
-                V * 0.48,
-                0.0,
-                mh as f32 * V,
-                0.0,
-                0.15,
-                0.48,
-                0.80,
-                stem,
-                0.0,
-            );
-            let cy = mh as f32 * V;
-            // Alt lamel halkası (koyu AO)
-            add_voxel_box(
-                verts,
-                idxs,
-                base_v,
-                mx * V,
-                mz * V,
-                cap_r * V * 0.85,
-                cap_r * V * 0.85,
-                cy - V * 0.2,
-                cy + V * 0.3,
-                0.14,
-                0.18,
-                0.42,
-                0.56,
-                gill,
-                0.0,
-            );
-            // Ana şapka + üst kubbe
-            add_voxel_box(
-                verts,
-                idxs,
-                base_v,
-                mx * V,
-                mz * V,
-                cap_r * V,
-                cap_r * V,
-                cy + V * 0.2,
-                cy + V * 1.15,
-                0.16,
-                0.24,
-                0.82,
-                0.96,
-                cap,
-                3.0,
-            );
-            add_voxel_box(
-                verts,
-                idxs,
-                base_v,
-                mx * V,
-                mz * V,
-                cap_r * V * 0.62,
-                cap_r * V * 0.62,
-                cy + V * 1.1,
-                cy + V * 1.75,
-                0.20,
-                0.26,
-                0.90,
-                1.0,
-                cap,
-                3.0,
-            );
+            for iy in 0..mh {
+                g.set(mx, iy, mz, stem, 0.0, 0.0);
+            }
+            for dz in -cap_r..=cap_r {
+                for dx in -cap_r..=cap_r {
+                    let r2 = dx * dx + dz * dz;
+                    if r2 <= cap_r * cap_r + 1 {
+                        g.set(mx + dx, mh, mz + dz, cap, 3.0, 0.0);
+                    }
+                    if cap_r >= 2 && r2 <= 1 {
+                        g.set(mx + dx, mh + 1, mz + dz, cap, 3.0, 0.0);
+                    }
+                }
+            }
         }
+        g.emit(verts, idxs, base_v, V);
         finish_species(ranges, SPECIES_PROP_MUSHROOM_BASE + vi, vs, is, idxs);
     }
 
-    // 57..59: SIFIRDAN 2 Prosedürel 6.25 cm Yosunlu Devrilmiş Ladin Kütüğü & Eski Kök
+    // 57..59: TAM 6.25 cm VOKSEL KÜP YOSUNLU DEVRİK LADİN KÜTÜĞÜ & ESKİ KÖK (VoxelPropGrid)
     for vi in 0..PROP_LOG_VARIANTS {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
         const V: f32 = 0.0625;
+        let mut g = VoxelPropGrid::new();
         let bark_lo = [0.22, 0.14, 0.09];
         let bark_hi = [0.31, 0.21, 0.13];
         let heart = [0.54, 0.39, 0.23];
@@ -395,7 +285,6 @@ pub(super) fn append_props_and_objects(
         let moss_hi = [0.23, 0.35, 0.14];
 
         if vi == 0 {
-            // 6.25 cm silindirik devrilmiş ladin gövdesi (2.5 m uzunluk, kırık uç, üstü yosunlu, kırık dal)
             let half_len = 20i32;
             let rad = 3.2f32;
             for ix in -half_len..=half_len {
@@ -407,11 +296,6 @@ pub(super) fn append_props_and_objects(
                         let r = (dy * dy + dz * dz).sqrt();
                         let bark_n = ((ix * 19 ^ iy * 31 ^ iz * 13) & 7) as f32 * 0.06;
                         if r > rad + bark_n - 0.15 {
-                            continue;
-                        }
-                        // Yalnızca kabuk ve kesik uç vokselleri (iç boş -> 0 gereksiz üçgen!)
-                        let is_shell = end_cut || r >= rad - 1.05;
-                        if !is_shell {
                             continue;
                         }
                         let is_top_moss = !end_cut
@@ -427,56 +311,26 @@ pub(super) fn append_props_and_objects(
                         } else {
                             (bark_lo, 1.0)
                         };
-                        let ao_b = (0.40 + ((iy + 1) as f32 / 7.0) * 0.46).clamp(0.36, 0.90);
-                        let ao_t = (ao_b + 0.12).clamp(0.45, 1.0);
-                        add_voxel_box(
-                            verts,
-                            idxs,
-                            base_v,
-                            ix as f32 * V,
-                            iz as f32 * V,
-                            V * 0.5,
-                            V * 0.5,
-                            iy as f32 * V,
-                            (iy + 1) as f32 * V,
-                            0.0,
-                            0.0,
-                            ao_b,
-                            ao_t,
-                            col,
-                            tint_mask,
-                        );
+                        g.set(ix, iy, iz, col, tint_mask, 0.0);
                     }
                 }
             }
-            // Yanından çıkan küçük kırık dal çıkıntısı
             for s in 0..5i32 {
-                add_voxel_box(
-                    verts,
-                    idxs,
-                    base_v,
-                    (6 + s / 2) as f32 * V,
-                    (3 + s) as f32 * V,
-                    V * 0.55,
-                    V * 0.55,
-                    (2 + s) as f32 * V,
-                    (3 + s) as f32 * V,
-                    0.0,
-                    0.0,
-                    0.62,
-                    0.88,
+                g.set(
+                    6 + s / 2,
+                    2 + s,
+                    3 + s,
                     if s == 4 { heart } else { bark_lo },
                     if s == 4 { 0.0 } else { 1.0 },
+                    0.0,
                 );
             }
         } else {
-            // 6.25 cm yosunlu yaşlı ladin kütüğü (köklü, tırtıklı kesik üst yüz, yosun yamalı)
             for iy in -1..=8i32 {
                 let rad = 5.4 - (iy.max(0) as f32) * 0.24;
                 for iz in -7..=7i32 {
                     for ix in -7..=7i32 {
                         let r = ((ix * ix + iz * iz) as f32).sqrt();
-                        // Tabanda 4 yöne uzanan kök çıkıntıları
                         let ang = (iz as f32).atan2(ix as f32);
                         let root_flange = if iy <= 2 {
                             (ang * 4.0).cos().max(0.0) * (3 - iy.max(0)) as f32 * 0.85
@@ -488,10 +342,6 @@ pub(super) fn append_props_and_objects(
                             continue;
                         }
                         let is_top = iy == 8 || (iy == 7 && (ix + iz).abs() % 3 == 0);
-                        let is_shell = is_top || r >= eff_r - 1.1;
-                        if !is_shell {
-                            continue;
-                        }
                         let is_moss = (iy >= 7 && ix > 0 && iz > -2)
                             || (iy <= 2 && r > rad + 0.5 && (ix + iz) & 1 == 0);
                         let (col, tint_mask) = if is_moss {
@@ -503,29 +353,12 @@ pub(super) fn append_props_and_objects(
                         } else {
                             (bark_lo, 1.0)
                         };
-                        let ao_b = (0.42 + ((iy + 1) as f32 / 9.0) * 0.48).clamp(0.38, 0.92);
-                        let ao_t = (ao_b + 0.10).clamp(0.48, 1.0);
-                        add_voxel_box(
-                            verts,
-                            idxs,
-                            base_v,
-                            ix as f32 * V,
-                            iz as f32 * V,
-                            V * 0.5,
-                            V * 0.5,
-                            iy as f32 * V,
-                            (iy + 1) as f32 * V,
-                            0.0,
-                            0.0,
-                            ao_b,
-                            ao_t,
-                            col,
-                            tint_mask,
-                        );
+                        g.set(ix, iy, iz, col, tint_mask, 0.0);
                     }
                 }
             }
         }
+        g.emit(verts, idxs, base_v, V);
         finish_species(ranges, SPECIES_PROP_LOG_BASE + vi, vs, is, idxs);
     }
 

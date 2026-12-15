@@ -259,6 +259,8 @@ impl VoxelMeshPipeline {
                         2u32
                     } else if is_tree {
                         1u32
+                    } else if is_prop {
+                        3u32
                     } else {
                         0u32
                     };

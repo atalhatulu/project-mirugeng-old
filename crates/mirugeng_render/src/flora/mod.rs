@@ -245,6 +245,172 @@ pub(super) fn rabbit_limb_wind(_cidx: u8, _x: f32, y: f32, z: f32) -> f32 {
     }
 }
 
+/// Gerçek 6.25 cm (`0.0625 m`) tam-sayı 3B voksel küp ızgarası:
+/// - Her blok birebir `vox_m × vox_m × vox_m` tam küptür (kesirli/ezik prizma yok, ağaçlarla %100 aynı görsel dil).
+/// - Komşu dolu bloklar arasındaki iç yüzler tamamen ayıklanır (sıfır iç üçgen).
+/// - Her açık yüz için 3B komşuluk AO'su hesaplanır.
+pub(super) struct VoxelPropGrid {
+    cells: std::collections::HashMap<(i32, i32, i32), ([f32; 3], f32, f32)>,
+}
+
+impl VoxelPropGrid {
+    pub(super) fn new() -> Self {
+        Self {
+            cells: std::collections::HashMap::with_capacity(256),
+        }
+    }
+
+    #[inline]
+    pub(super) fn set(&mut self, x: i32, y: i32, z: i32, col: [f32; 3], tint_mask: f32, wind: f32) {
+        self.cells.insert((x, y, z), (col, tint_mask, wind));
+    }
+
+    #[inline]
+    pub(super) fn contains(&self, x: i32, y: i32, z: i32) -> bool {
+        self.cells.contains_key(&(x, y, z))
+    }
+
+    pub(super) fn emit(
+        &self,
+        verts: &mut Vec<FloraVertex>,
+        idxs: &mut Vec<u32>,
+        base_v: u32,
+        vox_m: f32,
+    ) {
+        const FACES: [([i32; 3], [f32; 3], [[f32; 3]; 4]); 6] = [
+            // +X
+            (
+                [1, 0, 0],
+                [1.0, 0.0, 0.0],
+                [
+                    [1.0, 0.0, 1.0],
+                    [1.0, 0.0, 0.0],
+                    [1.0, 1.0, 0.0],
+                    [1.0, 1.0, 1.0],
+                ],
+            ),
+            // -X
+            (
+                [-1, 0, 0],
+                [-1.0, 0.0, 0.0],
+                [
+                    [0.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                    [0.0, 1.0, 1.0],
+                    [0.0, 1.0, 0.0],
+                ],
+            ),
+            // +Y
+            (
+                [0, 1, 0],
+                [0.0, 1.0, 0.0],
+                [
+                    [0.0, 1.0, 1.0],
+                    [1.0, 1.0, 1.0],
+                    [1.0, 1.0, 0.0],
+                    [0.0, 1.0, 0.0],
+                ],
+            ),
+            // -Y
+            (
+                [0, -1, 0],
+                [0.0, -1.0, 0.0],
+                [
+                    [0.0, 0.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                    [1.0, 0.0, 1.0],
+                    [0.0, 0.0, 1.0],
+                ],
+            ),
+            // +Z
+            (
+                [0, 0, 1],
+                [0.0, 0.0, 1.0],
+                [
+                    [0.0, 0.0, 1.0],
+                    [1.0, 0.0, 1.0],
+                    [1.0, 1.0, 1.0],
+                    [0.0, 1.0, 1.0],
+                ],
+            ),
+            // -Z
+            (
+                [0, 0, -1],
+                [0.0, 0.0, -1.0],
+                [
+                    [1.0, 0.0, 0.0],
+                    [0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0],
+                    [1.0, 1.0, 0.0],
+                ],
+            ),
+        ];
+
+        // Deterministik köşe/yüz sırası
+        let mut keys: Vec<(i32, i32, i32)> = self.cells.keys().copied().collect();
+        keys.sort_unstable();
+        let mut min_y = i32::MAX;
+        let mut max_y = i32::MIN;
+        for &(_, y, _) in &keys {
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+        }
+        let y_span = (max_y - min_y + 1).max(1) as f32;
+
+        for (x, y, z) in keys {
+            let (col, tint_mask, wind) = self.cells[&(x, y, z)];
+            let h_t = ((y - min_y) as f32 / y_span).clamp(0.0, 1.0);
+
+            for &(dir, norm, corners) in &FACES {
+                let nx = x + dir[0];
+                let ny = y + dir[1];
+                let nz = z + dir[2];
+                if self.contains(nx, ny, nz) {
+                    continue;
+                }
+                // 3B komşuluk AO: bu açık yüzün dışındaki düzlemde kaç komşu küp ışığı kapatıyor
+                let mut occ = 0u32;
+                if dir[1] == 0 {
+                    // Yan yüz: üst-dış ve yan-dış komşular
+                    if self.contains(nx, ny + 1, nz) {
+                        occ += 2;
+                    }
+                    if dir[0] != 0 {
+                        if self.contains(nx, ny, nz + 1) { occ += 1; }
+                        if self.contains(nx, ny, nz - 1) { occ += 1; }
+                    } else {
+                        if self.contains(nx + 1, ny, nz) { occ += 1; }
+                        if self.contains(nx - 1, ny, nz) { occ += 1; }
+                    }
+                } else if dir[1] > 0 {
+                    // Üst yüz: üst düzlemdeki 4 yan komşu
+                    if self.contains(x + 1, y + 1, z) { occ += 1; }
+                    if self.contains(x - 1, y + 1, z) { occ += 1; }
+                    if self.contains(x, y + 1, z + 1) { occ += 1; }
+                    if self.contains(x, y + 1, z - 1) { occ += 1; }
+                } else {
+                    occ = 3; // Alt yüz doğal olarak koyu
+                }
+                let face_ao = (0.54 + h_t * 0.42 - occ as f32 * 0.085).clamp(0.32, 1.0);
+                let v0 = (verts.len() as u32) - base_v;
+                for c in corners {
+                    let px = (x as f32 + c[0]) * vox_m;
+                    let py = (y as f32 + c[1]) * vox_m;
+                    let pz = (z as f32 + c[2]) * vox_m;
+                    let w_vert = if c[1] > 0.5 { wind } else { (wind * 0.72).max(0.0) };
+                    let ao_vert = (face_ao * if c[1] > 0.5 { 1.0 } else { 0.88 }).clamp(0.30, 1.0);
+                    verts.push(FloraVertex {
+                        pos_wind: [px, py, pz, w_vert],
+                        norm_ao: [norm[0], norm[1], norm[2], ao_vert],
+                        color_tint: [col[0], col[1], col[2], tint_mask],
+                    });
+                }
+                idxs.extend_from_slice(&[v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3]);
+            }
+        }
+    }
+}
+
 /// 8 biyom bitki/ağaç/kaya türünü tek statik GPU Vertex+Index atlasında üretir.
 #[inline]
 pub(super) fn finish_species(
