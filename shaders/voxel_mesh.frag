@@ -147,6 +147,55 @@ float hash31f(vec3 p) {
     return fract((p.x + p.y) * p.z);
 }
 
+vec3 hash33f(vec3 p) {
+    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return fract((p.xxy + p.yxx) * p.zyx);
+}
+
+// Gerçekçi 3B mikro-faset kar kristali (elmas tozu) parıltısı:
+// Her ~3.1 cm dünya hücresinde rastgele yönlü bir buz kristali yüzeyi üretir;
+// kamera ve güneş/ay açısı (yarı-vektör H) eşleştikçe tekil kristaller göz kırpar.
+vec3 snow_crystal_sparkle(vec3 wp, vec3 n, vec3 view_dir, vec3 light_dir, float dist) {
+    float dist_fade = 1.0 - smoothstep(8.0, 34.0, dist);
+    if (dist_fade <= 0.002) {
+        return vec3(0.0);
+    }
+    vec3 half_v = normalize(light_dir + view_dir);
+    // Ana 3.1 cm kristal ızgarası + kamera hareketiyle ince parıltı geçişi
+    vec3 cell_a = floor(wp * 32.0 + n * 0.05);
+    vec3 rnd_a = hash33f(cell_a);
+    // İkinci ince katman (2.0 cm, çok yakında ekstra derinlik)
+    vec3 cell_b = floor(wp * 50.0 + vec3(19.7, -11.3, 7.1) + n * 0.05);
+    vec3 rnd_b = hash33f(cell_b);
+
+    // Rastgele mikro-faset normalleri (yüzey normali etrafında eğimli buz kristalleri)
+    vec3 facet_a = normalize(n + (rnd_a * 2.0 - 1.0) * 0.72);
+    vec3 facet_b = normalize(n + (rnd_b * 2.0 - 1.0) * 0.85);
+
+    float align_a = max(dot(facet_a, half_v), 0.0);
+    float align_b = max(dot(facet_b, half_v), 0.0);
+
+    // Seyreklik kapısı: tüm yüzey değil, seçkin tekil kar taneleri parlar
+    float gate_a = step(0.56, fract(rnd_a.x * 13.7 + rnd_a.y * 7.3));
+    float gate_b = step(0.68, fract(rnd_b.z * 17.1 + rnd_b.x * 5.9));
+
+    float glint_a = pow(smoothstep(0.945, 0.996, align_a), 2.2) * gate_a;
+    float glint_b = pow(smoothstep(0.955, 0.997, align_b), 2.4) * gate_b * (1.0 - smoothstep(4.0, 16.0, dist));
+
+    // Prizmatik buz kırılımı: saf elmas beyazı + ince buzul-camgöbeği / sıcak altın-beyaz parıltı
+    float prism = fract(rnd_a.z * 11.3 + rnd_b.y * 5.7);
+    vec3 tint_ice = vec3(0.76, 0.94, 1.18);
+    vec3 tint_pure = vec3(1.06, 1.07, 1.10);
+    vec3 tint_warm = vec3(1.14, 1.03, 0.88);
+    vec3 glint_tint = (prism < 0.42)
+        ? mix(tint_ice, tint_pure, prism / 0.42)
+        : mix(tint_pure, tint_warm, (prism - 0.42) / 0.58);
+
+    float intensity = (glint_a * 1.15 + glint_b * 0.85) * dist_fade;
+    return glint_tint * min(intensity, 1.45);
+}
+
 float vnoise3(vec3 p) {
     vec3 i = floor(p);
     vec3 f = fract(p);
@@ -566,11 +615,18 @@ void main() {
                 sparkle = max(sparkle, smoothstep(0.88, 0.97, sand_glint) * detail_near * (1.0 - wetness * 2.0) * 0.28);
             }
         } else if (is_snow_mat) {
-            tex_col = mix(tex_col * vec3(0.92, 0.96, 1.03), tex_col, 0.55 + 0.45 * v_rnd);
-            if (do_detail_noise) {
-                float glint = vnoise3(mod(v_world_pos, 64.0) * 26.0 + view_dir * 2.0);
-                sparkle = max(sparkle, smoothstep(0.84, 0.96, glint) * detail_near * 0.65);
-            }
+            // Pudramsı Alp karı: yumuşak rüzgar sürüklenme dalgaları + serin buzul-beyazı voksel kırılımı
+            float drift_phase = v_world_pos.x * 0.32 + v_world_pos.z * 0.21 + n_macro * 3.4;
+            float drift = sin(drift_phase) * 0.5 + 0.5;
+            float drift_d = cos(drift_phase) * 0.042 * detail_near * smoothstep(0.45, 0.88, n.y);
+            bump_x += drift_d * 0.82;
+            bump_z += drift_d * 0.56;
+            vec3 snow_cool = tex_col * vec3(0.91, 0.96, 1.05);
+            vec3 snow_pure = tex_col * vec3(1.01, 1.01, 1.02);
+            tex_col = mix(snow_cool, snow_pure, clamp(0.48 + 0.34 * v_rnd + 0.18 * drift, 0.0, 1.0));
+            mat_spec = 0.24;
+            mat_rough = 0.42;
+            mat_f0 = 0.032;
         } else if (is_ice_mat) {
             tex_col *= (0.95 + 0.10 * v_rnd);
             mat_spec = 0.90;
@@ -855,11 +911,30 @@ void main() {
 
         vec3 direct = light_col * active_int * (vec3(ndotl * shadow) + sss_glow);
         float lightning = scene.wind_params.w * smoothstep(0.35, 0.75, v_ao);
-        lit = eff_albedo * (ambient * ao_lin + direct * mix(0.64, 1.0, ao_lin) + vec3(0.55, 0.72, 1.0) * lightning * (0.35 + 0.65 * max(n_lit.y, 0.15)));
+        vec3 snow_amb = ambient;
+        if (is_snow_mat && !is_underside) {
+            // Kar içi ışık saçılımı (subsurface glacier-blue): gölgede kalan kar düz gri değil berrak buzul mavisi olur
+            vec3 glacier_fill = mix(vec3(0.016, 0.032, 0.072), vec3(0.18, 0.36, 0.66), day_t);
+            float shadow_mask = 1.0 - clamp(ndotl * shadow, 0.0, 1.0);
+            snow_amb = mix(ambient, ambient * vec3(0.86, 0.98, 1.20) + glacier_fill * 0.26, shadow_mask * 0.78);
+        }
+        lit = eff_albedo * (snow_amb * ao_lin + direct * mix(0.64, 1.0, ao_lin) + vec3(0.55, 0.72, 1.0) * lightning * (0.35 + 0.65 * max(n_lit.y, 0.15)));
         if (bevel_edge > 0.005) {
             lit += eff_albedo * light_col * (bevel_edge * shadow * active_int * 0.14 * max(n_lit.y, 0.25));
         }
         lit += light_col * sparkle * shadow * active_int * 0.40;
+        if (is_snow_mat && !is_underside) {
+            // Kadifemsi buz iğnesi Fresnel kenar ışıltısı (velvet sheen)
+            float ndv_s = max(dot(n_lit, view_dir), 0.0);
+            float snow_rim = pow(1.0 - ndv_s, 3.0) * smoothstep(0.15, 0.85, n_lit.y) * ao_lin;
+            vec3 rim_tint = mix(vec3(0.55, 0.78, 1.05), light_col * vec3(1.05, 1.08, 1.14), shadow * 0.72);
+            lit += rim_tint * snow_rim * mix(0.045, 0.22, day_t) * (1.0 - overcast * 0.45);
+            // 3B Mikro-kristal elmas tozu parıltısı (güneş altında parlak elmaslar, ay ışığında serin gümüş-mavi parıltı)
+            float sparkle_vis = max(shadow * smoothstep(0.02, 0.22, ndotl), 0.06 * ao_lin);
+            vec3 crystal_glint = snow_crystal_sparkle(v_world_pos, n_lit, view_dir, light_dir, dist);
+            float glint_gain = is_day ? (1.35 * (1.0 - overcast * 0.60)) : 0.75;
+            lit += light_col * crystal_glint * sparkle_vis * max(active_int, 0.12) * glint_gain;
+        }
         if (mat_spec > 0.001) {
             float m_sp = ggx_spec(n_lit, view_dir, light_dir, mat_rough, mat_f0) * mat_spec * active_int * shadow * ndotl;
             lit += light_col * m_sp * 0.55;

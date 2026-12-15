@@ -9,7 +9,7 @@ mod tests;
 use bytemuck::{Pod, Zeroable};
 
 use crate::sprite_extrude::{load_png_sprite, SpriteImage};
-use crate::vox_loader::{load_vox_file, VoxModel};
+use crate::vox_loader::VoxModel;
 
 pub const SPECIES_TREE_BASE: usize = 15;
 pub const TREE_KIND_COUNT: usize = 10;
