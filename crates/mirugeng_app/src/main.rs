@@ -242,8 +242,8 @@ impl MirugengApp {
             hiz_cull_enabled: true,
             cirrus_enabled: false,
             trees_enabled: true,      // 2 km Ada GPU-instanced 3-LOD orman agaclari
-            plants_enabled: false,
-            props_enabled: false,
+            plants_enabled: true,
+            props_enabled: true,
             creatures_enabled: false,
             water_enabled: true,
             lod_quality: 2, // Varsayilan YUKSEK (2 km Ada, 12.5 cm .. 1.0 m)
