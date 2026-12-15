@@ -492,3 +492,37 @@
             "2 km ada icindeki L4 chunk'i VRAM'de kalici kalmali"
         );
     }
+
+    #[test]
+    fn test_recursive_lod_skip_covers_lod3_directly_from_lod0() {
+        let mut loaded: HashSet<ChunkKey> = HashSet::new();
+        let mut col_bounds: HashMap<(u8, i32, i32), (i32, i32)> = HashMap::new();
+
+        // LOD 3 (0, 0, 0) için ara LOD 2 ve LOD 1 hiç yüklenmeden sadece LOD 0 torunlarını doldur:
+        for z2 in 0..2 {
+            for x2 in 0..2 {
+                col_bounds.insert((2, x2, z2), (0, 0));
+            }
+        }
+        for z1 in 0..4 {
+            for x1 in 0..4 {
+                col_bounds.insert((1, x1, z1), (0, 0));
+            }
+        }
+        for z0 in 0..8 {
+            for x0 in 0..8 {
+                col_bounds.insert((0, x0, z0), (0, 0));
+                loaded.insert((0, x0, 0, z0));
+            }
+        }
+        assert!(
+            is_parent_covered(&loaded, &col_bounds, (3, 0, 0, 0)),
+            "Ara LOD 2/1 yuklenmeden tum LOD 0 torunlari hazirsa LOD 3 dogrudan kapsanmali"
+        );
+        // Tek bir LOD 0 eksikse kapsanmamali:
+        loaded.remove(&(0, 3, 0, 4));
+        assert!(
+            !is_parent_covered(&loaded, &col_bounds, (3, 0, 0, 0)),
+            "Eksik LOD 0 torunu varken LOD 3 gizlenmemeli"
+        );
+    }

@@ -192,43 +192,16 @@ pub(super) fn all_v2v_children_loaded(
             for dy in 0..2 {
                 let chy = cy * 2 + dy;
                 // Alt kademe sütun tavanı/tabanı tarafından boş gökyüzü veya katı yeraltı olarak kırpılmışsa çocuk tam sayılır.
-                // LOD 2 kontrolünde, LOD 1 çocuk yuvası zaten tüm LOD 0 torunlarıyla doluysa LOD 0 kalkanı yeterli sayılır.
+                // Özyinelemeli kontrol: ara LOD (ör. LOD 3/2/1) yüklenmese bile daha ince torunlar (ör. LOD 0)
+                // alanı tamamen kapladıysa üst kademe anında gizlenip doğrudan hedef LOD'a atlayabilir.
                 if chy >= c_min && chy <= c_max {
                     let child_key = (child_lod, chx, chy, chz);
                     let ready = loaded.contains(&child_key)
-                        || (child_lod == 1
-                            && all_lod0_children_loaded(loaded, col_bounds, child_key));
+                        || (child_lod >= 1
+                            && all_v2v_children_loaded(loaded, col_bounds, child_key));
                     if !ready {
                         return false;
                     }
-                }
-            }
-        }
-    }
-    true
-}
-
-#[inline]
-pub(super) fn all_lod0_children_loaded(
-    loaded: &HashSet<ChunkKey>,
-    col_bounds: &HashMap<(u8, i32, i32), (i32, i32)>,
-    lod1_key: ChunkKey,
-) -> bool {
-    let (lod, cx, cy, cz) = lod1_key;
-    if lod != 1 {
-        return false;
-    }
-    for dz in 0..2 {
-        let chz = cz * 2 + dz;
-        for dx in 0..2 {
-            let chx = cx * 2 + dx;
-            let Some(&(c_min, c_max)) = col_bounds.get(&(0, chx, chz)) else {
-                return false;
-            };
-            for dy in 0..2 {
-                let chy = cy * 2 + dy;
-                if chy >= c_min && chy <= c_max && !loaded.contains(&(0, chx, chy, chz)) {
-                    return false;
                 }
             }
         }
@@ -351,10 +324,24 @@ pub(super) fn make_stream_job(
     };
     let behind = if cone == 2 { 1u8 } else { 0u8 };
 
-    // LOD 0 koruma kalkanı: LOD 0 kutusunu örten LOD 1..8 ebeveyn/ata zinciri önce dolar ki LOD 9..3 LOD 0'ı ezmesin.
-    // Zaten tüm LOD 0 çocuklarıyla dolu olan LOD 1 yuvaları acil kalkana sokulmaz (LOD 2'yi doğrudan LOD 0 örter).
-    // Kalkan içindeki alt yeraltı katmanları da tutulur ki üst LOD 2/3/4 kapsanıp LOD 0'ı gizlemesin.
-    let is_shield = if (1..=8).contains(&lod) {
+    // LOD 0 koruma kalkanı: LOD 0 kutusunu kısmen örten ve henüz ince torunlarla kaplanmamış dış kenar
+    // ebeveynleri tamamlanır ki üst LOD 4, LOD 0'ı gizlemesin.
+    // Tamamen LOD 0 kutusunun içinde kalan ara LOD'lar (LOD 1..3) artık kalkan olarak öne geçmez;
+    // özyinelemeli kapsama sayesinde doğrudan LOD 0 yüklenir.
+    let inside_lod0_fully = if lod >= 1 && lod <= 3 {
+        let x0 = cx as f32 * span;
+        let z0 = cz as f32 * span;
+        let y0 = cy as f32 * span;
+        x0 >= lod0_bounds[0]
+            && x0 + span <= lod0_bounds[1]
+            && z0 >= lod0_bounds[2]
+            && z0 + span <= lod0_bounds[3]
+            && y0 >= lod0_bounds[4]
+            && y0 + span <= lod0_bounds[5]
+    } else {
+        false
+    };
+    let is_shield = if (1..=8).contains(&lod) && !inside_lod0_fully {
         let p_span = span * 2.0;
         let px0 = cx.div_euclid(2) as f32 * p_span;
         let pz0 = cz.div_euclid(2) as f32 * p_span;
@@ -365,7 +352,7 @@ pub(super) fn make_stream_job(
             && pz0 < lod0_bounds[3]
             && py0 + p_span > lod0_bounds[4]
             && py0 < lod0_bounds[5];
-        in_box_p && !(lod == 1 && all_lod0_children_loaded(loaded, col_bounds, key))
+        in_box_p && !all_v2v_children_loaded(loaded, col_bounds, key)
     } else {
         false
     };
@@ -397,20 +384,21 @@ pub(super) fn make_stream_job(
         50 + cone * 10 + lod
     } else if lod == 0 && d2 < 24.0 * 24.0 {
         0
+    } else if inside_lod0_fully {
+        // Zaten LOD 0 kutusunun tamamen içindeki ara katman (LOD 1..3): en düşük öncelik,
+        // LOD 0 bitince doğrudan kapsanmış sayılacağı için ara kademe basamaklanması olmaz!
+        45 + lod
     } else if is_shield {
-        lod // 1..=8: LOD 0 kalkanı
+        1 + lod // 2..=9: yalnızca LOD 0 dış kenarını tamamlayan ebeveynler
     } else if ridge_occluded {
         40 + lod
     } else if cone == 0 {
         if lod >= 4 {
-            9 + (9 - lod) // 9..=15: kaba ufuk (LOD 9..4)
+            9 + (9 - lod) // 9..=14: kaba ufuk iskeleti
         } else {
-            match lod {
-                3 => 15,
-                2 => 16,
-                1 => 17,
-                _ => 18,
-            }
+            // Doğrudan hedef ince LOD'a atla (LOD 0 -> 1 -> 2 -> 3);
+            // eski 3->2->1->0 sırası uçarken turuncu->sarı->mavi->yeşil basamaklanmasına yol açıyordu.
+            15 + lod
         }
     } else if cone == 1 {
         20 + lod

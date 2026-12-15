@@ -898,15 +898,17 @@ impl InfiniteChunkStreamer {
                                         cached_hidden_changed = true;
                                     }
                                 }
-                                if let Some(p) = parent_key(k) {
+                                // Özyinelemeli ata zinciri kontrolü: örn. LOD 0 dolduğunda doğrudan LOD 2/3/4
+                                // kapsanmış olabilir; aynı karede gizleme güncellemesini tetikle!
+                                let mut anc_opt = parent_key(k);
+                                while let Some(p) = anc_opt {
                                     if self.loaded.contains(&p)
                                         && is_parent_covered(&self.loaded, &self.col_bounds, p)
                                     {
                                         self.true_covered_parents.insert(p);
-                                        if self.loaded.len() < 3000 {
-                                            force_hidden_recompute = true;
-                                        }
+                                        force_hidden_recompute = true;
                                     }
+                                    anc_opt = parent_key(p);
                                 }
                             }
                         }
