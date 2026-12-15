@@ -10,53 +10,63 @@ pub(super) fn append_plants_and_trees(
     idxs: &mut Vec<u32>,
     ranges: &mut [FloraMeshRange],
 ) {
-    // 0: TAM 6.25 cm VOKSEL KÜP ALP ÇİMEN DEMETİ (0 kopuk küp, her yaprak tam bağlı 6.25 cm merdiveni, scale=1.0!)
+    // 0: 1.6m × 1.6m DOĞAL 6.25 cm ALP ÇAYIR YAMASI (20 farklı boyda zarif 12.5..37.5 cm ot sapı — kel zemin yok, 0 kopuk küp!)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let col_root = [0.13, 0.21, 0.08];
-        let col_mid = [0.20, 0.31, 0.12];
-        let col_tip = [0.29, 0.40, 0.16];
-        let col_sun = [0.35, 0.45, 0.19];
+        let col_root = [0.16, 0.24, 0.10];
+        let col_mid = [0.23, 0.34, 0.14];
+        let col_tip = [0.31, 0.44, 0.18];
+        let col_sun = [0.39, 0.49, 0.20];
 
-        // 8 ayrı kök noktasından çıkan, her adımda yüz-yüze bağlı 6.25 cm yapraklar (5..10 küp = 31..62 cm)
-        // (x0, z0, dx, dz, boy_voksel)
+        // 20 adet doğal yayılmış 6.25 cm çimen sapı: (x0, z0, dx, dz, boy_voksel: 2..6 = 12.5..37.5 cm)
         let blades: &[(i32, i32, i32, i32, i32)] = &[
-            (0, 0, 1, 0, 9),
-            (2, -1, 1, -1, 7),
-            (-2, 0, -1, 0, 8),
-            (0, 2, 0, 1, 10),
-            (-1, -2, -1, -1, 6),
-            (2, 2, 1, 1, 7),
-            (-2, 2, -1, 1, 8),
-            (1, -3, 0, -1, 6),
+            (-11, -9,  1,  0, 3),
+            ( -7, -11, 0, -1, 4),
+            ( -2, -10, 1, -1, 2),
+            (  4, -11, 1,  0, 5),
+            ( 10,  -8, 0, -1, 3),
+            (-12,  -2,-1,  0, 4),
+            ( -6,  -4, 1,  0, 5),
+            ( -1,  -3, 0,  1, 6),
+            (  5,  -4, 1, -1, 3),
+            ( 11,  -1, 1,  0, 4),
+            (-10,   4,-1,  1, 3),
+            ( -4,   2, 0,  1, 5),
+            (  1,   3, 1,  0, 4),
+            (  7,   2, 1,  1, 6),
+            ( 12,   5, 0,  1, 2),
+            ( -8,  10,-1,  0, 4),
+            ( -3,   9, 0,  1, 3),
+            (  3,  10, 1,  1, 5),
+            (  9,   9, 0,  1, 3),
+            (  0,   0,-1,  0, 4),
         ];
         for &(x0, z0, dx, dz, h_vox) in blades {
             let mut cx = x0;
             let mut cz = z0;
             for iy in 0..h_vox {
-                let t = iy as f32 / h_vox as f32;
-                let col = if iy < 2 {
+                let t = (iy as f32 + 0.5) / h_vox as f32;
+                let col = if iy == 0 {
                     col_root
-                } else if iy + 2 < h_vox {
+                } else if iy + 1 < h_vox {
                     col_mid
-                } else if h_vox >= 9 && iy + 1 == h_vox {
+                } else if h_vox >= 5 {
                     col_sun
                 } else {
                     col_tip
                 };
-                let w = (t * t).clamp(0.0, 1.0);
+                let w = (t * t * 0.85).clamp(0.0, 1.0);
                 g.set(cx, iy, cz, col, 1.0, w);
-                // Her 3 küpte bir dışa 1 küp kıvrıl (yüz-yüze bağlı bağlantı küpü koy -> 0 havada kopuk küp!)
-                if iy == 3 || iy == 6 {
+                // Sadece uzun sapların (4..6 küp) üst yarısında 1 küp zarif dışa eğim (yüz-yüze bağlı)
+                if h_vox >= 4 && iy == h_vox - 2 {
                     if dx != 0 {
                         cx += dx;
                         g.set(cx, iy, cz, col, 1.0, w);
-                    }
-                    if dz != 0 {
+                    } else if dz != 0 {
                         cz += dz;
                         g.set(cx, iy, cz, col, 1.0, w);
                     }
@@ -67,92 +77,83 @@ pub(super) fn append_plants_and_trees(
         finish_species(ranges, SPECIES_GRASS, vs, is, idxs);
     }
 
-    // 1: TAM 6.25 cm VOKSEL KÜP ALP KIR ÇİÇEĞİ KÜMESİ (VoxelPropGrid)
+    // 1: 1.2m × 1.2m DOĞAL 6.25 cm ALP KIR ÇİÇEĞİ + ÇİMEN ÖBEĞİ (5 çiçek + çevre kısa otlar)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let leaf_lo = [0.15, 0.26, 0.10];
-        let leaf_hi = [0.22, 0.35, 0.14];
-        let petal_col = [0.95, 0.95, 0.95];
-        let center_col = [0.96, 0.78, 0.18];
+        let leaf_lo = [0.17, 0.28, 0.11];
+        let leaf_hi = [0.25, 0.38, 0.15];
+        let petal_col = [0.96, 0.96, 0.94];
+        let center_col = [0.96, 0.80, 0.22];
 
-        // Taban yaprak öbeği (tam 6.25 cm küpler)
-        for &(lx, ly, lz) in &[
-            (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1),
-            (2, 1, 0), (-2, 1, 1), (0, 1, -2), (1, 1, 2),
+        // Çevrede kısa 6.25 cm çimen yaprakları (çiçekler çıplak sap gibi durmaz!)
+        for &(gx, gz, gh) in &[
+            (-5, -4, 3), (-2, -6, 2), (4, -5, 3), (6, 1, 2),
+            (-6, 3, 3), (-1, 5, 2), (5, 5, 3), (2, -1, 2),
         ] {
-            g.set(lx, ly, lz, if ly == 0 { leaf_lo } else { leaf_hi }, 0.0, ly as f32 * 0.18);
+            for iy in 0..gh {
+                g.set(gx, iy, gz, if iy == 0 { leaf_lo } else { leaf_hi }, 1.0, (iy as f32 / gh as f32) * 0.55);
+            }
         }
 
-        // 3 farklı boyda tam 6.25 cm voksel çiçek sapı + 3B taç yaprak başı
-        for &(ox, oz, h_vox, dx, dz) in &[
-            (0i32, 0i32, 6i32, 1i32, 0i32),
-            (3, -2, 5, 1, -1),
-            (-3, 2, 5, -1, 1),
+        // 5 doğal Alp kır çiçeği (3..5 küp boyunda, üstte kompakt 3B çiçek başı)
+        for &(ox, oz, h_vox) in &[
+            (0i32, 0i32, 4i32),
+            (4, -3, 3),
+            (-4, 2, 4),
+            (2, 4, 3),
+            (-3, -4, 3),
         ] {
-            let mut tx = ox;
-            let mut tz = oz;
             for iy in 0..h_vox {
                 let t = iy as f32 / h_vox as f32;
-                if iy >= h_vox - 2 {
-                    tx = ox + dx;
-                    tz = oz + dz;
-                }
-                g.set(tx, iy, tz, leaf_hi, 0.0, t * 0.65);
+                g.set(ox, iy, oz, leaf_hi, 0.0, t * 0.60);
             }
-            // Altın öz + 4 komşu 6.25 cm taç yaprak küpü
-            g.set(tx, h_vox, tz, center_col, 0.0, 0.78);
+            g.set(ox, h_vox, oz, center_col, 0.0, 0.72);
             for &(px, pz) in &[(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                g.set(tx + px, h_vox, tz + pz, petal_col, 2.0, 0.82);
+                g.set(ox + px, h_vox, oz + pz, petal_col, 2.0, 0.76);
             }
         }
         g.emit(verts, idxs, base_v, V);
         finish_species(ranges, SPECIES_FLOWER, vs, is, idxs);
     }
 
-    // 2: TAM 6.25 cm VOKSEL KÜP ALP ORMAN EĞRELTİSİ (`SPECIES_BUSH`: 7 kavisli 6.25 cm küp yaprak)
+    // 2: ZARİF 6.25 cm ALP ORMAN EĞRELTİSİ (`SPECIES_BUSH`: kaba göbek yok, yere yakın geniş 6 kavisli yaprak!)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let fern_core = [0.11, 0.19, 0.08];
-        let fern_mid = [0.18, 0.29, 0.12];
-        let fern_tip = [0.26, 0.38, 0.15];
+        let fern_core = [0.13, 0.22, 0.09];
+        let fern_mid = [0.20, 0.33, 0.13];
+        let fern_tip = [0.29, 0.43, 0.17];
 
-        // Kök göbeği (3x2x3 tam 6.25 cm küp)
-        for iy in 0..=1 {
-            for iz in -1..=1 {
-                for ix in -1..=1 {
-                    if ix * ix + iz * iz <= 1 {
-                        g.set(ix, iy, iz, fern_core, 1.0, iy as f32 * 0.10);
-                    }
-                }
-            }
-        }
+        // İnce merkez kök (1x2x1 — kaba blok topağı yok!)
+        g.set(0, 0, 0, fern_core, 1.0, 0.0);
+        g.set(0, 1, 0, fern_core, 1.0, 0.08);
 
+        // 6 zarif eğrelti yaprağı (alçak, geniş, uçta yumuşak kıvrılan 6.25 cm küp kanatları)
         let fronds: &[(f32, i32, f32)] = &[
-            (0.00, 7, 5.2),
-            (0.92, 6, 4.4),
-            (1.82, 8, 5.8),
-            (2.74, 6, 4.2),
-            (3.62, 7, 5.0),
-            (4.55, 8, 5.5),
-            (5.42, 6, 4.6),
+            (0.05, 7, 3.6),
+            (1.10, 6, 3.0),
+            (2.14, 7, 3.8),
+            (3.18, 6, 3.2),
+            (4.22, 7, 3.5),
+            (5.26, 6, 3.1),
         ];
         for &(ang, segs, max_h_v) in fronds {
             let ca = ang.cos();
             let sa = ang.sin();
             let px = -sa;
             let pz = ca;
+            let mut prev: Option<(i32, i32, i32)> = Some((0, 1, 0));
             for s in 0..segs {
                 let t = (s as f32 + 0.5) / segs as f32;
-                let r = 1.2 + s as f32 * 1.05;
-                let arch = (4.0 * t * (1.0 - t * 0.62)).clamp(0.15, 1.0);
+                let r = 1.0 + s as f32 * 1.05;
+                let arch = (4.0 * t * (1.0 - t * 0.68)).clamp(0.20, 1.0);
                 let ix = (ca * r).round() as i32;
                 let iy = (arch * max_h_v).round() as i32;
                 let iz = (sa * r).round() as i32;
@@ -163,14 +164,20 @@ pub(super) fn append_plants_and_trees(
                 } else {
                     fern_tip
                 };
-                g.set(ix, iy, iz, col, 1.0, t * 0.85);
-                // Orta yaprakçık kanatları (tam 6.25 cm küpler)
-                if s >= 1 && s + 1 < segs {
-                    let wing = if s == 2 || s == 3 { 1.3 } else { 0.95 };
+                // Önceki küple kopukluk olmasın diye ara bağlantı küpü
+                if let Some((bx, by, bz)) = prev {
+                    if (ix - bx).abs() + (iy - by).abs() + (iz - bz).abs() > 1 {
+                        g.set(ix, by, iz, col, 1.0, t * 0.75);
+                    }
+                }
+                g.set(ix, iy, iz, col, 1.0, t * 0.80);
+                prev = Some((ix, iy, iz));
+                // Orta segmentlerde ince yan yaprakçıklar
+                if s >= 2 && s + 1 < segs {
                     for &side in &[-1.0f32, 1.0f32] {
-                        let wx = (ca * r + px * side * wing).round() as i32;
-                        let wz = (sa * r + pz * side * wing).round() as i32;
-                        g.set(wx, iy, wz, fern_tip, 1.0, t * 0.88);
+                        let wx = (ca * r + px * side * 1.1).round() as i32;
+                        let wz = (sa * r + pz * side * 1.1).round() as i32;
+                        g.set(wx, iy, wz, fern_tip, 1.0, t * 0.84);
                     }
                 }
             }

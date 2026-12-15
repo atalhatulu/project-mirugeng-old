@@ -218,9 +218,9 @@ pub fn generate_island_trees(
     // 2. Doğal Alp Yer Örtüsü ve Doğa Detayları (6.25 cm sanat dili, tüm 2 km adaya EŞİT dağılımlı!):
     // Erken kota kesmesi yerine dengeli olasılık kullanılır ki adanın güneyi, ortası ve kuzeyi eşit zenginlikte olsun.
 
-    // A) Uzun/orta Alp çimeni, kır çiçeği ve kıyı sazlığı (4.4 m ızgarada organik kümeler)
-    const GROUND_CELL_M: f32 = 4.4;
-    const GROUND_HALF: i32 = 240;
+    // A) 1.6m Alp çayır yamaları, kır çiçeği ve kıyı sazlığı (3.2 m ızgarada gür, birleşen doğal kümeler)
+    const GROUND_CELL_M: f32 = 3.2;
+    const GROUND_HALF: i32 = 325;
     for gz in -GROUND_HALF..=GROUND_HALF {
         for gx in -GROUND_HALF..=GROUND_HALF {
             let h0 = hash2_u64(gx, gz, seed ^ 0x6AA5_5EED);
@@ -290,11 +290,11 @@ pub fn generate_island_trees(
                 continue;
             }
 
-            // Uzun ve orta boy Alp çimen öbekleri (scale = 1.0 sabit -> zemindeki 6.25 cm küple birebir aynı boy!)
-            if patch > 0.42 && r1 < 0.44 {
-                let tr = 0.84 + r1 * 0.24;
-                let tg = 0.88 + r0 * 0.20;
-                let tb = 0.80 + r1 * 0.18;
+            // 1.6m Alp çayır yamaları (gür kümelerde yan yana birleşir, humus/çam iğnesi açıklıkları korunur)
+            if patch > 0.48 && r1 < 0.34 {
+                let tr = 0.88 + r1 * 0.22;
+                let tg = 0.92 + r0 * 0.18;
+                let tb = 0.84 + r1 * 0.16;
                 lists[SPECIES_GRASS].push(FloraInstance {
                     pos_scale: [wx, h - 0.0625, wz, 1.0],
                     rot_color: [yaw, tr, tg, tb],

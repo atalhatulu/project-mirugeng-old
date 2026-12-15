@@ -274,10 +274,10 @@ void main() {
         terrain_col = mix(terrain_col, meadow_warm, smoothstep(0.60, 0.90, macro_g) * 0.48);
 
         float root_h = clamp(v_uv_kind.y, 0.0, 1.0);
-        // Alt yarı doğrudan zemin çimen rengiyle kaynaşır, üst uçlar hafifçe daha canlı/aydınlık açılır
-        vec3 tinted_blade = mix(terrain_col * 0.92, base_col * mix(vec3(0.76, 0.84, 0.74), vec3(1.12, 1.02, 0.76), smoothstep(0.24, 0.85, macro_g)), 0.58);
-        grounded_col = mix(terrain_col * 0.82, tinted_blade, smoothstep(0.0, 0.62, root_h));
-        root_ao = mix(0.46, 1.0, smoothstep(0.0, 0.55, root_h)) * max(v_ao, 0.30);
+        // Kök tabanı zeminin kendi orman yeşiliyle birebir kaynaşır, üst uçlar güneşle taze Alp yeşiline açılır
+        vec3 tinted_blade = mix(terrain_col * 1.04, base_col * mix(vec3(0.84, 0.92, 0.80), vec3(1.18, 1.10, 0.82), smoothstep(0.24, 0.85, macro_g)), 0.68);
+        grounded_col = mix(terrain_col * 0.94, tinted_blade, smoothstep(0.0, 0.52, root_h));
+        root_ao = mix(0.62, 1.0, smoothstep(0.0, 0.48, root_h)) * max(v_ao, 0.34);
     } else if (is_solid_prop_f && !in_underwater_flora) {
         // Kaya ve devrik kütüklerde zemine temas eden alt kenarda yumuşak toprak/yosun gölgesi (havada/yapıştırılmış hissi biter)
         float prop_h = clamp(v_local_vox.y / 3.5, 0.0, 1.0);
