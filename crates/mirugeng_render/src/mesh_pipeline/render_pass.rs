@@ -614,25 +614,49 @@ impl VoxelMeshPipeline {
                         cell.aabb_max[1] + rel_cam.y,
                         cell.aabb_max[2] + rel_cam.z,
                     ];
+                    let cx_m = 0.5 * (cmin[0] + cmax[0]);
+                    let cy_m = 0.5 * (cmin[1] + cmax[1]);
+                    let cz_m = 0.5 * (cmin[2] + cmax[2]);
+                    let half_r = 0.5
+                        * ((cmax[0] - cmin[0]).powi(2)
+                            + (cmax[1] - cmin[1]).powi(2)
+                            + (cmax[2] - cmin[2]).powi(2))
+                        .sqrt();
+                    let d_center = (cx_m * cx_m + cy_m * cy_m + cz_m * cz_m).sqrt();
+                    let d_near = (d_center - half_r).max(0.0);
+                    let d_far = d_center + half_r;
                     if is_tree_sp {
                         // Hücre bazlı 3-kademeli ağaç LOD ön-elemesi (uzak hücreler LOD0'da hiç gönderilmez!)
-                        let cx_m = 0.5 * (cmin[0] + cmax[0]);
-                        let cy_m = 0.5 * (cmin[1] + cmax[1]);
-                        let cz_m = 0.5 * (cmin[2] + cmax[2]);
-                        let half_r = 0.5
-                            * ((cmax[0] - cmin[0]).powi(2)
-                                + (cmax[1] - cmin[1]).powi(2)
-                                + (cmax[2] - cmin[2]).powi(2))
-                            .sqrt();
-                        let d_center = (cx_m * cx_m + cy_m * cy_m + cz_m * cz_m).sqrt();
-                        let d_near = (d_center - half_r).max(0.0);
-                        let d_far = d_center + half_r;
                         let keep_lod = match tree_lod_idx {
                             0 => d_near < 30.0,
                             1 => d_far >= 20.0 && d_near < 158.0,
                             _ => d_far >= 144.0 && d_near < 920.0,
                         };
                         if !keep_lod {
+                            continue;
+                        }
+                    } else {
+                        // Yer örtüsü ve doğa propları için sıkı CPU mesafe ön-elemesi (uzak çimen/kaya GPU'yu yormaz!)
+                        let sp_max_d = match sp {
+                            crate::flora::SPECIES_GRASS | crate::flora::SPECIES_FLOWER => 54.0,
+                            crate::flora::SPECIES_BUSH
+                            | crate::flora::SPECIES_OAK
+                            | crate::flora::SPECIES_PINE => 78.0,
+                            s if (crate::flora::SPECIES_PROP_MUSHROOM_BASE
+                                ..crate::flora::SPECIES_PROP_LOG_BASE)
+                                .contains(&s) =>
+                            {
+                                68.0
+                            }
+                            s if (crate::flora::SPECIES_PROP_BASE
+                                ..crate::flora::SPECIES_OBJ_BASE)
+                                .contains(&s) =>
+                            {
+                                145.0
+                            }
+                            _ => 180.0,
+                        };
+                        if d_near > sp_max_d {
                             continue;
                         }
                     }

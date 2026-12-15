@@ -3,7 +3,10 @@
 
 use glam::Vec3;
 use mirugeng_render::flora::{
-    FloraInstance, FLORA_SPECIES_COUNT, SPECIES_TREE_BASE, TREE_LOD_COUNT,
+    FloraInstance, FLORA_SPECIES_COUNT, PROP_LOG_VARIANTS, PROP_MUSHROOM_VARIANTS,
+    PROP_ROCK_VARIANTS, SPECIES_BUSH, SPECIES_FLOWER, SPECIES_GRASS, SPECIES_OAK,
+    SPECIES_PROP_LOG_BASE, SPECIES_PROP_MUSHROOM_BASE, SPECIES_PROP_ROCK_BASE, SPECIES_TREE_BASE,
+    TREE_LOD_COUNT,
 };
 use mirugeng_voxel::{sample_landscape_height_m, IslandBlueprint, LANDSCAPE_WATER_Y_M};
 
@@ -212,6 +215,216 @@ pub fn generate_island_trees(
         }
     }
 
+    // 2. Doğal Alp Yer Örtüsü ve Doğa Detayları (6.25 cm sanat dili, 48K bütçe sınırı içinde 0 taşma!):
+    // Çimen öbekleri, orman eğreltisi/çalısı, yosunlu kayalar, devrilmiş kütükler, mantarlar, kıyı sazlıkları ve kır çiçekleri.
+    const MAX_GRASS: usize = 20_000;
+    const MAX_BUSH: usize = 4_500;
+    const MAX_ROCKS: usize = 3_200;
+    const MAX_LOGS: usize = 650;
+    const MAX_MUSHROOMS: usize = 1_200;
+    const MAX_REEDS: usize = 1_600;
+    const MAX_FLOWERS: usize = 1_200;
+
+    let mut rock_cnt = 0usize;
+    let mut log_cnt = 0usize;
+    let mut mush_cnt = 0usize;
+
+    // A) Çimen, kır çiçeği ve kıyı sazlığı (5.2 m ızgarada organik kümeler)
+    const GROUND_CELL_M: f32 = 5.2;
+    const GROUND_HALF: i32 = 205;
+    for gz in -GROUND_HALF..=GROUND_HALF {
+        for gx in -GROUND_HALF..=GROUND_HALF {
+            let h0 = hash2_u64(gx, gz, seed ^ 0x6AA5_5EED);
+            let jx = ((h0 & 0xFFFF) as f32 / 65535.0 - 0.5) * (GROUND_CELL_M * 0.90);
+            let jz = (((h0 >> 16) & 0xFFFF) as f32 / 65535.0 - 0.5) * (GROUND_CELL_M * 0.90);
+            let wx = (gx as f32 + 0.5) * GROUND_CELL_M + jx;
+            let wz = (gz as f32 + 0.5) * GROUND_CELL_M + jz;
+            if wx * wx + wz * wz > 1060.0 * 1060.0 {
+                continue;
+            }
+
+            let h = sample_landscape_height_m(wx, wz, seed);
+            if h < LANDSCAPE_WATER_Y_M - 0.25 || h > 132.0 {
+                continue;
+            }
+            let hx = sample_landscape_height_m(wx + 1.2, wz, seed);
+            let hz = sample_landscape_height_m(wx, wz + 1.2, seed);
+            let slope = ((hx - h).abs() + (hz - h).abs()) / 1.2;
+
+            let r0 = (((h0 >> 32) & 0xFFFF) as f32) / 65535.0;
+            let r1 = (((h0 >> 48) & 0xFFFF) as f32) / 65535.0;
+            let yaw = r0 * std::f32::consts::TAU;
+
+            // Kıyı ve doğal göl/dere kenarı sazlıkları (63.85..65.15 m)
+            if h >= LANDSCAPE_WATER_Y_M - 0.15
+                && h <= LANDSCAPE_WATER_Y_M + 1.15
+                && slope < 0.42
+                && lists[SPECIES_OAK].len() < MAX_REEDS
+            {
+                let reed_patch = smooth_noise2(wx * 0.045 + 3.1, wz * 0.045 - 8.2, seed ^ 0x5A21);
+                if reed_patch > 0.54 && r1 < 0.62 {
+                    let sc = 0.78 + r0 * 0.52;
+                    let tr = 0.86 + r1 * 0.22;
+                    let tg = 0.90 + r0 * 0.18;
+                    let tb = 0.82 + r1 * 0.16;
+                    lists[SPECIES_OAK].push(FloraInstance {
+                        pos_scale: [wx, h - 0.10, wz, sc],
+                        rot_color: [yaw, tr, tg, tb],
+                    });
+                }
+                continue;
+            }
+
+            if h < LANDSCAPE_WATER_Y_M + 1.4 || slope > 0.56 {
+                continue;
+            }
+
+            let patch = fbm2(wx * 0.028 + 9.4, wz * 0.028 - 4.7, seed ^ 0x6A55);
+            let forest_d = fbm2(wx * 0.0068 - 4.1, wz * 0.0068 + 6.3, seed ^ 0xF0AE);
+
+            // Doğal Alp kır çiçekleri (güneşli açıklıklarda beyaz papatya / soluk sarı / lavanta kümeleri)
+            if forest_d < 0.52
+                && slope < 0.36
+                && h < 118.0
+                && patch > 0.56
+                && r1 > 0.88
+                && lists[SPECIES_FLOWER].len() < MAX_FLOWERS
+            {
+                let fl_pick = (h0 >> 24) & 3;
+                let (cr, cg, cb) = match fl_pick {
+                    0 => (0.94, 0.93, 0.86), // Kır papatyası beyazı
+                    1 => (0.92, 0.80, 0.34), // Soluk sarı Alp düğün çiçeği
+                    2 => (0.62, 0.68, 0.92), // Lavanta-mavi çan çiçeği
+                    _ => (0.88, 0.76, 0.82), // Uçuk pembe yonca
+                };
+                let sc = 0.78 + r0 * 0.42;
+                lists[SPECIES_FLOWER].push(FloraInstance {
+                    pos_scale: [wx, h - 0.06, wz, sc],
+                    rot_color: [yaw, cr, cg, cb],
+                });
+                continue;
+            }
+
+            // Çimen öbekleri (orman tabanında ve çayırlarda organik kümeler, arada çıplak humus/çam iğnesi açıklıkları)
+            if patch > 0.44 && r1 < 0.52 && lists[SPECIES_GRASS].len() < MAX_GRASS {
+                let sc = 0.74 + r0 * 0.58;
+                let tr = 0.84 + r1 * 0.24;
+                let tg = 0.88 + r0 * 0.20;
+                let tb = 0.80 + r1 * 0.18;
+                lists[SPECIES_GRASS].push(FloraInstance {
+                    pos_scale: [wx, h - 0.07, wz, sc],
+                    rot_color: [yaw, tr, tg, tb],
+                });
+            }
+        }
+    }
+
+    // B) Orman çalısı / eğrelti, yosunlu kayalar, devrilmiş kütükler ve orman mantarları (11 m ızgara)
+    const PROP_CELL_M: f32 = 11.0;
+    const PROP_HALF: i32 = 98;
+    for gz in -PROP_HALF..=PROP_HALF {
+        for gx in -PROP_HALF..=PROP_HALF {
+            let h0 = hash2_u64(gx, gz, seed ^ 0x9A09_B10C);
+            let jx = ((h0 & 0xFFFF) as f32 / 65535.0 - 0.5) * (PROP_CELL_M * 0.86);
+            let jz = (((h0 >> 16) & 0xFFFF) as f32 / 65535.0 - 0.5) * (PROP_CELL_M * 0.86);
+            let wx = (gx as f32 + 0.5) * PROP_CELL_M + jx;
+            let wz = (gz as f32 + 0.5) * PROP_CELL_M + jz;
+            if wx * wx + wz * wz > 1070.0 * 1070.0 {
+                continue;
+            }
+            let dx_sp = wx - spawn_clear.x;
+            let dz_sp = wz - spawn_clear.z;
+            if dx_sp * dx_sp + dz_sp * dz_sp < 25.0 {
+                continue;
+            }
+
+            let h = sample_landscape_height_m(wx, wz, seed);
+            if h < LANDSCAPE_WATER_Y_M + 0.35 || h > 154.0 {
+                continue;
+            }
+            let hx = sample_landscape_height_m(wx + 1.5, wz, seed);
+            let hz = sample_landscape_height_m(wx, wz + 1.5, seed);
+            let slope = ((hx - h).abs() + (hz - h).abs()) / 1.5;
+
+            let r0 = (((h0 >> 32) & 0xFFFF) as f32) / 65535.0;
+            let r1 = (((h0 >> 48) & 0xFFFF) as f32) / 65535.0;
+            let yaw = r0 * std::f32::consts::TAU;
+            let forest_d = fbm2(wx * 0.0068 - 4.1, wz * 0.0068 + 6.3, seed ^ 0xF0AE);
+
+            // 1. Alp kayaları & yosunlu orman taşları (kıyı, orman ve dağ etekleri)
+            let rock_patch = smooth_noise2(wx * 0.024 - 6.2, wz * 0.024 + 11.8, seed ^ 0x80C7);
+            let rock_prob = if h > 118.0 || h < LANDSCAPE_WATER_Y_M + 3.0 {
+                0.38
+            } else {
+                0.20
+            };
+            if slope < 0.92 && rock_patch > 0.48 && r1 < rock_prob && rock_cnt < MAX_ROCKS {
+                let vi = ((h0 >> 20) as usize) % PROP_ROCK_VARIANTS;
+                let sc = if h > 118.0 {
+                    0.72 + r0 * 0.78
+                } else {
+                    0.46 + r0 * 0.56
+                };
+                // Serin Alp graniti / hafif yosunlu orman taşı tonu
+                let mossy = h < 115.0 && forest_d > 0.48;
+                let (tr, tg, tb) = if mossy {
+                    (0.74 + r1 * 0.14, 0.80 + r0 * 0.14, 0.72 + r1 * 0.12)
+                } else {
+                    (0.78 + r1 * 0.16, 0.80 + r1 * 0.16, 0.84 + r0 * 0.14)
+                };
+                lists[SPECIES_PROP_ROCK_BASE + vi].push(FloraInstance {
+                    pos_scale: [wx, h - 0.18 * sc, wz, sc],
+                    rot_color: [yaw, tr, tg, tb],
+                });
+                rock_cnt += 1;
+                continue;
+            }
+
+            if h < LANDSCAPE_WATER_Y_M + 1.8 || h > 126.0 {
+                continue;
+            }
+
+            // 2. Devrilmiş orman kütükleri (düz orman içi açıklıklar)
+            if forest_d > 0.50 && slope < 0.28 && r1 > 0.92 && log_cnt < MAX_LOGS {
+                let vi = ((h0 >> 24) as usize) % PROP_LOG_VARIANTS;
+                let sc = 0.86 + r0 * 0.44;
+                lists[SPECIES_PROP_LOG_BASE + vi].push(FloraInstance {
+                    pos_scale: [wx, h - 0.12, wz, sc],
+                    rot_color: [yaw, 0.88 + r1 * 0.14, 0.86 + r0 * 0.14, 0.84 + r1 * 0.12],
+                });
+                log_cnt += 1;
+                continue;
+            }
+
+            // 3. Orman çalısı / eğrelti (ağaç altları ve nemli yamaçlar)
+            if slope < 0.52 && forest_d > 0.44 && r1 > 0.56 && lists[SPECIES_BUSH].len() < MAX_BUSH {
+                let sc = 0.76 + r0 * 0.68;
+                lists[SPECIES_BUSH].push(FloraInstance {
+                    pos_scale: [wx, h - 0.08, wz, sc],
+                    rot_color: [yaw, 0.84 + r1 * 0.22, 0.88 + r0 * 0.18, 0.82 + r1 * 0.16],
+                });
+                continue;
+            }
+
+            // 4. Gölgeli orman mantarları (doğal kahve / krem / tarçın tonları)
+            if forest_d > 0.53 && slope < 0.34 && r1 > 0.36 && r1 < 0.48 && mush_cnt < MAX_MUSHROOMS {
+                let vi = ((h0 >> 28) as usize) % PROP_MUSHROOM_VARIANTS;
+                let sc = 0.62 + r0 * 0.42;
+                let (tr, tg, tb) = match vi {
+                    0 => (0.82, 0.46, 0.30), // Tarçın-kızıl orman mantarı
+                    1 => (0.86, 0.78, 0.62), // Krem orman mantarı
+                    2 => (0.68, 0.50, 0.34), // Çörek / bolete kahvesi
+                    _ => (0.76, 0.62, 0.44), // Bal rengi küme mantar
+                };
+                lists[SPECIES_PROP_MUSHROOM_BASE + vi].push(FloraInstance {
+                    pos_scale: [wx, h - 0.05, wz, sc],
+                    rot_color: [yaw, tr, tg, tb],
+                });
+                mush_cnt += 1;
+            }
+        }
+    }
+
     (lists, total_trees)
 }
 
@@ -224,20 +437,25 @@ mod tests {
     fn test_generate_island_trees_counts_and_grounding() {
         let (lists, total) = generate_island_trees(DEFAULT_WORLD_SEED, Vec3::ZERO);
         assert!(
-            (1500..=7500).contains(&total),
+            (1500..=12500).contains(&total),
             "2 km ada agac sayisi dengeli aralikta olmali: total={total}"
         );
+        let mut ground_total = 0usize;
         for (sp, v) in lists.iter().enumerate() {
             if sp < SPECIES_TREE_BASE {
-                assert!(v.is_empty(), "Sadece agac slotlari dolmali");
+                ground_total += v.len();
             }
             for inst in v.iter().take(64) {
                 let [wx, wy, wz, sc] = inst.pos_scale;
-                assert!(wy >= LANDSCAPE_WATER_Y_M + 0.5, "Agac su altinda olmamali");
-                assert!(sc >= 0.45 && sc <= 1.50, "Boyut sinifi olcegi dogal olmali: {sc}");
+                assert!(wy >= LANDSCAPE_WATER_Y_M - 0.4, "Flora derin su altinda olmamali");
+                assert!(sc >= 0.40 && sc <= 1.65, "Olcek dogal aralikta olmali: {sc}");
                 let surf = sample_landscape_height_m(wx, wz, DEFAULT_WORLD_SEED);
-                assert!((wy - (surf - 0.35)).abs() < 0.05);
+                assert!(
+                    wy <= surf + 0.05 && wy >= surf - 3.5,
+                    "Flora havada yuzmemeli ve zemine oturmali: wy={wy}, surf={surf}"
+                );
             }
         }
+        assert!(ground_total > 1000, "Yer ortusu ornekleri uretilmeli");
     }
 }

@@ -45,7 +45,7 @@ use pipelines::{
 use post_process::PostProcessResources;
 
 /// Maksimum GPU-Instanced bitki/ağaç/çimen örneği (65,536 × 32 B = 2.0 MB).
-pub const MAX_FLORA_INSTANCES: usize = 65_536;
+pub const MAX_FLORA_INSTANCES: usize = 98_304;
 /// Eşzamanlı dinamik nokta ışık (Point Light) kapasitesi (`SceneUBO` içinde kamera-göreli).
 pub const MAX_POINT_LIGHTS: usize = 32;
 

@@ -10,15 +10,15 @@ pub(super) fn append_plants_and_trees(
     idxs: &mut Vec<u32>,
     ranges: &mut [FloraMeshRange],
 ) {
-    // 0: GERÇEK 3B MİKRO-VOKSEL ÇİMEN ÖBEĞİ (2D PNG/quad değil, kademeli 3B voksel saplar!)
+    // 0: GERÇEK 3B 6.25 cm MİKRO-VOKSEL ALP ÇİMEN ÖBEĞİ (koyu orman zemin paletiyle %100 uyumlu!)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        let col_mid = [0.34, 0.45, 0.16];
-        let col_hi = [0.42, 0.53, 0.20];
-        let col_lo = [0.26, 0.36, 0.13];
-        let vox = 0.085f32;
+        let col_mid = [0.21, 0.30, 0.13];
+        let col_hi = [0.28, 0.38, 0.16];
+        let col_lo = [0.15, 0.23, 0.09];
+        let vox = 0.0625f32;
         let h = vox * 0.5;
 
         // (cx_vox, cz_vox, y0_vox, y1_vox, renk) - taban y0=0 rüzgara sabit, üst kısımlar kademeli saplar
@@ -103,17 +103,17 @@ pub(super) fn append_plants_and_trees(
         finish_species(ranges, SPECIES_FLOWER, vs, is, idxs);
     }
 
-    // 2: 3B MİKRO-VOKSEL ÇALI / EĞRELTİ ÖBEĞİ (`SPECIES_BUSH`)
+    // 2: 3B 6.25 cm MİKRO-VOKSEL ALP ÇALI / EĞRELTİ ÖBEĞİ (`SPECIES_BUSH`)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        let bush_lo = [0.22, 0.45, 0.14];
-        let bush_hi = [0.34, 0.60, 0.18];
-        add_voxel_box(verts, idxs, base_v, 0.0, 0.0, 0.16, 0.16, 0.0, 0.24, 0.0, 0.45, 0.50, 0.85, bush_lo, 1.0);
-        add_voxel_box(verts, idxs, base_v, 0.14, 0.08, 0.11, 0.11, 0.06, 0.30, 0.15, 0.65, 0.60, 0.95, bush_hi, 1.0);
-        add_voxel_box(verts, idxs, base_v, -0.13, -0.09, 0.12, 0.12, 0.04, 0.28, 0.12, 0.60, 0.58, 0.92, bush_hi, 1.0);
-        add_voxel_box(verts, idxs, base_v, 0.02, -0.14, 0.10, 0.10, 0.08, 0.34, 0.20, 0.75, 0.65, 1.0, bush_hi, 1.0);
+        let bush_lo = [0.14, 0.23, 0.10];
+        let bush_hi = [0.22, 0.33, 0.14];
+        add_voxel_box(verts, idxs, base_v, 0.0, 0.0, 0.1875, 0.1875, 0.0, 0.25, 0.0, 0.45, 0.46, 0.84, bush_lo, 1.0);
+        add_voxel_box(verts, idxs, base_v, 0.156, 0.094, 0.125, 0.125, 0.0625, 0.375, 0.15, 0.65, 0.56, 0.94, bush_hi, 1.0);
+        add_voxel_box(verts, idxs, base_v, -0.156, -0.094, 0.125, 0.125, 0.0625, 0.3125, 0.12, 0.60, 0.54, 0.92, bush_hi, 1.0);
+        add_voxel_box(verts, idxs, base_v, 0.031, -0.156, 0.125, 0.125, 0.094, 0.4375, 0.20, 0.75, 0.62, 1.0, bush_hi, 1.0);
         finish_species(ranges, SPECIES_BUSH, vs, is, idxs);
     }
 
@@ -135,16 +135,16 @@ pub(super) fn append_plants_and_trees(
         finish_species(ranges, SPECIES_PINE, vs, is, idxs);
     }
 
-    // 4: 3B MİKRO-VOKSEL GÖL SAZLIĞI (`SPECIES_OAK` boş slotu)
+    // 4: 3B 6.25 cm MİKRO-VOKSEL KIYI/GÖL SAZLIĞI (`SPECIES_OAK` slotu)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        let stalk_c = [0.30, 0.52, 0.16];
-        let head_c = [0.42, 0.24, 0.12];
-        for &(sx, sz, h) in &[(0.0f32, 0.0f32, 0.85f32), (0.09, -0.06, 0.68), (-0.08, 0.07, 0.74)] {
-            add_voxel_box(verts, idxs, base_v, sx, sz, 0.026, 0.026, 0.0, h, 0.0, 0.95, 0.55, 0.95, stalk_c, 1.0);
-            add_voxel_box(verts, idxs, base_v, sx, sz, 0.040, 0.040, h * 0.68, h * 0.88, 0.70, 0.90, 0.85, 1.0, head_c, 0.0);
+        let stalk_c = [0.22, 0.34, 0.13];
+        let head_c = [0.38, 0.22, 0.11];
+        for &(sx, sz, h) in &[(0.0f32, 0.0f32, 0.94f32), (0.094, -0.0625, 0.75), (-0.094, 0.0625, 0.81)] {
+            add_voxel_box(verts, idxs, base_v, sx, sz, 0.03125, 0.03125, 0.0, h, 0.0, 0.95, 0.52, 0.95, stalk_c, 1.0);
+            add_voxel_box(verts, idxs, base_v, sx, sz, 0.047, 0.047, h * 0.68, h * 0.88, 0.70, 0.90, 0.82, 1.0, head_c, 0.0);
         }
         finish_species(ranges, SPECIES_OAK, vs, is, idxs);
     }

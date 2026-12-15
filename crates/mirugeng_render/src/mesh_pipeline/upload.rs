@@ -136,8 +136,8 @@ impl VoxelMeshPipeline {
             } else {
                 0
             };
-            // Sıkı Hi-Z occlusion + hassas LOD0/LOD1 mesafe elemesi için yakın ağaçlar 24 m hücrelerde,
-            // uzak LOD2 ağaçlar 48 m, diğer flora 64 m hücrelerde paketlenir.
+            // Sıkı Hi-Z occlusion + hassas mesafe elemesi için yakın ağaçlar ve tüm yer örtüsü 24 m hücrelerde,
+            // uzak LOD2 ağaçlar 48 m hücrelerde paketlenir.
             let cell_size_m: f32 = if is_atomic_tree {
                 if tree_lod_idx < 2 {
                     24.0
@@ -145,7 +145,7 @@ impl VoxelMeshPipeline {
                     48.0
                 }
             } else {
-                64.0
+                24.0
             };
             let (pad_xz, pad_y_top) = if is_atomic_tree {
                 (4.2f32, 18.0f32)
