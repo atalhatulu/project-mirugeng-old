@@ -912,12 +912,19 @@ void main() {
         float half_sz = max(scene.point_light_meta.y, 0.03125);
         float border_w = clamp(half_sz * 0.065, 0.012, 0.055);
         if (scene.brush_sphere.w > 3.5) {
-            // Voksel küresi dış halka önizlemesi (yüzeyle kesişen temiz dış çember)
-            float r_dist = length(v_rel_pos - scene.brush_sphere.xyz);
-            float ring_d = abs(r_dist - half_sz);
-            float outer_ring = 1.0 - smoothstep(border_w * 0.45, border_w, ring_d);
-            if (outer_ring > 0.01) {
-                col = mix(col, vec3(0.96, 0.99, 0.96), outer_ring * 0.85);
+            // 6.25 cm voksel ızgarasına basamaklı (pürüzsüz olmayan) voksel küre dış hattı!
+            vec3 cell_idx = floor(v_tex_pos - raw_n * 0.25);
+            vec3 cell_center_rel = v_rel_pos + ((cell_idx + 0.5) - v_tex_pos) * v_voxel_m;
+            float r_vox = length(cell_center_rel - scene.brush_sphere.xyz);
+            float shell_w = max(v_voxel_m * 0.92, 0.0625);
+            if (r_vox <= half_sz + 0.005 && r_vox >= max(half_sz - shell_w, 0.0)) {
+                vec3 fv_hl = fract(v_tex_pos);
+                vec3 ed_hl = min(fv_hl, 1.0 - fv_hl);
+                float min_e = (abs(raw_n.y) > 0.5)
+                    ? min(ed_hl.x, ed_hl.z)
+                    : ((abs(raw_n.x) > 0.5) ? min(ed_hl.y, ed_hl.z) : min(ed_hl.x, ed_hl.y));
+                float vox_rim = 1.0 - smoothstep(0.04, 0.14, min_e);
+                col = mix(col, vec3(0.96, 0.99, 0.96), 0.18 + vox_rim * 0.68);
             }
         } else {
             // Küp dış hat çerçevesi

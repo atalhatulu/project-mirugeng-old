@@ -370,17 +370,7 @@ pub fn generate_island_trees(
             let yaw = r0 * std::f32::consts::TAU;
             let forest_d = fbm2(wx * 0.0068 - 4.1, wz * 0.0068 + 6.3, seed ^ 0xF0AE);
 
-            // 0. Nadir Odak Noktaları (2 Landmark — %1.5 ihtimalle düz açıklıklarda yosunlu taş sunak veya sınır anıtı)
-            if h >= LANDSCAPE_WATER_Y_M + 2.5 && h <= 122.0 && slope < 0.20 && r0 > 0.985 {
-                let lm_vi = ((h0 >> 22) as usize) % 2;
-                lists[mirugeng_render::flora::SPECIES_PROP_CACTUS_BASE + lm_vi].push(FloraInstance {
-                    pos_scale: [wx, h - 0.125, wz, 1.0],
-                    rot_color: [yaw, 0.88 + r1 * 0.14, 0.92 + r1 * 0.10, 0.94 + r1 * 0.10],
-                });
-                continue;
-            }
-
-            // 1. Alp kayaları & yosunlu orman taşları (kıyı, orman ve dağ etekleri)
+            // 1. Alp kayaları & yosunlu orman taşları (kıyı, orman ve dağ etekleri — insan yapımı kalıntı yok)
             let rock_patch = smooth_noise2(wx * 0.024 - 6.2, wz * 0.024 + 11.8, seed ^ 0x80C7);
             // Göl kıyısı (su+3 m altı) ve dağ eteği (>96 m) daha sık, dramatik kayalar
             let rock_prob = if h > 118.0 || h < LANDSCAPE_WATER_Y_M + 3.0 {
@@ -409,8 +399,8 @@ pub fn generate_island_trees(
                 continue;
             }
 
-            // 2. Devrilmiş yosunlu kütükler + köklü budaklı eski ağaç kütükleri (scale = 1.0 sabit -> tam 6.25 cm küp)
-            if forest_d > 0.36 && slope < 0.32 && r1 > 0.86 {
+            // 2. Devrilmiş yosunlu kütükler + köklü budaklı eski ağaç kütükleri (yalnızca gerçek sık orman içinde!)
+            if forest_d > 0.56 && slope < 0.28 && r1 > 0.87 {
                 let vi = ((h0 >> 24) as usize) % PROP_LOG_VARIANTS;
                 lists[SPECIES_PROP_LOG_BASE + vi].push(FloraInstance {
                     pos_scale: [wx, h - 0.0625, wz, 1.0],

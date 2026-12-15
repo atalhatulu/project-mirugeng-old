@@ -704,6 +704,7 @@ fn sample_mountain_lake_at(wx: f32, wz: f32, seed: u64) -> Option<(f32, f32, f32
 
 /// 2B Worley hücresel kaya çıkıntısı üreteci: `(f1, f2 - f1, cell_rnd)`.
 /// Düz Perlin konisi yerine üst üste binmiş, girintili çıkıntılı, kümeli taşlık dağ kütleleri üretir.
+#[allow(dead_code)]
 #[inline]
 fn worley_crag_2d(wx: f32, wz: f32, cell_m: f32, seed: u64) -> (f32, f32, f32) {
     let px = wx / cell_m;
@@ -967,9 +968,9 @@ fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
 
     let coast_rim = smoothstep_f32(0.02, 0.14, signed_land) * smoothstep_f32(0.45, 0.12, signed_land);
     if cliff_strength > 0.05 && coast_rim > 0.02 {
-        let (f1_cl, _, rnd_cl) = worley_crag_2d(wx, wz, 14.0, seed ^ 0xC0A5);
-        let crag_cl = smoothstep_f32(0.86, 0.20, f1_cl) * (0.55 + 0.45 * rnd_cl);
-        land_h += cliff_strength * coast_rim * (12.0 + crag_cl * 11.0);
+        // Yapay yuvarlak Worley tepecikleri yerine yumuşak organik kıyı kayalığı
+        let crag_cl = fbm2(wx * 0.014, wz * 0.014, seed ^ 0xC0A5, 3);
+        land_h += cliff_strength * coast_rim * (7.5 + crag_cl * 9.0);
     }
 
     // 3. Keskin, kayalık ve erozyonlu Alp zirve sırtları (çok ölçekli alan-bükümlü Ridged Multifractal + buzul olukları + kaya basamakları)

@@ -59,35 +59,33 @@
             float river_t = smoothstep(64.5, 65.5, v_world_pos.y);
             float high_lake_t = smoothstep(66.0, 82.0, v_world_pos.y);
 
-            // Çok oktavlı rüzgar + nehir akış dalga normalleri (alan bükümlü -> 0 satranç tahtası / moiré!)
-            float wave_amp = clamp(0.75 + wind_spd * 0.14, 0.75, 2.05);
-            float dist_norm_damp = 1.0 - smoothstep(45.0, 260.0, dist) * 0.82;
-            vec2 w_drift = wind_dir * (time * (0.65 + wind_spd * 0.28));
-            vec2 wp_w = wp - w_drift;
-            float w_warp = (noise2(wp_w * 0.085 + vec2(3.7, -5.1)) - 0.5) * 3.2;
-            float wu = dot(wp_w, wind_dir) + w_warp;
-            float wv = dot(wp_w, wind_perp) - w_warp * 0.75;
+            // Sakin, yönsüz (izotropik) su yüzeyi dalgacıkları (paralel sinüs çizgileri yok!)
+            float wave_amp = clamp(0.60 + wind_spd * 0.08, 0.60, 1.35);
+            float dist_norm_damp = 1.0 - smoothstep(40.0, 220.0, dist) * 0.84;
+            vec2 w_drift = wind_dir * (time * (0.28 + wind_spd * 0.10));
+            vec2 wn_uv1 = wp * 0.55 - w_drift * 0.45;
+            vec2 wn_uv2 = wp * 1.85 + vec2(w_drift.y, -w_drift.x) * 0.35;
+            float n_a = noise2(wn_uv1);
+            float n_b = noise2(wn_uv2);
+            vec2 grad_a = vec2(
+                noise2(wn_uv1 + vec2(0.22, 0.0)) - n_a,
+                noise2(wn_uv1 + vec2(0.0, 0.22)) - n_a
+            ) * (0.042 * wave_amp);
+            vec2 grad_b = vec2(
+                noise2(wn_uv2 + vec2(0.18, 0.0)) - n_b,
+                noise2(wn_uv2 + vec2(0.0, 0.18)) - n_b
+            ) * (0.032 * detail_near * wave_amp);
+            float w1 = (n_a - 0.5) * 0.025;
+            float w2 = (n_b - 0.5) * 0.015;
+            vec2 w6_grad = grad_a + grad_b;
 
-            float w1 = sin(wu * 1.15 + wv * 0.68 + time * 1.18) * 0.020 * wave_amp;
-            float w2 = cos(wv * 1.65 - wu * 0.92 - time * 0.98) * 0.017 * wave_amp;
-            float w3 = sin((wu * 0.82 - wv * 1.38) * 2.35 + time * 2.05) * 0.011 * wave_amp;
-            float w4 = cos((wu * 1.44 + wv * 0.76) * 3.20 - time * 1.85) * 0.008 * wave_amp;
-            float w5 = sin(wu * 6.4 - wv * 4.9 + time * 2.95) * 0.005 * detail_near * wave_amp;
-            vec2 wn_uv = wp * 4.2 - w_drift * 0.95;
-            float wn_c = noise2(wn_uv);
-            vec2 w6_grad = vec2(
-                noise2(wn_uv + vec2(0.18, 0.0)) - wn_c,
-                noise2(wn_uv + vec2(0.0, 0.18)) - wn_c
-            ) * (0.075 * detail_near * wave_amp);
-
-            // Yükseltilmiş akan nehirler için yönlü akıntı dalgacıkları
+            // Yükseltilmiş akan nehirler için hafif organik akıntı dokusu
             float flow_ang = noise2(wp * 0.012) * 6.2831853;
             vec2 flow_dir = normalize(mix(wind_dir, vec2(cos(flow_ang), sin(flow_ang)), 0.75));
             vec2 flow_perp = vec2(-flow_dir.y, flow_dir.x);
             vec2 f_uv = vec2(dot(wp, flow_dir), dot(wp, flow_perp));
-            float r_rip1 = sin(f_uv.x * 2.2 - time * 5.2 + sin(f_uv.y * 3.4) * 0.8) * 0.024;
-            float r_rip2 = (noise2(vec2(f_uv.x * 1.6 - time * 3.6, f_uv.y * 4.4)) - 0.5) * 0.032;
-            vec2 river_grad = (flow_dir * r_rip1 + flow_perp * r_rip2) * river_t;
+            float r_rip2 = (noise2(vec2(f_uv.x * 1.4 - time * 2.2, f_uv.y * 3.2)) - 0.5) * 0.024;
+            vec2 river_grad = flow_perp * r_rip2 * river_t;
 
             float rain_i = scene.weather_params.x;
             vec2 ripple_grad = vec2(0.0);
@@ -111,8 +109,7 @@
                 }
             }
 
-            vec2 w_grad = (wind_dir * (w1 + w3 + w5) + wind_perp * (w2 + w4 - w5) + w6_grad) * dist_norm_damp
-                        + river_grad + ripple_grad;
+            vec2 w_grad = w6_grad * dist_norm_damp + river_grad + ripple_grad;
             vec3 wn = normalize(vec3(w_grad.x, 1.0, w_grad.y));
             n = wn;
 
