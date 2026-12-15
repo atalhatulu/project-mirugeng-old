@@ -216,3 +216,21 @@
         assert_eq!(world.get_voxel(15, 7, 15), material::AIR);
         assert_eq!(world.get_voxel(15, 1, 15), material::STONE);
     }
+
+    #[test]
+    fn test_extract_and_stamp_cluster_on_procedural_chunk() {
+        let seed = 42u64;
+        let mut world = EditableMicroWorld::new(seed);
+        // self.chunks tamamen boşken bile (akış/LRU önbellekli chunk gibi) sağ tık koparma çalışmalı
+        let surf_y = crate::sample_landscape_height_m(12.0, 12.0, seed);
+        let center = DVec3::new(12.0, (surf_y - 0.35) as f64, 12.0);
+        let (res, grabbed) = world.extract_cluster_f64(center, 0.5, false);
+        assert!(res.carved_voxels > 0, "Koparma en az 1 voksel cikarmali");
+        let cl = grabbed.expect("Koparilan kutle mesh uretmeli");
+        assert!(!cl.voxels.is_empty());
+        assert!(!cl.mesh.is_empty());
+        // Aynı kütleyi biraz yukarıda havaya yerleştir (stamp_cluster_f64)
+        let land_origin = Vec3::new(12.0, surf_y + 2.0, 12.0);
+        let (dirty, _) = world.stamp_cluster_f64(land_origin, &cl.voxels, 0.0);
+        assert!(!dirty.is_empty(), "Yere oturtma kirli chunk uretmeli");
+    }

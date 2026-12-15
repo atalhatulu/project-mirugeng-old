@@ -902,6 +902,20 @@ impl EditableMicroWorld {
                     if m == material::AIR || m == material::WATER {
                         continue;
                     }
+                    let (ckey, _) = Self::voxel_to_chunk_local(vx, vy, vz);
+                    let seed = self.seed;
+                    self.chunks.entry(ckey).or_insert_with(|| {
+                        crate::greedy_mesher::generate_landscape_chunk_ex(
+                            ckey.0,
+                            ckey.1,
+                            ckey.2,
+                            MICRO_VOXEL_M,
+                            seed,
+                            false,
+                            true,
+                            false,
+                        )
+                    });
                     if self.set_voxel_and_padding(vx, vy, vz, material::AIR, false, &mut dirty_keys)
                     {
                         extracted.push((vx, vy, vz, m));
@@ -1069,6 +1083,20 @@ impl EditableMicroWorld {
             }
             let cur = self.get_voxel(vx, vy, vz);
             if cur == material::AIR || cur == material::WATER {
+                let (ckey, _) = Self::voxel_to_chunk_local(vx, vy, vz);
+                let seed = self.seed;
+                self.chunks.entry(ckey).or_insert_with(|| {
+                    crate::greedy_mesher::generate_landscape_chunk_ex(
+                        ckey.0,
+                        ckey.1,
+                        ckey.2,
+                        MICRO_VOXEL_M,
+                        seed,
+                        false,
+                        true,
+                        false,
+                    )
+                });
                 self.set_voxel_and_padding(vx, vy, vz, mat, false, &mut dirty_keys);
             }
         }
