@@ -1019,45 +1019,41 @@ fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
 
     let mut h = sea_floor * (1.0 - island_mask) + land_h * island_mask;
 
-    // 4. Seed'e özel iç göl/lagün + ana koya genişleyerek inen kıvrımlı dere
+    // 4. Doğal arazi çöküntüleri ve kıvrımlı vadi/dere ağı (sabit zorunlu göl yok!):
+    // Seed'e göre 0, 1 veya daha fazla organik gölet/lagün ve doğal vadi deresi kendiliğinden oluşur.
     let mut river_factor = 0.0f32;
-    let lake_wx = lx - bp.lake.0 + (fbm2(wx * 0.012, wz * 0.012, seed ^ 0x1A6E, 2) - 0.5) * 28.0;
-    let lake_wz = lz - bp.lake.1 + (fbm2(wx * 0.012 + 5.7, wz * 0.012 - 3.9, seed ^ 0x1A6F, 2) - 0.5) * 28.0;
-    let d_lake = ((lake_wx * 0.88).powi(2) + (lake_wz * 1.14).powi(2)).sqrt();
-    if d_lake < bp.lake.2 && island_mask > 0.20 {
-        let lake_carve =
-            smoothstep_f32(bp.lake.2, bp.lake.2 * 0.30, d_lake) * smoothstep_f32(0.75, 0.15, mtn_env);
-        let lake_bed =
-            52.5 + smoothstep_f32(bp.lake.2 * 0.22, bp.lake.2 * 0.82, d_lake) * 7.5 + detail * 2.2;
-        h = h * (1.0 - lake_carve) + lake_bed * lake_carve;
-        river_factor = river_factor.max(lake_carve);
-    }
+    if island_mask > 0.08 && mtn_env < 0.34 {
+        let lowland = smoothstep_f32(0.34, 0.06, mtn_env) * smoothstep_f32(0.08, 0.30, island_mask);
 
-    if lz > bp.lake.1 - 16.0 && island_mask > 0.06 && mtn_env < 0.28 {
-        let t_bay = ((lz - bp.lake.1) / (bp.bay1.1 - bp.lake.1).max(160.0)).clamp(0.0, 1.0);
-        let base_cx = bp.lake.0 + (bp.bay1.0 - bp.lake.0) * t_bay;
-        let stream_cx = base_cx
-            + (lz * 0.0068 + bp.stream_phase).sin() * bp.stream_amp * (1.0 - t_bay * 0.45)
-            + (fbm2(wx * 0.0055, wz * 0.0055, seed ^ 0x57AE, 2) - 0.5) * 48.0;
-        let dist_s = (lx - stream_cx).abs();
-        let half_w = 13.0 + smoothstep_f32(bp.lake.1 + 110.0, bp.bay1.1 - 40.0, lz) * 18.0;
-        let valley_w = half_w * 4.4;
-        let stream_mask = smoothstep_f32(bp.lake.1 - 16.0, bp.lake.1 + 75.0, lz)
-            * smoothstep_f32(0.28, 0.05, mtn_env);
-        // 1. Aşama: Geniş, yumuşak dere vadisi (dik beton kanal duvarı yerine doğal çimenli kıyı eğimi!)
-        if dist_s < valley_w && stream_mask > 0.001 {
-            let valley_t = smoothstep_f32(valley_w, half_w * 0.95, dist_s) * stream_mask;
-            let bank_target = LANDSCAPE_WATER_Y_M + 1.8 + smoothstep_f32(half_w, valley_w, dist_s) * 5.5 + detail * 1.2;
+        // A) Doğal çöküntü göletleri / iç lagünler (organik alan-bükümlü havza gürültüsü)
+        let bx_w = wx + (fbm2(wx * 0.0045 + 2.1, wz * 0.0045 - 6.3, seed ^ 0xB451, 2) - 0.5) * 75.0;
+        let bz_w = wz + (fbm2(wx * 0.0045 - 5.9, wz * 0.0045 + 3.7, seed ^ 0xB452, 2) - 0.5) * 75.0;
+        let basin_n = fbm2(bx_w * 0.0023 + 11.4, bz_w * 0.0023 - 8.2, seed ^ 0xB453, 3);
+        if basin_n < 0.36 && inner_mask > 0.14 {
+            let basin_t = smoothstep_f32(0.36, 0.19, basin_n) * lowland * smoothstep_f32(0.14, 0.38, inner_mask);
+            let pond_bed = 55.0 + smoothstep_f32(0.19, 0.36, basin_n) * 9.5 + detail * 1.8;
+            h = h * (1.0 - basin_t) + pond_bed * basin_t;
+            river_factor = river_factor.max(basin_t * 0.85);
+        }
+
+        // B) Doğal sıfır-geçişli (zero-crossing) kıvrımlı vadi & dere ağı
+        let rx_w = wx + (fbm2(wx * 0.0030 - 3.3, wz * 0.0030 + 7.1, seed ^ 0x57A1, 2) - 0.5) * 140.0;
+        let rz_w = wz + (fbm2(wx * 0.0030 + 8.4, wz * 0.0030 - 2.9, seed ^ 0x57A2, 2) - 0.5) * 140.0;
+        let river_field = (fbm2(rx_w * 0.00145, rz_w * 0.00145, seed ^ 0x57A3, 3) - 0.5).abs();
+        // Geniş yumuşak vadi eğimi (kıyı şevleri dik kesilmez)
+        if river_field < 0.095 {
+            let valley_t = smoothstep_f32(0.095, 0.022, river_field) * lowland;
+            let bank_target = LANDSCAPE_WATER_Y_M + 1.6 + smoothstep_f32(0.022, 0.095, river_field) * 6.5 + detail * 1.2;
             if h > bank_target {
-                h = h * (1.0 - valley_t * 0.86) + bank_target * (valley_t * 0.86);
+                h = h * (1.0 - valley_t * 0.82) + bank_target * (valley_t * 0.82);
             }
         }
-        // 2. Aşama: Yumuşak kıyı eğimli sığ dere yatağı
-        if dist_s < half_w * 1.65 && stream_mask > 0.001 {
-            let carve = smoothstep_f32(half_w * 1.65, half_w * 0.25, dist_s) * stream_mask;
-            let bed = 60.4 - t_bay * 2.2 + detail * 1.1;
+        // Yumuşak tabanlı doğal dere yatağı
+        if river_field < 0.028 {
+            let carve = smoothstep_f32(0.028, 0.005, river_field) * lowland;
+            let bed = 59.8 + detail * 1.4;
             h = h * (1.0 - carve) + bed * carve;
-            river_factor = river_factor.max(carve.clamp(0.0, 1.0));
+            river_factor = river_factor.max(carve);
         }
     }
 

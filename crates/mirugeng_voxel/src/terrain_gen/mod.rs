@@ -226,19 +226,48 @@ pub fn generate_landscape_chunk_ex(
                     crate::biome_gen::classify_biome_dithered(abs_lat_c, temp_c, moist_c, wx, wz, seed);
                 let river_f = river_factors[lx + lz * PADDED_SIZE];
                 let is_polar_ice_c = abs_lat_c > 0.955 || (abs_lat_c > 0.88 && temp_c < 0.14);
+                let is_island_mode =
+                    crate::terrain_noise::active_world_gen_config().is_island_mode();
+                let shore_edge_n = if is_island_mode && surf_h <= local_water_y + 4.0 && surf_h >= local_water_y - 4.5 {
+                    organic_edge_noise(wx, wz, seed ^ 0x540E)
+                } else {
+                    0.0
+                };
                 let is_high_lake_shore =
                     local_water_y > LANDSCAPE_WATER_Y_M + 0.5 && surf_h <= local_water_y + 1.5;
+                // Gerçekçi kıyı şeridi (cetvel gibi sabit kum/çakıl bantları yok!):
+                // - Kum yalnızca alçak ve yumuşak eğimli koylarda (slope < 0.44) organik yükseklikte birikir.
+                // - Orta eğimli kıyı ve dere yataklarında ıslak çakıl / yosunlu taş / toprak karışır.
+                // - Dik kayalık kıyılarda (slope >= 0.65) kaya doğrudan suya iner.
+                let beach_top_off = if is_island_mode {
+                    1.55 + shore_edge_n * 1.05
+                } else {
+                    2.5
+                };
+                let river_top_off = if is_island_mode {
+                    0.75 + shore_edge_n * 0.65
+                } else {
+                    1.5
+                };
                 let is_river_bed =
-                    (river_f > 0.28 && surf_h <= local_water_y + 1.5) || is_high_lake_shore;
+                    (river_f > 0.34 && surf_h <= local_water_y + river_top_off && slope < 0.68)
+                        || is_high_lake_shore;
                 let is_coastal_beach_raw = !is_river_bed
                     && local_water_y <= LANDSCAPE_WATER_Y_M + 0.5
                     && biome_c != BiomeId::Tundra
                     && !is_polar_ice_c
                     && surf_h >= local_water_y - 3.5
-                    && surf_h <= local_water_y + 2.5;
+                    && surf_h <= local_water_y + beach_top_off
+                    && (!is_island_mode || slope < 0.44 + shore_edge_n * 0.12);
                 let is_coastal_beach = is_coastal_beach_raw
                     && biome_c != BiomeId::Volcanic
                     && biome_c != BiomeId::Swamp;
+                let is_rocky_shore = is_island_mode
+                    && !is_coastal_beach
+                    && !is_river_bed
+                    && surf_h >= local_water_y - 3.5
+                    && surf_h <= local_water_y + 1.35 + shore_edge_n * 0.75
+                    && slope < 0.85;
                 let surf_thick = if voxel_m >= 16.0 {
                     voxel_m * 0.7
                 } else {
@@ -249,8 +278,6 @@ pub fn generate_landscape_chunk_ex(
                 let volcanic_fissure = ((wx * 0.11 + (wz * 0.07).sin() * 2.4).sin()
                     + (wz * 0.13 - (wx * 0.05).cos() * 2.2).cos())
                     * 0.5;
-                let is_island_mode =
-                    crate::terrain_noise::active_world_gen_config().is_island_mode();
                 let (island_slope_thresh, island_grass_max_h, island_snow_h) = if is_island_mode {
                     (
                         0.72 + organic_edge_noise(wx, wz, seed ^ 0x510E) * 0.15,
@@ -372,7 +399,26 @@ pub fn generate_landscape_chunk_ex(
                             && slope < 1.30
                             && depth < 2.4
                         {
-                            material::SAND
+                            if is_island_mode && (shore_edge_n < -0.32 || slope > 0.34) {
+                                material::WET_GRAVEL
+                            } else {
+                                material::SAND
+                            }
+                        } else if is_rocky_shore && depth < 1.8 {
+                            // Orta eğimli Alp kıyısı: düz kum bandı yerine doğal çakıl, yosunlu kaya ve taş geçişi
+                            if surf_h < local_water_y + 0.35 + shore_edge_n * 0.30 {
+                                if shore_edge_n > 0.18 {
+                                    material::SAND
+                                } else {
+                                    material::WET_GRAVEL
+                                }
+                            } else if shore_edge_n > 0.25 && slope < 0.62 {
+                                material::MOSS_STONE
+                            } else if slope < 0.56 && shore_edge_n < -0.15 {
+                                material::DIRT
+                            } else {
+                                material::STONE
+                            }
                         } else if biome_c == BiomeId::Swamp
                             && is_coastal_beach_raw
                             && slope < 1.15
