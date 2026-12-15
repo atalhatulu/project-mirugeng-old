@@ -81,6 +81,9 @@ fn main() {
         "post_process.frag",
         "hiz_build.comp",
         "chunk_cull.comp",
+        "planar_refl_voxel.vert",
+        "planar_refl_flora.vert",
+        "planar_refl.frag",
     ] {
         compile_shader(&manifest_dir, &out_dir, shader);
     }

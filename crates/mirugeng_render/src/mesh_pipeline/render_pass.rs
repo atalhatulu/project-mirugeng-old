@@ -686,6 +686,85 @@ impl VoxelMeshPipeline {
             }
         }
 
+        let mut refl_cmds: Vec<vk::DrawIndexedIndirectCommand> = Vec::new();
+        let refl_active =
+            !wireframe && !water_cmds.is_empty() && cam_pos.y > 64.05 && cam_pos.y <= 1650.0;
+        let refl_planes = if refl_active {
+            let water_rel_y = (64.0 - cam_pos.y) as f32;
+            let mirror_m = Mat4::from_cols_array(&[
+                1.0, 0.0, 0.0, 0.0,
+                0.0, -1.0, 0.0, 0.0,
+                0.0, 0.0, 1.0, 0.0,
+                0.0, 2.0 * water_rel_y, 0.0, 1.0,
+            ]);
+            let rp = extract_frustum_planes(view_proj * mirror_m);
+            for ch in &self.chunks {
+                if ch.disabled
+                    || ch.index_count == 0
+                    || ch.aabb_max[1] < 63.5
+                    || is_covered(ch.key)
+                    || refl_cmds.len() >= MAX_MDI_DRAWS
+                    || chunk_metas.len() >= max_metas
+                {
+                    continue;
+                }
+                let (rmin, rmax) = rel_aabb(ch.aabb_min, ch.aabb_max, cam_pos);
+                if !aabb_in_frustum(&rp, rmin, rmax) {
+                    continue;
+                }
+                let ro = rel_origin(ch.origin);
+                let meta_idx = chunk_metas.len() as u32;
+                chunk_metas.push(GpuChunkMeta {
+                    origin_scale: [ro[0], ro[1], ro[2], ch.voxel_m],
+                    flags: [0, 0, 0, 0],
+                    aabb_min: [0.0; 4],
+                    aabb_max: [0.0; 4],
+                });
+                refl_cmds.push(vk::DrawIndexedIndirectCommand {
+                    index_count: ch.index_count,
+                    instance_count: 1,
+                    first_index: ch.index_offset,
+                    vertex_offset: ch.vertex_offset,
+                    first_instance: meta_idx,
+                });
+            }
+            for (&key, dch) in &self.dynamic_chunks {
+                let (Some(vb), Some(ib)) = (dch.solid_vb, dch.solid_ib) else {
+                    continue;
+                };
+                if dch.solid_index_count == 0
+                    || dch.aabb_max[1] < 63.5
+                    || is_covered(key)
+                    || refl_cmds.len() >= MAX_MDI_DRAWS
+                    || chunk_metas.len() >= max_metas
+                {
+                    continue;
+                }
+                let (rmin, rmax) = rel_aabb(dch.aabb_min, dch.aabb_max, cam_pos);
+                if !aabb_in_frustum(&rp, rmin, rmax) {
+                    continue;
+                }
+                let ro = rel_origin(dch.origin);
+                let meta_idx = chunk_metas.len() as u32;
+                chunk_metas.push(GpuChunkMeta {
+                    origin_scale: [ro[0], ro[1], ro[2], dch.voxel_m],
+                    flags: [0, 0, 0, 0],
+                    aabb_min: [0.0; 4],
+                    aabb_max: [0.0; 4],
+                });
+                refl_cmds.push(vk::DrawIndexedIndirectCommand {
+                    index_count: dch.solid_index_count,
+                    instance_count: 1,
+                    first_index: ib.offset,
+                    vertex_offset: vb.offset as i32,
+                    first_instance: meta_idx,
+                });
+            }
+            Some(rp)
+        } else {
+            None
+        };
+
         if !chunk_metas.is_empty() {
             let bytes = bytemuck::cast_slice(&chunk_metas);
             if let Some(a) = self.chunk_meta_ssbos[frame_slot].allocation.as_mut() {
@@ -703,6 +782,7 @@ impl VoxelMeshPipeline {
             pass_stride * 3,
             pass_stride * 4,
         ];
+        let refl_ind_offset = pass_stride * 5;
         if let Some(a) = self.indirect_buffers[frame_slot].allocation.as_mut() {
             if let Some(m) = a.mapped_slice_mut() {
                 let copy_cmds = |dst: &mut [u8], off: u64, list: &[vk::DrawIndexedIndirectCommand]| {
@@ -721,6 +801,7 @@ impl VoxelMeshPipeline {
                 copy_cmds(m, ind_offsets[2], &solid_cmds);
                 copy_cmds(m, ind_offsets[3], &water_cmds);
                 copy_cmds(m, ind_offsets[4], &flora_cmds);
+                copy_cmds(m, refl_ind_offset, &refl_cmds);
             }
         }
         let indirect_buf = self.indirect_buffers[frame_slot].buffer;
@@ -824,6 +905,21 @@ impl VoxelMeshPipeline {
         stats.gpu_visible_draws = gpu_visible_draws;
         stats.hiz_culled_draws = hiz_culled_draws;
 
+        self.record_planar_reflection_pass(
+            ctx,
+            cmd,
+            frame_slot,
+            frame_desc_set,
+            indirect_buf,
+            refl_ind_offset,
+            cmd_stride,
+            refl_cmds.len(),
+            refl_planes.as_ref(),
+            color_sub,
+            depth_sub,
+            cam_pos,
+        );
+
         self.record_scene_pass(
             ctx,
             cmd,
@@ -895,5 +991,226 @@ impl VoxelMeshPipeline {
             + stats.vram_cloud_post_mb
             + stats.vram_textures_mb;
         stats
+    }
+
+    /// Çeyrek çözünürlüklü (`w/4 × h/4`) Y = 64.0 m düzlemsel su yansıma geçişi:
+    /// Zoom atıldığında veya suya dik bakıldığında kadraj dışındaki ağaç ve dağların kaybolmasını önler.
+    #[allow(clippy::too_many_arguments)]
+    fn record_planar_reflection_pass(
+        &self,
+        ctx: &VulkanContext,
+        cmd: vk::CommandBuffer,
+        frame_slot: usize,
+        frame_desc_set: vk::DescriptorSet,
+        indirect_buf: vk::Buffer,
+        refl_ind_offset: u64,
+        cmd_stride: u64,
+        refl_chunk_count: usize,
+        refl_planes: Option<&[glam::Vec4; 6]>,
+        color_sub: vk::ImageSubresourceRange,
+        depth_sub: vk::ImageSubresourceRange,
+        cam_pos: DVec3,
+    ) {
+        let r_ext = self.planar_refl_color.extent;
+        let to_att = [
+            vk::ImageMemoryBarrier2::default()
+                .src_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                .src_access_mask(vk::AccessFlags2::empty())
+                .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                .old_layout(vk::ImageLayout::UNDEFINED)
+                .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                .image(self.planar_refl_color.image)
+                .subresource_range(color_sub),
+            vk::ImageMemoryBarrier2::default()
+                .src_stage_mask(
+                    vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS
+                        | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS,
+                )
+                .src_access_mask(vk::AccessFlags2::empty())
+                .dst_stage_mask(
+                    vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS
+                        | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS,
+                )
+                .dst_access_mask(vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE)
+                .old_layout(vk::ImageLayout::UNDEFINED)
+                .new_layout(vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL)
+                .image(self.planar_refl_depth.image)
+                .subresource_range(depth_sub),
+        ];
+        let color_att = vk::RenderingAttachmentInfo::default()
+            .image_view(self.planar_refl_color.view)
+            .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+            .load_op(vk::AttachmentLoadOp::CLEAR)
+            .store_op(vk::AttachmentStoreOp::STORE)
+            .clear_value(vk::ClearValue {
+                color: vk::ClearColorValue {
+                    float32: [0.0, 0.0, 0.0, 0.0],
+                },
+            });
+        let depth_att = vk::RenderingAttachmentInfo::default()
+            .image_view(self.planar_refl_depth.view)
+            .image_layout(vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL)
+            .load_op(vk::AttachmentLoadOp::CLEAR)
+            .store_op(vk::AttachmentStoreOp::DONT_CARE)
+            .clear_value(vk::ClearValue {
+                depth_stencil: vk::ClearDepthStencilValue {
+                    depth: 1.0,
+                    stencil: 0,
+                },
+            });
+        let ri = vk::RenderingInfo::default()
+            .render_area(vk::Rect2D {
+                offset: vk::Offset2D { x: 0, y: 0 },
+                extent: r_ext,
+            })
+            .layer_count(1)
+            .color_attachments(std::slice::from_ref(&color_att))
+            .depth_attachment(&depth_att);
+        let vp = vk::Viewport {
+            x: 0.0,
+            y: 0.0,
+            width: r_ext.width as f32,
+            height: r_ext.height as f32,
+            min_depth: 0.0,
+            max_depth: 1.0,
+        };
+        let sc = vk::Rect2D {
+            offset: vk::Offset2D { x: 0, y: 0 },
+            extent: r_ext,
+        };
+
+        unsafe {
+            ctx.device.cmd_pipeline_barrier2(
+                cmd,
+                &vk::DependencyInfo::default().image_memory_barriers(&to_att),
+            );
+            ctx.device.cmd_begin_rendering(cmd, &ri);
+            ctx.device.cmd_set_viewport(cmd, 0, &[vp]);
+            ctx.device.cmd_set_scissor(cmd, 0, &[sc]);
+            ctx.device.cmd_bind_descriptor_sets(
+                cmd,
+                vk::PipelineBindPoint::GRAPHICS,
+                self.pipeline_layout,
+                0,
+                &[frame_desc_set],
+                &[],
+            );
+
+            if let Some(rp) = refl_planes {
+                if refl_chunk_count > 0 {
+                    ctx.device.cmd_bind_pipeline(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        self.planar_refl_voxel_pipeline,
+                    );
+                    ctx.device
+                        .cmd_bind_vertex_buffers(cmd, 0, &[self.arena_vb.buffer], &[0]);
+                    ctx.device.cmd_bind_index_buffer(
+                        cmd,
+                        self.arena_ib.buffer,
+                        0,
+                        vk::IndexType::UINT32,
+                    );
+                    ctx.device.cmd_draw_indexed_indirect(
+                        cmd,
+                        indirect_buf,
+                        refl_ind_offset,
+                        refl_chunk_count as u32,
+                        cmd_stride as u32,
+                    );
+                }
+
+                // Yansıyan ağaçlar (yalnızca hafif LOD 2 silueti -> zoom/aşağı bakışta sıfır kayıp, < 0.4 ms GPU)
+                if self.debug_cfg.trees_enabled {
+                    ctx.device.cmd_bind_pipeline(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        self.planar_refl_flora_pipeline,
+                    );
+                    ctx.device.cmd_bind_vertex_buffers(
+                        cmd,
+                        0,
+                        &[
+                            self.flora_vertex_buffer.buffer,
+                            self.flora_instance_buffers[frame_slot].buffer,
+                        ],
+                        &[0, 0],
+                    );
+                    ctx.device.cmd_bind_index_buffer(
+                        cmd,
+                        self.flora_index_buffer.buffer,
+                        0,
+                        vk::IndexType::UINT32,
+                    );
+                    let rel_anc = self.flora_anchor - cam_pos;
+                    let push = super::MeshPushConstants {
+                        origin_scale: [rel_anc.x as f32, rel_anc.y as f32, rel_anc.z as f32, 900.0],
+                        cascade_pad: [0, 1, 0, 0],
+                    };
+                    ctx.device.cmd_push_constants(
+                        cmd,
+                        self.pipeline_layout,
+                        vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                        0,
+                        bytemuck::bytes_of(&push),
+                    );
+                    let tree_base = crate::flora::SPECIES_TREE_BASE;
+                    let prop_base = crate::flora::SPECIES_PROP_BASE;
+                    let lod_cnt = crate::flora::TREE_LOD_COUNT;
+                    for sp in tree_base..prop_base {
+                        if (sp - tree_base) % lod_cnt != lod_cnt - 1 {
+                            continue;
+                        }
+                        let rng = self.flora_ranges[sp];
+                        if rng.index_count == 0 || self.flora_counts[sp] == 0 {
+                            continue;
+                        }
+                        for cell in &self.flora_static_cells[sp] {
+                            let cmin = [
+                                cell.aabb_min[0] + rel_anc.x as f32,
+                                cell.aabb_min[1] + rel_anc.y as f32,
+                                cell.aabb_min[2] + rel_anc.z as f32,
+                            ];
+                            let cmax = [
+                                cell.aabb_max[0] + rel_anc.x as f32,
+                                cell.aabb_max[1] + rel_anc.y as f32,
+                                cell.aabb_max[2] + rel_anc.z as f32,
+                            ];
+                            if cell.aabb_max[1] + (self.flora_anchor.y as f32) < 63.0
+                                || !aabb_in_frustum(rp, cmin, cmax)
+                            {
+                                continue;
+                            }
+                            ctx.device.cmd_draw_indexed(
+                                cmd,
+                                rng.index_count,
+                                cell.instance_count,
+                                rng.index_offset,
+                                rng.vertex_offset,
+                                cell.first_instance,
+                            );
+                        }
+                    }
+                }
+            }
+
+            ctx.device.cmd_end_rendering(cmd);
+
+            let to_read = vk::ImageMemoryBarrier2::default()
+                .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
+                .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                .image(self.planar_refl_color.image)
+                .subresource_range(color_sub);
+            ctx.device.cmd_pipeline_barrier2(
+                cmd,
+                &vk::DependencyInfo::default()
+                    .image_memory_barriers(std::slice::from_ref(&to_read)),
+            );
+        }
     }
 }

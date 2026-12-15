@@ -202,6 +202,8 @@ pub struct VoxelMeshPipeline {
     color_target: RenderTargetImage,
     water_refract_target: RenderTargetImage,
     water_refract_sampler: vk::Sampler,
+    planar_refl_color: RenderTargetImage,
+    planar_refl_depth: RenderTargetImage,
     depth_target: RenderTargetImage,
     depth_sampler: vk::Sampler,
     shadow_map: ShadowMapArray,
@@ -264,6 +266,8 @@ pub struct VoxelMeshPipeline {
     weather_pipeline: vk::Pipeline,
     wireframe_pipeline: vk::Pipeline,
     water_pipeline: vk::Pipeline,
+    planar_refl_voxel_pipeline: vk::Pipeline,
+    planar_refl_flora_pipeline: vk::Pipeline,
     cloud_pipeline: vk::Pipeline,
     gtao_pipeline: vk::Pipeline,
     hud_pipeline: vk::Pipeline,
@@ -322,6 +326,26 @@ impl VoxelMeshPipeline {
                 )
                 .map_err(|e| format!("Water refract sampler hatasi: {e}"))?
         };
+        let refl_ext = vk::Extent2D {
+            width: (ext.width / 4).max(1),
+            height: (ext.height / 4).max(1),
+        };
+        let planar_refl_color = RenderTargetImage::create(
+            ctx,
+            refl_ext,
+            color_format,
+            vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+            vk::ImageAspectFlags::COLOR,
+            "mesh_planar_refl_color",
+        )?;
+        let planar_refl_depth = RenderTargetImage::create(
+            ctx,
+            refl_ext,
+            depth_format,
+            vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
+            vk::ImageAspectFlags::DEPTH,
+            "mesh_planar_refl_depth",
+        )?;
         let depth_target = RenderTargetImage::create(
             ctx,
             ext,
@@ -495,7 +519,7 @@ impl VoxelMeshPipeline {
             )?,
         ];
         let ind_bytes =
-            (MAX_MDI_DRAWS * 5 * std::mem::size_of::<vk::DrawIndexedIndirectCommand>()) as u64;
+            (MAX_MDI_DRAWS * 6 * std::mem::size_of::<vk::DrawIndexedIndirectCommand>()) as u64;
         let indirect_buffers = [
             GpuBuf::create(
                 ctx,
@@ -555,6 +579,11 @@ impl VoxelMeshPipeline {
                 .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                 .descriptor_count(1)
                 .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(8)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
         ];
         let dsl_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
         let descriptor_set_layout = unsafe {
@@ -572,7 +601,7 @@ impl VoxelMeshPipeline {
                 .descriptor_count(3 * FRAMES_IN_FLIGHT as u32),
             vk::DescriptorPoolSize::default()
                 .ty(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                .descriptor_count(4 * FRAMES_IN_FLIGHT as u32),
+                .descriptor_count(5 * FRAMES_IN_FLIGHT as u32),
         ];
         let pool_info = vk::DescriptorPoolCreateInfo::default()
             .max_sets(FRAMES_IN_FLIGHT as u32)
@@ -618,6 +647,10 @@ impl VoxelMeshPipeline {
         let refract_img_info = vk::DescriptorImageInfo::default()
             .sampler(water_refract_sampler)
             .image_view(water_refract_target.view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+        let planar_refl_img_info = vk::DescriptorImageInfo::default()
+            .sampler(water_refract_sampler)
+            .image_view(planar_refl_color.view)
             .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
         for fi in 0..FRAMES_IN_FLIGHT {
             let ubo_info = vk::DescriptorBufferInfo::default()
@@ -669,6 +702,11 @@ impl VoxelMeshPipeline {
                     .dst_binding(7)
                     .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                     .image_info(std::slice::from_ref(&refract_img_info)),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(descriptor_sets[fi])
+                    .dst_binding(8)
+                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                    .image_info(std::slice::from_ref(&planar_refl_img_info)),
             ];
             unsafe {
                 ctx.device.update_descriptor_sets(&writes, &[]);
@@ -748,6 +786,18 @@ impl VoxelMeshPipeline {
             ctx,
             include_bytes!(concat!(env!("OUT_DIR"), "/weather.frag.spv")),
         )?;
+        let planar_refl_voxel_vs = create_shader_module(
+            ctx,
+            include_bytes!(concat!(env!("OUT_DIR"), "/planar_refl_voxel.vert.spv")),
+        )?;
+        let planar_refl_flora_vs = create_shader_module(
+            ctx,
+            include_bytes!(concat!(env!("OUT_DIR"), "/planar_refl_flora.vert.spv")),
+        )?;
+        let planar_refl_fs = create_shader_module(
+            ctx,
+            include_bytes!(concat!(env!("OUT_DIR"), "/planar_refl.frag.spv")),
+        )?;
 
         let shadow_pipeline =
             build_shadow_pipeline(ctx, pipeline_layout, shadow_vs, depth_format)?;
@@ -758,6 +808,28 @@ impl VoxelMeshPipeline {
             pipeline_layout,
             flora_vs,
             flora_fs,
+            color_format,
+            depth_format,
+        )?;
+        let planar_refl_voxel_pipeline = build_graphics_pipeline(
+            ctx,
+            pipeline_layout,
+            planar_refl_voxel_vs,
+            planar_refl_fs,
+            color_format,
+            depth_format,
+            true,
+            vk::PolygonMode::FILL,
+            vk::CullModeFlags::FRONT,
+            true,
+            true,
+            false,
+        )?;
+        let planar_refl_flora_pipeline = build_flora_pipeline(
+            ctx,
+            pipeline_layout,
+            planar_refl_flora_vs,
+            planar_refl_fs,
             color_format,
             depth_format,
         )?;
@@ -941,6 +1013,9 @@ impl VoxelMeshPipeline {
             ctx.device.destroy_shader_module(flora_shadow_vs, None);
             ctx.device.destroy_shader_module(weather_vs, None);
             ctx.device.destroy_shader_module(weather_fs, None);
+            ctx.device.destroy_shader_module(planar_refl_voxel_vs, None);
+            ctx.device.destroy_shader_module(planar_refl_flora_vs, None);
+            ctx.device.destroy_shader_module(planar_refl_fs, None);
         }
 
         let static_index_by_key: HashMap<(u8, i32, i32, i32), usize> = chunks
@@ -981,6 +1056,8 @@ impl VoxelMeshPipeline {
             color_target,
             water_refract_target,
             water_refract_sampler,
+            planar_refl_color,
+            planar_refl_depth,
             depth_target,
             depth_sampler,
             shadow_map,
@@ -1038,6 +1115,8 @@ impl VoxelMeshPipeline {
             weather_pipeline,
             wireframe_pipeline,
             water_pipeline,
+            planar_refl_voxel_pipeline,
+            planar_refl_flora_pipeline,
             cloud_pipeline,
             gtao_pipeline,
             hud_pipeline,
@@ -1126,6 +1205,10 @@ impl VoxelMeshPipeline {
             ctx.device.destroy_pipeline(self.weather_pipeline, None);
             ctx.device.destroy_pipeline(self.wireframe_pipeline, None);
             ctx.device.destroy_pipeline(self.water_pipeline, None);
+            ctx.device
+                .destroy_pipeline(self.planar_refl_voxel_pipeline, None);
+            ctx.device
+                .destroy_pipeline(self.planar_refl_flora_pipeline, None);
             ctx.device.destroy_pipeline(self.cloud_pipeline, None);
             ctx.device.destroy_pipeline(self.gtao_pipeline, None);
             ctx.device.destroy_pipeline(self.hud_pipeline, None);
@@ -1143,6 +1226,8 @@ impl VoxelMeshPipeline {
         }
         self.color_target.destroy(ctx);
         self.water_refract_target.destroy(ctx);
+        self.planar_refl_color.destroy(ctx);
+        self.planar_refl_depth.destroy(ctx);
         self.depth_target.destroy(ctx);
         self.post_process.destroy(ctx);
         self.hiz_cull.destroy(ctx);

@@ -36,6 +36,7 @@ layout(set = 0, binding = 2) uniform sampler2DArrayShadow shadow_map;
 #if WATER_PASS == 1
 layout(set = 0, binding = 3) uniform sampler2D depth_tex;
 layout(set = 0, binding = 7) uniform sampler2D scene_color_tex;
+layout(set = 0, binding = 8) uniform sampler2D planar_refl_tex;
 #endif
 layout(set = 0, binding = 6) uniform sampler2DArray block_textures;
 

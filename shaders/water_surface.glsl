@@ -158,8 +158,19 @@
             }
 
 #if WATER_PASS == 1
-            // Ekran-uzayı su yansıması (SSR): hızlı 10+2 adımlı ışın yürüyüşü (RX 5500 XT dostu)
-            if (cam_pos.y > v_world_pos.y - 0.1 && dist < 280.0 && refl_curve > 0.06) {
+            // 1) Düzlemsel Y = 64 m su yansıması (zoom ve aşağı bakışta bile ekran dışındaki tüm ağaç/dağları yansıtır!)
+            float planar_plane_w = 1.0 - smoothstep(0.65, 1.85, abs(v_world_pos.y - 64.0));
+            if (cam_pos.y > 64.02 && planar_plane_w > 0.01) {
+                vec2 p_uv = clamp(
+                    (gl_FragCoord.xy / max(scene.screen_hud_params.xy, vec2(1.0))) + wn.xz * (0.022 / (1.0 + dist * 0.012)),
+                    vec2(0.002),
+                    vec2(0.998)
+                );
+                vec4 pr = texture(planar_refl_tex, p_uv);
+                refl_col = mix(refl_col, pr.rgb, clamp(pr.a, 0.0, 1.0) * planar_plane_w * 0.96);
+            }
+            // 2) Yüksek dağ gölleri (Y != 64 m) için ekran-uzayı su yansıması (SSR) yedeği
+            if (planar_plane_w < 0.5 && cam_pos.y > v_world_pos.y - 0.1 && dist < 280.0 && refl_curve > 0.06) {
                 vec3 wn_ssr = normalize(vec3(wn.x * 0.30, max(wn.y, 0.90), wn.z * 0.30));
                 vec3 r_ssr = reflect(-view_dir, wn_ssr);
                 if (r_ssr.y > -0.06) {

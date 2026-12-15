@@ -709,6 +709,8 @@ impl VoxelMeshPipeline {
         }
         self.color_target.destroy(ctx);
         self.water_refract_target.destroy(ctx);
+        self.planar_refl_color.destroy(ctx);
+        self.planar_refl_depth.destroy(ctx);
         self.depth_target.destroy(ctx);
         self.color_target = RenderTargetImage::create(
             ctx,
@@ -728,6 +730,26 @@ impl VoxelMeshPipeline {
             vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED,
             vk::ImageAspectFlags::COLOR,
             "mesh_water_refract_target",
+        )?;
+        let refl_ext = vk::Extent2D {
+            width: (target.width / 4).max(1),
+            height: (target.height / 4).max(1),
+        };
+        self.planar_refl_color = RenderTargetImage::create(
+            ctx,
+            refl_ext,
+            vk::Format::R16G16B16A16_SFLOAT,
+            vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+            vk::ImageAspectFlags::COLOR,
+            "mesh_planar_refl_color",
+        )?;
+        self.planar_refl_depth = RenderTargetImage::create(
+            ctx,
+            refl_ext,
+            vk::Format::D32_SFLOAT,
+            vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
+            vk::ImageAspectFlags::DEPTH,
+            "mesh_planar_refl_depth",
         )?;
         self.depth_target = RenderTargetImage::create(
             ctx,
@@ -752,6 +774,10 @@ impl VoxelMeshPipeline {
             .sampler(self.water_refract_sampler)
             .image_view(self.water_refract_target.view)
             .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+        let planar_refl_img_info = vk::DescriptorImageInfo::default()
+            .sampler(self.water_refract_sampler)
+            .image_view(self.planar_refl_color.view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
         for fi in 0..FRAMES_IN_FLIGHT {
             let writes = [
                 vk::WriteDescriptorSet::default()
@@ -764,6 +790,11 @@ impl VoxelMeshPipeline {
                     .dst_binding(7)
                     .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                     .image_info(std::slice::from_ref(&refract_img_info)),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(self.descriptor_sets[fi])
+                    .dst_binding(8)
+                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                    .image_info(std::slice::from_ref(&planar_refl_img_info)),
             ];
             unsafe {
                 ctx.device.update_descriptor_sets(&writes, &[]);
