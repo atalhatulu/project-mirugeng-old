@@ -24,6 +24,32 @@ const ENABLE_TERRAIN_TREES: bool = false;
 /// Düz dikey şelale perdesi şimdilik kapalı (gerçek dinamik sıvı akışı eklendiğinde açılacak).
 const ENABLE_WATERFALL_CASCADES: bool = false;
 
+#[inline]
+fn smooth_noise_2d(x: f32, z: f32, seed: u64) -> f32 {
+    let ix = x.floor() as i32;
+    let iz = z.floor() as i32;
+    let fx = x - ix as f32;
+    let fz = z - iz as f32;
+    let ux = fx * fx * (3.0 - 2.0 * fx);
+    let uz = fz * fz * (3.0 - 2.0 * fz);
+    let n00 = hash2_seed(ix, iz, seed);
+    let n10 = hash2_seed(ix + 1, iz, seed);
+    let n01 = hash2_seed(ix, iz + 1, seed);
+    let n11 = hash2_seed(ix + 1, iz + 1, seed);
+    let nx0 = n00 + (n10 - n00) * ux;
+    let nx1 = n01 + (n11 - n01) * ux;
+    nx0 + (nx1 - nx0) * uz
+}
+
+/// Çimen / kaya / kar sınırlarında kare ızgara olmadan organik, kıvrımlı doğal geçiş gürültüsü (`-1.0 .. +1.0`).
+#[inline]
+fn organic_edge_noise(wx: f32, wz: f32, seed: u64) -> f32 {
+    let n0 = smooth_noise_2d(wx * 0.045, wz * 0.045, seed);
+    let n1 = smooth_noise_2d(wx * 0.18 + 13.7, wz * 0.18 - 9.3, seed ^ 0x9E37_79B9);
+    let n2 = smooth_noise_2d(wx * 0.72 - 5.1, wz * 0.72 + 17.9, seed ^ 0x517C_C1B7);
+    (n0 * 0.58 + n1 * 0.28 + n2 * 0.14) * 2.0 - 1.0
+}
+
 /// Bir `(cx, cy, cz)` chunk'ını verilen `voxel_m` ölçeğinde üretir (yakın 12.5cm + orta 50cm + uzak 2m).
 pub fn generate_landscape_chunk(
     cx: i32,
@@ -223,6 +249,17 @@ pub fn generate_landscape_chunk_ex(
                 let volcanic_fissure = ((wx * 0.11 + (wz * 0.07).sin() * 2.4).sin()
                     + (wz * 0.13 - (wx * 0.05).cos() * 2.2).cos())
                     * 0.5;
+                let is_island_mode =
+                    crate::terrain_noise::active_world_gen_config().is_island_mode();
+                let (island_slope_thresh, island_grass_max_h, island_snow_h) = if is_island_mode {
+                    (
+                        0.72 + organic_edge_noise(wx, wz, seed ^ 0x510E) * 0.15,
+                        134.0 + organic_edge_noise(wx, wz, seed ^ 0x510F) * 11.0,
+                        138.0 + organic_edge_noise(wx, wz, seed ^ 0x5A0A) * 10.0 + slope * 14.0,
+                    )
+                } else {
+                    (1.48, 440.0, 440.0)
+                };
                 // Yüzey modunda eğimsiz sütunlarda ve kıyı/su kenarlarında 3B mağara oyuğunu tamamen atla
                 let col_caves_possible = caves_enabled
                     && (caves_allowed || (slope > 0.35 && surf_h > local_water_y + 8.0))
@@ -346,34 +383,14 @@ pub fn generate_landscape_chunk_ex(
                             } else {
                                 material::WET_GRAVEL
                             }
-                        } else if slope
-                            > if crate::terrain_noise::active_world_gen_config().is_island_mode() {
-                                0.72 + (hash2_seed(wx.floor() as i32, wz.floor() as i32, seed ^ 0x510E) - 0.5) * 0.14
-                            } else {
-                                1.48
-                            }
-                            || surf_h
-                                > if crate::terrain_noise::active_world_gen_config().is_island_mode()
-                                {
-                                    134.0 + (hash2_seed((wx * 0.25).floor() as i32, (wz * 0.25).floor() as i32, seed ^ 0x510F) - 0.5) * 10.0
-                                } else {
-                                    440.0
-                                }
+                        } else if slope > island_slope_thresh
+                            || surf_h > island_grass_max_h
                             || depth > surf_thick.max(2.0)
                         {
-                            let is_island =
-                                crate::terrain_noise::active_world_gen_config().is_island_mode();
-                            if is_island {
-                                // Doğal Alp dağı katmanlaşması (0 zebra/kamuflaj şeridi!):
-                                // Yüksek + az eğimli sırtlarda kar, dik yamaçlarda temiz Alp graniti, çok dik uçurumda koyu bazalt.
-                                let snow_jitter = (hash2_seed(
-                                    (wx * 0.2).floor() as i32,
-                                    (wz * 0.2).floor() as i32,
-                                    seed ^ 0x5A0A,
-                                ) - 0.5)
-                                    * 10.0;
-                                let snow_h = 138.0 + snow_jitter + slope * 14.0;
-                                if surf_h > snow_h && slope < 1.05 && depth < 1.8 {
+                            if is_island_mode {
+                                // Doğal Alp dağı katmanlaşması (0 kare sınır, 0 zebra şeridi):
+                                // Yüksek + az eğimli sırtlarda organik kar, dik yamaçlarda temiz Alp graniti, çok dik uçurumda koyu bazalt.
+                                if surf_h > island_snow_h && slope < 1.05 && depth < 1.8 {
                                     material::SNOW
                                 } else if wy < 46.0 || slope > 1.55 {
                                     material::BASALT
