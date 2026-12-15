@@ -29,6 +29,15 @@ impl MirugengApp {
                 |p| world_ref.is_water_at(p),
                 |x, z| sample_landscape_height_m(x, z, seed),
             );
+            if self.debris.update(dt, |p| world_ref.is_solid_at_f64(p)) {
+                let p_slot = mirugeng_render::flora::SPECIES_PARTICLE_CUBE;
+                self.debris.write_instances(&mut self.flora_lists[p_slot]);
+                if let Some(state) = self.render.as_mut() {
+                    state
+                        .pipeline
+                        .update_dynamic_flora_instances(&self.flora_lists);
+                }
+            }
         }
         {
             let eye = self.player.eye_position();

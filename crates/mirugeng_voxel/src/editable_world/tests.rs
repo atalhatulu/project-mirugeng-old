@@ -183,3 +183,36 @@
         assert_eq!(fresh.get_voxel(16, 16, 16), material::AIR);
         assert_eq!(fresh.export_deltas(), deltas);
     }
+
+    #[test]
+    fn test_detach_floating_cluster_on_carve() {
+        let mut world = EditableMicroWorld::new(7);
+        let mut ch = PaddedChunk::new_empty();
+        // Tabandan (y=1) yükselen ince 1x1 sütun (y=1..=7) ve üstünde 2x2 başlık (y=8..=9)
+        for y in 1..=7 {
+            ch.set(16, y, 16, material::STONE);
+        }
+        for y in 8..=9 {
+            for z in 16..=17 {
+                for x in 16..=17 {
+                    ch.set(x, y, z, material::STONE);
+                }
+            }
+        }
+        world.insert_streamed_lod0((0, 0, 0), ch);
+        // Sütunun ortasını (local y=4 -> vx=15, vy=4, vz=15) 1-voksellik kutuyla kes
+        let cut_pos = DVec3::new(
+            (15.5) * MICRO_VOXEL_M as f64,
+            (4.5) * MICRO_VOXEL_M as f64,
+            (15.5) * MICRO_VOXEL_M as f64,
+        );
+        let res = world.carve_box_f64(cut_pos, MICRO_VOXEL_M, true);
+        assert_eq!(res.carved_voxels, 1);
+        assert!(
+            res.detached_voxels.len() >= 10,
+            "Havada kalan üst sütun + 2x2 başlık kopup düşmeli: got {}",
+            res.detached_voxels.len()
+        );
+        assert_eq!(world.get_voxel(15, 7, 15), material::AIR);
+        assert_eq!(world.get_voxel(15, 1, 15), material::STONE);
+    }

@@ -10,6 +10,7 @@ mod app_render;
 mod app_ui;
 mod app_world;
 mod audio;
+mod debris;
 mod island_trees;
 mod player;
 mod space_trees;
@@ -131,6 +132,7 @@ pub(crate) struct MirugengApp {
     pub(crate) max_frames: Option<u64>,
     pub(crate) screenshot_path: Option<String>,
     pub(crate) flora_lists: Box<[Vec<mirugeng_render::flora::FloraInstance>; mirugeng_render::flora::FLORA_SPECIES_COUNT]>,
+    pub(crate) debris: debris::DebrisSystem,
     pub(crate) carve_size_idx: usize,
     pub(crate) carve_sphere_mode: bool,
 }
@@ -296,6 +298,7 @@ impl MirugengApp {
             max_frames,
             screenshot_path,
             flora_lists: Box::new(std::array::from_fn(|_| Vec::new())),
+            debris: debris::DebrisSystem::new(seed),
             carve_size_idx: 4, // Varsayılan: 1.00 m (6.25 cm .. 5.00 m)
             carve_sphere_mode: true, // Varsayılan: Voksel Küre (B ile Küp/Küre geçişi)
         }

@@ -161,6 +161,12 @@ impl MirugengApp {
             let tree_base = mirugeng_render::flora::SPECIES_TREE_BASE;
             let lod_count = mirugeng_render::flora::TREE_LOD_COUNT;
             let base_slot = tree_base + vi * lod_count;
+            if let Some(inst) = self.flora_lists.get(base_slot).and_then(|l| l.get(idx)) {
+                self.debris.spawn_tree_debris(
+                    Vec3::new(inst.pos_scale[0], inst.pos_scale[1], inst.pos_scale[2]),
+                    inst.pos_scale[3],
+                );
+            }
             for lod in 0..lod_count {
                 if let Some(list) = self.flora_lists.get_mut(base_slot + lod) {
                     if idx < list.len() {
@@ -192,6 +198,11 @@ impl MirugengApp {
         };
         if res.carved_voxels == 0 {
             return;
+        }
+        self.debris
+            .spawn_carve_debris(&res.debris_samples, center.as_vec3());
+        if !res.detached_voxels.is_empty() {
+            self.debris.spawn_falling_cluster(&res.detached_voxels);
         }
         if let Some(state) = self.render.as_mut() {
             let mut uploads = Vec::with_capacity(res.dirty_chunks.len());
