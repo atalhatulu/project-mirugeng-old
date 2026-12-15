@@ -428,20 +428,26 @@ pub(super) fn make_stream_job(
         // Zaten LOD 0 kutusunun tamamen içindeki ara katman (LOD 1..3): en düşük öncelik,
         // LOD 0 bitince doğrudan kapsanmış sayılacağı için ara kademe basamaklanması olmaz!
         45 + lod
-    } else if is_shield {
-        1 + lod // 2..=9: yalnızca LOD 0 dış kenarını tamamlayan ebeveynler
     } else if ridge_occluded {
         40 + lod
     } else if cone == 0 {
-        if lod >= 4 {
-            9 + (9 - lod) // 9..=14: kaba ufuk iskeleti
+        if lod == 0 {
+            1 // Bakılan yöndeki tüm LOD 0 blokları her şeyden önce doğrudan yüklenir!
+        } else if is_shield {
+            2 + lod.min(3) // 3..=5: yalnızca görüş alanındaki LOD 0 kenar mühürleri
+        } else if lod <= 3 {
+            6 + lod // 7..=9: bakılan yöndeki hedef LOD 1 -> 2 -> 3
         } else {
-            // Doğrudan hedef ince LOD'a atla (LOD 0 -> 1 -> 2 -> 3);
-            // eski 3->2->1->0 sırası uçarken turuncu->sarı->mavi->yeşil basamaklanmasına yol açıyordu.
-            15 + lod
+            10 + (9 - lod) // 10..=15: uzak ufuk iskeleti
         }
     } else if cone == 1 {
-        20 + lod
+        if is_shield {
+            16 + lod.min(3)
+        } else {
+            20 + lod
+        }
+    } else if is_shield {
+        26 + lod.min(3)
     } else {
         30 + lod
     };
