@@ -558,9 +558,16 @@ impl VoxelMeshPipeline {
                 } else {
                     0u32
                 };
+                let chunk_hash = if is_phys != 0 {
+                    // Dinamik fiziksel bloklarda remesh sonrası yeni alt-chunk anahtarı üretilse bile
+                    // voksel tonları/dokusu sabit kalsın (texture swimming 0!).
+                    0x5A3C_19E7u32
+                } else {
+                    chunk_key_hash(dch.key)
+                };
                 chunk_metas.push(GpuChunkMeta {
                     origin_scale: [ro[0], ro[1], ro[2], dch.voxel_m],
-                    flags: [fade_raw, flash_u32, is_phys, chunk_key_hash(dch.key)],
+                    flags: [fade_raw, flash_u32, is_phys, chunk_hash],
                     aabb_min: [cmin[0], cmin[1], cmin[2], f32::from_bits(tex_shift_bits)],
                     aabb_max: [cmax[0], cmax[1], cmax[2], 0.0],
                 });

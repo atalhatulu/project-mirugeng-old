@@ -168,12 +168,12 @@ impl DebugHudCanvas {
         self.draw_hud_bar_at(x0, HUD_RIGHT_Y + y, text, max_chars, color);
     }
 
-    /// Crosshair sağ kenarına (`hud.frag` 3b slotu: `y = 176..200`, `x = 0..280`) F3 HUD tarzında şerit çizer.
+    /// Crosshair sağ kenarına (`hud.frag` 3b slotu: `y = 176..200`, `x = 0..380`) F3 HUD tarzında şerit çizer.
     pub fn draw_crosshair_bar(&mut self, text: &str, color: u8) {
         if text.is_empty() {
             return;
         }
-        self.draw_hud_bar_at(0, 179, text, 22, color);
+        self.draw_hud_bar_at(0, 179, text, 30, color);
     }
 
     /// Belirtilen satıra (`0..9`) yarı saydam koyu şerit + gölgeli metin çizer (2x piksel ölçeği).

@@ -109,6 +109,13 @@ impl MirugengApp {
                                     );
                                 }
                             }
+                            KeyCode::KeyH => {
+                                self.show_weight_heatmap = !self.show_weight_heatmap;
+                                println!(
+                                    "[Mirugeng] Agirlik/Sertlik Isı Haritasi: {}",
+                                    if self.show_weight_heatmap { "ACIK" } else { "KAPALI" }
+                                );
+                            }
                             KeyCode::KeyV => self.debug_lod_colors = !self.debug_lod_colors,
                             KeyCode::KeyC => {
                                 self.random_face_colors = !self.random_face_colors

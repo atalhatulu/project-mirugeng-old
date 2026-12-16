@@ -323,27 +323,34 @@ impl MirugengApp {
                     self.inspected_body_info = Some((ivox, ikg, imat));
                 }
             }
-            let body_hit = self.debris.raycast_resting_body(eye_f64, fwd_f64, 18.0);
-            let chosen = match (body_hit, world_hit) {
-                (Some((_, bp, bn, bt)), _) if bt < world_t => Some((bp, bn, false)),
-                (_, Some((wp, wn, th))) => Some((wp, wn, th.is_some())),
-                _ => None,
-            };
-            if let Some((hit_pos, hit_normal, is_tree)) = chosen {
-                let sz = self.carve_size_m();
-                let inset = if sz <= mirugeng_voxel::MICRO_VOXEL_M * 1.1 {
-                    mirugeng_voxel::MICRO_VOXEL_M as f64 * 0.45
-                } else {
-                    sz as f64 * 0.25
+            if hovered_keys.is_empty() {
+                let body_hit = self.debris.raycast_resting_body(eye_f64, fwd_f64, 18.0);
+                let chosen = match (body_hit, world_hit) {
+                    (Some((_, bp, bn, bt)), _) if bt < world_t => Some((bp, bn, false)),
+                    (_, Some((wp, wn, th))) => Some((wp, wn, th.is_some())),
+                    _ => None,
                 };
-                let center = if is_tree {
-                    hit_pos
-                } else {
-                    hit_pos - hit_normal.as_dvec3() * inset
-                };
-                let rel = (center - self.player.eye_position_f64()).as_vec3();
-                brush_sphere = [rel.x, rel.y, rel.z, if self.carve_sphere_mode { 4.0 } else { 3.0 }];
-                brush_half_m = sz * 0.5;
+                if let Some((hit_pos, hit_normal, is_tree)) = chosen {
+                    let sz = self.carve_size_m();
+                    let inset = if sz <= mirugeng_voxel::MICRO_VOXEL_M * 1.1 {
+                        mirugeng_voxel::MICRO_VOXEL_M as f64 * 0.45
+                    } else {
+                        sz as f64 * 0.25
+                    };
+                    let center = if is_tree {
+                        hit_pos
+                    } else {
+                        hit_pos - hit_normal.as_dvec3() * inset
+                    };
+                    let rel = (center - self.player.eye_position_f64()).as_vec3();
+                    brush_sphere = [
+                        rel.x,
+                        rel.y,
+                        rel.z,
+                        if self.carve_sphere_mode { 4.0 } else { 3.0 },
+                    ];
+                    brush_half_m = sz * 0.5;
+                }
             }
         }
 
@@ -509,6 +516,8 @@ impl MirugengApp {
                 mirugeng_voxel::active_world_gen_config().planet_equator_z_m(),
                 if self.view_mode > 0 {
                     10.0 + self.view_mode as f32
+                } else if self.show_weight_heatmap {
+                    4.0
                 } else if self.show_chunk_borders {
                     3.0
                 } else if self.random_face_colors {

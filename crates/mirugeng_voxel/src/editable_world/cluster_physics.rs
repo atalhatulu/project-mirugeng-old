@@ -653,16 +653,15 @@ impl EditableMicroWorld {
                 if col_depth == 0 {
                     continue;
                 }
-                // Bloğun alt tabanı zeminin 1 voksel üstünde durduğu için gerçek zemin yüzeyini (top_vy-1..top_vy-2) bul!
+                // Üst katman daha önce aşındırılmış olsa bile alttaki ilk katı yüzeyi (10 voksele kadar) bulup derinleştir!
                 let mut start_vy = top_vy - 1;
-                if start_vy > 1 {
+                let min_scan_y = (top_vy - 10).max(1);
+                while start_vy > min_scan_y {
                     let m_top = self.get_voxel(vx, start_vy, vz);
-                    if m_top == material::AIR || m_top == material::WATER {
-                        let m_below = self.get_voxel(vx, start_vy - 1, vz);
-                        if m_below != material::AIR && m_below != material::WATER {
-                            start_vy -= 1;
-                        }
+                    if m_top != material::AIR && m_top != material::WATER {
+                        break;
                     }
+                    start_vy -= 1;
                 }
                 for dy in 0..col_depth {
                     let vy = start_vy - dy;

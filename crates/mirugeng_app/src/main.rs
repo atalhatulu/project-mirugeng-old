@@ -78,6 +78,7 @@ pub(crate) struct MirugengApp {
     pub(crate) debug_lod_colors: bool,
     pub(crate) random_face_colors: bool,
     pub(crate) show_chunk_borders: bool,
+    pub(crate) show_weight_heatmap: bool,
     pub(crate) view_mode: u8,
     pub(crate) shadows_enabled: bool,
     pub(crate) cloud_mode: u32,
@@ -162,11 +163,11 @@ impl MirugengApp {
             .to_ascii_lowercase()
             .as_str()
         {
+            "1080p" | "1080" => 0,
             "480p" | "480" => 2,
-            "720p" | "720" => 1,
-            _ => 0,
+            _ => 1, // Varsayilan: 720p (1280x720)
         };
-        let windowed_mode = std::env::var("MIRUGENG_WINDOWED").is_ok() || window_res_idx > 0;
+        let windowed_mode = std::env::var("MIRUGENG_FULLSCREEN").is_err();
         let seed = match std::env::var("MIRUGENG_SEED") {
             Ok(raw) if !raw.trim().is_empty() && !raw.trim().eq_ignore_ascii_case("random") => {
                 parse_world_seed(&raw)
@@ -259,6 +260,7 @@ impl MirugengApp {
             debug_lod_colors: false,
             random_face_colors,
             show_chunk_borders: false,
+            show_weight_heatmap: false,
             view_mode: 0,
             shadows_enabled: true,
             cloud_mode: 2, // Her şey tek MAX profilde (F5 ile Açık/Kapalı)

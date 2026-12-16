@@ -980,12 +980,40 @@ void main() {
         }
     }
 
-    // Tutulan (2.0) veya bakılan (3.0) fiziksel bloğun yalnızca dış silüetini post_process'te çizmek için alpha işareti
+    // H tuşu: Yakın çevre ağırlık / sertlik ısı haritası (mavi=hafif/yumuşak, yeşil/sarı=orta, turuncu/kırmızı=ağır/sert)
+    if (!is_water && dbg_view == 4) {
+        float hm_fade = is_dynamic_body ? 1.0 : (1.0 - smoothstep(26.0, 52.0, dist));
+        if (hm_fade > 0.01) {
+            float w_norm = 0.42;
+            if (is_snow_mat || is_leaf_mat) {
+                w_norm = 0.12;
+            } else if (is_wood_mat || is_ice_mat) {
+                w_norm = 0.30;
+            } else if (is_grass_mat || is_dirt_mat || is_sand_mat || is_black_sand) {
+                w_norm = 0.48;
+            } else if (mat_id == 29u) {
+                w_norm = 0.74;
+            } else if (mat_id == 4u) {
+                w_norm = 0.98;
+            } else if (is_rock_mat || mat_id == 8u) {
+                w_norm = 0.88;
+            }
+            vec3 hm_col = (w_norm < 0.33)
+                ? mix(vec3(0.10, 0.42, 0.95), vec3(0.14, 0.85, 0.55), w_norm / 0.33)
+                : ((w_norm < 0.66)
+                    ? mix(vec3(0.14, 0.85, 0.55), vec3(0.96, 0.82, 0.16), (w_norm - 0.33) / 0.33)
+                    : mix(vec3(0.96, 0.82, 0.16), vec3(0.96, 0.22, 0.14), (w_norm - 0.66) / 0.34));
+            col = mix(col, hm_col * (0.45 + 0.55 * v_ao), hm_fade * (is_dynamic_body ? 0.78 : 0.62));
+        }
+    }
+
+    // Tutulan (10.0) veya bakılan (20.0) fiziksel bloğun yalnızca dış silüetini post_process'te çizmek için alpha işareti
+    // (Yüksek değerler sayesinde contact shadow alpha çarpımı eşik değerini asla bozmaz -> 0 titreme!)
     if (!is_water) {
         if (is_held_body) {
-            out_alpha = 2.0;
+            out_alpha = 10.0;
         } else if (is_hovered_body) {
-            out_alpha = 3.0;
+            out_alpha = 20.0;
         }
     }
 

@@ -285,7 +285,7 @@ void main() {
     {
         ivec2 tip_orig = ivec2(img_size.x / 2 + 18, img_size.y / 2 - 11);
         ivec2 tp = pixel - tip_orig;
-        if (tp.x >= 0 && tp.x < 280 && tp.y >= 0 && tp.y < 24) {
+        if (tp.x >= 0 && tp.x < 380 && tp.y >= 0 && tp.y < 24) {
             uint idx = uint((176 + tp.y) * 512 + tp.x);
             uint code = (hud_data[idx >> 2u] >> ((idx & 3u) * 8u)) & 0xFFu;
             if (code == 1u) {
