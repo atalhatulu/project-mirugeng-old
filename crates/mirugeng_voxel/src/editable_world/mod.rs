@@ -1545,5 +1545,227 @@ impl EditableMicroWorld {
         }
         (cleared, dirty_chunks)
     }
+
+    /// İnşa modu (`2` tuşu): `min_m..max_m` aralığındaki hava/su voksellerini `mat` ile doldurur
+    /// ve `U` (Geri Al) için eski voksel değerlerini döndürür.
+    pub fn place_box_extents_f64(
+        &mut self,
+        min_m: DVec3,
+        max_m: DVec3,
+        mat: u8,
+    ) -> (CarveResult, Vec<(i32, i32, i32, u8)>) {
+        let inv = 1.0 / MICRO_VOXEL_M as f64;
+        let x0 = (min_m.x.min(max_m.x) * inv).floor() as i32;
+        let x1 = ((min_m.x.max(max_m.x) * inv).ceil() as i32 - 1).max(x0);
+        let y0 = (min_m.y.min(max_m.y) * inv).floor() as i32;
+        let y1 = ((min_m.y.max(max_m.y) * inv).ceil() as i32 - 1).max(y0);
+        let z0 = (min_m.z.min(max_m.z) * inv).floor() as i32;
+        let z1 = ((min_m.z.max(max_m.z) * inv).ceil() as i32 - 1).max(z0);
+        // Tek hamlede aşırıyı önle (max ~130K voksel = ~32 m³)
+        let max_vox = 130_000usize;
+        let mut dirty_keys: HashSet<(i32, i32, i32)> = HashSet::new();
+        let mut undo: Vec<(i32, i32, i32, u8)> = Vec::new();
+        let mut placed = 0usize;
+        let seed = self.seed;
+
+        'outer: for vy in y0.max(1)..=y1 {
+            for vz in z0..=z1 {
+                for vx in x0..=x1 {
+                    if placed >= max_vox {
+                        break 'outer;
+                    }
+                    let old = self.get_voxel(vx, vy, vz);
+                    if old == mat {
+                        continue;
+                    }
+                    let (ckey, _) = Self::voxel_to_chunk_local(vx, vy, vz);
+                    self.chunks.entry(ckey).or_insert_with(|| {
+                        crate::greedy_mesher::generate_landscape_chunk_ex(
+                            ckey.0,
+                            ckey.1,
+                            ckey.2,
+                            MICRO_VOXEL_M,
+                            seed,
+                            false,
+                            true,
+                            false,
+                        )
+                    });
+                    if self.set_voxel_and_padding(vx, vy, vz, mat, false, &mut dirty_keys) {
+                        undo.push((vx, vy, vz, old));
+                        placed += 1;
+                    }
+                }
+            }
+        }
+        (self.finalize_build_result(placed, mat, dirty_keys), undo)
+    }
+
+    /// İnşa modu (`2` tuşu): `center` merkezli `radius_m` yarıçaplı voksel küresi yerleştirir.
+    pub fn place_sphere_f64(
+        &mut self,
+        center: DVec3,
+        radius_m: f32,
+        mat: u8,
+    ) -> (CarveResult, Vec<(i32, i32, i32, u8)>) {
+        let r = (radius_m as f64).clamp(MICRO_VOXEL_M as f64 * 0.5, 2.5);
+        let r2 = r * r;
+        let inv = 1.0 / MICRO_VOXEL_M as f64;
+        let x0 = ((center.x - r) * inv).floor() as i32;
+        let x1 = ((center.x + r) * inv).ceil() as i32;
+        let y0 = ((center.y - r) * inv).floor() as i32;
+        let y1 = ((center.y + r) * inv).ceil() as i32;
+        let z0 = ((center.z - r) * inv).floor() as i32;
+        let z1 = ((center.z + r) * inv).ceil() as i32;
+        let mut dirty_keys: HashSet<(i32, i32, i32)> = HashSet::new();
+        let mut undo: Vec<(i32, i32, i32, u8)> = Vec::new();
+        let mut placed = 0usize;
+        let seed = self.seed;
+
+        for vy in y0.max(1)..=y1 {
+            let wy = (vy as f64 + 0.5) * MICRO_VOXEL_M as f64 - center.y;
+            for vz in z0..=z1 {
+                let wz = (vz as f64 + 0.5) * MICRO_VOXEL_M as f64 - center.z;
+                for vx in x0..=x1 {
+                    let wx = (vx as f64 + 0.5) * MICRO_VOXEL_M as f64 - center.x;
+                    if wx * wx + wy * wy + wz * wz > r2 {
+                        continue;
+                    }
+                    let old = self.get_voxel(vx, vy, vz);
+                    if old == mat {
+                        continue;
+                    }
+                    let (ckey, _) = Self::voxel_to_chunk_local(vx, vy, vz);
+                    self.chunks.entry(ckey).or_insert_with(|| {
+                        crate::greedy_mesher::generate_landscape_chunk_ex(
+                            ckey.0,
+                            ckey.1,
+                            ckey.2,
+                            MICRO_VOXEL_M,
+                            seed,
+                            false,
+                            true,
+                            false,
+                        )
+                    });
+                    if self.set_voxel_and_padding(vx, vy, vz, mat, false, &mut dirty_keys) {
+                        undo.push((vx, vy, vz, old));
+                        placed += 1;
+                    }
+                }
+            }
+        }
+        (self.finalize_build_result(placed, mat, dirty_keys), undo)
+    }
+
+    /// İnşa modu `U` (Geri Al): Son inşa hamlesindeki tüm vokselleri eski değerlerine döndürür.
+    pub fn apply_undo_edits(&mut self, edits: &[(i32, i32, i32, u8)]) -> CarveResult {
+        let mut dirty_keys: HashSet<(i32, i32, i32)> = HashSet::new();
+        let mut count = 0usize;
+        let seed = self.seed;
+        for &(vx, vy, vz, old_mat) in edits {
+            if vy <= 0 {
+                continue;
+            }
+            let (ckey, _) = Self::voxel_to_chunk_local(vx, vy, vz);
+            self.chunks.entry(ckey).or_insert_with(|| {
+                crate::greedy_mesher::generate_landscape_chunk_ex(
+                    ckey.0,
+                    ckey.1,
+                    ckey.2,
+                    MICRO_VOXEL_M,
+                    seed,
+                    false,
+                    true,
+                    false,
+                )
+            });
+            if self.set_voxel_and_padding(vx, vy, vz, old_mat, false, &mut dirty_keys) {
+                count += 1;
+            }
+        }
+        self.finalize_build_result(count, material::DIRT, dirty_keys)
+    }
+
+    /// `1` (Fizik) modunda elde tutulup döndürülen katı bloğu `F` tuşuyla dünyaya kalıcı yapı olarak kaynatır!
+    pub fn stamp_rotated_cluster_f64(
+        &mut self,
+        origin: Vec3,
+        com_local: Vec3,
+        rot: glam::Quat,
+        voxels: &[([u16; 3], u8)],
+    ) -> CarveResult {
+        let inv = 1.0 / MICRO_VOXEL_M;
+        let pivot = origin + com_local;
+        let mut dirty_keys: HashSet<(i32, i32, i32)> = HashSet::new();
+        let mut placed = 0usize;
+        let mut dom_mat = material::STONE;
+        let seed = self.seed;
+
+        for &([lx, ly, lz], mat) in voxels {
+            let lp = Vec3::new(
+                (lx as f32 + 0.5) * MICRO_VOXEL_M,
+                (ly as f32 + 0.5) * MICRO_VOXEL_M,
+                (lz as f32 + 0.5) * MICRO_VOXEL_M,
+            );
+            let wp = pivot + rot * (lp - com_local);
+            let vx = (wp.x * inv).floor() as i32;
+            let vy = (wp.y * inv).floor() as i32;
+            let vz = (wp.z * inv).floor() as i32;
+            if vy <= 0 {
+                continue;
+            }
+            let (ckey, _) = Self::voxel_to_chunk_local(vx, vy, vz);
+            self.chunks.entry(ckey).or_insert_with(|| {
+                crate::greedy_mesher::generate_landscape_chunk_ex(
+                    ckey.0,
+                    ckey.1,
+                    ckey.2,
+                    MICRO_VOXEL_M,
+                    seed,
+                    false,
+                    true,
+                    false,
+                )
+            });
+            if self.set_voxel_and_padding(vx, vy, vz, mat, false, &mut dirty_keys) {
+                dom_mat = mat;
+                placed += 1;
+            }
+        }
+        self.finalize_build_result(placed, dom_mat, dirty_keys)
+    }
+
+    fn finalize_build_result(
+        &mut self,
+        count: usize,
+        dominant_material: u8,
+        dirty_keys: HashSet<(i32, i32, i32)>,
+    ) -> CarveResult {
+        let chunk_m = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
+        let mut dirty_chunks = Vec::with_capacity(dirty_keys.len());
+        for (cx, cy, cz) in dirty_keys {
+            self.repair_seal_bottom_halo((cx, cy, cz));
+            self.edited_chunks.insert((cx, cy, cz));
+            if let Some(ch) = self.chunks.get(&(cx, cy, cz)) {
+                let c_origin = [
+                    cx as f32 * chunk_m,
+                    cy as f32 * chunk_m,
+                    cz as f32 * chunk_m,
+                ];
+                let c_mesh = greedy_mesh_chunk(ch, c_origin[1], MICRO_VOXEL_M);
+                dirty_chunks.push(((0u8, cx, cy, cz), c_origin, c_mesh));
+            }
+        }
+        CarveResult {
+            carved_voxels: count,
+            dominant_material,
+            hit_hard_rock: false,
+            dirty_chunks,
+            debris_samples: Vec::new(),
+            detached_voxels: Vec::new(),
+            detached_clusters: Vec::new(),
+        }
+    }
 }
 

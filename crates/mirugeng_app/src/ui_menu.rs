@@ -89,6 +89,7 @@ pub struct HudViewState<'a> {
     pub held_voxels: Option<usize>,
     pub held_mass_kg: Option<f32>,
     pub held_mat_label: Option<&'a str>,
+    pub build_hud_label: Option<&'a str>,
 }
 
 pub fn menu_hit_test(px: f32, py: f32, ext_w: u32, ext_h: u32) -> Option<usize> {
@@ -483,8 +484,10 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     canvas.draw_hud_bar_right(114, &r_ms, HUD_CYAN);
     canvas.draw_hud_bar_right(132, &r_sys, HUD_MUTED);
 
-    // Elde tutulan veya imleçle bakılan fiziksel bloğun canlı voksel/kütle/malzeme bilgisi (tam crosshair sağ kenarı)
-    if let Some(vox_cnt) = h.held_voxels {
+    // İnşa modu aktifse crosshair sağında aktif inşa durumu; değilse tutulan/bakılan bloğun voksel/kütle bilgisi
+    if let Some(build_lbl) = h.build_hud_label {
+        canvas.draw_crosshair_bar(build_lbl, HUD_CYAN);
+    } else if let Some(vox_cnt) = h.held_voxels {
         let mat_tag = h.held_mat_label.unwrap_or("BLOK");
         let label = match h.held_mass_kg {
             Some(kg) if kg >= 10.0 => format!("{vox_cnt} VOX | {:.0} KG | {mat_tag}", kg),

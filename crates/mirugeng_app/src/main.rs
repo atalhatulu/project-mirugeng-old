@@ -10,6 +10,7 @@ mod app_render;
 mod app_ui;
 mod app_world;
 mod audio;
+mod build_mode;
 mod physics;
 mod island_trees;
 mod player;
@@ -139,6 +140,9 @@ pub(crate) struct MirugengApp {
     pub(crate) windowed_mode: bool,
     pub(crate) window_res_idx: usize,
     pub(crate) inspected_body_info: Option<(usize, f32, u8)>,
+    pub(crate) tool_mode: build_mode::ToolMode,
+    pub(crate) build: build_mode::BuildState,
+    pub(crate) build_preview_extents: Option<Vec3>,
 }
 
 pub(crate) const CARVE_BOX_SIZES_M: [f32; 10] = [0.0625, 0.125, 0.25, 0.50, 1.00, 1.50, 2.00, 3.00, 4.00, 5.00];
@@ -325,6 +329,9 @@ impl MirugengApp {
             windowed_mode,
             window_res_idx,
             inspected_body_info: None,
+            tool_mode: build_mode::ToolMode::DestroyPhysics,
+            build: build_mode::BuildState::default(),
+            build_preview_extents: None,
         }
     }
 

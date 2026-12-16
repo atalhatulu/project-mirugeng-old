@@ -381,6 +381,8 @@ impl MirugengApp {
         self.sys_mon.poll();
         let p_pos = self.player.feet_position_f32();
         let ground_y = mirugeng_voxel::sample_landscape_height_m(p_pos.x, p_pos.z, self.seed);
+        let build_hud_str = (self.tool_mode == crate::build_mode::ToolMode::Build)
+            .then(|| self.build.hud_label(self.build_preview_extents));
         let view = HudViewState {
             seed: self.seed,
             fps: self.current_fps,
@@ -428,6 +430,7 @@ impl MirugengApp {
                 .held_dominant_material()
                 .or_else(|| self.inspected_body_info.map(|(_, _, m)| m))
                 .map(mirugeng_voxel::material::tr_label),
+            build_hud_label: build_hud_str.as_deref(),
         };
         draw_debug_hud(&mut self.hud_canvas, &view);
         if let Some(state) = self.render.as_mut() {
@@ -440,6 +443,8 @@ impl MirugengApp {
         let mode_label = if self.player.fly_mode { "FLY" } else { "WALK" };
         let p_pos = self.player.feet_position_f32();
         let ground_y = mirugeng_voxel::sample_landscape_height_m(p_pos.x, p_pos.z, self.seed);
+        let build_hud_str = (self.tool_mode == crate::build_mode::ToolMode::Build)
+            .then(|| self.build.hud_label(self.build_preview_extents));
         let view = HudViewState {
             seed: self.seed,
             fps: self.current_fps,
@@ -487,6 +492,7 @@ impl MirugengApp {
                 .held_dominant_material()
                 .or_else(|| self.inspected_body_info.map(|(_, _, m)| m))
                 .map(mirugeng_voxel::material::tr_label),
+            build_hud_label: build_hud_str.as_deref(),
         };
         crate::ui_menu::draw_profiler_overlay(&mut self.hud_canvas, &view);
         if let Some(state) = self.render.as_mut() {

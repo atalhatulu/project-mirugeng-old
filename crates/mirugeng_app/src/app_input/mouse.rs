@@ -34,7 +34,14 @@ impl MirugengApp {
                 if !self.cursor_locked {
                     self.right_mouse_looking = state == ElementState::Pressed;
                 } else if state == ElementState::Pressed {
-                    self.perform_gravity_grab_or_drop();
+                    match self.tool_mode {
+                        crate::build_mode::ToolMode::DestroyPhysics => {
+                            self.perform_gravity_grab_or_drop();
+                        }
+                        crate::build_mode::ToolMode::Build => {
+                            self.perform_build_drag_click();
+                        }
+                    }
                 }
             }
             MouseButton::Left => {
@@ -57,11 +64,25 @@ impl MirugengApp {
                 if state == ElementState::Pressed {
                     if !self.cursor_locked {
                         self.set_cursor_lock(true);
-                    } else if self.debris.has_held_body() {
-                        self.perform_gravity_throw();
                     } else {
-                        self.perform_box_break();
+                        match self.tool_mode {
+                            crate::build_mode::ToolMode::DestroyPhysics => {
+                                if self.debris.has_held_body() {
+                                    self.perform_gravity_throw();
+                                } else {
+                                    self.perform_box_break();
+                                }
+                            }
+                            crate::build_mode::ToolMode::Build => {
+                                self.build.paint_held = true;
+                                self.build.last_paint_pos = None;
+                                self.perform_build_place(false);
+                            }
+                        }
                     }
+                } else if state == ElementState::Released {
+                    self.build.paint_held = false;
+                    self.build.last_paint_pos = None;
                 }
             }
             _ => {}

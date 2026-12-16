@@ -98,8 +98,50 @@ impl MirugengApp {
                                 self.menu_dirty = true;
                                 println!("[Mirugeng] Zaman hizi: {:.0}x (1 gun = 48 dk)", self.time_scale);
                             }
+                            KeyCode::Digit1 => {
+                                self.tool_mode = crate::build_mode::ToolMode::DestroyPhysics;
+                                self.build.drag_start = None;
+                                self.build.paint_held = false;
+                                self.audio.play(crate::audio::SoundId::UiClick);
+                            }
+                            KeyCode::Digit2 => {
+                                if self.debris.has_held_body() {
+                                    let _ = self.debris.release_held_body();
+                                }
+                                self.tool_mode = crate::build_mode::ToolMode::Build;
+                                self.build.drag_start = None;
+                                self.audio.play(crate::audio::SoundId::UiClick);
+                            }
+                            KeyCode::KeyQ => {
+                                if self.tool_mode == crate::build_mode::ToolMode::Build {
+                                    self.build.cycle_material(-1);
+                                    self.audio.play(crate::audio::SoundId::UiClick);
+                                }
+                            }
+                            KeyCode::KeyE => {
+                                if self.tool_mode == crate::build_mode::ToolMode::Build {
+                                    self.build.cycle_material(1);
+                                    self.audio.play(crate::audio::SoundId::UiClick);
+                                }
+                            }
+                            KeyCode::KeyU => {
+                                if self.tool_mode == crate::build_mode::ToolMode::Build {
+                                    self.perform_build_undo();
+                                }
+                            }
+                            KeyCode::KeyF => {
+                                if self.tool_mode == crate::build_mode::ToolMode::DestroyPhysics
+                                    && self.debris.has_held_body()
+                                {
+                                    self.perform_weld_held_body();
+                                }
+                            }
                             KeyCode::KeyB => {
-                                if !self.debris.has_held_body() {
+                                if self.tool_mode == crate::build_mode::ToolMode::Build {
+                                    self.build.sphere_mode = !self.build.sphere_mode;
+                                    self.build.drag_start = None;
+                                    self.audio.play(crate::audio::SoundId::UiClick);
+                                } else if !self.debris.has_held_body() {
                                     self.carve_sphere_mode = !self.carve_sphere_mode;
                                     let shape = if self.carve_sphere_mode { "KURE" } else { "KUP" };
                                     println!(
@@ -117,7 +159,14 @@ impl MirugengApp {
                                 );
                             }
                             KeyCode::KeyX => {
-                                if self.debris.has_held_body() {
+                                if self.tool_mode == crate::build_mode::ToolMode::Build {
+                                    if self.build.drag_start.is_some() {
+                                        self.build.drag_start = None;
+                                    } else {
+                                        let base = self.build.size_idx[0];
+                                        self.build.size_idx = [base, base, base];
+                                    }
+                                } else if self.debris.has_held_body() {
                                     self.debris.reset_held_rotation();
                                 }
                             }

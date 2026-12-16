@@ -580,6 +580,17 @@ impl DebrisSystem {
         }
     }
 
+    /// `F` tuşu: Elde tutulan bloğu dünyaya kalıcı yapı olarak kaynatmak için listeden çıkarıp verisini döndürür.
+    #[allow(clippy::type_complexity)]
+    pub fn take_held_body_for_stamp(
+        &mut self,
+    ) -> Option<(Vec3, Vec3, Quat, Vec<([u16; 3], u8)>, Vec<(u8, i32, i32, i32)>)> {
+        let idx = self.falling_bodies.iter().position(|b| b.held)?;
+        let body = self.falling_bodies.swap_remove(idx);
+        let evict_keys = body.sub_chunks.into_iter().map(|(k, _, _)| k).collect();
+        Some((body.origin, body.com_local, body.rot, body.voxels, evict_keys))
+    }
+
     /// Oyuncu fiziği için: verilen dünya noktası elde tutulmayan herhangi bir katı bloğun içinde mi?
     pub fn is_point_in_resting_body(&self, x: f64, y: f64, z: f64) -> bool {
         self.falling_bodies.iter().any(|b| {

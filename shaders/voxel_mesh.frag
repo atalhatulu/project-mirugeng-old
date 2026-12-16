@@ -920,35 +920,47 @@ void main() {
     }
 #endif
 
-    // Kırılacak arazi küpü (w=3.0) veya voksel küresi (w=4.0) için yalnızca DIŞ HAT çerçevesi
-    if (!is_water && scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 4.25) {
-        float half_sz = max(scene.point_light_meta.y, 0.03125);
-        float border_w = clamp(half_sz * 0.065, 0.012, 0.055);
-        if (scene.brush_sphere.w > 3.5) {
-            // 6.25 cm voksel ızgarasına basamaklı (pürüzsüz olmayan) voksel küre dış hattı!
+    // Kırma (w=3.0 küp / w=4.0 küre) ve İnşa Modu (w=5.0 3B kutu / w=6.0 küre) için yalnızca DIŞ HAT çerçevesi
+    if (!is_water && scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 6.25) {
+        bool is_build_preview = (scene.brush_sphere.w > 4.5);
+        bool is_sphere_preview = (scene.brush_sphere.w > 3.5 && scene.brush_sphere.w < 4.5)
+            || (scene.brush_sphere.w > 5.5);
+        float hx = max(scene.point_light_meta.y, 0.03125);
+        float hy = (scene.point_light_meta.z > 0.01) ? scene.point_light_meta.z : hx;
+        float hz = (scene.point_light_meta.w > 0.01) ? scene.point_light_meta.w : hx;
+        vec3 half_ext = vec3(hx, hy, hz);
+        float min_h = min(min(hx, hy), hz);
+        float border_w = clamp(min_h * 0.075, 0.014, 0.065);
+        vec3 outline_col = is_build_preview ? vec3(0.32, 0.96, 0.88) : vec3(0.96, 0.99, 0.96);
+
+        if (is_sphere_preview) {
+            // 6.25 cm voksel ızgarasına basamaklı voksel küre dış hattı!
             vec3 cell_idx = floor(v_tex_pos - raw_n * 0.25);
             vec3 cell_center_rel = v_rel_pos + ((cell_idx + 0.5) - v_tex_pos) * v_voxel_m;
             float r_vox = length(cell_center_rel - scene.brush_sphere.xyz);
             float shell_w = max(v_voxel_m * 0.92, 0.0625);
-            if (r_vox <= half_sz + 0.005 && r_vox >= max(half_sz - shell_w, 0.0)) {
+            if (r_vox <= hx + 0.005 && r_vox >= max(hx - shell_w, 0.0)) {
                 vec3 fv_hl = fract(v_tex_pos);
                 vec3 ed_hl = min(fv_hl, 1.0 - fv_hl);
                 float min_e = (abs(raw_n.y) > 0.5)
                     ? min(ed_hl.x, ed_hl.z)
                     : ((abs(raw_n.x) > 0.5) ? min(ed_hl.y, ed_hl.z) : min(ed_hl.x, ed_hl.y));
                 float vox_rim = 1.0 - smoothstep(0.04, 0.14, min_e);
-                col = mix(col, vec3(0.96, 0.99, 0.96), 0.18 + vox_rim * 0.68);
+                col = mix(col, outline_col, 0.20 + vox_rim * 0.68);
             }
         } else {
-            // Küp dış hat çerçevesi
+            // 3B bağımsız X/Y/Z kutu (veya 2-nokta çekme duvarı) dış hat çerçevesi
             vec3 dv = abs(v_rel_pos - scene.brush_sphere.xyz);
-            if (dv.x <= half_sz + 0.004 && dv.y <= half_sz + 0.004 && dv.z <= half_sz + 0.004) {
+            if (dv.x <= half_ext.x + 0.006 && dv.y <= half_ext.y + 0.006 && dv.z <= half_ext.z + 0.006) {
+                vec3 edge_d = half_ext - dv;
                 float face_edge = (abs(raw_n.y) > 0.5)
-                    ? (half_sz - max(dv.x, dv.z))
-                    : ((abs(raw_n.x) > 0.5) ? (half_sz - max(dv.y, dv.z)) : (half_sz - max(dv.x, dv.y)));
+                    ? min(edge_d.x, edge_d.z)
+                    : ((abs(raw_n.x) > 0.5) ? min(edge_d.y, edge_d.z) : min(edge_d.x, edge_d.y));
                 float outer_line = 1.0 - smoothstep(border_w * 0.45, border_w, face_edge);
                 if (outer_line > 0.01) {
-                    col = mix(col, vec3(0.96, 0.99, 0.96), outer_line * 0.85);
+                    col = mix(col, outline_col, outer_line * 0.88);
+                } else if (is_build_preview) {
+                    col = mix(col, outline_col, 0.14);
                 }
             }
         }

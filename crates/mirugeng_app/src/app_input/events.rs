@@ -78,7 +78,15 @@ impl MirugengApp {
                         winit::event::MouseScrollDelta::LineDelta(_, y) => y,
                         winit::event::MouseScrollDelta::PixelDelta(p) => (p.y as f32) * 0.05,
                     };
-                    if self.debris.has_held_body() {
+                    if self.tool_mode == crate::build_mode::ToolMode::Build {
+                        if dy.abs() > 0.05 {
+                            let step = if dy > 0.0 { 1 } else { -1 };
+                            let hx = self.pressed_keys.contains(&winit::keyboard::KeyCode::KeyX);
+                            let hy = self.pressed_keys.contains(&winit::keyboard::KeyCode::KeyY);
+                            let hz = self.pressed_keys.contains(&winit::keyboard::KeyCode::KeyZ);
+                            self.build.adjust_size(step, hx, hy, hz);
+                        }
+                    } else if self.debris.has_held_body() {
                         if dy.abs() > 0.05 {
                             self.debris.adjust_hold_dist(dy.signum() as f64 * 0.55);
                         }

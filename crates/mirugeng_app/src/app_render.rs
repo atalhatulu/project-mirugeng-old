@@ -60,6 +60,12 @@ impl MirugengApp {
                     self.debris.rotate_held_body(dq);
                 }
             }
+            if self.tool_mode == crate::build_mode::ToolMode::Build
+                && self.build.paint_held
+                && self.cursor_locked
+            {
+                self.perform_build_place(true);
+            }
             let (moved_bodies, cluster_impacts, scrape_events) = self.debris.update_falling_bodies(
                 dt,
                 eye_now,
@@ -336,10 +342,23 @@ impl MirugengApp {
         let shadows_enabled = self.shadows_enabled;
         let cloud_mode = self.cloud_mode;
         let mut brush_sphere = [0.0f32; 4];
-        let mut brush_half_m = 0.0f32;
+        let mut brush_half_ext = [0.0f32; 3];
         let mut hovered_keys: Vec<(u8, i32, i32, i32)> = Vec::new();
         self.inspected_body_info = None;
-        if self.cursor_locked && !self.menu_open && !self.debris.has_held_body() {
+        self.build_preview_extents = None;
+        if self.cursor_locked && !self.menu_open && self.tool_mode == crate::build_mode::ToolMode::Build
+        {
+            if let Some((hit_pos, hit_normal, _)) = self.raycast_break_target() {
+                let (bmin, bmax) = self.build.active_box_at(hit_pos, hit_normal);
+                let center = (bmin + bmax) * 0.5;
+                let half = ((bmax - bmin) * 0.5).as_vec3();
+                let rel = (center - eye_f64).as_vec3();
+                let use_sphere = self.build.sphere_mode && self.build.drag_start.is_none();
+                brush_sphere = [rel.x, rel.y, rel.z, if use_sphere { 6.0 } else { 5.0 }];
+                brush_half_ext = [half.x, half.y, half.z];
+                self.build_preview_extents = Some(half * 2.0);
+            }
+        } else if self.cursor_locked && !self.menu_open && !self.debris.has_held_body() {
             let (cy, sy) = (self.player.yaw.cos() as f64, self.player.yaw.sin() as f64);
             let (cp, sp) = (self.player.pitch.cos() as f64, self.player.pitch.sin() as f64);
             let fwd_f64 = glam::DVec3::new(cy * cp, sp, sy * cp).normalize_or_zero();
@@ -382,7 +401,8 @@ impl MirugengApp {
                         rel.z,
                         if self.carve_sphere_mode { 4.0 } else { 3.0 },
                     ];
-                    brush_half_m = sz * 0.5;
+                    let h = sz * 0.5;
+                    brush_half_ext = [h, h, h];
                 }
             }
         }
@@ -517,7 +537,12 @@ impl MirugengApp {
             fog_rgb = fog_rgb.lerp(Vec3::new(0.014, 0.017, 0.024), cave_fog_t);
         }
 
-        let point_light_meta = [0.0f32, brush_half_m, 0.0, 0.0];
+        let point_light_meta = [
+            0.0f32,
+            brush_half_ext[0],
+            brush_half_ext[1],
+            brush_half_ext[2],
+        ];
         let point_lights_pos_rad = [[0.0f32; 4]; 32];
         let point_lights_col_int = [[0.0f32; 4]; 32];
         let point_lights_occ_a = [[0.0f32; 4]; 32];
