@@ -195,6 +195,15 @@ impl MirugengApp {
                     if !res.destroyed {
                         self.remesh_settled_body(res.body_id, res.new_origin, false);
                     }
+                    for (s_orig, s_size, s_vox, fgen) in res.split_shards {
+                        self.spawn_shatter_shard(
+                            s_orig,
+                            s_size,
+                            s_vox,
+                            Vec3::new(0.0, -0.35, 0.0),
+                            fgen,
+                        );
+                    }
                     let sfx = if matches!(
                         res.dominant_material,
                         mirugeng_voxel::material::STONE

@@ -243,6 +243,54 @@ pub struct CarveBodyResult {
     pub new_origin: Vec3,
     pub destroyed: bool,
     pub dominant_material: u8,
+    /// Yontma sonrası ana gövdeden kopan bağımsız parçalar (hemen yerçekimiyle düşer!).
+    pub split_shards: Vec<(Vec3, Vec3, Vec<([u16; 3], u8)>, u8)>,
+}
+
+/// 6-komşulu BFS ile bir voksel kümesini birbirine değmeyen bağımsız bağlı bileşenlere ayırır.
+fn split_connected_components(voxels: &[([u16; 3], u8)]) -> Vec<Vec<([u16; 3], u8)>> {
+    if voxels.is_empty() {
+        return Vec::new();
+    }
+    let mut map: std::collections::HashMap<(u16, u16, u16), usize> =
+        std::collections::HashMap::with_capacity(voxels.len());
+    for (idx, &([x, y, z], _)) in voxels.iter().enumerate() {
+        map.insert((x, y, z), idx);
+    }
+    let mut visited = vec![false; voxels.len()];
+    let mut queue = std::collections::VecDeque::new();
+    let mut comps: Vec<Vec<([u16; 3], u8)>> = Vec::new();
+
+    for start in 0..voxels.len() {
+        if visited[start] {
+            continue;
+        }
+        visited[start] = true;
+        queue.push_back(start);
+        let mut comp = Vec::new();
+        while let Some(cur) = queue.pop_front() {
+            let ([x, y, z], mat) = voxels[cur];
+            comp.push(([x, y, z], mat));
+            let nbs = [
+                (x.wrapping_add(1), y, z),
+                (x.wrapping_sub(1), y, z),
+                (x, y.wrapping_add(1), z),
+                (x, y.wrapping_sub(1), z),
+                (x, y, z.wrapping_add(1)),
+                (x, y, z.wrapping_sub(1)),
+            ];
+            for nb in nbs {
+                if let Some(&n_idx) = map.get(&nb) {
+                    if !visited[n_idx] {
+                        visited[n_idx] = true;
+                        queue.push_back(n_idx);
+                    }
+                }
+            }
+        }
+        comps.push(comp);
+    }
+    comps
 }
 
 impl DebrisSystem {
@@ -480,22 +528,75 @@ impl DebrisSystem {
                 new_origin: body.origin,
                 destroyed: true,
                 dominant_material: body.dominant_material,
+                split_shards: Vec::new(),
             });
         }
 
-        let (evict_keys, new_origin, dom_mat) = {
+        // Bağlı bileşen ayrıştırması: oyma sonrası havada kopan üst/yan parçaları bağımsız düşen bloklara ayır!
+        let mut split_shards: Vec<(Vec3, Vec3, Vec<([u16; 3], u8)>, u8)> = Vec::new();
+        let (evict_keys, new_origin, dom_mat, destroyed_now) = {
             let b = &mut self.falling_bodies[idx];
-            b.normalize_and_rebuild_occupancy();
-            let evict_keys = b.sub_chunks.iter().map(|&(k, _, _)| k).collect();
-            (evict_keys, b.origin, b.dominant_material)
+            let base_origin = b.origin;
+            let frac_gen = b.fracture_gen;
+            let mut comps = split_connected_components(&b.voxels);
+            if comps.len() > 1 {
+                // En büyük bileşen ana gövdede kalır; diğer kopuk parçalar bağımsız düşen bloğa veya kırıntıya dönüşür
+                comps.sort_by_key(|c| std::cmp::Reverse(c.len()));
+                let main_comp = comps.remove(0);
+                for mut other in comps {
+                    if other.len() < 24 {
+                        for &([lx, ly, lz], mat) in other.iter().take(16) {
+                            if removed_samples.len() < 48 {
+                                removed_samples.push((
+                                    [
+                                        base_origin.x + (lx as f32 + 0.5) * MICRO_VOXEL_M,
+                                        base_origin.y + (ly as f32 + 0.5) * MICRO_VOXEL_M,
+                                        base_origin.z + (lz as f32 + 0.5) * MICRO_VOXEL_M,
+                                    ],
+                                    mat,
+                                ));
+                            }
+                        }
+                    } else {
+                        let (s_orig, s_size) = normalize_cluster_voxels(base_origin, &mut other);
+                        split_shards.push((s_orig, s_size, other, frac_gen));
+                    }
+                }
+                b.voxels = main_comp;
+            }
+            if b.voxels.len() < 24 {
+                let evict_keys = b.sub_chunks.iter().map(|&(k, _, _)| k).collect();
+                (evict_keys, b.origin, b.dominant_material, true)
+            } else {
+                b.normalize_and_rebuild_occupancy();
+                b.resting = false;
+                let evict_keys = b.sub_chunks.iter().map(|&(k, _, _)| k).collect();
+                (evict_keys, b.origin, b.dominant_material, false)
+            }
         };
+        if destroyed_now {
+            let body = self.falling_bodies.swap_remove(idx);
+            for &([lx, ly, lz], mat) in &body.voxels {
+                if removed_samples.len() < 48 {
+                    removed_samples.push((
+                        [
+                            body.origin.x + (lx as f32 + 0.5) * MICRO_VOXEL_M,
+                            body.origin.y + (ly as f32 + 0.5) * MICRO_VOXEL_M,
+                            body.origin.z + (lz as f32 + 0.5) * MICRO_VOXEL_M,
+                        ],
+                        mat,
+                    ));
+                }
+            }
+        }
         self.spawn_carve_debris(&removed_samples, center);
         Some(CarveBodyResult {
             body_id,
             evict_keys,
             new_origin,
-            destroyed: false,
+            destroyed: destroyed_now,
             dominant_material: dom_mat,
+            split_shards,
         })
     }
 
