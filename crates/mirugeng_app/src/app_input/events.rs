@@ -100,7 +100,18 @@ impl MirugengApp {
         if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
             if !self.menu_open && (self.cursor_locked || self.right_mouse_looking) {
                 self.saw_raw_motion = true;
-                self.player.rotate(dx as f32, dy as f32);
+                // E tuşuna basılı tutarken fareyle tutulan bloğu her yöne (sağa/sola, ileri/geri, çapraz) 3B döndür!
+                if self.debris.has_held_body()
+                    && self.pressed_keys.contains(&winit::keyboard::KeyCode::KeyE)
+                {
+                    let (_, right, up) = self.player.basis();
+                    let sens = 0.0085f32;
+                    let q_yaw = glam::Quat::from_axis_angle(up, (dx as f32) * sens);
+                    let q_pitch = glam::Quat::from_axis_angle(right, (dy as f32) * sens);
+                    self.debris.rotate_held_body(q_yaw * q_pitch);
+                } else {
+                    self.player.rotate(dx as f32, dy as f32);
+                }
             }
         }
     }

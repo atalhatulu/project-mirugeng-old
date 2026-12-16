@@ -980,39 +980,62 @@ void main() {
         }
     }
 
-    // H tuşu: Soğuktan sıcağa termal ağırlık/sertlik ısı haritası
-    // (Koyu Mavi = kar/yaprak, Camgöbeği = odun/buz, Yeşil = çimen, Sarı = toprak/kum, Turuncu = kumtaşı, Kırmızı = taş/bazalt)
+    // H tuşu: Estetik Soğuk → Sıcak (Mavi > Kırmızı) Ağırlık/Sertlik Isı Haritası + Tutulan Blokta 3B Ağırlık Merkezi (CoM)
     if (!is_water && dbg_view == 4) {
         float hm_fade = is_dynamic_body ? 1.0 : (1.0 - smoothstep(26.0, 52.0, dist));
         if (hm_fade > 0.01) {
             float w_norm = 0.50;
             if (is_snow_mat || is_leaf_mat) {
-                w_norm = 0.06; // Koyu Mavi (çok hafif)
+                w_norm = 0.05; // Derin Soğuk Mavi (çok hafif: kar/yaprak)
             } else if (is_wood_mat || is_ice_mat) {
-                w_norm = 0.24; // Camgöbeği
+                w_norm = 0.24; // Buz Mavisi / Gökmavi (odun/buz)
             } else if (is_grass_mat) {
-                w_norm = 0.44; // Canlı Yeşil
+                w_norm = 0.42; // Yumuşak Deniz Turkuazı (çimen)
             } else if (is_dirt_mat || is_sand_mat || is_black_sand) {
-                w_norm = 0.60; // Sıcak Sarı (toprak/kum)
+                w_norm = 0.62; // Sıcak Amber / Altın (toprak/kum)
             } else if (mat_id == 29u) {
-                w_norm = 0.78; // Turuncu (kumtaşı)
+                w_norm = 0.78; // Canlı Mercan Turuncu (kumtaşı)
             } else if (mat_id == 4u) {
-                w_norm = 0.98; // Koyu Kırmızı (bazalt)
+                w_norm = 0.99; // Derin Koyu Kırmızı (bazalt)
             } else if (is_rock_mat || mat_id == 8u) {
-                w_norm = 0.88; // Parlak Kırmızı-Turuncu (taş)
+                w_norm = 0.90; // Parlak Sıcak Kırmızı (taş)
             }
-            // 5-duraklı standart termal skala: Mavi -> Camgöbeği -> Yeşil -> Sarı -> Turuncu/Kırmızı
+            // Estetik 5-duraklı Mavi -> Buz Mavisi -> Yumuşak Turkuaz -> Altın Amber -> Sıcak Kırmızı skalası
+            vec3 c0 = vec3(0.11, 0.24, 0.88); // Derin soğuk mavi
+            vec3 c1 = vec3(0.09, 0.62, 0.92); // Gökmavi / buz mavisi
+            vec3 c2 = vec3(0.20, 0.78, 0.58); // Yumuşak deniz yeşili
+            vec3 c3 = vec3(0.96, 0.74, 0.16); // Sıcak altın amber
+            vec3 c4 = vec3(0.92, 0.14, 0.14); // Sıcak kırmızı
             vec3 hm_col;
             if (w_norm < 0.25) {
-                hm_col = mix(vec3(0.08, 0.22, 0.96), vec3(0.08, 0.82, 0.90), w_norm / 0.25);
+                hm_col = mix(c0, c1, w_norm / 0.25);
             } else if (w_norm < 0.50) {
-                hm_col = mix(vec3(0.08, 0.82, 0.90), vec3(0.22, 0.88, 0.24), (w_norm - 0.25) / 0.25);
+                hm_col = mix(c1, c2, (w_norm - 0.25) / 0.25);
             } else if (w_norm < 0.75) {
-                hm_col = mix(vec3(0.22, 0.88, 0.24), vec3(0.98, 0.84, 0.12), (w_norm - 0.50) / 0.25);
+                hm_col = mix(c2, c3, (w_norm - 0.50) / 0.25);
             } else {
-                hm_col = mix(vec3(0.98, 0.84, 0.12), vec3(0.96, 0.12, 0.10), (w_norm - 0.75) / 0.25);
+                hm_col = mix(c3, c4, (w_norm - 0.75) / 0.25);
             }
-            col = mix(col, hm_col * (0.40 + 0.60 * v_ao), hm_fade * (is_dynamic_body ? 0.86 : 0.78));
+            col = mix(col, hm_col * (0.42 + 0.58 * v_ao), hm_fade * (is_dynamic_body ? 0.86 : 0.76));
+
+            // Dinamik fiziksel bloklarda (özellikle elde tutulan blokta) gerçek 3B Ağırlık Merkezi (CoM) eksenleri & hedef halkası!
+            if (is_dynamic_body) {
+                vec3 ac = abs(v_com_rel);
+                // CoM düzlem çizgileri: hangi tarafta kütle toplandığını anında gösterir
+                float plane_x = 1.0 - smoothstep(0.012, 0.028, ac.x);
+                float plane_y = 1.0 - smoothstep(0.012, 0.028, ac.y);
+                float plane_z = 1.0 - smoothstep(0.012, 0.028, ac.z);
+                float axis_line = max(max(plane_x, plane_y), plane_z);
+                // CoM eksenlerinin yüzeyi deldiği noktalarda parlak beyaz-altın hedef noktası
+                float pin_xy = length(v_com_rel.xy);
+                float pin_xz = length(v_com_rel.xz);
+                float pin_yz = length(v_com_rel.yz);
+                float min_pin = min(min(pin_xy, pin_xz), pin_yz);
+                float com_dot = 1.0 - smoothstep(0.032, 0.068, min_pin);
+                float com_ring = (1.0 - smoothstep(0.075, 0.105, min_pin)) * smoothstep(0.052, 0.072, min_pin);
+                float com_strength = is_held_body ? 1.0 : 0.55;
+                col = mix(col, vec3(1.0, 0.96, 0.82), clamp(axis_line * 0.42 + (com_dot + com_ring) * 0.92, 0.0, 0.95) * com_strength);
+            }
         }
     }
 

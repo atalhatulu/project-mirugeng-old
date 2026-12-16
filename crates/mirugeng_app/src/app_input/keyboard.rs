@@ -116,6 +116,11 @@ impl MirugengApp {
                                     if self.show_weight_heatmap { "ACIK" } else { "KAPALI" }
                                 );
                             }
+                            KeyCode::KeyX => {
+                                if self.debris.has_held_body() {
+                                    self.debris.reset_held_rotation();
+                                }
+                            }
                             KeyCode::KeyV => self.debug_lod_colors = !self.debug_lod_colors,
                             KeyCode::KeyC => {
                                 self.random_face_colors = !self.random_face_colors

@@ -31,7 +31,35 @@ impl MirugengApp {
                 |x, z| sample_landscape_height_m(x, z, seed),
             );
             let eye_now = self.player.eye_position();
-            let (fwd_now, _, _) = self.player.basis();
+            let (fwd_now, right_now, up_now) = self.player.basis();
+            // Elde tutulan bloğu klavyeyle pürüzsüz 3B döndürme (Ok tuşları: ileri/geri/sağ/sol/çapraz, Q: roll)
+            if self.debris.has_held_body() {
+                let mut yaw_in = 0.0f32;
+                let mut pitch_in = 0.0f32;
+                let mut roll_in = 0.0f32;
+                if self.pressed_keys.contains(&KeyCode::ArrowRight) {
+                    yaw_in += 1.0;
+                }
+                if self.pressed_keys.contains(&KeyCode::ArrowLeft) {
+                    yaw_in -= 1.0;
+                }
+                if self.pressed_keys.contains(&KeyCode::ArrowUp) {
+                    pitch_in -= 1.0;
+                }
+                if self.pressed_keys.contains(&KeyCode::ArrowDown) {
+                    pitch_in += 1.0;
+                }
+                if self.pressed_keys.contains(&KeyCode::KeyQ) {
+                    roll_in += 1.0;
+                }
+                if yaw_in != 0.0 || pitch_in != 0.0 || roll_in != 0.0 {
+                    let rate = 2.2 * dt;
+                    let dq = glam::Quat::from_axis_angle(up_now, yaw_in * rate)
+                        * glam::Quat::from_axis_angle(right_now, pitch_in * rate)
+                        * glam::Quat::from_axis_angle(fwd_now, roll_in * rate);
+                    self.debris.rotate_held_body(dq);
+                }
+            }
             let (moved_bodies, cluster_impacts, scrape_events) = self.debris.update_falling_bodies(
                 dt,
                 eye_now,

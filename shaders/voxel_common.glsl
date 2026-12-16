@@ -10,6 +10,7 @@ layout(location = 6) flat in uint v_fade_raw;
 layout(location = 7) flat in float v_flash;
 layout(location = 8) in vec3 v_tex_pos;
 layout(location = 9) flat in uint v_chunk_hash;
+layout(location = 10) in vec3 v_com_rel;
 
 layout(std140, set = 0, binding = 0) uniform SceneUBO {
     mat4 view_proj;

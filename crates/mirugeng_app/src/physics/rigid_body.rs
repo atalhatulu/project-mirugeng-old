@@ -562,6 +562,22 @@ impl DebrisSystem {
         }
     }
 
+    /// Elde tutulan bloğu dünya/kamera eksenine göre 3B döndürür (`E` + fare veya ok tuşları / `Q`).
+    pub fn rotate_held_body(&mut self, delta_rot: Quat) {
+        if let Some(b) = self.falling_bodies.iter_mut().find(|b| b.held) {
+            b.rot = (delta_rot * b.rot).normalize();
+            b.ang_vel = Vec3::ZERO;
+        }
+    }
+
+    /// Elde tutulan bloğun dönüşünü sıfırlayıp dik konuma getirir (`X`).
+    pub fn reset_held_rotation(&mut self) {
+        if let Some(b) = self.falling_bodies.iter_mut().find(|b| b.held) {
+            b.rot = Quat::IDENTITY;
+            b.ang_vel = Vec3::ZERO;
+        }
+    }
+
     /// Oyuncu fiziği için: verilen dünya noktası elde tutulmayan herhangi bir katı bloğun içinde mi?
     pub fn is_point_in_resting_body(&self, x: f64, y: f64, z: f64) -> bool {
         self.falling_bodies.iter().any(|b| {
@@ -1079,9 +1095,8 @@ impl DebrisSystem {
                     let horiz_vel = Vec3::new(b.vel.x, 0.0, b.vel.z);
                     let horiz_speed = horiz_vel.length();
 
-                    // Elde taşırken yumuşakça dik duruşa hizalanır (deli gibi dönmez, rahat taşınır)
-                    b.rot = b.rot.slerp(Quat::IDENTITY, (step_dt * 6.0).min(1.0));
-                    b.ang_vel *= (-step_dt * 10.0).exp();
+                    // Elde taşırken kullanıcının döndürdüğü açıyı koru; sadece eski açısal hızı sönümle
+                    b.ang_vel *= (-step_dt * 12.0).exp();
 
                     let mut ground_erode_vox = 0i32;
                     let mut side_dir_xz: Option<Vec3> = None;

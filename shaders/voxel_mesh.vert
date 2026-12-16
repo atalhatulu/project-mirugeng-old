@@ -46,6 +46,7 @@ layout(location = 6) flat out uint v_fade_raw;
 layout(location = 7) flat out float v_flash;
 layout(location = 8) out vec3 v_tex_pos;
 layout(location = 9) flat out uint v_chunk_hash;
+layout(location = 10) out vec3 v_com_rel;
 
 const vec3 NORMALS[6] = vec3[6](
     vec3( 1.0,  0.0,  0.0),
@@ -71,6 +72,7 @@ void main() {
     uint face_n_id = 2u;
 
     if (is_smooth) {
+        v_com_rel = vec3(0.0);
         float lx = float(in_packed0 & 0x3Fu);
         float lz = float((in_packed0 >> 6u) & 0x3Fu);
         float y_step = clamp(origin_scale.w * 0.0625, 0.03125, 1.0);
@@ -106,10 +108,12 @@ void main() {
         rel_pos = origin_scale.xyz + vec3(lx, ly, lz) * origin_scale.w;
         normal = NORMALS[face_n_id];
         ao = 0.48 + float(ao_i) * 0.173;
+        v_com_rel = vec3(0.0);
         if ((meta.flags.z & 1u) != 0u) {
             vec3 local_v = vec3(lx, ly, lz) * origin_scale.w;
             vec3 pv = meta.pivot_local.xyz;
-            rel_pos = origin_scale.xyz + pv + quat_rotate(meta.rot_quat, local_v - pv);
+            v_com_rel = local_v - pv;
+            rel_pos = origin_scale.xyz + pv + quat_rotate(meta.rot_quat, v_com_rel);
             normal = normalize(quat_rotate(meta.rot_quat, normal));
         }
     }
