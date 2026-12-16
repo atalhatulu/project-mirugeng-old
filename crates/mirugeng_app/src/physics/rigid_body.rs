@@ -1143,14 +1143,25 @@ impl DebrisSystem {
                             } else {
                                 2u64
                             };
-                            let wear_layers: u16 = if ratio <= 0.45 { 2 } else { 1 };
+                            let wear_layers: f32 = if ratio <= 0.45 { 2.0 } else { 1.2 };
                             let mut worn_now = 0usize;
                             if b.voxels.len() > 8 {
-                                let min_ly = b.voxels.iter().map(|v| v.0[1]).min().unwrap_or(0);
+                                // Dünya-uzayında ŞU AN gerçekten yere temas eden en alt yüzeyi bul (`b.rot` dönüşüne göre!)
+                                let local_down = (b.rot.inverse() * Vec3::NEG_Y).normalize_or_zero();
+                                let mut max_proj = f32::MIN;
+                                for &([lx, ly, lz], _) in &b.voxels {
+                                    let pr = Vec3::new(lx as f32, ly as f32, lz as f32).dot(local_down);
+                                    if pr > max_proj {
+                                        max_proj = pr;
+                                    }
+                                }
                                 let orig = b.origin;
+                                let rot = b.rot;
+                                let com = b.com_local;
                                 let salt = (orig.x * 13.0 + orig.z * 29.0) as i64 as u64;
                                 b.voxels.retain(|&([lx, ly, lz], mat)| {
-                                    if ly >= min_ly + wear_layers {
+                                    let pr = Vec3::new(lx as f32, ly as f32, lz as f32).dot(local_down);
+                                    if pr < max_proj - wear_layers {
                                         return true;
                                     }
                                     let h = ((lx as u64).wrapping_mul(73856093)
@@ -1161,14 +1172,13 @@ impl DebrisSystem {
                                     if h < self_wear_pct {
                                         worn_now += 1;
                                         if scrape_debris.len() < 16 {
-                                            scrape_debris.push((
-                                                [
-                                                    orig.x + (lx as f32 + 0.5) * MICRO_VOXEL_M,
-                                                    orig.y + (ly as f32 + 0.5) * MICRO_VOXEL_M,
-                                                    orig.z + (lz as f32 + 0.5) * MICRO_VOXEL_M,
-                                                ],
-                                                mat,
-                                            ));
+                                            let lp = Vec3::new(
+                                                (lx as f32 + 0.5) * MICRO_VOXEL_M,
+                                                (ly as f32 + 0.5) * MICRO_VOXEL_M,
+                                                (lz as f32 + 0.5) * MICRO_VOXEL_M,
+                                            );
+                                            let wp = orig + com + rot * (lp - com);
+                                            scrape_debris.push((wp.to_array(), mat));
                                         }
                                         false
                                     } else {
@@ -1180,8 +1190,12 @@ impl DebrisSystem {
                                     b.pending_wear += worn_now;
                                 }
                             }
-                            scrape_center =
-                                b.origin + Vec3::new(b.size_m.x * 0.5, 0.05, b.size_m.z * 0.5);
+                            let (wmin, wmax) = b.world_aabb();
+                            scrape_center = Vec3::new(
+                                (wmin.x + wmax.x) * 0.5,
+                                wmin.y + 0.05,
+                                (wmin.z + wmax.z) * 0.5,
+                            );
                         }
                     }
 
@@ -1228,19 +1242,23 @@ impl DebrisSystem {
                                 };
                                 let mut worn_side = 0usize;
                                 if b.voxels.len() > 8 {
-                                    let max_lx = b.voxels.iter().map(|v| v.0[0]).max().unwrap_or(0);
-                                    let max_lz = b.voxels.iter().map(|v| v.0[2]).max().unwrap_or(0);
+                                    // Dünya-uzayında ŞU AN gerçekten duvara temas eden ön yüzeyi bul (`b.rot` dönüşüne göre!)
+                                    let local_lead = (b.rot.inverse() * dir_xz).normalize_or_zero();
+                                    let mut max_proj = f32::MIN;
+                                    for &([lx, ly, lz], _) in &b.voxels {
+                                        let pr = Vec3::new(lx as f32, ly as f32, lz as f32).dot(local_lead);
+                                        if pr > max_proj {
+                                            max_proj = pr;
+                                        }
+                                    }
                                     let orig = b.origin;
+                                    let rot = b.rot;
+                                    let com = b.com_local;
                                     let salt = (orig.x * 37.0 + orig.y * 17.0 + orig.z * 53.0)
                                         as i64 as u64;
                                     b.voxels.retain(|&([lx, ly, lz], mat)| {
-                                        let on_lead_x = (dir_xz.x > 0.35
-                                            && lx.saturating_add(1) >= max_lx)
-                                            || (dir_xz.x < -0.35 && lx <= 1);
-                                        let on_lead_z = (dir_xz.z > 0.35
-                                            && lz.saturating_add(1) >= max_lz)
-                                            || (dir_xz.z < -0.35 && lz <= 1);
-                                        if !on_lead_x && !on_lead_z {
+                                        let pr = Vec3::new(lx as f32, ly as f32, lz as f32).dot(local_lead);
+                                        if pr < max_proj - 1.5 {
                                             return true;
                                         }
                                         let h = ((lx as u64).wrapping_mul(73856093)
@@ -1251,14 +1269,13 @@ impl DebrisSystem {
                                         if h < self_wear_pct {
                                             worn_side += 1;
                                             if scrape_debris.len() < 24 {
-                                                scrape_debris.push((
-                                                    [
-                                                        orig.x + (lx as f32 + 0.5) * MICRO_VOXEL_M,
-                                                        orig.y + (ly as f32 + 0.5) * MICRO_VOXEL_M,
-                                                        orig.z + (lz as f32 + 0.5) * MICRO_VOXEL_M,
-                                                    ],
-                                                    mat,
-                                                ));
+                                                let lp = Vec3::new(
+                                                    (lx as f32 + 0.5) * MICRO_VOXEL_M,
+                                                    (ly as f32 + 0.5) * MICRO_VOXEL_M,
+                                                    (lz as f32 + 0.5) * MICRO_VOXEL_M,
+                                                );
+                                                let wp = orig + com + rot * (lp - com);
+                                                scrape_debris.push((wp.to_array(), mat));
                                             }
                                             false
                                         } else {
@@ -1270,9 +1287,10 @@ impl DebrisSystem {
                                         b.pending_wear += worn_side;
                                     }
                                 }
-                                scrape_center = b.origin
-                                    + b.size_m * 0.5
-                                    + dir_xz * (b.size_m.x.max(b.size_m.z) * 0.5);
+                                let (wmin, wmax) = b.world_aabb();
+                                let wc = (wmin + wmax) * 0.5;
+                                let wext = (wmax - wmin) * 0.5;
+                                scrape_center = wc + dir_xz * wext.x.max(wext.z);
                             }
                         }
                     }
