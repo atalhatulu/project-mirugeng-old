@@ -80,6 +80,7 @@ void main() {
     bool is_smooth = (v_flags & 8u) != 0u;
     bool is_dynamic_body = (v_flags & (1u << 19u)) != 0u;
     bool is_held_body = (v_flags & (1u << 20u)) != 0u;
+    bool is_hovered_body = (v_flags & (1u << 21u)) != 0u;
 
     // Düz tek renk modu: her malzeme temiz katı rengiyle (v_color) çizilir; desen tekrarı/harelenme yok.
     const vec3 RAW_NORMALS[6] = vec3[6](
@@ -919,21 +920,6 @@ void main() {
     }
 #endif
 
-    // Sağ tıkla tutulan dinamik blok için ince, yumuşak yanıp sönen (pulsing) voksel dış hattı
-    if (!is_water && is_held_body) {
-        vec3 fv_h = fract(v_tex_pos);
-        vec3 ed_h = min(fv_h, 1.0 - fv_h);
-        float min_eh = (abs(raw_n.y) > 0.5)
-            ? min(ed_h.x, ed_h.z)
-            : ((abs(raw_n.x) > 0.5) ? min(ed_h.y, ed_h.z) : min(ed_h.x, ed_h.y));
-        // İnce, göz yormayan 6.25 cm voksel kenar çizgisi + yumuşak sinüs nabzı
-        float thin_edge = 1.0 - smoothstep(0.028, 0.078, min_eh);
-        float rim_fresnel = pow(1.0 - clamp(abs(dot(n, view_dir)), 0.0, 1.0), 2.4);
-        float pulse = 0.52 + 0.48 * sin(time * 4.2);
-        float line_alpha = clamp((thin_edge * 0.34 + rim_fresnel * 0.16) * pulse, 0.0, 0.44);
-        col = mix(col, vec3(0.84, 0.97, 1.0), line_alpha);
-    }
-
     // Kırılacak arazi küpü (w=3.0) veya voksel küresi (w=4.0) için yalnızca DIŞ HAT çerçevesi
     if (!is_water && scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 4.25) {
         float half_sz = max(scene.point_light_meta.y, 0.03125);
@@ -991,6 +977,15 @@ void main() {
         }
         if (main_line > 0.01) {
             col = mix(col, vec3(1.15, 0.96, 0.16), main_line * 0.92);
+        }
+    }
+
+    // Tutulan (2.0) veya bakılan (3.0) fiziksel bloğun yalnızca dış silüetini post_process'te çizmek için alpha işareti
+    if (!is_water) {
+        if (is_held_body) {
+            out_alpha = 2.0;
+        } else if (is_hovered_body) {
+            out_alpha = 3.0;
         }
     }
 

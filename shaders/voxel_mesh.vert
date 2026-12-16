@@ -137,7 +137,7 @@ void main() {
     float b = float((in_color_rgba >> 16u) & 0xFFu) / 255.0;
     v_color = vec3(r, g, b);
     uint mat_id = (in_packed0 >> 23u) & 0xFFu;
-    uint phys_flags = meta.flags.z & 3u;
+    uint phys_flags = meta.flags.z & 7u;
     v_flags = ((in_color_rgba >> 24u) & 0x0Fu)
             | ((mat_id & 0xFFu) << 8u)
             | ((face_n_id & 7u) << 16u)

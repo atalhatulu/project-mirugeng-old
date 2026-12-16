@@ -41,11 +41,19 @@ impl VoxelMeshPipeline {
         }
     }
 
-    /// Şu an sağ tıkla tutulan bloğun alt-chunk anahtarlarını günceller (ince yanıp sönen voksel dış hattı için).
+    /// Şu an sağ tıkla tutulan bloğun alt-chunk anahtarlarını günceller (ince yanıp sönen dış silüet için).
     pub fn set_held_dynamic_chunks(&mut self, keys: &[(u8, i32, i32, i32)]) {
         self.held_chunk_keys.clear();
         for &k in keys {
             self.held_chunk_keys.insert(k);
+        }
+    }
+
+    /// İmleçle bakılan fiziksel bloğun alt-chunk anahtarlarını günceller (ince dış silüet vurgusu için).
+    pub fn set_hovered_dynamic_chunks(&mut self, keys: &[(u8, i32, i32, i32)]) {
+        self.hovered_chunk_keys.clear();
+        for &k in keys {
+            self.hovered_chunk_keys.insert(k);
         }
     }
 

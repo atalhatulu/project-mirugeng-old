@@ -429,15 +429,16 @@ impl MirugengApp {
         }
     }
 
-    /// Yüksek hızda çarpma sonrası 2..4 parçaya bölünen katı alt-kütleyi GPU'ya yükler ve fizikle fırlatır.
+    /// Yüksek hızda çarpma sonrası 2..3 parçaya bölünen katı alt-kütleyi GPU'ya yükler ve fizikle fırlatır.
     pub(crate) fn spawn_shatter_shard(
         &mut self,
         origin: Vec3,
         size_m: Vec3,
         voxels: Vec<([u16; 3], u8)>,
         init_vel: Vec3,
+        fracture_gen: u8,
     ) {
-        if voxels.len() < 8 {
+        if voxels.len() < 24 {
             return;
         }
         let sub_meshes =
@@ -460,6 +461,7 @@ impl MirugengApp {
             false,
             3.0,
             init_vel,
+            fracture_gen,
         );
         if let Some(state) = self.render.as_mut() {
             if !overflow_evict.is_empty() {
@@ -499,6 +501,47 @@ impl MirugengApp {
                 if let Err(e) = state.pipeline.update_dynamic_chunks(&state.ctx, &uploads) {
                     eprintln!("[Mirugeng] Parcalanan blok parcasi yukleme hatasi: {e}");
                 }
+            }
+        }
+    }
+
+    /// Taneli moloz yığılması (`deposit_granular_pile_f64`) sonrası kirlenen dünya chunk'larını GPU'ya yükler.
+    pub(crate) fn upload_dirty_world_chunks(
+        &mut self,
+        dirty: Vec<((u8, i32, i32, i32), [f32; 3], mirugeng_voxel::GreedyChunkMesh)>,
+    ) {
+        if dirty.is_empty() {
+            return;
+        }
+        if let Some(state) = self.render.as_mut() {
+            let mut uploads = Vec::with_capacity(dirty.len());
+            for (key, origin, mesh) in &dirty {
+                uploads.push(DynamicChunkUpload {
+                    key: *key,
+                    origin: *origin,
+                    voxel_m: mirugeng_voxel::MICRO_VOXEL_M,
+                    aabb_min: [
+                        origin[0] + mesh.local_aabb_min[0],
+                        origin[1] + mesh.local_aabb_min[1],
+                        origin[2] + mesh.local_aabb_min[2],
+                    ],
+                    aabb_max: [
+                        origin[0] + mesh.local_aabb_max[0],
+                        origin[1] + mesh.local_aabb_max[1],
+                        origin[2] + mesh.local_aabb_max[2],
+                    ],
+                    vertex_bytes: bytemuck::cast_slice(&mesh.vertices),
+                    index_bytes: bytemuck::cast_slice(&mesh.indices),
+                    index_count: mesh.indices.len() as u32,
+                    dir_index_counts: mesh.dir_index_counts,
+                    water_vertex_bytes: bytemuck::cast_slice(&mesh.water_vertices),
+                    water_index_bytes: bytemuck::cast_slice(&mesh.water_indices),
+                    water_index_count: mesh.water_indices.len() as u32,
+                    voxel_count: (mesh.naive_quad_count / 6).max(1),
+                });
+            }
+            if let Err(e) = state.pipeline.update_dynamic_chunks(&state.ctx, &uploads) {
+                eprintln!("[Mirugeng] Moloz yigilmasi chunk yukleme hatasi: {e}");
             }
         }
     }

@@ -500,12 +500,42 @@ void main() {
     vec2 dv = v_uv - vec2(0.5);
     float vig = 1.0 - dot(dv, dv) * pc.texel_fxaa.w;
 
+    // Tutulan (alpha~2.0) veya bakılan (alpha~3.0) fiziksel bloğun yalnızca DIŞ SİLÜET konturu (iç ızgaralar yok!)
+    float a_center = texture(src_tex, base_uv).a;
+    float sil_alpha = 0.0;
+    vec3 sil_col = vec3(0.84, 0.97, 1.0);
+    if (a_center < 1.5) {
+        float a1 = texture(src_tex, base_uv + vec2( ts.x * 1.5,  0.0)).a;
+        float a2 = texture(src_tex, base_uv + vec2(-ts.x * 1.5,  0.0)).a;
+        float a3 = texture(src_tex, base_uv + vec2( 0.0,  ts.y * 1.5)).a;
+        float a4 = texture(src_tex, base_uv + vec2( 0.0, -ts.y * 1.5)).a;
+        float a5 = texture(src_tex, base_uv + vec2( ts.x * 1.2,  ts.y * 1.2)).a;
+        float a6 = texture(src_tex, base_uv + vec2(-ts.x * 1.2,  ts.y * 1.2)).a;
+        float a7 = texture(src_tex, base_uv + vec2( ts.x * 1.2, -ts.y * 1.2)).a;
+        float a8 = texture(src_tex, base_uv + vec2(-ts.x * 1.2, -ts.y * 1.2)).a;
+        float max_a = max(max(max(a1, a2), max(a3, a4)), max(max(a5, a6), max(a7, a8)));
+        if (max_a > 1.5) {
+            if (max_a < 2.5) {
+                // Tutulan blok: ince, yumuşak yanıp sönen camgöbeği-beyaz dış silüet
+                float pulse = 0.45 + 0.55 * (0.5 + 0.5 * sin(pc.underwater.z * 4.2));
+                sil_col = vec3(0.84, 0.97, 1.0);
+                sil_alpha = 0.68 * pulse;
+            } else {
+                // İmleçle bakılan blok: zarif, ince sıcak-beyaz dış silüet
+                float pulse = 0.72 + 0.28 * (0.5 + 0.5 * sin(pc.underwater.z * 2.4));
+                sil_col = vec3(0.96, 0.95, 0.84);
+                sil_alpha = 0.52 * pulse;
+            }
+        }
+    }
+
     if (pc.texel_fxaa.z < 0.5) {
         vec3 rgb0 = (uw_sub > 0.001)
             ? sample_ldr_uw(base_uv, bloom_val, exposure, uw_tint, uw_add, uw_sub)
             : sample_ldr(base_uv, bloom_and_rays, exposure);
         vec3 c_out = rgb0 * vig;
         if (uw_vig_mix > 0.001) c_out = mix(c_out, uw_vig_col, uw_vig_mix);
+        if (sil_alpha > 0.001) c_out = mix(c_out, sil_col, sil_alpha);
         out_color = vec4(c_out, 1.0);
         return;
     }
@@ -544,6 +574,7 @@ void main() {
             : rgbM;
         vec3 c_out = c_base * vig;
         if (uw_vig_mix > 0.001) c_out = mix(c_out, uw_vig_col, uw_vig_mix);
+        if (sil_alpha > 0.001) c_out = mix(c_out, sil_col, sil_alpha);
         out_color = vec4(c_out, 1.0);
         return;
     }
@@ -657,5 +688,6 @@ void main() {
         : sample_ldr(finalUv, bloom_and_rays, exposure);
     vec3 c_final = aa_col * vig;
     if (uw_vig_mix > 0.001) c_final = mix(c_final, uw_vig_col, uw_vig_mix);
+    if (sil_alpha > 0.001) c_final = mix(c_final, sil_col, sil_alpha);
     out_color = vec4(c_final, 1.0);
 }

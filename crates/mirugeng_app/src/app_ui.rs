@@ -415,8 +415,19 @@ impl MirugengApp {
             yaw_deg: self.player.yaw.to_degrees(),
             pitch_deg: self.player.pitch.to_degrees(),
             ground_y,
-            held_voxels: self.debris.held_voxel_count(),
-            held_mass_kg: self.debris.held_mass_kg(),
+            held_voxels: self
+                .debris
+                .held_voxel_count()
+                .or_else(|| self.inspected_body_info.map(|(v, _, _)| v)),
+            held_mass_kg: self
+                .debris
+                .held_mass_kg()
+                .or_else(|| self.inspected_body_info.map(|(_, kg, _)| kg)),
+            held_mat_label: self
+                .debris
+                .held_dominant_material()
+                .or_else(|| self.inspected_body_info.map(|(_, _, m)| m))
+                .map(mirugeng_voxel::material::tr_label),
         };
         draw_debug_hud(&mut self.hud_canvas, &view);
         if let Some(state) = self.render.as_mut() {
@@ -463,8 +474,19 @@ impl MirugengApp {
             yaw_deg: self.player.yaw.to_degrees(),
             pitch_deg: self.player.pitch.to_degrees(),
             ground_y,
-            held_voxels: self.debris.held_voxel_count(),
-            held_mass_kg: self.debris.held_mass_kg(),
+            held_voxels: self
+                .debris
+                .held_voxel_count()
+                .or_else(|| self.inspected_body_info.map(|(v, _, _)| v)),
+            held_mass_kg: self
+                .debris
+                .held_mass_kg()
+                .or_else(|| self.inspected_body_info.map(|(_, kg, _)| kg)),
+            held_mat_label: self
+                .debris
+                .held_dominant_material()
+                .or_else(|| self.inspected_body_info.map(|(_, _, m)| m))
+                .map(mirugeng_voxel::material::tr_label),
         };
         crate::ui_menu::draw_profiler_overlay(&mut self.hud_canvas, &view);
         if let Some(state) = self.render.as_mut() {

@@ -137,6 +137,7 @@ pub(crate) struct MirugengApp {
     pub(crate) carve_sphere_mode: bool,
     pub(crate) windowed_mode: bool,
     pub(crate) window_res_idx: usize,
+    pub(crate) inspected_body_info: Option<(usize, f32, u8)>,
 }
 
 pub(crate) const CARVE_BOX_SIZES_M: [f32; 10] = [0.0625, 0.125, 0.25, 0.50, 1.00, 1.50, 2.00, 3.00, 4.00, 5.00];
@@ -321,6 +322,7 @@ impl MirugengApp {
             carve_sphere_mode: true, // Varsayılan: Voksel Küre (B ile Küp/Küre geçişi)
             windowed_mode,
             window_res_idx,
+            inspected_body_info: None,
         }
     }
 

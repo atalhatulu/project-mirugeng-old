@@ -88,6 +88,7 @@ pub struct HudViewState<'a> {
     pub ground_y: f32,
     pub held_voxels: Option<usize>,
     pub held_mass_kg: Option<f32>,
+    pub held_mat_label: Option<&'a str>,
 }
 
 pub fn menu_hit_test(px: f32, py: f32, ext_w: u32, ext_h: u32) -> Option<usize> {
@@ -482,12 +483,13 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     canvas.draw_hud_bar_right(114, &r_ms, HUD_CYAN);
     canvas.draw_hud_bar_right(132, &r_sys, HUD_MUTED);
 
-    // Elde tutulan Gravity Gun bloğunun canlı voksel ve kütle sayacı (tam crosshair sağ kenarı, F3 HUD teması!)
+    // Elde tutulan veya imleçle bakılan fiziksel bloğun canlı voksel/kütle/malzeme bilgisi (tam crosshair sağ kenarı)
     if let Some(vox_cnt) = h.held_voxels {
+        let mat_tag = h.held_mat_label.unwrap_or("BLOK");
         let label = match h.held_mass_kg {
-            Some(kg) if kg >= 10.0 => format!("{vox_cnt} VOX | {:.0} KG", kg),
-            Some(kg) if kg >= 0.05 => format!("{vox_cnt} VOX | {:.1} KG", kg),
-            _ => format!("{vox_cnt} VOX"),
+            Some(kg) if kg >= 10.0 => format!("{vox_cnt} VOX | {:.0} KG | {mat_tag}", kg),
+            Some(kg) if kg >= 0.05 => format!("{vox_cnt} VOX | {:.1} KG | {mat_tag}", kg),
+            _ => format!("{vox_cnt} VOX | {mat_tag}"),
         };
         canvas.draw_crosshair_bar(&label, HUD_WHITE);
     }

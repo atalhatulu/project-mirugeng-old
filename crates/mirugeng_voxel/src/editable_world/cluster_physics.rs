@@ -614,7 +614,7 @@ impl EditableMicroWorld {
         max_depth_vox: i32,
         can_erode_stone: bool,
     ) -> CarveResult {
-        let depth = max_depth_vox.clamp(1, 5);
+        let depth = max_depth_vox.clamp(1, 8);
         let inv_vox = 1.0 / MICRO_VOXEL_M;
         let x0 = (origin.x * inv_vox).floor() as i32;
         let x1 = ((origin.x + size_m.x) * inv_vox).floor() as i32;
@@ -773,7 +773,7 @@ impl EditableMicroWorld {
         let tx = -nz;
         let tz = nx;
 
-        let depth = max_depth_vox.clamp(1, 5);
+        let depth = max_depth_vox.clamp(1, 8);
         let vox_d = MICRO_VOXEL_M as f64;
         let inv_vox_d = 1.0 / vox_d;
 
@@ -1030,5 +1030,142 @@ impl EditableMicroWorld {
             }
         }
         (dirty_chunks, chipped)
+    }
+
+    /// Taneli malzemeler (toprak, kum, kar, çakıl) yüksek hızda çarptığında düz dilimlere bölünmek yerine
+    /// çarpma noktasından momentum yönüne doğru akışkan kum/moloz fiziğiyle (eğimden aşağı kayarak)
+    /// zemine doğal bir tümsek olarak yığılır.
+    pub fn deposit_granular_pile_f64(
+        &mut self,
+        impact_center: Vec3,
+        vel_xz: Vec3,
+        voxels: &[([u16; 3], u8)],
+    ) -> Vec<((u8, i32, i32, i32), [f32; 3], GreedyChunkMesh)> {
+        if voxels.is_empty() {
+            return Vec::new();
+        }
+        let inv_vox = 1.0 / MICRO_VOXEL_M;
+        let base_vx = (impact_center.x * inv_vox).floor() as i32;
+        let base_vy = (impact_center.y * inv_vox).floor() as i32;
+        let base_vz = (impact_center.z * inv_vox).floor() as i32;
+
+        let spd_xz = (vel_xz.x * vel_xz.x + vel_xz.z * vel_xz.z).sqrt();
+        let (dx_dir, dz_dir) = if spd_xz > 0.4 {
+            (vel_xz.x / spd_xz, vel_xz.z / spd_xz)
+        } else {
+            (0.0, 0.0)
+        };
+        let momentum_reach = (spd_xz * 0.45).clamp(0.0, 9.0);
+        let spread_r = ((voxels.len() as f32).cbrt() * 0.85).clamp(3.0, 14.0);
+
+        // Çok büyük bloklarda akıcı kare süresi için en fazla 1800 tane yığ (geri kalanı havada parçacık olur)
+        let max_grains = 1800usize;
+        let stride = (voxels.len() / max_grains).max(1);
+        let mut dirty_keys: HashSet<(i32, i32, i32)> = HashSet::new();
+
+        for (idx, &([lx, ly, lz], mat)) in voxels.iter().step_by(stride).take(max_grains).enumerate()
+        {
+            let h = ((idx as u64).wrapping_mul(2654435761)
+                ^ (lx as u64).wrapping_mul(73856093)
+                ^ (ly as u64).wrapping_mul(19349663)
+                ^ (lz as u64).wrapping_mul(83492791))
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let a = ((h & 0xFFFF) as f32 / 65535.0) * std::f32::consts::TAU;
+            let r = (((h >> 16) & 0xFFFF) as f32 / 65535.0).sqrt() * spread_r;
+            let fwd_push = (((h >> 32) & 0xFFFF) as f32 / 65535.0) * momentum_reach;
+
+            let mut gx = base_vx + (a.cos() * r + dx_dir * fwd_push).round() as i32;
+            let mut gz = base_vz + (a.sin() * r + dz_dir * fwd_push).round() as i32;
+
+            // Bu sütunda ilk katı yüzeyin hemen üstünü bul
+            let mut gy = base_vy + 6;
+            let min_y = (base_vy - 14).max(1);
+            while gy > min_y {
+                let below = self.get_voxel(gx, gy - 1, gz);
+                if below != material::AIR && below != material::WATER {
+                    break;
+                }
+                gy -= 1;
+            }
+            if gy <= min_y {
+                continue;
+            }
+            let mut up_guard = 0;
+            while up_guard < 10 {
+                let cur = self.get_voxel(gx, gy, gz);
+                if cur == material::AIR || cur == material::WATER {
+                    break;
+                }
+                gy += 1;
+                up_guard += 1;
+            }
+            if up_guard >= 10 {
+                continue;
+            }
+
+            // Falling-sand hücresel eğim akışı: komşu sütun en az 2 voksel alçaksa aşağı kay (doğal şev açısı!)
+            for _ in 0..6 {
+                let mut best_step: Option<(i32, i32, i32)> = None;
+                let mut best_y = gy - 1;
+                for (ox, oz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let nx = gx + ox;
+                    let nz = gz + oz;
+                    let mut ny = gy;
+                    while ny > min_y {
+                        let m = self.get_voxel(nx, ny - 1, nz);
+                        if m != material::AIR && m != material::WATER {
+                            break;
+                        }
+                        ny -= 1;
+                    }
+                    if ny < best_y
+                        && matches!(self.get_voxel(nx, ny, nz), material::AIR | material::WATER)
+                    {
+                        best_y = ny;
+                        best_step = Some((nx, ny, nz));
+                    }
+                }
+                if let Some((nx, ny, nz)) = best_step {
+                    gx = nx;
+                    gy = ny;
+                    gz = nz;
+                } else {
+                    break;
+                }
+            }
+
+            let (ckey, _) = Self::voxel_to_chunk_local(gx, gy, gz);
+            let seed = self.seed;
+            self.chunks.entry(ckey).or_insert_with(|| {
+                crate::greedy_mesher::generate_landscape_chunk_ex(
+                    ckey.0,
+                    ckey.1,
+                    ckey.2,
+                    MICRO_VOXEL_M,
+                    seed,
+                    false,
+                    true,
+                    false,
+                )
+            });
+            self.set_voxel_and_padding(gx, gy, gz, mat, false, &mut dirty_keys);
+        }
+
+        let chunk_m = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
+        let mut dirty_chunks = Vec::with_capacity(dirty_keys.len());
+        for (cx, cy, cz) in dirty_keys {
+            self.repair_seal_bottom_halo((cx, cy, cz));
+            self.edited_chunks.insert((cx, cy, cz));
+            if let Some(ch) = self.chunks.get(&(cx, cy, cz)) {
+                let c_origin = [
+                    cx as f32 * chunk_m,
+                    cy as f32 * chunk_m,
+                    cz as f32 * chunk_m,
+                ];
+                let c_mesh = greedy_mesh_chunk(ch, c_origin[1], MICRO_VOXEL_M);
+                dirty_chunks.push(((0u8, cx, cy, cz), c_origin, c_mesh));
+            }
+        }
+        dirty_chunks
     }
 }

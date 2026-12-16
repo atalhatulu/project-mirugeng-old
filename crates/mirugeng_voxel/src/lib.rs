@@ -183,6 +183,44 @@ pub mod material {
         }
     }
 
+    /// Taneli / yumuşak malzeme mi? (Yüksek hızda çarpınca düz dilimler yerine akışkan kum/moloz yığını gibi dağılır.)
+    pub const fn is_granular(mat: u8) -> bool {
+        matches!(
+            mat,
+            DIRT | GRASS
+                | LIGHT_GRASS
+                | MOSS_TURF
+                | SAVANNA_GRASS
+                | TAIGA_GRASS
+                | TUNDRA_GROUND
+                | JUNGLE_GRASS
+                | SAND
+                | VOLCANIC_SAND
+                | WET_GRAVEL
+                | SNOW
+        )
+    }
+
+    /// HUD için kısa Türkçe malzeme etiketi (ASCII büyük harf).
+    pub const fn tr_label(mat: u8) -> &'static str {
+        match mat {
+            GRASS | LIGHT_GRASS | MOSS_TURF | SAVANNA_GRASS | TAIGA_GRASS | JUNGLE_GRASS => "CIMEN",
+            DIRT | TUNDRA_GROUND => "TOPRAK",
+            STONE | MOSS_STONE => "TAS",
+            BASALT => "BAZALT",
+            RED_SANDSTONE => "KUMTASI",
+            SAND | VOLCANIC_SAND => "KUM",
+            WET_GRAVEL => "CAKIL",
+            SNOW => "KAR",
+            ICE_CORE | PACKED_ICE => "BUZ",
+            WOOD | BIRCH_WOOD => "ODUN",
+            LEAVES | BIRCH_LEAVES | AUTUMN_LEAVES | CHERRY_LEAVES => "YAPRAK",
+            CRYSTAL => "KRISTAL",
+            WATER => "SU",
+            _ => "BLOK",
+        }
+    }
+
     pub const fn name(mat: u8) -> &'static str {
         match mat {
             AIR => "AIR",

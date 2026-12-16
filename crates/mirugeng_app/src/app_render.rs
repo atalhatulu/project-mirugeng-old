@@ -128,9 +128,14 @@ impl MirugengApp {
                         self.apply_carve_result(eroded, im.impact_center.as_vec3());
                     }
                 }
-                if !im.shatter_shards.is_empty() {
-                    for (s_orig, s_size, s_vox, s_vel) in im.shatter_shards {
-                        self.spawn_shatter_shard(s_orig, s_size, s_vox, s_vel);
+                if let Some((pile_c, pile_vel_xz, pile_vox)) = im.granular_pile {
+                    let dirty = self
+                        .world
+                        .deposit_granular_pile_f64(pile_c, pile_vel_xz, &pile_vox);
+                    self.upload_dirty_world_chunks(dirty);
+                } else if !im.shatter_shards.is_empty() {
+                    for (s_orig, s_size, s_vox, s_vel, fgen) in im.shatter_shards {
+                        self.spawn_shatter_shard(s_orig, s_size, s_vox, s_vel, fgen);
                     }
                 } else if !im.shatter_all && im.remesh_body {
                     let mut settled = im.land_origin;
@@ -299,6 +304,8 @@ impl MirugengApp {
         let cloud_mode = self.cloud_mode;
         let mut brush_sphere = [0.0f32; 4];
         let mut brush_half_m = 0.0f32;
+        let mut hovered_keys: Vec<(u8, i32, i32, i32)> = Vec::new();
+        self.inspected_body_info = None;
         if self.cursor_locked && !self.menu_open && !self.debris.has_held_body() {
             let (cy, sy) = (self.player.yaw.cos() as f64, self.player.yaw.sin() as f64);
             let (cp, sp) = (self.player.pitch.cos() as f64, self.player.pitch.sin() as f64);
@@ -308,6 +315,14 @@ impl MirugengApp {
                 .as_ref()
                 .map(|(p, _, _)| (*p - eye_f64).length())
                 .unwrap_or(19.0);
+            if let Some((ivox, ikg, imat, ikeys, it)) =
+                self.debris.inspect_body_ray(eye_f64, fwd_f64, 18.0)
+            {
+                if it <= world_t + 0.05 {
+                    hovered_keys = ikeys;
+                    self.inspected_body_info = Some((ivox, ikg, imat));
+                }
+            }
             let body_hit = self.debris.raycast_resting_body(eye_f64, fwd_f64, 18.0);
             let chosen = match (body_hit, world_hit) {
                 (Some((_, bp, bn, bt)), _) if bt < world_t => Some((bp, bn, false)),
@@ -337,6 +352,7 @@ impl MirugengApp {
             return;
         };
         state.pipeline.set_held_dynamic_chunks(&held_keys);
+        state.pipeline.set_hovered_dynamic_chunks(&hovered_keys);
         let size = state.window.inner_size();
         if size.width == 0 || size.height == 0 {
             return;

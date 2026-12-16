@@ -538,6 +538,8 @@ impl VoxelMeshPipeline {
                 let is_phys = if dch.key.1 <= -900_000 {
                     if self.held_chunk_keys.contains(&dch.key) {
                         3u32
+                    } else if self.hovered_chunk_keys.contains(&dch.key) {
+                        5u32
                     } else {
                         1u32
                     }
