@@ -349,11 +349,12 @@ impl MirugengApp {
         let mut hovered_keys: Vec<(u8, i32, i32, i32)> = Vec::new();
         self.inspected_body_info = None;
         self.build_preview_extents = None;
+        self.build_snapped = false;
         if self.cursor_locked && !self.menu_open && self.tool_mode == crate::build_mode::ToolMode::Build
         {
             let (fwd_b, _, _) = self.player.basis();
             let hit = self.raycast_break_target().map(|(p, n, _)| (p, n));
-            if let Some((bmin, bmax)) = self.build.active_box_projected(eye_f64, fwd_b, hit) {
+            if let Some((bmin, bmax, snapped)) = self.resolve_build_box(eye_f64, fwd_b, hit) {
                 let center = (bmin + bmax) * 0.5;
                 let half = ((bmax - bmin) * 0.5).as_vec3();
                 let rel = (center - eye_f64).as_vec3();
@@ -362,6 +363,7 @@ impl MirugengApp {
                 brush_sphere = [rel.x, rel.y, rel.z, if use_sphere { 1.25 } else { 1.0 }];
                 brush_half_ext = [half.x, half.y, half.z];
                 self.build_preview_extents = Some(half * 2.0);
+                self.build_snapped = snapped;
             }
         } else if self.cursor_locked && !self.menu_open && !self.debris.has_held_body() {
             let (cy, sy) = (self.player.yaw.cos() as f64, self.player.yaw.sin() as f64);
@@ -516,6 +518,13 @@ impl MirugengApp {
                 && eye.y < 64.35
                 && self.world.is_water_at(Vec3::new(eye.x, 63.5, eye.z)));
         let overhead_cover = !in_or_near_water && self.world.has_overhead_cover(eye, 48.0);
+        let raw_enclosure = if in_or_near_water {
+            0.0
+        } else {
+            self.world.sky_enclosure_factor(eye, 16.0)
+        };
+        let enc_alpha = 1.0 - (-dt * 4.5).exp();
+        self.smoothed_enclosure += (raw_enclosure - self.smoothed_enclosure) * enc_alpha;
         let cam_depth = if in_or_near_water {
             let mut surf_y = mirugeng_voxel::LANDSCAPE_WATER_Y_M;
             if cam_in_water_exact && eye.y > surf_y + 0.5 {
@@ -531,11 +540,10 @@ impl MirugengApp {
             -(surf_y - eye.y).max(0.0) - 1.0
         } else {
             let raw_d = (cam_surf_y - eye.y).max(0.0);
-            if overhead_cover {
-                raw_d.max(10.0)
-            } else {
-                raw_d
-            }
+            // 17 yönlü kubbe kapalılığı: açık ağaç altı (<0.40) kararmaz; 4 duvar + tavan kapalı
+            // oda (~0.90..1.0) tam karanlığa (18.0) iner, pencere açıldıkça yumuşakça nefes alır.
+            let enc_depth = ((self.smoothed_enclosure - 0.38) / 0.56).clamp(0.0, 1.0) * 18.0;
+            raw_d.max(enc_depth)
         };
         if cam_depth > 4.0 {
             let cave_fog_t = ((cam_depth - 4.0) / 16.0).clamp(0.0, 1.0);

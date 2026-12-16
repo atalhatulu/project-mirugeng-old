@@ -382,7 +382,7 @@ impl MirugengApp {
         let p_pos = self.player.feet_position_f32();
         let ground_y = mirugeng_voxel::sample_landscape_height_m(p_pos.x, p_pos.z, self.seed);
         let build_hud_str = (self.tool_mode == crate::build_mode::ToolMode::Build)
-            .then(|| self.build.hud_label(self.build_preview_extents));
+            .then(|| self.build.hud_label(self.build_preview_extents, self.build_snapped));
         let view = HudViewState {
             seed: self.seed,
             fps: self.current_fps,
@@ -444,7 +444,7 @@ impl MirugengApp {
         let p_pos = self.player.feet_position_f32();
         let ground_y = mirugeng_voxel::sample_landscape_height_m(p_pos.x, p_pos.z, self.seed);
         let build_hud_str = (self.tool_mode == crate::build_mode::ToolMode::Build)
-            .then(|| self.build.hud_label(self.build_preview_extents));
+            .then(|| self.build.hud_label(self.build_preview_extents, self.build_snapped));
         let view = HudViewState {
             seed: self.seed,
             fps: self.current_fps,

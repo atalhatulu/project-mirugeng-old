@@ -211,31 +211,6 @@ impl BuildState {
         end
     }
 
-    /// 2-nokta Çek & Doldur aktifse `project_drag_end` ile (boşluğa bakarken bile!) 3B kutuyu hesaplar.
-    pub fn active_box_projected(
-        &self,
-        eye: DVec3,
-        fwd: Vec3,
-        hit: Option<(DVec3, Vec3)>,
-    ) -> Option<(DVec3, DVec3)> {
-        let half = self.size_m().as_dvec3() * 0.5;
-        if let Some(start_center) = self.drag_start {
-            let fallback = hit.map(|(hp, hn)| {
-                let (bmin, bmax) = self.single_box_at(hp, hn);
-                (bmin + bmax) * 0.5
-            });
-            let end_center = self.project_drag_end(start_center, eye, fwd, fallback);
-            let s_min = start_center - half;
-            let s_max = start_center + half;
-            let e_min = end_center - half;
-            let e_max = end_center + half;
-            Some((s_min.min(e_min), s_max.max(e_max)))
-        } else {
-            let (hp, hn) = hit?;
-            Some(self.single_box_at(hp, hn))
-        }
-    }
-
     pub fn push_undo(&mut self, edits: Vec<(i32, i32, i32, u8)>) {
         if edits.is_empty() {
             return;
@@ -246,26 +221,166 @@ impl BuildState {
         self.undo_stack.push(edits);
     }
 
-    pub fn hud_label(&self, active_extents: Option<Vec3>) -> String {
+    pub fn hud_label(&self, active_extents: Option<Vec3>, snapped: bool) -> String {
         let mat_lbl = material::tr_label(self.material());
         let ax = self.axis_mode.label();
+        let snap_tag = if snapped { " [MIK]" } else { "" };
         if let Some(ext) = active_extents {
             if self.drag_start.is_some() {
-                return format!("CEK[{ax}] {mat_lbl} {:.1}X{:.1}X{:.1}M", ext.x, ext.y, ext.z);
+                return format!("CEK[{ax}] {mat_lbl} {:.1}X{:.1}X{:.1}M{snap_tag}", ext.x, ext.y, ext.z);
             }
         }
         let sz = self.size_m();
         if self.sphere_mode {
-            format!("INSA[{ax}] {mat_lbl} KURE {:.2}M", sz.x)
+            format!("INSA[{ax}] {mat_lbl} KURE {:.2}M{snap_tag}", sz.x)
         } else if (sz.x - sz.y).abs() < 0.005 && (sz.y - sz.z).abs() < 0.005 {
-            format!("INSA[{ax}] {mat_lbl} {:.2}M", sz.x)
+            format!("INSA[{ax}] {mat_lbl} {:.2}M{snap_tag}", sz.x)
         } else {
-            format!("INSA[{ax}] {mat_lbl} {:.1}X{:.1}X{:.1}M", sz.x, sz.y, sz.z)
+            format!("INSA[{ax}] {mat_lbl} {:.1}X{:.1}X{:.1}M{snap_tag}", sz.x, sz.y, sz.z)
         }
     }
 }
 
 impl MirugengApp {
+    /// Mevcut duvar/zemin kenarlarını ve iç L-köşelerini tarayarak yeni bloğu köşe/kenarlara
+    /// mıknatıs gibi sıfıra sıfır (flush) hizalar ve `0.0625 m` voksel ızgarasına oturtur.
+    pub(crate) fn snap_single_box(&self, hit_pos: DVec3, hit_normal: Vec3) -> (DVec3, DVec3, bool) {
+        let (mut bmin, mut bmax) = self.build.single_box_at(hit_pos, hit_normal);
+        let vox = mirugeng_voxel::MICRO_VOXEL_M as f64;
+        let n = hit_normal.as_dvec3();
+
+        // Çarpılan yüzeyin normal eksenini ve iki teğet eksenini belirle
+        let (ax_n, t1, t2) = if n.y.abs() >= n.x.abs() && n.y.abs() >= n.z.abs() {
+            (1usize, 0usize, 2usize)
+        } else if n.x.abs() >= n.z.abs() {
+            (0usize, 1usize, 2usize)
+        } else {
+            (2usize, 0usize, 1usize)
+        };
+
+        // Normal ekseninde temas yüzeyini tam voksel sınırına hizala (0 boşluk / 0 gömülme)
+        {
+            let len = bmax[ax_n] - bmin[ax_n];
+            if n[ax_n] >= 0.0 {
+                let face = (bmin[ax_n] / vox).round() * vox;
+                bmin[ax_n] = face;
+                bmax[ax_n] = face + len;
+            } else {
+                let face = (bmax[ax_n] / vox).round() * vox;
+                bmax[ax_n] = face;
+                bmin[ax_n] = face - len;
+            }
+        }
+
+        // Çarpılan duvarın içi (dış kenar araması) ve yeni bloğun boş tarafı (iç köşe araması)
+        let inner_base = hit_pos - n * (vox * 0.65);
+        let outer_base = hit_pos + n * (vox * 0.65);
+        let mut any_snapped = false;
+
+        for axis in [t1, t2] {
+            let len = bmax[axis] - bmin[axis];
+            let snap_r = (len * 0.55).clamp(0.25, 0.85);
+            let max_scan = len * 0.5 + snap_r + vox * 2.0;
+            let steps = ((max_scan / vox).ceil() as i32).clamp(4, 56);
+
+            let mut best_shift: Option<f64> = None;
+            let mut consider = |delta: f64| {
+                if delta.abs() <= snap_r {
+                    if best_shift.map_or(true, |cur| delta.abs() < cur.abs()) {
+                        best_shift = Some(delta);
+                    }
+                }
+            };
+
+            // 1) Dış kenar taraması: çarpılan yüzey boyunca (+) ve (-) yönde dolu -> boş geçişi
+            for sign in [1.0f64, -1.0f64] {
+                let mut prev_solid = self.world.is_solid_at_f64(inner_base);
+                for s in 1..=steps {
+                    let mut p = inner_base;
+                    p[axis] += sign * (s as f64) * vox;
+                    let cur_solid = self.world.is_solid_at_f64(p);
+                    if prev_solid && !cur_solid {
+                        let edge = if sign > 0.0 {
+                            (p[axis] / vox).floor() * vox
+                        } else {
+                            ((p[axis] / vox).floor() + 1.0) * vox
+                        };
+                        if sign > 0.0 {
+                            consider(edge - bmax[axis]);
+                        } else {
+                            consider(edge - bmin[axis]);
+                        }
+                        break;
+                    }
+                    prev_solid = cur_solid;
+                }
+            }
+
+            // 2) İç L-köşe taraması: yeni bloğun tarafında (+) ve (-) yönde boş -> dolu duvar yüzeyi
+            for sign in [1.0f64, -1.0f64] {
+                let mut prev_solid = self.world.is_solid_at_f64(outer_base);
+                for s in 1..=steps {
+                    let mut p = outer_base;
+                    p[axis] += sign * (s as f64) * vox;
+                    let cur_solid = self.world.is_solid_at_f64(p);
+                    if !prev_solid && cur_solid {
+                        let edge = if sign > 0.0 {
+                            (p[axis] / vox).floor() * vox
+                        } else {
+                            ((p[axis] / vox).floor() + 1.0) * vox
+                        };
+                        if sign > 0.0 {
+                            consider(edge - bmax[axis]);
+                        } else {
+                            consider(edge - bmin[axis]);
+                        }
+                        break;
+                    }
+                    prev_solid = cur_solid;
+                }
+            }
+
+            if let Some(shift) = best_shift {
+                bmin[axis] += shift;
+                bmax[axis] += shift;
+                any_snapped = true;
+            } else {
+                let aligned_min = (bmin[axis] / vox).round() * vox;
+                bmin[axis] = aligned_min;
+                bmax[axis] = aligned_min + len;
+            }
+        }
+
+        (bmin, bmax, any_snapped)
+    }
+
+    /// Önizleme, tek blok koyma ve 2-nokta çekme için mıknatıs destekli birleşik 3B kutu hesabı.
+    pub(crate) fn resolve_build_box(
+        &self,
+        eye: DVec3,
+        fwd: Vec3,
+        hit: Option<(DVec3, Vec3)>,
+    ) -> Option<(DVec3, DVec3, bool)> {
+        if let Some(start_center) = self.build.drag_start {
+            let half = self.build.size_m().as_dvec3() * 0.5;
+            let mut snapped = false;
+            let fallback = hit.map(|(hp, hn)| {
+                let (bmin, bmax, sn) = self.snap_single_box(hp, hn);
+                snapped = sn;
+                (bmin + bmax) * 0.5
+            });
+            let end_center = self.build.project_drag_end(start_center, eye, fwd, fallback);
+            let s_min = start_center - half;
+            let s_max = start_center + half;
+            let e_min = end_center - half;
+            let e_max = end_center + half;
+            Some((s_min.min(e_min), s_max.max(e_max), snapped))
+        } else {
+            let (hp, hn) = hit?;
+            Some(self.snap_single_box(hp, hn))
+        }
+    }
+
     /// İnşa modu (`2`) sol-tık veya fırça hareketi: baktığımız yüzeye blok/küre yerleştirir.
     /// Oyuncunun kendi kapsülüyle kesişen bölgeye blok koymaz (duvarın içinde sıkışma 0!).
     pub(crate) fn perform_build_place(&mut self, is_paint_tick: bool) {
@@ -275,7 +390,7 @@ impl MirugengApp {
         let Some((hit_pos, hit_normal, _)) = self.raycast_break_target() else {
             return;
         };
-        let (bmin, bmax) = self.build.single_box_at(hit_pos, hit_normal);
+        let (bmin, bmax, _) = self.snap_single_box(hit_pos, hit_normal);
         let center = (bmin + bmax) * 0.5;
 
         // Oyuncu gövde kapsülü koruması: oyuncu kendi koyduğu bloğun içine gömülmesin!
@@ -334,7 +449,7 @@ impl MirugengApp {
             let Some((hit_pos, hit_normal)) = hit else {
                 return;
             };
-            let (bmin, bmax) = self.build.single_box_at(hit_pos, hit_normal);
+            let (bmin, bmax, _) = self.snap_single_box(hit_pos, hit_normal);
             self.build.drag_start = Some((bmin + bmax) * 0.5);
             self.build.drag_extra_y = 0;
             self.audio.play(crate::audio::SoundId::UiClick);
@@ -342,7 +457,7 @@ impl MirugengApp {
         }
         let eye = self.player.eye_position_f64();
         let (fwd, _, _) = self.player.basis();
-        let Some((bmin, bmax)) = self.build.active_box_projected(eye, fwd, hit) else {
+        let Some((bmin, bmax, _)) = self.resolve_build_box(eye, fwd, hit) else {
             self.build.drag_start = None;
             self.build.drag_extra_y = 0;
             return;

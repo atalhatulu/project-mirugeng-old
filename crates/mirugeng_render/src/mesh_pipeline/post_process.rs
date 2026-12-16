@@ -498,8 +498,9 @@ impl PostProcessResources {
             let mut exp_t = 1.56 * (1.0 - day_t) + 0.88 * day_t + sunset_t * 0.16 + overcast * 0.10 * day_t;
 
             if cam_depth > 0.5 {
-                let cave_s = smoothstep01((cam_depth - 1.5) / 18.0);
-                exp_t = exp_t * (1.0 - cave_s) + 1.85 * cave_s;
+                let cave_s = smoothstep01((cam_depth - 2.0) / 16.0);
+                // Kapalı oda/mağara karanlığını yapay olarak griye açma: yalnızca hafif göz adaptasyonu (1.12x)
+                exp_t = exp_t * (1.0 - cave_s) + 1.12 * cave_s;
             } else if cam_depth < -0.5 {
                 let sub_s = smoothstep01((-cam_depth - 0.5) / 1.2);
                 let deep_s = smoothstep01((-cam_depth - 1.0).max(0.0) / 24.0);

@@ -445,8 +445,9 @@ void main() {
         ao_lin *= mix(1.0, 0.82, bevel_edge * (1.0 - shadow * 0.55));
     }
 
-    float cave_dark = smoothstep(2.0, 16.0, scene.planet_seed_params.w);
-    active_int *= mix(1.0, 0.08, cave_dark);
+    float cave_dark = smoothstep(2.0, 15.0, scene.planet_seed_params.w);
+    // Not: Doğrudan güneş/ay ışığını (active_int) kısma! CSM gölge haritası kapalı duvarların
+    // arkasını zaten gölgeler; pencere/delik açıldığında içeri sızan güneş ışığı tam parlaklıkla vurur.
 
     vec3 lit = vec3(0.0);
     if (!is_water && !is_emissive) {
@@ -472,14 +473,15 @@ void main() {
                 day_t
             );
             float rock_boost = is_rock_mat ? 1.15 : 1.0;
-            float vert_bounce_str = mix(0.26, 0.66, overcast) * mix(0.52, 1.0, sky_vis_amb) * rock_boost;
+            float vert_bounce_str = mix(0.26, 0.66, overcast) * mix(0.52, 1.0, sky_vis_amb) * rock_boost * (1.0 - cave_dark * 0.94);
             ambient += vert_sky_col * steep_cliff * vert_bounce_str;
         }
         // Bulut altındaki ortam ışığını sert soğutmadan yumuşakça kısarak doğal bulut gölgesi ver
         vec3 cloud_shadow_tint = mix(vec3(0.92, 0.95, 1.04), vec3(1.0), cloud_shadow);
         ambient *= mix(0.84, 1.0, cloud_shadow) * mix(vec3(1.0), cloud_shadow_tint, day_t);
-        // Yeraltında (mağara/tünel içi) gökyüzü ortam ışığını karart
-        ambient *= mix(1.0, mix(0.03, 0.14, shadow), cave_dark);
+        // Kapalı mekan / mağara içinde gökyüzü ortam ışığını gerçekçi biçimde karart;
+        // pencereden doğrudan güneş vuran (shadow > 0) yüzeylerde yumuşak sekme aydınlığı korunsun.
+        ambient *= mix(1.0, mix(0.014, 0.24, shadow), cave_dark);
 
         // Gece insan gozunun renk algisi (Purkinje): canli yesil/kirmizi gece serin mavi-griye doner
         float luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));

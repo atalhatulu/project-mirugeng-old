@@ -350,6 +350,53 @@ impl EditableMicroWorld {
         false
     }
 
+    /// 17 yönlü kubbe ışın taraması ile kameranın ne kadar kapalı bir iç mekanda/mağarada olduğunu
+    /// `0.0` (açık hava) .. `1.0` (4 duvar + tavan tamamen kapalı karanlık oda) arasında döndürür.
+    /// Pencere/delik açıldığında o yöndeki ışınlar dışarı çıktığı için değer doğal olarak düşer.
+    pub fn sky_enclosure_factor(&self, eye: Vec3, max_dist_m: f32) -> f32 {
+        // (yön vektörü, ağırlık): 1 tam tepe + 8 üst-eğik (~48°) + 8 yatay-hafif-yukarı (~14°)
+        const RAYS: [([f32; 3], f32); 17] = [
+            ([0.0, 1.0, 0.0], 2.6),
+            // Üst-eğik halka
+            ([0.669, 0.743, 0.0], 1.4),
+            ([-0.669, 0.743, 0.0], 1.4),
+            ([0.0, 0.743, 0.669], 1.4),
+            ([0.0, 0.743, -0.669], 1.4),
+            ([0.473, 0.743, 0.473], 1.4),
+            ([-0.473, 0.743, 0.473], 1.4),
+            ([0.473, 0.743, -0.473], 1.4),
+            ([-0.473, 0.743, -0.473], 1.4),
+            // Yatay-hafif-yukarı halka (duvar ve pencere açıklıklarını algılar)
+            ([0.970, 0.242, 0.0], 0.85),
+            ([-0.970, 0.242, 0.0], 0.85),
+            ([0.0, 0.242, 0.970], 0.85),
+            ([0.0, 0.242, -0.970], 0.85),
+            ([0.686, 0.242, 0.686], 0.85),
+            ([-0.686, 0.242, 0.686], 0.85),
+            ([0.686, 0.242, -0.686], 0.85),
+            ([-0.686, 0.242, -0.686], 0.85),
+        ];
+
+        let mut blocked_w = 0.0f32;
+        let mut total_w = 0.0f32;
+        for &(dir_arr, w) in &RAYS {
+            total_w += w;
+            let dir = Vec3::from_array(dir_arr);
+            let mut d = 0.35f32;
+            while d <= max_dist_m {
+                if self.is_solid_at(eye + dir * d) {
+                    // Yakın duvar/tavan tam karartır; çok uzaktaki tepe hafif etki eder
+                    let prox = (1.0 - ((d - 5.0).max(0.0) / (max_dist_m - 5.0).max(1.0)) * 0.35)
+                        .clamp(0.65, 1.0);
+                    blocked_w += w * prox;
+                    break;
+                }
+                d += if d < 4.0 { 0.30 } else { 0.60 };
+            }
+        }
+        (blocked_w / total_w).clamp(0.0, 1.0)
+    }
+
     /// Akıştan gelen taze bir LOD 0 chunk'ı ekler. Eğer bu chunk için kayıtlı voksel deltası varsa
     /// deltayı anında uygular ve çağıranın yeniden mesh örmesi için `true` döndürür.
     pub fn insert_streamed_lod0(&mut self, key: (i32, i32, i32), chunk: PaddedChunk) -> bool {

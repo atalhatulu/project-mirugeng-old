@@ -143,6 +143,8 @@ pub(crate) struct MirugengApp {
     pub(crate) tool_mode: build_mode::ToolMode,
     pub(crate) build: build_mode::BuildState,
     pub(crate) build_preview_extents: Option<Vec3>,
+    pub(crate) build_snapped: bool,
+    pub(crate) smoothed_enclosure: f32,
 }
 
 pub(crate) const CARVE_BOX_SIZES_M: [f32; 10] = [0.0625, 0.125, 0.25, 0.50, 1.00, 1.50, 2.00, 3.00, 4.00, 5.00];
@@ -332,6 +334,8 @@ impl MirugengApp {
             tool_mode: build_mode::ToolMode::DestroyPhysics,
             build: build_mode::BuildState::default(),
             build_preview_extents: None,
+            build_snapped: false,
+            smoothed_enclosure: 0.0,
         }
     }
 
