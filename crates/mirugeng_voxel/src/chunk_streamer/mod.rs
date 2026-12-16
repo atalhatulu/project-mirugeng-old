@@ -111,7 +111,7 @@ impl InfiniteChunkStreamer {
                     vox_m,
                     seed,
                     detail_flora,
-                    false,
+                    lod == 0, // LOD 0 yeraltı taşı dolu üretilir: kazma/sürtmede mavi chunk boşluğu 0!
                     false, // Eski prosedürel yer altı mağaraları kapalı (kazılan yerler dolu kaya kalır)
                 );
                 let mesh = greedy_mesh_chunk(&padded, origin[1], vox_m);

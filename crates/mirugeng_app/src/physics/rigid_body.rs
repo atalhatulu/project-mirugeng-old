@@ -252,6 +252,45 @@ impl FallingClusterBody {
         }
     }
 
+    /// Küp AABB'nin boş köşeleri yerine bloğun GERÇEK DOLU alt voksellerinin (`rot` dahil!)
+    /// hemen altında katı zemin/blok olup olmadığını kontrol eder (küre bloklar havada asılı kalmaz!).
+    pub(super) fn bottom_supported_at<F: Fn(DVec3) -> bool>(
+        &self,
+        test_origin: Vec3,
+        is_solid_at: &F,
+    ) -> bool {
+        if self.voxels.is_empty() {
+            return bottom_supported(test_origin, self.size_m, is_solid_at);
+        }
+        // Dönüşlü en alt dolu vokselleri hızlı örnekleme (en fazla ~64 nokta -> < 1 µs!)
+        let stride = (self.voxels.len() / 64).max(1);
+        let pivot = test_origin + self.com_local;
+        let mut lowest_y = f32::MAX;
+        let mut pts = Vec::with_capacity(64);
+        for &([lx, ly, lz], _) in self.voxels.iter().step_by(stride) {
+            let lp = Vec3::new(
+                (lx as f32 + 0.5) * MICRO_VOXEL_M,
+                (ly as f32) * MICRO_VOXEL_M,
+                (lz as f32 + 0.5) * MICRO_VOXEL_M,
+            );
+            let wp = pivot + self.rot * (lp - self.com_local);
+            if wp.y < lowest_y {
+                lowest_y = wp.y;
+            }
+            pts.push(wp);
+        }
+        // En alttaki 18 cm'lik gerçek temas şeridindeki dolu voksellerin altına bak
+        let band_top = lowest_y + 0.18;
+        for wp in pts {
+            if wp.y <= band_top {
+                if is_solid_at(DVec3::new(wp.x as f64, (wp.y - 0.045) as f64, wp.z as f64)) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     fn emit_moved_sub_chunks(&self, out: &mut Vec<MovedSubChunk>) {
         let (wmin, wmax) = self.world_aabb();
         let rq = self.rot.to_array();
@@ -1032,7 +1071,7 @@ impl DebrisSystem {
                         touched_terrain = true;
                     }
                     if !touched_terrain {
-                        touched_terrain = bottom_supported(b.origin, b.size_m, &is_solid_ext);
+                        touched_terrain = b.bottom_supported_at(b.origin, &is_solid_ext);
                     }
                     let delta = b.origin - old_origin;
                     b.vel = delta / step_dt;
@@ -1277,7 +1316,7 @@ impl DebrisSystem {
                     };
                     b.vel.y = (b.vel.y + GRAVITY_MPS2 * step_dt).max(-22.0);
                     let mut next = b.origin + b.vel * step_dt;
-                    if b.vel.y < 0.0 && bottom_supported(next, b.size_m, &is_solid_ext) {
+                    if b.vel.y < 0.0 && b.bottom_supported_at(next, &is_solid_ext) {
                         next.y = b.origin.y;
                         b.vel.y = 0.0;
                         b.vel.x *= 0.80;
@@ -1407,7 +1446,7 @@ impl DebrisSystem {
                             && o.contains_world_point(p.x, p.y, p.z)
                     })
                 };
-                if !bottom_supported(b.origin, b.size_m, &is_solid_ext) {
+                if !b.bottom_supported_at(b.origin, &is_solid_ext) {
                     b.resting = false;
                     b.vel = Vec3::new(0.0, -0.35, 0.0);
                     b.age = 0.0;
@@ -1433,7 +1472,7 @@ impl DebrisSystem {
                 b.age += step_dt;
                 b.vel.y = (b.vel.y + GRAVITY_MPS2 * step_dt).max(-30.0);
                 let next_origin = b.origin + b.vel * step_dt;
-                let hit_bot = bottom_supported(next_origin, b.size_m, &is_solid_ext);
+                let hit_bot = b.bottom_supported_at(next_origin, &is_solid_ext);
                 let hit_front = if b.vel.x.abs() + b.vel.z.abs() > 1.5 {
                     let dir = b.vel.normalize_or_zero();
                     let cx = next_origin.x + b.size_m.x * 0.5;
