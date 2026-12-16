@@ -133,14 +133,18 @@ impl BuildState {
         self.mat_idx = (self.mat_idx as i32 + delta).rem_euclid(len) as usize;
     }
 
-    /// Baktığımız yüzey noktasına tam yapışık (yüzeyin dışına doğru oturan) yerleştirme kutusunu hesaplar.
+    /// Baktığımız yüzey noktasına tam yapışık ve HER ZAMAN zemin üstünde kalan yerleştirme kutusunu hesaplar.
     pub fn single_box_at(&self, hit_pos: DVec3, hit_normal: Vec3) -> (DVec3, DVec3) {
         let sz = self.size_m().as_dvec3();
         let half = sz * 0.5;
         let n = hit_normal.as_dvec3();
-        // Normalin yönüne göre kutuyu temas eden yüzeyin tam dışına hizala (gömülmez, tam yapışır)
+        // Normalin yönüne göre kutuyu temas eden yüzeyin dışına hizala; yan basamağa çarpılsa bile
+        // bloğun alt tabanı `hit_pos.y` altına (yerin içine) asla gömülmez!
         let offset = DVec3::new(n.x * half.x, n.y * half.y, n.z * half.z);
-        let center = hit_pos + offset;
+        let mut center = hit_pos + offset;
+        if n.y >= -0.25 {
+            center.y = center.y.max(hit_pos.y + half.y);
+        }
         (center - half, center + half)
     }
 

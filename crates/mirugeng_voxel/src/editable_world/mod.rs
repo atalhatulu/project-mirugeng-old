@@ -1561,8 +1561,8 @@ impl EditableMicroWorld {
         let y1 = ((min_m.y.max(max_m.y) * inv).ceil() as i32 - 1).max(y0);
         let z0 = (min_m.z.min(max_m.z) * inv).floor() as i32;
         let z1 = ((min_m.z.max(max_m.z) * inv).ceil() as i32 - 1).max(z0);
-        // Tek hamlede aşırıyı önle (max ~130K voksel = ~32 m³)
-        let max_vox = 130_000usize;
+        // 5 m × 5 m × 5 m küp = 512K voksel; tavanı 600K yaparak büyük blokların yarım kesilmesini önle!
+        let max_vox = 600_000usize;
         let mut dirty_keys: HashSet<(i32, i32, i32)> = HashSet::new();
         let mut undo: Vec<(i32, i32, i32, u8)> = Vec::new();
         let mut placed = 0usize;
@@ -1575,7 +1575,8 @@ impl EditableMicroWorld {
                         break 'outer;
                     }
                     let old = self.get_voxel(vx, vy, vz);
-                    if old == mat {
+                    // Yalnızca boşluk (hava/su) doldurulur — yeraltı/mevcut araziye gömülmez!
+                    if old != material::AIR && old != material::WATER {
                         continue;
                     }
                     let (ckey, _) = Self::voxel_to_chunk_local(vx, vy, vz);
@@ -1632,7 +1633,7 @@ impl EditableMicroWorld {
                         continue;
                     }
                     let old = self.get_voxel(vx, vy, vz);
-                    if old == mat {
+                    if old != material::AIR && old != material::WATER {
                         continue;
                     }
                     let (ckey, _) = Self::voxel_to_chunk_local(vx, vy, vz);
