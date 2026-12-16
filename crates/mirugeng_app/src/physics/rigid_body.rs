@@ -73,6 +73,12 @@ pub struct FallingClusterBody {
     pub hold_dist: f32,
     pub voxel_count: usize,
     pub dominant_material: u8,
+    /// Bloğun toplam kütlesi (`kg`), ortalama sertliği (`hardness`) ve darbe dayanımı (`toughness`).
+    pub mass_kg: f32,
+    pub avg_hardness: f32,
+    pub avg_toughness: f32,
+    /// Aşınma/normalize sonrası kalan voksellerin sabit doku koordinatını koruyan ofset (`[sx, sy, sz]`).
+    pub tex_shift_vox: [u16; 3],
     pub voxels: Vec<([u16; 3], u8)>,
     #[allow(dead_code)]
     pub sample_offsets: Vec<([f32; 3], u8)>,
@@ -82,10 +88,40 @@ pub struct FallingClusterBody {
     pub side_scrape_dist: f32,
     pub side_scrape_cd: f32,
     pub pending_wear: usize,
-    /// Fırlatılan veya yüksekten bırakılan bloğun çarptığında 5 aşamada kademeli ufalanması (`0` = normal, `1..=5` = ufalanıyor).
     pub crumble_stage: u8,
     pub crumble_timer: f32,
     pub(super) occupancy: VoxelOccupancy,
+}
+
+fn compute_voxel_material_stats(voxels: &[([u16; 3], u8)], fallback_mat: u8) -> (f32, f32, f32, u8) {
+    if voxels.is_empty() {
+        let p = material::props(fallback_mat);
+        return (0.0, p.hardness, p.toughness, fallback_mat);
+    }
+    let vox_vol_m3 = MICRO_VOXEL_M * MICRO_VOXEL_M * MICRO_VOXEL_M;
+    let mut total_mass = 0.0f32;
+    let mut sum_hard = 0.0f32;
+    let mut sum_tough = 0.0f32;
+    let mut counts = [0u32; 64];
+    for &(_, m) in voxels {
+        let p = material::props(m);
+        total_mass += p.density_kg_m3 * vox_vol_m3;
+        sum_hard += p.hardness;
+        sum_tough += p.toughness;
+        if (m as usize) < counts.len() {
+            counts[m as usize] += 1;
+        }
+    }
+    let n = voxels.len() as f32;
+    let mut dom = fallback_mat;
+    let mut best = 0u32;
+    for (m, &c) in counts.iter().enumerate() {
+        if m != material::AIR as usize && c > best {
+            best = c;
+            dom = m as u8;
+        }
+    }
+    (total_mass, sum_hard / n, sum_tough / n, dom)
 }
 
 impl FallingClusterBody {
@@ -111,14 +147,27 @@ impl FallingClusterBody {
         self.occupancy.contains(lx, ly, lz)
     }
 
-    /// Voksel silindikten sonra AABB'yi ve yerel koordinatları sıkılaştırır; boyut veya origin değiştiyse `true` döner.
+    /// Voksel silindikten sonra AABB'yi ve yerel koordinatları sıkılaştırır; doku ofsetini ve kütle/sertliği günceller.
     fn normalize_and_rebuild_occupancy(&mut self) -> bool {
         let prev_origin = self.origin;
         let prev_size = self.size_m;
         let (norm_origin, norm_size) = normalize_cluster_voxels(self.origin, &mut self.voxels);
+        let d_shift = (norm_origin - prev_origin) / MICRO_VOXEL_M;
+        let sx = d_shift.x.round().max(0.0) as u16;
+        let sy = d_shift.y.round().max(0.0) as u16;
+        let sz = d_shift.z.round().max(0.0) as u16;
+        self.tex_shift_vox[0] = self.tex_shift_vox[0].wrapping_add(sx) & 0x3FF;
+        self.tex_shift_vox[1] = self.tex_shift_vox[1].wrapping_add(sy) & 0x3FF;
+        self.tex_shift_vox[2] = self.tex_shift_vox[2].wrapping_add(sz) & 0x3FF;
         self.origin = norm_origin;
         self.size_m = norm_size;
         self.voxel_count = self.voxels.len();
+        let (mass_kg, avg_h, avg_t, dom) =
+            compute_voxel_material_stats(&self.voxels, self.dominant_material);
+        self.mass_kg = mass_kg;
+        self.avg_hardness = avg_h;
+        self.avg_toughness = avg_t;
+        self.dominant_material = dom;
         self.occupancy = VoxelOccupancy::from_voxels(&self.voxels);
         (self.origin - prev_origin).length_squared() > 1e-8
             || (self.size_m - prev_size).length_squared() > 1e-8
@@ -149,6 +198,8 @@ pub struct ClusterImpact {
     pub shatter_all: bool,
     pub remesh_body: bool,
     pub dominant_material: u8,
+    /// Yüksek hızda çarpma sonucu bloğun bölündüğü 2..4 gerçek katı alt-parça: `(origin, size_m, voxels, init_vel)`.
+    pub shatter_shards: Vec<(Vec3, Vec3, Vec<([u16; 3], u8)>, Vec3)>,
 }
 
 pub struct CarveBodyResult {
@@ -165,6 +216,29 @@ impl DebrisSystem {
             .iter()
             .find(|b| b.held)
             .map(|b| b.voxel_count)
+    }
+
+    pub fn held_mass_kg(&self) -> Option<f32> {
+        self.falling_bodies
+            .iter()
+            .find(|b| b.held)
+            .map(|b| b.mass_kg)
+    }
+
+    pub fn held_chunk_keys(&self) -> Vec<(u8, i32, i32, i32)> {
+        self.falling_bodies
+            .iter()
+            .find(|b| b.held)
+            .map(|b| b.sub_chunks.iter().map(|&(k, _, _)| k).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn body_tex_shift(&self, body_id: i32) -> [u16; 3] {
+        self.falling_bodies
+            .iter()
+            .find(|b| b.id == body_id)
+            .map(|b| b.tex_shift_vox)
+            .unwrap_or([0, 0, 0])
     }
 
     pub fn has_held_body(&self) -> bool {
@@ -394,13 +468,16 @@ impl DebrisSystem {
         }
     }
 
-    /// Gravity Gun ile tutulan kütleyi kameranın baktığı yöne fırlatır!
+    /// Gravity Gun ile tutulan kütleyi kameranın baktığı yöne kütlesine (`mass_kg`) uygun hızla fırlatır!
     pub fn throw_held_body(&mut self, forward: Vec3) -> bool {
         if let Some(b) = self.falling_bodies.iter_mut().find(|b| b.held) {
             b.held = false;
             b.resting = false;
             b.age = 0.0;
-            b.vel = forward.normalize_or_zero() * 21.0 + Vec3::new(0.0, 3.2, 0.0);
+            // Ağır taş daha tok, hafif toprak/odun daha seri fırlatılır (oynanışı kilitlemeyen yumuşak eğri)
+            let weight_factor = (1.0 / (1.0 + (b.mass_kg / 950.0).powf(0.42))).clamp(0.54, 1.15);
+            b.vel = forward.normalize_or_zero() * (22.5 * weight_factor)
+                + Vec3::new(0.0, 3.2 * weight_factor, 0.0);
             true
         } else {
             false
@@ -429,6 +506,39 @@ impl DebrisSystem {
         held: bool,
         hold_dist: f32,
     ) -> Vec<(u8, i32, i32, i32)> {
+        let init_vel = if held {
+            Vec3::ZERO
+        } else {
+            Vec3::new(0.0, -0.4, 0.0)
+        };
+        self.register_falling_body_with_vel(
+            origin,
+            size_m,
+            sub_chunks,
+            voxel_count,
+            dominant_material,
+            voxels,
+            sample_offsets,
+            held,
+            hold_dist,
+            init_vel,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn register_falling_body_with_vel(
+        &mut self,
+        origin: [f32; 3],
+        size_m: [f32; 3],
+        sub_chunks: Vec<((u8, i32, i32, i32), Vec3, f32)>,
+        voxel_count: usize,
+        dominant_material: u8,
+        voxels: Vec<([u16; 3], u8)>,
+        sample_offsets: Vec<([f32; 3], u8)>,
+        held: bool,
+        hold_dist: f32,
+        init_vel: Vec3,
+    ) -> Vec<(u8, i32, i32, i32)> {
         let mut overflow_evict = Vec::new();
         if self.falling_bodies.len() >= 24 {
             if let Some(pos) = self
@@ -443,21 +553,23 @@ impl DebrisSystem {
         let id = self.next_body_id;
         self.next_body_id = self.next_body_id.wrapping_add(1).max(1);
         let occupancy = VoxelOccupancy::from_voxels(&voxels);
+        let (mass_kg, avg_hardness, avg_toughness, dom_mat) =
+            compute_voxel_material_stats(&voxels, dominant_material);
         self.falling_bodies.push(FallingClusterBody {
             id,
             sub_chunks,
             origin: Vec3::from_array(origin),
             size_m: Vec3::from_array(size_m),
-            vel: if held {
-                Vec3::ZERO
-            } else {
-                Vec3::new(0.0, -0.4, 0.0)
-            },
+            vel: init_vel,
             held,
             resting: false,
             hold_dist,
             voxel_count,
-            dominant_material,
+            dominant_material: dom_mat,
+            mass_kg,
+            avg_hardness,
+            avg_toughness,
+            tex_shift_vox: [0, 0, 0],
             voxels,
             sample_offsets,
             age: 0.0,
@@ -502,12 +614,13 @@ impl DebrisSystem {
 
     /// Düşen/fırlatılan, uyuyan ve Gravity Gun ile tutulan katı voksel kütlelerini 3B fizikle günceller.
     #[allow(clippy::type_complexity)]
-    pub fn update_falling_bodies<F>(
+    pub fn update_falling_bodies<F, M>(
         &mut self,
         dt: f32,
         eye: Vec3,
         forward: Vec3,
         is_solid_at: F,
+        sample_mat_at: M,
     ) -> (
         Vec<((u8, i32, i32, i32), [f32; 3], f32)>,
         Vec<ClusterImpact>,
@@ -515,6 +628,7 @@ impl DebrisSystem {
     )
     where
         F: Fn(DVec3) -> bool,
+        M: Fn(DVec3) -> u8,
     {
         let mut moved = Vec::new();
         let mut impacts = Vec::new();
@@ -571,7 +685,9 @@ impl DebrisSystem {
                         }
                         blocked_horiz = true;
                     }
-                    let alpha = (step_dt * 14.0).min(1.0);
+                    // Ağır taş bloklar elde hafif ağırlık hissiyle, hafif toprak/odun daha seri takip eder
+                    let heavy_damp = (1.0 / (1.0 + (b.mass_kg / 1400.0).powf(0.40))).clamp(0.55, 1.0);
+                    let alpha = (step_dt * 14.5 * heavy_damp).min(1.0);
                     b.origin = b.origin.lerp(best_origin, alpha);
                     let mut guard = 0;
                     while guard < 16 && aabb_hits_solid(b.origin, b.size_m, &is_solid_ext) {
@@ -592,36 +708,49 @@ impl DebrisSystem {
                     let mut side_dir_xz: Option<Vec3> = None;
                     let mut side_erode_vox = 0i32;
                     let mut aabb_changed = false;
-                    let density = material_impact_density(b.dominant_material);
-                    let can_erode_stone = density >= 1.05;
+                    let held_hardness = b.avg_hardness;
+                    let can_erode_stone = held_hardness >= 6.5;
 
-                    // 1) Zemin sürtmesi
+                    // 1) Zemin sürtmesi (sertlik oranı: taş toprağı derin yarar, toprak taşa sürtülünce hızla erir!)
                     if touched_terrain && step_move > 0.006 {
                         b.scrape_dist += step_move;
                         if b.scrape_dist >= 0.16 && b.scrape_cd <= 0.0 {
                             b.scrape_dist = 0.0;
                             b.scrape_cd = 0.075;
-                            ground_erode_vox = if density >= 1.0 {
+                            let foot_pt = DVec3::new(
+                                (b.origin.x + b.size_m.x * 0.5) as f64,
+                                (b.origin.y - 0.05) as f64,
+                                (b.origin.z + b.size_m.z * 0.5) as f64,
+                            );
+                            let ground_mat = sample_mat_at(foot_pt);
+                            let ground_hardness = material::props(ground_mat).hardness.max(0.5);
+                            let ratio = held_hardness / ground_hardness;
+
+                            ground_erode_vox = if ratio >= 2.2 {
                                 2
-                            } else if density >= 0.45 {
+                            } else if ratio >= 0.85 {
                                 1
                             } else {
                                 0
                             };
-                            let self_wear_pct = if density >= 1.0 {
-                                6u64
-                            } else if density >= 0.5 {
-                                14u64
+                            // Tutulan blok zeminden ne kadar yumuşaksa o kadar hızlı aşınır (toprak vs taş -> hızlı erime!)
+                            let self_wear_pct = if ratio <= 0.45 {
+                                34u64
+                            } else if ratio <= 0.85 {
+                                18u64
+                            } else if ratio <= 1.6 {
+                                9u64
                             } else {
-                                22u64
+                                3u64
                             };
+                            let wear_layers: u16 = if ratio <= 0.45 { 2 } else { 1 };
                             let mut worn_now = 0usize;
                             if b.voxels.len() > 8 {
                                 let min_ly = b.voxels.iter().map(|v| v.0[1]).min().unwrap_or(0);
                                 let orig = b.origin;
                                 let salt = (orig.x * 13.0 + orig.z * 29.0) as i64 as u64;
                                 b.voxels.retain(|&([lx, ly, lz], mat)| {
-                                    if ly > min_ly + 1 {
+                                    if ly >= min_ly + wear_layers {
                                         return true;
                                     }
                                     let h = ((lx as u64).wrapping_mul(73856093)
@@ -656,7 +785,7 @@ impl DebrisSystem {
                         }
                     }
 
-                    // 2) Yan duvar / uçurum sürtmesi
+                    // 2) Yan duvar / uçurum sürtmesi (aynı sertlik oranı kuralıyla)
                     if horiz_speed > 0.25 {
                         let dir_xz = horiz_vel / horiz_speed;
                         let side_hit = blocked_horiz
@@ -666,20 +795,31 @@ impl DebrisSystem {
                             if b.side_scrape_dist >= 0.16 && b.side_scrape_cd <= 0.0 {
                                 b.side_scrape_dist = 0.0;
                                 b.side_scrape_cd = 0.085;
+                                let side_pt = DVec3::new(
+                                    (b.origin.x + b.size_m.x * 0.5 + dir_xz.x * (b.size_m.x * 0.5 + 0.08)) as f64,
+                                    (b.origin.y + b.size_m.y * 0.5) as f64,
+                                    (b.origin.z + b.size_m.z * 0.5 + dir_xz.z * (b.size_m.z * 0.5 + 0.08)) as f64,
+                                );
+                                let wall_mat = sample_mat_at(side_pt);
+                                let wall_hardness = material::props(wall_mat).hardness.max(0.5);
+                                let ratio = held_hardness / wall_hardness;
+
                                 side_dir_xz = Some(dir_xz);
-                                side_erode_vox = if density >= 1.0 {
+                                side_erode_vox = if ratio >= 2.2 {
                                     2
-                                } else if density >= 0.45 {
+                                } else if ratio >= 0.85 {
                                     1
                                 } else {
                                     0
                                 };
-                                let self_wear_pct = if density >= 1.0 {
-                                    5u64
-                                } else if density >= 0.5 {
-                                    12u64
+                                let self_wear_pct = if ratio <= 0.45 {
+                                    32u64
+                                } else if ratio <= 0.85 {
+                                    16u64
+                                } else if ratio <= 1.6 {
+                                    8u64
                                 } else {
-                                    20u64
+                                    3u64
                                 };
                                 let mut worn_side = 0usize;
                                 if b.voxels.len() > 8 {
@@ -845,6 +985,7 @@ impl DebrisSystem {
                         shatter_all: true,
                         remesh_body: false,
                         dominant_material: body.dominant_material,
+                        shatter_shards: Vec::new(),
                     });
                 } else {
                     let mut wave_debris = Vec::new();
@@ -900,6 +1041,7 @@ impl DebrisSystem {
                         shatter_all: false,
                         remesh_body: true,
                         dominant_material: dom_mat,
+                        shatter_shards: Vec::new(),
                     });
                     i += 1;
                 }
@@ -970,7 +1112,10 @@ impl DebrisSystem {
 
             if hit_bot || hit_front || body_age_over {
                 let speed = self.falling_bodies[i].vel.length();
+                let impact_vel = self.falling_bodies[i].vel;
                 let density = material_impact_density(self.falling_bodies[i].dominant_material);
+                let avg_toughness = self.falling_bodies[i].avg_toughness;
+                let avg_hardness = self.falling_bodies[i].avg_hardness;
                 let vox_cnt = self.falling_bodies[i].voxel_count;
                 let energy = (vox_cnt as f32).cbrt() * density * speed;
                 let erode_depth_vox = if energy > 10.0 {
@@ -978,41 +1123,123 @@ impl DebrisSystem {
                 } else {
                     0
                 };
-                let can_erode_stone = density >= 1.1 && vox_cnt >= 250 && speed >= 5.5;
-                // Yüksekten bırakılan (>~5 m) veya sol tıkla fırlatılan bloklar 5 aşamada kademeli ufalanır
-                let shatter_all = speed >= 12.0;
+                let can_erode_stone = avg_hardness >= 6.5 && vox_cnt >= 180 && speed >= 5.5;
+                // Gerçekçi 2 kademeli kırılma eşiği (malzeme darbe dayanımına bağlı: kar/buz ~10 m/s, toprak ~11.6 m/s, taş ~16.5 m/s)
+                let shatter_speed = 8.5 + avg_toughness * 4.2;
+                let should_shatter = speed >= shatter_speed && vox_cnt >= 36;
 
-                if shatter_all {
-                    // Çarpma anında havada donmadan hafif sekme/kayma hızıyla 5 aşamalı kademeli ufalanma başlat!
-                    let (body_id, orig, size_m, dom_mat) = {
-                        let b = &mut self.falling_bodies[i];
-                        b.crumble_stage = 1;
-                        b.crumble_timer = 0.0;
-                        if hit_front {
-                            b.vel = Vec3::new(
-                                -b.vel.x * 0.16,
-                                (b.vel.y * 0.20 + 1.5).clamp(-1.5, 3.0),
-                                -b.vel.z * 0.16,
-                            );
-                        } else {
-                            b.vel = Vec3::new(b.vel.x * 0.35, 1.4, b.vel.z * 0.35);
-                        }
-                        b.resting = false;
-                        (b.id, b.origin, b.size_m, b.dominant_material)
+                if should_shatter {
+                    // "Puff" diye yok olmak yerine 2..4 adet gerçek katı voksel parçasına bölünür ve savrulur!
+                    let body = self.falling_bodies.swap_remove(i);
+                    let center = body.origin + body.size_m * 0.5;
+                    let shard_count: usize = if speed >= shatter_speed + 5.5 && body.voxels.len() >= 120 {
+                        4
+                    } else if body.voxels.len() >= 72 {
+                        3
+                    } else {
+                        2
                     };
+                    let mut buckets: Vec<Vec<([u16; 3], u8)>> =
+                        (0..shard_count).map(|_| Vec::new()).collect();
+                    let mid_x = (body.size_m.x / MICRO_VOXEL_M * 0.5).max(1.0);
+                    let mid_y = (body.size_m.y / MICRO_VOXEL_M * 0.5).max(1.0);
+                    let mid_z = (body.size_m.z / MICRO_VOXEL_M * 0.5).max(1.0);
+                    let mut crumble_particles: Vec<([f32; 3], u8)> = Vec::new();
+                    for &([lx, ly, lz], mat) in &body.voxels {
+                        // Çarpma çatlağı boyunca ~%28 kırıntı gerçek renkli parçacık olarak saçılır
+                        let h = ((lx as u64).wrapping_mul(73856093)
+                            ^ (ly as u64).wrapping_mul(19349663)
+                            ^ (lz as u64).wrapping_mul(83492791))
+                            % 100;
+                        let bx = if (lx as f32) >= mid_x { 1usize } else { 0usize };
+                        let bz = if (lz as f32) >= mid_z { 1usize } else { 0usize };
+                        let by = if (ly as f32) >= mid_y { 1usize } else { 0usize };
+                        let near_seam = ((lx as f32 - mid_x).abs() < 1.2)
+                            || ((lz as f32 - mid_z).abs() < 1.2);
+                        if near_seam && h < 28 {
+                            if crumble_particles.len() < 32 {
+                                crumble_particles.push((
+                                    [
+                                        body.origin.x + (lx as f32 + 0.5) * MICRO_VOXEL_M,
+                                        body.origin.y + (ly as f32 + 0.5) * MICRO_VOXEL_M,
+                                        body.origin.z + (lz as f32 + 0.5) * MICRO_VOXEL_M,
+                                    ],
+                                    mat,
+                                ));
+                            }
+                            continue;
+                        }
+                        let b_idx = match shard_count {
+                            2 => bx,
+                            3 => (bx + bz * 2).min(2),
+                            _ => (bx + bz * 2) ^ (by & 1),
+                        } % shard_count;
+                        buckets[b_idx].push(([lx, ly, lz], mat));
+                    }
+
+                    let mut shatter_shards = Vec::with_capacity(shard_count);
+                    let bounce_base = if hit_front {
+                        Vec3::new(
+                            -impact_vel.x * 0.22,
+                            (impact_vel.y * 0.15 + 2.2).clamp(1.0, 4.0),
+                            -impact_vel.z * 0.22,
+                        )
+                    } else {
+                        Vec3::new(
+                            impact_vel.x * 0.32,
+                            (speed * 0.22).clamp(1.6, 4.4),
+                            impact_vel.z * 0.32,
+                        )
+                    };
+                    for (si, mut shard_vox) in buckets.into_iter().enumerate() {
+                        if shard_vox.len() < 12 {
+                            for &([lx, ly, lz], mat) in shard_vox.iter().take(12) {
+                                if crumble_particles.len() < 40 {
+                                    crumble_particles.push((
+                                        [
+                                            body.origin.x + (lx as f32 + 0.5) * MICRO_VOXEL_M,
+                                            body.origin.y + (ly as f32 + 0.5) * MICRO_VOXEL_M,
+                                            body.origin.z + (lz as f32 + 0.5) * MICRO_VOXEL_M,
+                                        ],
+                                        mat,
+                                    ));
+                                }
+                            }
+                            continue;
+                        }
+                        let (s_orig, s_size) = normalize_cluster_voxels(body.origin, &mut shard_vox);
+                        let s_center = s_orig + s_size * 0.5;
+                        let mut out_dir =
+                            Vec3::new(s_center.x - center.x, 0.0, s_center.z - center.z);
+                        if out_dir.length_squared() < 1e-4 {
+                            let ang = si as f32 * std::f32::consts::TAU / (shard_count as f32);
+                            out_dir = Vec3::new(ang.cos(), 0.0, ang.sin());
+                        } else {
+                            out_dir = out_dir.normalize();
+                        }
+                        let spread = (speed * 0.24).clamp(1.8, 5.2);
+                        let s_vel = bounce_base
+                            + out_dir * spread
+                            + Vec3::new(0.0, 0.6 + (si as f32) * 0.35, 0.0);
+                        let spawn_orig = s_orig + out_dir * 0.08 + Vec3::new(0.0, 0.08, 0.0);
+                        shatter_shards.push((spawn_orig, s_size, shard_vox, s_vel));
+                    }
+                    if !crumble_particles.is_empty() {
+                        self.spawn_carve_debris(&crumble_particles, center);
+                    }
                     impacts.push(ClusterImpact {
-                        body_id,
-                        evict_keys: Vec::new(),
-                        land_origin: orig,
-                        size_m,
-                        impact_center: (orig + size_m * 0.5).as_dvec3(),
-                        erode_depth_vox: erode_depth_vox.max(2),
+                        body_id: body.id,
+                        evict_keys: body.sub_chunks.into_iter().map(|(k, _, _)| k).collect(),
+                        land_origin: body.origin,
+                        size_m: body.size_m,
+                        impact_center: center.as_dvec3(),
+                        erode_depth_vox: erode_depth_vox.max(1),
                         can_erode_stone,
-                        shatter_all: false,
+                        shatter_all: true,
                         remesh_body: false,
-                        dominant_material: dom_mat,
+                        dominant_material: body.dominant_material,
+                        shatter_shards,
                     });
-                    i += 1;
                 } else {
                     // Düşen bloğun KENDİ alt köşe/kenarlarını çarpma enerjisine göre aşındır!
                     let self_chip_layers = if energy > 12.0 {
@@ -1101,6 +1328,7 @@ impl DebrisSystem {
                         shatter_all: false,
                         remesh_body,
                         dominant_material: dom_mat,
+                        shatter_shards: Vec::new(),
                     });
                     i += 1;
                 }

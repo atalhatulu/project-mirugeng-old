@@ -583,8 +583,30 @@ impl EditableMicroWorld {
         )
     }
 
+    /// Verilen dünya koordinatının çevresindeki (`±1` voksel) ilk katı malzeme kimliğini döndürür.
+    /// Sürtünme ve darbe hesabında temas edilen yüzeyin sertliğini (`material::props`) bulmak için kullanılır.
+    pub fn sample_contact_material_f64(&self, x: f64, y: f64, z: f64) -> u8 {
+        let inv = 1.0 / MICRO_VOXEL_M as f64;
+        let vx = (x * inv).floor() as i32;
+        let vy = (y * inv).floor() as i32;
+        let vz = (z * inv).floor() as i32;
+        for dy in [0, -1, 1] {
+            let m = self.get_voxel(vx, vy + dy, vz);
+            if m != material::AIR && m != material::WATER {
+                return m;
+            }
+        }
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let m = self.get_voxel(vx + dx, vy, vz + dz);
+            if m != material::AIR && m != material::WATER {
+                return m;
+            }
+        }
+        material::DIRT
+    }
+
     /// Düşen bloğun yalnızca kendi taban izi altında (`origin..origin+size`) yapay küre açmadan
-    /// organik, düzensiz ve sığ (`1..max_depth_vox` voksel) zemin aşındırması yapar.
+    /// organik, pürüzsüz (greedy-dostu) ve sığ (`1..max_depth_vox` voksel) zemin aşındırması yapar.
     pub fn erode_footprint_f64(
         &mut self,
         origin: Vec3,
@@ -617,14 +639,16 @@ impl EditableMicroWorld {
                 let r_norm = (nx * nx + nz * nz).sqrt();
                 let h = ((vx as u64).wrapping_mul(73856093) ^ (vz as u64).wrapping_mul(83492791))
                     % 100;
-                let n01 = h as f32 * 0.01;
-                // Organik, girintili çıkıntılı radyal aşınma (düz kare kesim yok!)
-                let rim_cut = 0.78 + n01 * 0.32;
+                // Düşük frekanslı yumuşak dalga (greedy mesher'ı tek tek voksel delikleriyle parçalamaz!)
+                let n_smooth = 0.5
+                    + 0.35 * (vx as f32 * 0.28).sin() * (vz as f32 * 0.26).cos()
+                    + 0.15 * ((vx + vz) as f32 * 0.19).cos();
+                let rim_cut = 0.82 + n_smooth * 0.20;
                 if r_norm > rim_cut {
                     continue;
                 }
-                let radial_f = (1.0 - (r_norm / rim_cut)).powf(0.85);
-                let col_depth = ((depth as f32 * radial_f * (0.55 + n01 * 0.80)).round() as i32)
+                let radial_f = (1.0 - (r_norm / rim_cut)).powf(0.70);
+                let col_depth = ((depth as f32 * radial_f * (0.80 + n_smooth * 0.35)).round() as i32)
                     .clamp(0, depth);
                 if col_depth == 0 {
                     continue;
@@ -807,14 +831,16 @@ impl EditableMicroWorld {
                     ^ (bvy as u64).wrapping_mul(19349663)
                     ^ (bvz as u64).wrapping_mul(83492791))
                     % 100;
-                let n01 = h as f64 * 0.01;
-                // Organik, girintili çıkıntılı radyal aşınma (keskin dikdörtgen oyuk yok!)
-                let rim_cut = 0.78 + n01 * 0.32;
+                // Düşük frekanslı yumuşak dalga (greedy mesher dostu organik kanal)
+                let n_smooth = 0.5
+                    + 0.35 * (bvy as f64 * 0.28).sin() * ((bvx + bvz) as f64 * 0.24).cos()
+                    + 0.15 * ((bvx - bvz) as f64 * 0.19).cos();
+                let rim_cut = 0.82 + n_smooth * 0.20;
                 if r_norm > rim_cut {
                     continue;
                 }
-                let radial_f = (1.0 - (r_norm / rim_cut)).powf(0.85);
-                let col_depth = ((depth as f64 * radial_f * (0.55 + n01 * 0.80)).round() as i32)
+                let radial_f = (1.0 - (r_norm / rim_cut)).powf(0.70);
+                let col_depth = ((depth as f64 * radial_f * (0.80 + n_smooth * 0.35)).round() as i32)
                     .clamp(0, depth);
                 if col_depth == 0 {
                     continue;

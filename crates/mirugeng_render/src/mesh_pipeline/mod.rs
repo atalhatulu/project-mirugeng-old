@@ -239,6 +239,10 @@ pub struct VoxelMeshPipeline {
     chunks: Vec<ChunkDrawRecord>,
     static_index_by_key: HashMap<(u8, i32, i32, i32), usize>,
     dynamic_chunks: HashMap<(u8, i32, i32, i32), ArenaDynamicChunk>,
+    /// Şu an sağ tıkla tutulan fiziksel bloğun GPU alt-chunk anahtarları (ince yanıp sönen dış hat için).
+    held_chunk_keys: HashSet<(u8, i32, i32, i32)>,
+    /// Dinamik fiziksel blokların aşınma sonrası sabit doku ofseti (`[sx, sy, sz]` voksel cinsinden).
+    dynamic_tex_shifts: HashMap<(u8, i32, i32, i32), [u16; 3]>,
     retired_vb_slices: [Vec<ArenaSlice>; FRAMES_IN_FLIGHT],
     retired_ib_slices: [Vec<ArenaSlice>; FRAMES_IN_FLIGHT],
     last_fade_instant: Instant,
@@ -1088,6 +1092,8 @@ impl VoxelMeshPipeline {
             chunks,
             static_index_by_key,
             dynamic_chunks: HashMap::new(),
+            held_chunk_keys: HashSet::new(),
+            dynamic_tex_shifts: HashMap::new(),
             retired_vb_slices: std::array::from_fn(|_| Vec::new()),
             retired_ib_slices: std::array::from_fn(|_| Vec::new()),
             last_fade_instant: Instant::now(),
@@ -1255,6 +1261,8 @@ impl VoxelMeshPipeline {
             b.destroy(ctx);
         }
         self.dynamic_chunks.clear();
+        self.held_chunk_keys.clear();
+        self.dynamic_tex_shifts.clear();
         for q in &mut self.retired_vb_slices {
             q.clear();
         }

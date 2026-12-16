@@ -93,6 +93,96 @@ pub mod material {
     pub const PACKED_ICE: u8 = 32;
     pub const CHERRY_LEAVES: u8 = 33;
 
+    /// Her voksel malzemesinin fiziksel özellikleri (kütle, sertlik, darbe dayanımı).
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct MaterialProps {
+        /// Yoğunluk (`kg/m³`). 1 mikro-voksel (`0.0625³ m³`) kütlesi = `density_kg_m3 * 0.000244140625`.
+        pub density_kg_m3: f32,
+        /// Sürtünme / aşındırma sertliği (Mohs benzeri `0.5 .. 10.0`).
+        /// Yüksek sertlikli malzeme düşük sertlikli yüzeyi hızla aşındırır.
+        pub hardness: f32,
+        /// Darbe dayanımı (`0.2 .. 3.0`). Yüksek değerler çarpmada daha zor parçalanır.
+        pub toughness: f32,
+    }
+
+    pub const fn props(mat: u8) -> MaterialProps {
+        match mat {
+            BASALT => MaterialProps {
+                density_kg_m3: 2900.0,
+                hardness: 8.5,
+                toughness: 2.3,
+            },
+            STONE | MOSS_STONE => MaterialProps {
+                density_kg_m3: 2600.0,
+                hardness: 7.2,
+                toughness: 1.9,
+            },
+            RED_SANDSTONE => MaterialProps {
+                density_kg_m3: 2250.0,
+                hardness: 5.5,
+                toughness: 1.35,
+            },
+            CRYSTAL => MaterialProps {
+                density_kg_m3: 2500.0,
+                hardness: 8.0,
+                toughness: 0.75, // Sert ama kırılgan
+            },
+            ICE_CORE | PACKED_ICE => MaterialProps {
+                density_kg_m3: 920.0,
+                hardness: 3.2,
+                toughness: 0.60, // Çarpınca kolay parçalanır
+            },
+            WOOD | BIRCH_WOOD => MaterialProps {
+                density_kg_m3: 680.0,
+                hardness: 3.4,
+                toughness: 2.1, // Lifli ve esnek, zor kırılır
+            },
+            WET_GRAVEL => MaterialProps {
+                density_kg_m3: 1750.0,
+                hardness: 3.6,
+                toughness: 0.85,
+            },
+            SAND | VOLCANIC_SAND => MaterialProps {
+                density_kg_m3: 1600.0,
+                hardness: 1.8,
+                toughness: 0.55,
+            },
+            DIRT | TUNDRA_GROUND => MaterialProps {
+                density_kg_m3: 1400.0,
+                hardness: 2.0,
+                toughness: 0.75,
+            },
+            GRASS | LIGHT_GRASS | MOSS_TURF | SAVANNA_GRASS | TAIGA_GRASS | JUNGLE_GRASS => {
+                MaterialProps {
+                    density_kg_m3: 1320.0,
+                    hardness: 1.9,
+                    toughness: 0.80,
+                }
+            }
+            SNOW => MaterialProps {
+                density_kg_m3: 420.0,
+                hardness: 0.9,
+                toughness: 0.40,
+            },
+            LEAVES | BIRCH_LEAVES | AUTUMN_LEAVES | CHERRY_LEAVES | RED_FLOWER
+            | YELLOW_FLOWER | PURPLE_FLOWER | REED_LILY | MUSHROOM_CAP | CACTUS => MaterialProps {
+                density_kg_m3: 320.0,
+                hardness: 0.8,
+                toughness: 0.45,
+            },
+            WATER => MaterialProps {
+                density_kg_m3: 1000.0,
+                hardness: 0.1,
+                toughness: 0.1,
+            },
+            _ => MaterialProps {
+                density_kg_m3: 1300.0,
+                hardness: 2.0,
+                toughness: 0.85,
+            },
+        }
+    }
+
     pub const fn name(mat: u8) -> &'static str {
         match mat {
             AIR => "AIR",

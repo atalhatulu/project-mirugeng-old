@@ -375,6 +375,7 @@ impl MirugengApp {
         let Some((_, vox_slice)) = self.debris.body_voxels(body_id) else {
             return;
         };
+        let tex_shift = self.debris.body_tex_shift(body_id);
         let sub_meshes =
             mirugeng_voxel::editable_world::build_cluster_sub_meshes(vox_slice, new_origin.y);
         let mut new_meta = Vec::with_capacity(sub_meshes.len());
@@ -418,10 +419,85 @@ impl MirugengApp {
                     water_index_count: mesh.water_indices.len() as u32,
                     voxel_count: (mesh.naive_quad_count / 6).max(1),
                 });
+                state.pipeline.set_dynamic_chunk_tex_shift(key, tex_shift);
             }
             if !uploads.is_empty() {
                 if let Err(e) = state.pipeline.update_dynamic_chunks(&state.ctx, &uploads) {
                     eprintln!("[Mirugeng] Asinmis kutle yeniden yukleme hatasi: {e}");
+                }
+            }
+        }
+    }
+
+    /// Yüksek hızda çarpma sonrası 2..4 parçaya bölünen katı alt-kütleyi GPU'ya yükler ve fizikle fırlatır.
+    pub(crate) fn spawn_shatter_shard(
+        &mut self,
+        origin: Vec3,
+        size_m: Vec3,
+        voxels: Vec<([u16; 3], u8)>,
+        init_vel: Vec3,
+    ) {
+        if voxels.len() < 8 {
+            return;
+        }
+        let sub_meshes =
+            mirugeng_voxel::editable_world::build_cluster_sub_meshes(&voxels, origin.y);
+        let mut sub_meta = Vec::with_capacity(sub_meshes.len());
+        for &(off, sp, _) in &sub_meshes {
+            let k = self.debris.alloc_sub_key();
+            sub_meta.push((k, Vec3::from_array(off), sp));
+        }
+        let vox_len = voxels.len();
+        let dom_mat = voxels.first().map(|v| v.1).unwrap_or(mirugeng_voxel::material::DIRT);
+        let overflow_evict = self.debris.register_falling_body_with_vel(
+            origin.to_array(),
+            size_m.to_array(),
+            sub_meta.clone(),
+            vox_len,
+            dom_mat,
+            voxels,
+            Vec::new(),
+            false,
+            3.0,
+            init_vel,
+        );
+        if let Some(state) = self.render.as_mut() {
+            if !overflow_evict.is_empty() {
+                state.pipeline.evict_chunks(&state.ctx, &overflow_evict);
+            }
+            let mut uploads = Vec::with_capacity(sub_meshes.len());
+            for ((off, _, mesh), &(key, _, _)) in sub_meshes.iter().zip(&sub_meta) {
+                if mesh.is_empty() {
+                    continue;
+                }
+                let o = [origin.x + off[0], origin.y + off[1], origin.z + off[2]];
+                uploads.push(DynamicChunkUpload {
+                    key,
+                    origin: o,
+                    voxel_m: mirugeng_voxel::MICRO_VOXEL_M,
+                    aabb_min: [
+                        o[0] + mesh.local_aabb_min[0],
+                        o[1] + mesh.local_aabb_min[1],
+                        o[2] + mesh.local_aabb_min[2],
+                    ],
+                    aabb_max: [
+                        o[0] + mesh.local_aabb_max[0],
+                        o[1] + mesh.local_aabb_max[1],
+                        o[2] + mesh.local_aabb_max[2],
+                    ],
+                    vertex_bytes: bytemuck::cast_slice(&mesh.vertices),
+                    index_bytes: bytemuck::cast_slice(&mesh.indices),
+                    index_count: mesh.indices.len() as u32,
+                    dir_index_counts: mesh.dir_index_counts,
+                    water_vertex_bytes: bytemuck::cast_slice(&mesh.water_vertices),
+                    water_index_bytes: bytemuck::cast_slice(&mesh.water_indices),
+                    water_index_count: mesh.water_indices.len() as u32,
+                    voxel_count: (mesh.naive_quad_count / 6).max(1),
+                });
+            }
+            if !uploads.is_empty() {
+                if let Err(e) = state.pipeline.update_dynamic_chunks(&state.ctx, &uploads) {
+                    eprintln!("[Mirugeng] Parcalanan blok parcasi yukleme hatasi: {e}");
                 }
             }
         }

@@ -416,6 +416,7 @@ impl MirugengApp {
             pitch_deg: self.player.pitch.to_degrees(),
             ground_y,
             held_voxels: self.debris.held_voxel_count(),
+            held_mass_kg: self.debris.held_mass_kg(),
         };
         draw_debug_hud(&mut self.hud_canvas, &view);
         if let Some(state) = self.render.as_mut() {
@@ -463,6 +464,7 @@ impl MirugengApp {
             pitch_deg: self.player.pitch.to_degrees(),
             ground_y,
             held_voxels: self.debris.held_voxel_count(),
+            held_mass_kg: self.debris.held_mass_kg(),
         };
         crate::ui_menu::draw_profiler_overlay(&mut self.hud_canvas, &view);
         if let Some(state) = self.render.as_mut() {

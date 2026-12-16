@@ -535,11 +535,31 @@ impl VoxelMeshPipeline {
                 let flash_u32 = (self.chunk_flash.get(&dch.key).copied().unwrap_or(0.0).clamp(0.0, 1.0) * 65535.0).round() as u32;
                 let fade_raw = fade_raw_for(dch.key);
                 let meta_idx = chunk_metas.len() as u32;
-                let is_phys = if dch.key.1 <= -900_000 { 1u32 } else { 0u32 };
+                let is_phys = if dch.key.1 <= -900_000 {
+                    if self.held_chunk_keys.contains(&dch.key) {
+                        3u32
+                    } else {
+                        1u32
+                    }
+                } else {
+                    0u32
+                };
+                let tex_shift_bits = if is_phys != 0 {
+                    let s = self
+                        .dynamic_tex_shifts
+                        .get(&dch.key)
+                        .copied()
+                        .unwrap_or([0, 0, 0]);
+                    (s[0] as u32 & 0x3FF)
+                        | ((s[1] as u32 & 0x3FF) << 10)
+                        | ((s[2] as u32 & 0x3FF) << 20)
+                } else {
+                    0u32
+                };
                 chunk_metas.push(GpuChunkMeta {
                     origin_scale: [ro[0], ro[1], ro[2], dch.voxel_m],
                     flags: [fade_raw, flash_u32, is_phys, chunk_key_hash(dch.key)],
-                    aabb_min: [cmin[0], cmin[1], cmin[2], 0.0],
+                    aabb_min: [cmin[0], cmin[1], cmin[2], f32::from_bits(tex_shift_bits)],
                     aabb_max: [cmax[0], cmax[1], cmax[2], 0.0],
                 });
                 if let Some((v_off, ranges, range_cnt)) = solid_slices {

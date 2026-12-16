@@ -37,6 +37,7 @@ impl MirugengApp {
                 eye_now,
                 fwd_now,
                 |p| self.world.is_solid_at_f64(p),
+                |p| self.world.sample_contact_material_f64(p.x, p.y, p.z),
             );
             let debris_dirty = self.debris.update(dt, |p| self.world.is_solid_at_f64(p));
             if let Some(state) = self.render.as_mut() {
@@ -70,7 +71,7 @@ impl MirugengApp {
                         sc.origin,
                         sc.size_m,
                         sc.ground_erode_vox,
-                        false,
+                        sc.can_erode_stone,
                     );
                     if eroded.carved_voxels > 0 {
                         terrain_eroded = true;
@@ -127,7 +128,11 @@ impl MirugengApp {
                         self.apply_carve_result(eroded, im.impact_center.as_vec3());
                     }
                 }
-                if !im.shatter_all && im.remesh_body {
+                if !im.shatter_shards.is_empty() {
+                    for (s_orig, s_size, s_vox, s_vel) in im.shatter_shards {
+                        self.spawn_shatter_shard(s_orig, s_size, s_vox, s_vel);
+                    }
+                } else if !im.shatter_all && im.remesh_body {
                     let mut settled = im.land_origin;
                     // Aşınan taban izin içine tam otursun (havada kalma 0!)
                     settled.y -= (im.erode_depth_vox.max(0) as f32) * mirugeng_voxel::MICRO_VOXEL_M * 0.5;
@@ -294,7 +299,7 @@ impl MirugengApp {
         let cloud_mode = self.cloud_mode;
         let mut brush_sphere = [0.0f32; 4];
         let mut brush_half_m = 0.0f32;
-        if self.cursor_locked && !self.menu_open {
+        if self.cursor_locked && !self.menu_open && !self.debris.has_held_body() {
             let (cy, sy) = (self.player.yaw.cos() as f64, self.player.yaw.sin() as f64);
             let (cp, sp) = (self.player.pitch.cos() as f64, self.player.pitch.sin() as f64);
             let fwd_f64 = glam::DVec3::new(cy * cp, sp, sy * cp).normalize_or_zero();
@@ -327,9 +332,11 @@ impl MirugengApp {
             }
         }
 
+        let held_keys = self.debris.held_chunk_keys();
         let Some(state) = self.render.as_mut() else {
             return;
         };
+        state.pipeline.set_held_dynamic_chunks(&held_keys);
         let size = state.window.inner_size();
         if size.width == 0 || size.height == 0 {
             return;

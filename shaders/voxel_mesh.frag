@@ -78,6 +78,8 @@ void main() {
     bool is_emissive = (v_flags & 2u) != 0u;
     bool is_foliage = (v_flags & 4u) != 0u;
     bool is_smooth = (v_flags & 8u) != 0u;
+    bool is_dynamic_body = (v_flags & (1u << 19u)) != 0u;
+    bool is_held_body = (v_flags & (1u << 20u)) != 0u;
 
     // Düz tek renk modu: her malzeme temiz katı rengiyle (v_color) çizilir; desen tekrarı/harelenme yok.
     const vec3 RAW_NORMALS[6] = vec3[6](
@@ -91,12 +93,22 @@ void main() {
     uint face_id_raw = (v_flags >> 16u) & 7u;
     vec3 raw_n = RAW_NORMALS[min(face_id_raw, 5u)];
 
+    // Dinamik fiziksel bloklarda doku koordinatı dünya pozisyonundan bağımsız sabit lokal uzayda tutulur
+    // (taşıma ve sürtme sırasında üstteki voksellerin/dokunun kayması tamamen önlenir).
+    vec3 tex_w = is_dynamic_body
+        ? (v_tex_pos * v_voxel_m + vec3(
+            float(v_chunk_hash & 0xFFu) * 0.37,
+            float((v_chunk_hash >> 8u) & 0xFFu) * 0.29,
+            float((v_chunk_hash >> 16u) & 0xFFu) * 0.41
+        ))
+        : v_world_pos;
+
     float detail_near = exp(-dist * 0.016);
     bool do_detail_noise = (!is_water && !is_emissive && detail_near > 0.015);
 
     float n_macro = 0.5;
     if (!is_water && !is_emissive) {
-        n_macro = noise2(v_world_pos.xz * 0.18 + vec2(v_world_pos.y * 0.073, -v_world_pos.y * 0.059));
+        n_macro = noise2(tex_w.xz * 0.18 + vec2(tex_w.y * 0.073, -tex_w.y * 0.059));
     }
 
     // Kesin mat_id tabanlı malzeme sınıflandırması (v_flags bit 8..15)
@@ -145,9 +157,9 @@ void main() {
             tex_col *= mix(1.0, 0.72, wetness);
             wet_spec = wetness * 0.58;
         } else if (is_sand_mat) {
-            float wetness = smoothstep(66.5, 64.1, v_world_pos.y);
+            float wetness = is_dynamic_body ? 0.0 : smoothstep(66.5, 64.1, v_world_pos.y);
             // Rüzgarlı çöl kumulu dalgaları + 12.5 cm kum tanesi kırılımı + dalga türevinden normal bükme
-            float ripple_phase = v_world_pos.x * 0.55 + v_world_pos.z * 0.35 + n_macro * 4.0;
+            float ripple_phase = tex_w.x * 0.55 + tex_w.z * 0.35 + n_macro * 4.0;
             float ripple = sin(ripple_phase) * 0.5 + 0.5;
             float ripple_d = cos(ripple_phase) * 0.085 * detail_near * smoothstep(0.45, 0.85, n.y);
             bump_x += ripple_d * 0.84;
@@ -156,12 +168,12 @@ void main() {
             tex_col *= mix(1.0, 0.68, wetness);
             wet_spec = wetness * 0.42;
             if (do_detail_noise && wetness < 0.5) {
-                float sand_glint = vnoise3(mod(v_world_pos, 64.0) * 28.0 + view_dir * 1.8);
+                float sand_glint = vnoise3(mod(tex_w, 64.0) * 28.0 + view_dir * 1.8);
                 sparkle = max(sparkle, smoothstep(0.88, 0.97, sand_glint) * detail_near * (1.0 - wetness * 2.0) * 0.28);
             }
         } else if (is_snow_mat) {
             // Okunaklı Alp karı: güneşte patlamayan dengeli beyaz + rüzgar sürüklenme yamaları + belirgin voksel ton kırılımı
-            vec2 sp = v_world_pos.xz;
+            vec2 sp = tex_w.xz;
             float drift_macro = noise2(sp * 0.032 + vec2(4.1, -7.3)) * 0.62
                               + noise2(sp * 0.11 - vec2(9.4, 3.2)) * 0.38;
             float drift_phase = sp.x * 0.28 + sp.y * 0.19 + n_macro * 3.8;
@@ -190,7 +202,7 @@ void main() {
             mat_env_refl = 0.48;
         } else if (is_grass_mat) {
             // Dokunsal orman tabanı: serin gölgeli yosun + sıcak çam iğnesi yamaları + doğal humus benekleri + güçlü küp kontrastı
-            vec2 gp = v_world_pos.xz;
+            vec2 gp = tex_w.xz;
             float macro_g = noise2(gp * 0.048) * 0.62 + noise2(gp * 0.16) * 0.38;
             float soil_n = noise2(gp * 0.11 + vec2(17.3, -9.1)) * 0.58
                          + noise2(gp * 0.36 - vec2(4.7, 13.2)) * 0.42;
@@ -221,15 +233,15 @@ void main() {
             float var_amp = mix(0.36, 0.18, side_step);
             tex_col *= (1.0 - var_amp * 0.5 + var_amp * v_rnd) * vox_tint;
         } else if (is_dirt_mat) {
-            float soil_g = noise2(v_world_pos.xz * 0.22 + vec2(5.2, -3.8)) * 0.65
-                         + noise2(v_world_pos.xz * 0.75) * 0.35;
+            float soil_g = noise2(tex_w.xz * 0.22 + vec2(5.2, -3.8)) * 0.65
+                         + noise2(tex_w.xz * 0.75) * 0.35;
             tex_col *= (0.82 + 0.18 * soil_g + (v_rnd - 0.5) * 0.24);
         } else if (is_rock_mat) {
             // GORSEL_DIL: sıcak kumtaşı-bej / gri taş 12.5 cm küp kırılımı + yumuşak jeolojik bantlar
-            float strata_warp = (n_macro - 0.5) * 1.9 + sin(v_world_pos.x * 0.042 + v_world_pos.z * 0.036) * 1.3;
-            float strata_coord = v_world_pos.y * 0.44 + strata_warp;
+            float strata_warp = (n_macro - 0.5) * 1.9 + sin(tex_w.x * 0.042 + tex_w.z * 0.036) * 1.3;
+            float strata_coord = tex_w.y * 0.44 + strata_warp;
             float strata_band = sin(strata_coord * 1.9) * 0.62 + sin(strata_coord * 4.7 + 1.3) * 0.38;
-            vec2 cliff_uv = vec2(v_world_pos.x + v_world_pos.z * 0.82, v_world_pos.y);
+            vec2 cliff_uv = vec2(tex_w.x + tex_w.z * 0.82, tex_w.y);
             float grain_med = noise2(cliff_uv * 1.65 + vec2(3.7, -5.1)) - 0.5;
             float grain_fine = (noise2(cliff_uv * 5.8 + vec2(-11.3, 7.9)) - 0.5) * detail_near;
             float vox_w = is_smooth ? 0.0 : (1.0 - smoothstep(0.4, 1.5, v_voxel_m));
@@ -258,7 +270,7 @@ void main() {
                 mat_rough = 0.65;
             }
         }
-        if (!is_snow_mat && !is_ice_mat) {
+        if (!is_snow_mat && !is_ice_mat && !is_dynamic_body) {
             // Dalgalı doğal ıslak kıyı kuşağı (64.0..65.15 m): su çizgisinde koyulaşmış ve parlak ıslak kaya/kum
             float wet_wave = (noise2(v_world_pos.xz * 0.55) - 0.5) * 0.32;
             float shore_wet = smoothstep(65.15 + wet_wave, 64.04, v_world_pos.y);
@@ -906,6 +918,21 @@ void main() {
         }
     }
 #endif
+
+    // Sağ tıkla tutulan dinamik blok için ince, yumuşak yanıp sönen (pulsing) voksel dış hattı
+    if (!is_water && is_held_body) {
+        vec3 fv_h = fract(v_tex_pos);
+        vec3 ed_h = min(fv_h, 1.0 - fv_h);
+        float min_eh = (abs(raw_n.y) > 0.5)
+            ? min(ed_h.x, ed_h.z)
+            : ((abs(raw_n.x) > 0.5) ? min(ed_h.y, ed_h.z) : min(ed_h.x, ed_h.y));
+        // İnce, göz yormayan 6.25 cm voksel kenar çizgisi + yumuşak sinüs nabzı
+        float thin_edge = 1.0 - smoothstep(0.028, 0.078, min_eh);
+        float rim_fresnel = pow(1.0 - clamp(abs(dot(n, view_dir)), 0.0, 1.0), 2.4);
+        float pulse = 0.52 + 0.48 * sin(time * 4.2);
+        float line_alpha = clamp((thin_edge * 0.34 + rim_fresnel * 0.16) * pulse, 0.0, 0.44);
+        col = mix(col, vec3(0.84, 0.97, 1.0), line_alpha);
+    }
 
     // Kırılacak arazi küpü (w=3.0) veya voksel küresi (w=4.0) için yalnızca DIŞ HAT çerçevesi
     if (!is_water && scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 4.25) {

@@ -41,6 +41,23 @@ impl VoxelMeshPipeline {
         }
     }
 
+    /// Şu an sağ tıkla tutulan bloğun alt-chunk anahtarlarını günceller (ince yanıp sönen voksel dış hattı için).
+    pub fn set_held_dynamic_chunks(&mut self, keys: &[(u8, i32, i32, i32)]) {
+        self.held_chunk_keys.clear();
+        for &k in keys {
+            self.held_chunk_keys.insert(k);
+        }
+    }
+
+    /// Dinamik fiziksel bloğun aşınma sonrası sabit doku koordinat kaymasını günceller (texture swimming önleme).
+    pub fn set_dynamic_chunk_tex_shift(&mut self, key: (u8, i32, i32, i32), shift_vox: [u16; 3]) {
+        if shift_vox == [0, 0, 0] {
+            self.dynamic_tex_shifts.remove(&key);
+        } else {
+            self.dynamic_tex_shifts.insert(key, shift_vox);
+        }
+    }
+
     /// Bağımsız prosedürel voksel ağaç LOD mesh'lerini (10 tür × 3 LOD = 30 slot) statik flora atlasına ekler.
     pub fn set_extra_flora_tree_meshes(
         &mut self,

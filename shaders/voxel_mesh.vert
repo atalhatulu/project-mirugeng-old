@@ -137,7 +137,11 @@ void main() {
     float b = float((in_color_rgba >> 16u) & 0xFFu) / 255.0;
     v_color = vec3(r, g, b);
     uint mat_id = (in_packed0 >> 23u) & 0xFFu;
-    v_flags = ((in_color_rgba >> 24u) & 0x0Fu) | ((mat_id & 0xFFu) << 8u) | ((face_n_id & 7u) << 16u);
+    uint phys_flags = meta.flags.z & 3u;
+    v_flags = ((in_color_rgba >> 24u) & 0x0Fu)
+            | ((mat_id & 0xFFu) << 8u)
+            | ((face_n_id & 7u) << 16u)
+            | (phys_flags << 19u);
 
     v_ao = ao;
     v_voxel_m = origin_scale.w;
@@ -147,7 +151,16 @@ void main() {
     float lx = float(in_packed0 & 0x3Fu);
     float ly = float((in_packed0 >> 6u) & 0x3Fu);
     float lz = float((in_packed0 >> 12u) & 0x3Fu);
-    v_tex_pos = vec3(lx, ly, lz);
+    vec3 dyn_shift = vec3(0.0);
+    if ((phys_flags & 1u) != 0u) {
+        uint sb = floatBitsToUint(meta.aabb_min.w);
+        dyn_shift = vec3(
+            float(sb & 0x3FFu),
+            float((sb >> 10u) & 0x3FFu),
+            float((sb >> 20u) & 0x3FFu)
+        );
+    }
+    v_tex_pos = vec3(lx, ly, lz) + dyn_shift;
 
     gl_Position = scene.view_proj * vec4(rel_pos, 1.0);
 }
