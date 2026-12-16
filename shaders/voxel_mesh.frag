@@ -980,30 +980,39 @@ void main() {
         }
     }
 
-    // H tuşu: Yakın çevre ağırlık / sertlik ısı haritası (mavi=hafif/yumuşak, yeşil/sarı=orta, turuncu/kırmızı=ağır/sert)
+    // H tuşu: Soğuktan sıcağa termal ağırlık/sertlik ısı haritası
+    // (Koyu Mavi = kar/yaprak, Camgöbeği = odun/buz, Yeşil = çimen, Sarı = toprak/kum, Turuncu = kumtaşı, Kırmızı = taş/bazalt)
     if (!is_water && dbg_view == 4) {
         float hm_fade = is_dynamic_body ? 1.0 : (1.0 - smoothstep(26.0, 52.0, dist));
         if (hm_fade > 0.01) {
-            float w_norm = 0.42;
+            float w_norm = 0.50;
             if (is_snow_mat || is_leaf_mat) {
-                w_norm = 0.12;
+                w_norm = 0.06; // Koyu Mavi (çok hafif)
             } else if (is_wood_mat || is_ice_mat) {
-                w_norm = 0.30;
-            } else if (is_grass_mat || is_dirt_mat || is_sand_mat || is_black_sand) {
-                w_norm = 0.48;
+                w_norm = 0.24; // Camgöbeği
+            } else if (is_grass_mat) {
+                w_norm = 0.44; // Canlı Yeşil
+            } else if (is_dirt_mat || is_sand_mat || is_black_sand) {
+                w_norm = 0.60; // Sıcak Sarı (toprak/kum)
             } else if (mat_id == 29u) {
-                w_norm = 0.74;
+                w_norm = 0.78; // Turuncu (kumtaşı)
             } else if (mat_id == 4u) {
-                w_norm = 0.98;
+                w_norm = 0.98; // Koyu Kırmızı (bazalt)
             } else if (is_rock_mat || mat_id == 8u) {
-                w_norm = 0.88;
+                w_norm = 0.88; // Parlak Kırmızı-Turuncu (taş)
             }
-            vec3 hm_col = (w_norm < 0.33)
-                ? mix(vec3(0.10, 0.42, 0.95), vec3(0.14, 0.85, 0.55), w_norm / 0.33)
-                : ((w_norm < 0.66)
-                    ? mix(vec3(0.14, 0.85, 0.55), vec3(0.96, 0.82, 0.16), (w_norm - 0.33) / 0.33)
-                    : mix(vec3(0.96, 0.82, 0.16), vec3(0.96, 0.22, 0.14), (w_norm - 0.66) / 0.34));
-            col = mix(col, hm_col * (0.45 + 0.55 * v_ao), hm_fade * (is_dynamic_body ? 0.78 : 0.62));
+            // 5-duraklı standart termal skala: Mavi -> Camgöbeği -> Yeşil -> Sarı -> Turuncu/Kırmızı
+            vec3 hm_col;
+            if (w_norm < 0.25) {
+                hm_col = mix(vec3(0.08, 0.22, 0.96), vec3(0.08, 0.82, 0.90), w_norm / 0.25);
+            } else if (w_norm < 0.50) {
+                hm_col = mix(vec3(0.08, 0.82, 0.90), vec3(0.22, 0.88, 0.24), (w_norm - 0.25) / 0.25);
+            } else if (w_norm < 0.75) {
+                hm_col = mix(vec3(0.22, 0.88, 0.24), vec3(0.98, 0.84, 0.12), (w_norm - 0.50) / 0.25);
+            } else {
+                hm_col = mix(vec3(0.98, 0.84, 0.12), vec3(0.96, 0.12, 0.10), (w_norm - 0.75) / 0.25);
+            }
+            col = mix(col, hm_col * (0.40 + 0.60 * v_ao), hm_fade * (is_dynamic_body ? 0.86 : 0.78));
         }
     }
 

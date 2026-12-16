@@ -653,8 +653,8 @@ impl EditableMicroWorld {
                 if col_depth == 0 {
                     continue;
                 }
-                // Üst katman daha önce aşındırılmış olsa bile alttaki ilk katı yüzeyi (10 voksele kadar) bulup derinleştir!
-                let mut start_vy = top_vy - 1;
+                // Tabana değen ince üst kabuğu (`top_vy + 1`) da dahil edip aşağı 10 voksele kadar ilk katı yüzeyi bul!
+                let mut start_vy = top_vy + 1;
                 let min_scan_y = (top_vy - 10).max(1);
                 while start_vy > min_scan_y {
                     let m_top = self.get_voxel(vx, start_vy, vz);
@@ -712,6 +712,19 @@ impl EditableMicroWorld {
             }
         }
 
+        // Sürtme sonucu altları oyulup havada kalan ince çimen/toprak adacıklarını anında düşür!
+        let mut detached_voxels = Vec::new();
+        let mut detached_clusters = Vec::new();
+        if carved_voxels > 0 {
+            let (dv, dc) = self.detach_floating_clusters(
+                [x0 - 2, (top_vy - depth - 3).max(1), z0 - 2],
+                [x1 + 2, top_vy + 4, z1 + 2],
+                &mut dirty_keys,
+            );
+            detached_voxels = dv;
+            detached_clusters = dc;
+        }
+
         let mut dirty_chunks = Vec::with_capacity(dirty_keys.len());
         for (cx, cy, cz) in dirty_keys {
             self.repair_seal_bottom_halo((cx, cy, cz));
@@ -732,8 +745,8 @@ impl EditableMicroWorld {
             hit_hard_rock: false,
             dirty_chunks,
             debris_samples,
-            detached_voxels: Vec::new(),
-            detached_clusters: Vec::new(),
+            detached_voxels,
+            detached_clusters,
         }
     }
 

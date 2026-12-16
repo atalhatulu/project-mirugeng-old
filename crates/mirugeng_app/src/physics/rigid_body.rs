@@ -1681,7 +1681,7 @@ impl DebrisSystem {
                         0
                     };
                     let mut chipped_world: Vec<([f32; 3], u8)> = Vec::new();
-                    let (body_id, old_keys, land_origin, size_m, dom_mat, remesh_body) = {
+                    let (body_id, old_keys, land_origin, size_m, dom_mat, remesh_body, emit_impact) = {
                         let b = &mut self.falling_bodies[i];
                         let mut remesh = false;
                         if self_chip_layers > 0 && b.voxels.len() > 24 {
@@ -1732,9 +1732,9 @@ impl DebrisSystem {
                                 remesh = true;
                             }
                         }
-                        // Ağırlık Merkezi (CoM) bazlı devrilme & yuvarlanma kontrolü:
-                        // Bloğun tabanındaki destek noktalarının ortalaması ile gerçek ağırlık merkezi arasında
-                        // yatay kaldıraç kolu varsa blok boşluk tarafa devrilir ve yamaçtan aşağı yuvarlanır!
+                        // Ağırlık Merkezi (CoM) bazlı devrilme & yuvarlanma kontrolü (sonlu ve kararlı!):
+                        // Yalnızca bloğun yarısından fazlası boşluktaysa (`sup_cnt <= 4`) ve `age < 2.2 s` ise devrilir;
+                        // aksi halde sönümlenip kesinlikle `resting = true` olarak oturur (asla sonsuz fırıldak olmaz!).
                         let (wmin, wmax) = b.world_aabb();
                         let sample_y = (wmin.y - 0.06) as f64;
                         let mut sup_sum = Vec3::ZERO;
@@ -1751,30 +1751,34 @@ impl DebrisSystem {
                         }
                         let w_com = b.world_com();
                         let mut still_tipping = false;
-                        if sup_cnt > 0 && sup_cnt < 9 && b.age < 7.0 {
+                        if sup_cnt > 0 && sup_cnt <= 4 && b.age < 2.2 {
                             let sup_c = sup_sum / sup_cnt as f32;
                             let lever = Vec3::new(w_com.x - sup_c.x, 0.0, w_com.z - sup_c.z);
                             let lever_len = lever.length();
-                            if lever_len > 0.075 {
+                            if lever_len > 0.12 {
                                 let tip_axis = Vec3::Y.cross(lever).normalize_or_zero();
-                                b.ang_vel += tip_axis * (lever_len * 9.5 * step_dt);
-                                b.ang_vel = b.ang_vel.clamp_length_max(5.5);
+                                b.ang_vel += tip_axis * (lever_len * 5.2 * step_dt);
+                                b.ang_vel *= (-step_dt * 3.5).exp();
+                                b.ang_vel = b.ang_vel.clamp_length_max(3.2);
                                 b.rot = (Quat::from_scaled_axis(b.ang_vel * step_dt) * b.rot)
                                     .normalize();
                                 let slide_dir = lever / lever_len;
-                                b.vel.x = (b.vel.x * 0.72) + slide_dir.x * (lever_len * 3.4);
-                                b.vel.z = (b.vel.z * 0.72) + slide_dir.z * (lever_len * 3.4);
-                                b.vel.y = b.vel.y.max(0.0);
+                                let slide_step = slide_dir * (lever_len * 2.2 * step_dt);
+                                let cand_orig = b.origin + slide_step;
+                                if !aabb_hits_solid(cand_orig, b.size_m, &is_solid_at) {
+                                    b.origin = cand_orig;
+                                }
+                                b.vel = Vec3::new(slide_dir.x * 1.4, 0.0, slide_dir.z * 1.4);
                                 b.resting = false;
                                 still_tipping = true;
                             }
                         }
                         if !still_tipping {
-                            b.ang_vel *= (-step_dt * 10.0).exp();
-                            if b.ang_vel.length() > 0.14 && b.age < 6.5 {
+                            b.ang_vel *= (-step_dt * 14.0).exp();
+                            if b.ang_vel.length() > 0.25 && b.age < 2.4 {
                                 b.rot = (Quat::from_scaled_axis(b.ang_vel * step_dt) * b.rot)
                                     .normalize();
-                                b.vel *= 0.65;
+                                b.vel *= 0.55;
                                 b.resting = false;
                             } else {
                                 b.ang_vel = Vec3::ZERO;
@@ -1788,29 +1792,33 @@ impl DebrisSystem {
                             Vec::new()
                         };
                         b.emit_moved_sub_chunks(&mut moved);
-                        (b.id, old_keys, b.origin, b.size_m, b.dominant_material, remesh)
+                        // Yalnızca gerçek düşme/çarpma anında (`speed > 2.2`) veya remesh gerektiğinde impact gönder (her kare zemin aşındırma spam'ı 0!)
+                        let emit_impact = remesh || (!still_tipping && speed > 2.2);
+                        (b.id, old_keys, b.origin, b.size_m, b.dominant_material, remesh, emit_impact)
                     };
                     if !chipped_world.is_empty() {
                         self.spawn_carve_debris(&chipped_world, land_origin + size_m * 0.5);
                     }
-                    impacts.push(ClusterImpact {
-                        body_id,
-                        evict_keys: old_keys,
-                        land_origin,
-                        size_m,
-                        impact_center: DVec3::new(
-                            (land_origin.x + size_m.x * 0.5) as f64,
-                            land_origin.y as f64,
-                            (land_origin.z + size_m.z * 0.5) as f64,
-                        ),
-                        erode_depth_vox,
-                        can_erode_stone,
-                        shatter_all: false,
-                        remesh_body,
-                        dominant_material: dom_mat,
-                        shatter_shards: Vec::new(),
-                        granular_pile: None,
-                    });
+                    if emit_impact {
+                        impacts.push(ClusterImpact {
+                            body_id,
+                            evict_keys: old_keys,
+                            land_origin,
+                            size_m,
+                            impact_center: DVec3::new(
+                                (land_origin.x + size_m.x * 0.5) as f64,
+                                land_origin.y as f64,
+                                (land_origin.z + size_m.z * 0.5) as f64,
+                            ),
+                            erode_depth_vox,
+                            can_erode_stone,
+                            shatter_all: false,
+                            remesh_body,
+                            dominant_material: dom_mat,
+                            shatter_shards: Vec::new(),
+                            granular_pile: None,
+                        });
+                    }
                     i += 1;
                 }
             } else {
