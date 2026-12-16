@@ -26,5 +26,6 @@ pub use hud::{
 };
 pub use mesh_pipeline::{
     ChunkDrawRecord, DynamicChunkUpload, MeshFrameStats, MeshSceneUniforms, RenderDebugConfig,
-    VoxelMeshPipeline, MAX_POINT_LIGHTS, SHADOW_MAP_RES,
+    VoxelMeshPipeline, GI_CELL_M, GI_DIM_XZ, GI_DIM_Y, GI_VOXEL_COUNT, MAX_POINT_LIGHTS,
+    SHADOW_MAP_RES,
 };

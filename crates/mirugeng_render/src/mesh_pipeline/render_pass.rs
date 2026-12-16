@@ -988,6 +988,18 @@ impl VoxelMeshPipeline {
         stats.gpu_visible_draws = gpu_visible_draws;
         stats.hiz_culled_draws = hiz_culled_draws;
 
+        // 3B Voksel GI (Mini Lumen): doluluk değiştiyse veya güneş açısı yenilendiyse compute yayılımını çalıştır
+        let sun_y = self.last_sun_y;
+        let gi_day_t = ((sun_y + 0.08) / 0.28).clamp(0.0, 1.0);
+        let gi_sunset_t = ((sun_y + 0.14) / 0.22).clamp(0.0, 1.0)
+            * (1.0 - ((sun_y - 0.14) / 0.30).clamp(0.0, 1.0));
+        let sun_bounce_rgb = [
+            0.98 + gi_sunset_t * 0.22,
+            0.92 - gi_sunset_t * 0.18,
+            0.80 - gi_sunset_t * 0.32,
+        ];
+        self.voxel_gi.record_update(ctx, cmd, sun_bounce_rgb, gi_day_t);
+
         self.record_planar_reflection_pass(
             ctx,
             cmd,

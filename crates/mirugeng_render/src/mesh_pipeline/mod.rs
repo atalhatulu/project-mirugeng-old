@@ -15,6 +15,9 @@ mod render_pass;
 mod scene_pass;
 mod shadow_pass;
 mod upload;
+mod voxel_gi;
+
+pub use voxel_gi::{GI_CELL_M, GI_DIM_XZ, GI_DIM_Y, GI_VOXEL_COUNT};
 
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
@@ -179,6 +182,8 @@ pub struct MeshSceneUniforms {
     pub point_lights_occ_b: [[f32; 4]; MAX_POINT_LIGHTS],
     /// `x`: cloud_mode (`0..=3`), `y`: cloud_min_y (m), `z`: cloud_max_y (m), `w`: cloud_coverage (`0.10..0.95`)
     pub cloud_params: [f32; 4],
+    /// `xyz`: 3B GI hacminin dünya-uzayı başlangıç köşesi (m), `w`: hücre boyutu (`GI_CELL_M`, 0 = kapalı)
+    pub gi_origin_cell: [f32; 4],
 }
 
 #[repr(C)]
@@ -281,6 +286,7 @@ pub struct VoxelMeshPipeline {
     hud_pipeline: vk::Pipeline,
     post_process: PostProcessResources,
     hiz_cull: HizCullResources,
+    voxel_gi: voxel_gi::VoxelGiVolume,
     timestamp_pool: vk::QueryPool,
     timestamp_period_ns: f32,
     timestamp_written: [bool; FRAMES_IN_FLIGHT],
@@ -592,6 +598,11 @@ impl VoxelMeshPipeline {
                 .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                 .descriptor_count(1)
                 .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(9)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
         ];
         let dsl_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
         let descriptor_set_layout = unsafe {
@@ -609,7 +620,7 @@ impl VoxelMeshPipeline {
                 .descriptor_count(3 * FRAMES_IN_FLIGHT as u32),
             vk::DescriptorPoolSize::default()
                 .ty(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                .descriptor_count(5 * FRAMES_IN_FLIGHT as u32),
+                .descriptor_count(6 * FRAMES_IN_FLIGHT as u32),
         ];
         let pool_info = vk::DescriptorPoolCreateInfo::default()
             .max_sets(FRAMES_IN_FLIGHT as u32)
@@ -660,6 +671,8 @@ impl VoxelMeshPipeline {
             .sampler(water_refract_sampler)
             .image_view(planar_refl_color.view)
             .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+        let voxel_gi = voxel_gi::VoxelGiVolume::new(ctx)?;
+        let gi_img_info = voxel_gi.descriptor_image_info();
         for fi in 0..FRAMES_IN_FLIGHT {
             let ubo_info = vk::DescriptorBufferInfo::default()
                 .buffer(scene_ubos[fi].buffer)
@@ -715,6 +728,11 @@ impl VoxelMeshPipeline {
                     .dst_binding(8)
                     .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                     .image_info(std::slice::from_ref(&planar_refl_img_info)),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(descriptor_sets[fi])
+                    .dst_binding(9)
+                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                    .image_info(std::slice::from_ref(&gi_img_info)),
             ];
             unsafe {
                 ctx.device.update_descriptor_sets(&writes, &[]);
@@ -1134,6 +1152,7 @@ impl VoxelMeshPipeline {
             hud_pipeline,
             post_process,
             hiz_cull,
+            voxel_gi,
             timestamp_pool,
             timestamp_period_ns,
             timestamp_written: [false; FRAMES_IN_FLIGHT],
@@ -1156,6 +1175,16 @@ impl VoxelMeshPipeline {
     /// Açık/ormanlık biyomlar için rüzgarla süzülen ortam parçacık parametrelerini günceller.
     pub fn set_ambient_weather(&mut self, params: [f32; 4]) {
         self.last_ambient_params = params;
+    }
+
+    /// 3B Voksel GI doluluk ızgarasını GPU'ya yükler ve bir sonraki karede compute ışık yayılımını tetikler.
+    pub fn upload_gi_occupancy(&mut self, origin_m: [f32; 3], occ_bytes: &[u8]) {
+        self.voxel_gi.upload_occupancy(origin_m, occ_bytes);
+    }
+
+    /// Güneş açısı belirgin değiştiğinde GI yayılımını yeniden çalıştırır.
+    pub fn mark_gi_sun_dirty(&mut self) {
+        self.voxel_gi.mark_sun_dirty();
     }
 
     /// Otomatik ekran görüntüsü doğrulaması için son LDR renk görüntüsünü CPU'ya okur.
@@ -1243,6 +1272,7 @@ impl VoxelMeshPipeline {
         self.depth_target.destroy(ctx);
         self.post_process.destroy(ctx);
         self.hiz_cull.destroy(ctx);
+        self.voxel_gi.destroy(ctx);
         self.shadow_map.destroy(ctx);
         self.block_textures.destroy(ctx);
         for ubo in &mut self.scene_ubos {

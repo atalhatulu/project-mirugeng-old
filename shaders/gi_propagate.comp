@@ -1,0 +1,115 @@
+#version 460
+
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+
+layout(set = 0, binding = 0, r8ui) uniform readonly uimage3D u_occ;
+layout(set = 0, binding = 1, rgba16f) uniform readonly image3D u_rad_in;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image3D u_rad_out;
+
+layout(push_constant) uniform GiPush {
+    ivec4 dims_pass;   // x: dim_x, y: dim_y, z: dim_z, w: 0 = inject, 1 = propagate
+    vec4 sun_col_day;  // xyz: güneş sekme rengi, w: day_t (0..1)
+} pc;
+
+void main() {
+    ivec3 p = ivec3(gl_GlobalInvocationID.xyz);
+    ivec3 dims = pc.dims_pass.xyz;
+    int mode = pc.dims_pass.w;
+
+    if (mode == 0) {
+        // Pass 0: Her (x, z) sütununu yukarıdan aşağıya tek geçişte tara -> gökyüzü görünürlüğü + güneş sekmesi
+        if (p.y != 0 || p.x >= dims.x || p.z >= dims.z) {
+            return;
+        }
+        bool sky_open = true;
+        for (int y = dims.y - 1; y >= 0; --y) {
+            ivec3 cp = ivec3(p.x, y, p.z);
+            uint occ = imageLoad(u_occ, cp).r;
+            if (occ == 255u) {
+                // Emissive ışık kaynağı (parlak küre / fener bloğu)
+                imageStore(u_rad_out, cp, vec4(3.2, 2.05, 1.10, 0.0));
+                sky_open = false;
+            } else if (occ == 0u) {
+                if (sky_open) {
+                    vec3 bounce = vec3(0.0);
+                    if (y > 0) {
+                        uint below = imageLoad(u_occ, ivec3(p.x, y - 1, p.z)).r;
+                        if (below > 0u && below < 255u) {
+                            // Güneşin çarptığı zemin/tavan üstünden sıcak dolaylı sekme ışığı enjekte et
+                            bounce = pc.sun_col_day.xyz * (0.45 * pc.sun_col_day.w);
+                        }
+                    }
+                    imageStore(u_rad_out, cp, vec4(bounce, 1.0));
+                } else {
+                    imageStore(u_rad_out, cp, vec4(0.0));
+                }
+            } else {
+                // Katı blok: ışığı fiziksel olarak keser
+                imageStore(u_rad_out, cp, vec4(0.0));
+                sky_open = false;
+            }
+        }
+        return;
+    }
+
+    // Pass 1: 3B ping-pong ışık yayılımı (duvarlardan geçmez, pencerelerden ve açık kapılardan yumuşakça akar)
+    if (p.x >= dims.x || p.y >= dims.y || p.z >= dims.z) {
+        return;
+    }
+    uint occ = imageLoad(u_occ, p).r;
+    if (occ == 255u) {
+        imageStore(u_rad_out, p, vec4(3.2, 2.05, 1.10, 0.0));
+        return;
+    }
+    if (occ > 0u) {
+        imageStore(u_rad_out, p, vec4(0.0));
+        return;
+    }
+
+    vec4 self_v = imageLoad(u_rad_in, p);
+    vec3 max_rgb = vec3(0.0);
+    vec3 sum_rgb = vec3(0.0);
+    float max_sky = 0.0;
+    float sum_sky = 0.0;
+    float open_n = 0.0;
+
+    const ivec3 OFF[6] = ivec3[6](
+        ivec3( 1,  0,  0),
+        ivec3(-1,  0,  0),
+        ivec3( 0,  1,  0),
+        ivec3( 0, -1,  0),
+        ivec3( 0,  0,  1),
+        ivec3( 0,  0, -1)
+    );
+    // Gökyüzü ışığı yukarıdan aşağıya daha rahat akar, yatayda pencereden içeri ~8-10m yumuşak sönümlenir
+    const float SKY_ATT[6] = float[6](0.86, 0.86, 0.90, 0.80, 0.86, 0.86);
+    const float RGB_ATT = 0.85;
+
+    for (int i = 0; i < 6; ++i) {
+        ivec3 np = p + OFF[i];
+        if (np.x < 0 || np.x >= dims.x || np.y < 0 || np.y >= dims.y || np.z < 0 || np.z >= dims.z) {
+            continue;
+        }
+        uint n_occ = imageLoad(u_occ, np).r;
+        if (n_occ > 0u && n_occ < 255u) {
+            continue;
+        }
+        vec4 nv = imageLoad(u_rad_in, np);
+        float ns = nv.a * SKY_ATT[i];
+        vec3 nr = nv.rgb * RGB_ATT;
+        max_sky = max(max_sky, ns);
+        sum_sky += ns;
+        max_rgb = max(max_rgb, nr);
+        sum_rgb += nr;
+        open_n += 1.0;
+    }
+
+    float prop_sky = open_n > 0.0 ? mix(sum_sky / open_n, max_sky, 0.62) : 0.0;
+    vec3 prop_rgb = open_n > 0.0 ? mix(sum_rgb / open_n, max_rgb, 0.58) : vec3(0.0);
+
+    vec4 out_v = vec4(
+        max(self_v.rgb, prop_rgb),
+        max(self_v.a, prop_sky)
+    );
+    imageStore(u_rad_out, p, out_v);
+}

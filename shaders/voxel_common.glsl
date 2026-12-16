@@ -31,6 +31,7 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 point_lights_occ_a[32];   // xyz: (+X, +Y, +Z) blocker dist, w: -X
     vec4 point_lights_occ_b[32];   // x: -Y blocker dist, y: -Z blocker dist
     vec4 cloud_params;             // x: mode, y: min_y, z: max_y, w: coverage
+    vec4 gi_origin_cell;           // xyz: 3B GI hacmi başlangıcı (m), w: hücre boyutu (m)
 } scene;
 
 layout(set = 0, binding = 2) uniform sampler2DArrayShadow shadow_map;
@@ -40,6 +41,7 @@ layout(set = 0, binding = 7) uniform sampler2D scene_color_tex;
 layout(set = 0, binding = 8) uniform sampler2D planar_refl_tex;
 #endif
 layout(set = 0, binding = 6) uniform sampler2DArray block_textures;
+layout(set = 0, binding = 9) uniform sampler3D gi_volume_tex;
 
 layout(push_constant) uniform ChunkPush {
     vec4 origin_scale;

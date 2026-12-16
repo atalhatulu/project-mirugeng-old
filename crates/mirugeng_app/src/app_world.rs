@@ -592,6 +592,7 @@ impl MirugengApp {
         res: mirugeng_voxel::editable_world::CarveResult,
         center: Vec3,
     ) {
+        self.gi_dirty = true;
         self.debris.spawn_carve_debris(&res.debris_samples, center);
         if !res.detached_voxels.is_empty() {
             self.debris.spawn_falling_cluster(&res.detached_voxels);

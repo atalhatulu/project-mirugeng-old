@@ -445,9 +445,24 @@ void main() {
         ao_lin *= mix(1.0, 0.82, bevel_edge * (1.0 - shadow * 0.55));
     }
 
-    float cave_dark = smoothstep(2.0, 15.0, scene.planet_seed_params.w);
-    // Not: Doğrudan güneş/ay ışığını (active_int) kısma! CSM gölge haritası kapalı duvarların
-    // arkasını zaten gölgeler; pencere/delik açıldığında içeri sızan güneş ışığı tam parlaklıkla vurur.
+    // 3B Voksel Işık Hacmi (Mini Lumen GI): her piksel kendi gerçek 3B konumunda ve normal yönünde
+    // gökyüzü görünürlüğü (gi_sky_vis) ile dolaylı sekme/emissive ışığını (gi_bounce) okur.
+    vec3 gi_bounce = vec3(0.0);
+    float gi_sky_vis = 1.0;
+    if (scene.gi_origin_cell.w > 0.01) {
+        vec3 gi_ext = vec3(96.0, 64.0, 96.0) * scene.gi_origin_cell.w;
+        vec3 gi_sample_pos = v_world_pos + n * (scene.gi_origin_cell.w * 0.85);
+        vec3 gi_uvw = (gi_sample_pos - scene.gi_origin_cell.xyz) / gi_ext;
+        vec3 edge_d = min(gi_uvw, 1.0 - gi_uvw);
+        float gi_blend = smoothstep(0.0, 0.08, min(edge_d.x, min(edge_d.y, edge_d.z)));
+        if (gi_blend > 0.001) {
+            vec4 gi_val = texture(gi_volume_tex, clamp(gi_uvw, 0.005, 0.995));
+            gi_sky_vis = mix(1.0, clamp(gi_val.a, 0.0, 1.0), gi_blend);
+            gi_bounce = gi_val.rgb * gi_blend;
+        }
+    }
+    // Yalnızca gerçek yeraltı mağara derinliği için yumuşak yedek karartma (hacim dışındaki uzak duvarlar)
+    float cave_dark = smoothstep(6.0, 26.0, scene.planet_seed_params.w);
 
     vec3 lit = vec3(0.0);
     if (!is_water && !is_emissive) {
@@ -473,15 +488,16 @@ void main() {
                 day_t
             );
             float rock_boost = is_rock_mat ? 1.15 : 1.0;
-            float vert_bounce_str = mix(0.26, 0.66, overcast) * mix(0.52, 1.0, sky_vis_amb) * rock_boost * (1.0 - cave_dark * 0.94);
+            float vert_bounce_str = mix(0.26, 0.66, overcast) * mix(0.52, 1.0, sky_vis_amb) * rock_boost * gi_sky_vis * (1.0 - cave_dark * 0.85);
             ambient += vert_sky_col * steep_cliff * vert_bounce_str;
         }
         // Bulut altındaki ortam ışığını sert soğutmadan yumuşakça kısarak doğal bulut gölgesi ver
         vec3 cloud_shadow_tint = mix(vec3(0.92, 0.95, 1.04), vec3(1.0), cloud_shadow);
         ambient *= mix(0.84, 1.0, cloud_shadow) * mix(vec3(1.0), cloud_shadow_tint, day_t);
-        // Kapalı mekan / mağara içinde gökyüzü ortam ışığını gerçekçi biçimde karart;
-        // pencereden doğrudan güneş vuran (shadow > 0) yüzeylerde yumuşak sekme aydınlığı korunsun.
-        ambient *= mix(1.0, mix(0.014, 0.24, shadow), cave_dark);
+        // Gerçek 3B Voksel GI gökyüzü oklüzyonu + dolaylı sekme ışığı (pencereden odaya yumuşak akış!)
+        float local_sky = gi_sky_vis * mix(1.0, 0.12, cave_dark);
+        ambient *= mix(0.018, 1.0, local_sky);
+        ambient += gi_bounce * (0.42 + 0.58 * ao_lin);
 
         // Gece insan gozunun renk algisi (Purkinje): canli yesil/kirmizi gece serin mavi-griye doner
         float luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));

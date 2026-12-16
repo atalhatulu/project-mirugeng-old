@@ -30,6 +30,7 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 point_lights_occ_a[32];
     vec4 point_lights_occ_b[32];
     vec4 cloud_params; // x: mode, y: min_y, z: max_y, w: coverage
+    vec4 gi_origin_cell;
 } scene;
 
 layout(set = 0, binding = 2) uniform sampler2DArrayShadow shadow_map;

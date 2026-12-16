@@ -81,6 +81,7 @@ fn main() {
         "post_process.frag",
         "hiz_build.comp",
         "chunk_cull.comp",
+        "gi_propagate.comp",
         "planar_refl_voxel.vert",
         "planar_refl_flora.vert",
         "planar_refl.frag",

@@ -144,7 +144,11 @@ pub(crate) struct MirugengApp {
     pub(crate) build: build_mode::BuildState,
     pub(crate) build_preview_extents: Option<Vec3>,
     pub(crate) build_snapped: bool,
-    pub(crate) smoothed_enclosure: f32,
+    pub(crate) gi_occ_buf: Vec<u8>,
+    pub(crate) gi_last_origin: Option<Vec3>,
+    pub(crate) gi_dirty: bool,
+    pub(crate) gi_last_sun_y: f32,
+    pub(crate) gi_last_lod0_gen: u64,
 }
 
 pub(crate) const CARVE_BOX_SIZES_M: [f32; 10] = [0.0625, 0.125, 0.25, 0.50, 1.00, 1.50, 2.00, 3.00, 4.00, 5.00];
@@ -335,7 +339,11 @@ impl MirugengApp {
             build: build_mode::BuildState::default(),
             build_preview_extents: None,
             build_snapped: false,
-            smoothed_enclosure: 0.0,
+            gi_occ_buf: vec![0u8; mirugeng_render::GI_VOXEL_COUNT],
+            gi_last_origin: None,
+            gi_dirty: true,
+            gi_last_sun_y: -99.0,
+            gi_last_lod0_gen: 0,
         }
     }
 

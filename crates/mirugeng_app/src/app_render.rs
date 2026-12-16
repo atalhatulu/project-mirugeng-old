@@ -518,13 +518,8 @@ impl MirugengApp {
                 && eye.y < 64.35
                 && self.world.is_water_at(Vec3::new(eye.x, 63.5, eye.z)));
         let overhead_cover = !in_or_near_water && self.world.has_overhead_cover(eye, 48.0);
-        let raw_enclosure = if in_or_near_water {
-            0.0
-        } else {
-            self.world.sky_enclosure_factor(eye, 16.0)
-        };
-        let enc_alpha = 1.0 - (-dt * 4.5).exp();
-        self.smoothed_enclosure += (raw_enclosure - self.smoothed_enclosure) * enc_alpha;
+        // Yapay kamera-tabanlı karartma kaldırıldı: kapalı oda / pencere ışığı artık gerçek 3B Voksel GI
+        // (GPU Radiance Volume) ile her pikselin kendi konumunda hesaplanıyor.
         let cam_depth = if in_or_near_water {
             let mut surf_y = mirugeng_voxel::LANDSCAPE_WATER_Y_M;
             if cam_in_water_exact && eye.y > surf_y + 0.5 {
@@ -539,12 +534,42 @@ impl MirugengApp {
             }
             -(surf_y - eye.y).max(0.0) - 1.0
         } else {
-            let raw_d = (cam_surf_y - eye.y).max(0.0);
-            // 17 yönlü kubbe kapalılığı: açık ağaç altı (<0.40) kararmaz; 4 duvar + tavan kapalı
-            // oda (~0.90..1.0) tam karanlığa (18.0) iner, pencere açıldıkça yumuşakça nefes alır.
-            let enc_depth = ((self.smoothed_enclosure - 0.38) / 0.56).clamp(0.0, 1.0) * 18.0;
-            raw_d.max(enc_depth)
+            (cam_surf_y - eye.y).max(0.0)
         };
+
+        // 3B Voksel GI (Mini Lumen): 48×32×48 m hacim kamerayı 2.0 m adımlarla takip eder;
+        // yalnızca hareket / dünya düzenlemesi / yeni LOD 0 chunk geldiğinde GPU'ya güncellenir.
+        let gi_half_xz = (mirugeng_render::GI_DIM_XZ as f32) * mirugeng_render::GI_CELL_M * 0.5;
+        let gi_half_y = (mirugeng_render::GI_DIM_Y as f32) * mirugeng_render::GI_CELL_M * 0.5;
+        let gi_target_origin = Vec3::new(
+            ((eye.x - gi_half_xz) / 2.0).floor() * 2.0,
+            ((eye.y - gi_half_y) / 2.0).floor() * 2.0,
+            ((eye.z - gi_half_xz) / 2.0).floor() * 2.0,
+        );
+        let cur_lod0_gen = state.pipeline.lod0_upload_gen();
+        if cur_lod0_gen != self.gi_last_lod0_gen {
+            self.gi_last_lod0_gen = cur_lod0_gen;
+            self.gi_dirty = true;
+        }
+        if self.gi_dirty || self.gi_last_origin != Some(gi_target_origin) {
+            self.world.fill_gi_occupancy_grid(
+                gi_target_origin,
+                mirugeng_render::GI_DIM_XZ as usize,
+                mirugeng_render::GI_DIM_Y as usize,
+                mirugeng_render::GI_CELL_M,
+                &mut self.gi_occ_buf,
+            );
+            state
+                .pipeline
+                .upload_gi_occupancy(gi_target_origin.to_array(), &self.gi_occ_buf);
+            self.gi_last_origin = Some(gi_target_origin);
+            self.gi_dirty = false;
+            self.gi_last_sun_y = sun_dir.y;
+        } else if (sun_dir.y - self.gi_last_sun_y).abs() > 0.04 {
+            state.pipeline.mark_gi_sun_dirty();
+            self.gi_last_sun_y = sun_dir.y;
+        }
+        let gi_origin_m = self.gi_last_origin.unwrap_or(gi_target_origin);
         if cam_depth > 4.0 {
             let cave_fog_t = ((cam_depth - 4.0) / 16.0).clamp(0.0, 1.0);
             fog_rgb = fog_rgb.lerp(Vec3::new(0.014, 0.017, 0.024), cave_fog_t);
@@ -613,6 +638,12 @@ impl MirugengApp {
                 self.cloud_min_y,
                 self.cloud_max_y,
                 self.cloud_coverage,
+            ],
+            gi_origin_cell: [
+                gi_origin_m.x,
+                gi_origin_m.y,
+                gi_origin_m.z,
+                mirugeng_render::GI_CELL_M,
             ],
         };
         state.pipeline.update_scene(&state.ctx, &ubo);
