@@ -81,7 +81,14 @@ pub fn build_water_test_diorama_with_progress(
                 for &((lod_u8, cx, cy, cz), _) in slice {
                     let origin = [cx as f32 * span, cy as f32 * span, cz as f32 * span];
                     let padded = generate_landscape_chunk_ex(
-                        cx, cy, cz, vox_m, seed, true, false, false,
+                        cx,
+                        cy,
+                        cz,
+                        vox_m,
+                        seed,
+                        true,
+                        lod_u8 == 0, // LOD 0 yeraltı taşı dolu üretilir: kazma/sürtmede mavi boşluk 0!
+                        false,
                     );
                     let mesh = greedy_mesh_chunk(&padded, origin[1], vox_m);
                     let keep = if mesh.is_empty() { None } else { Some(padded) };
@@ -264,7 +271,7 @@ pub fn build_landscape_parallel_with_progress(
                         vox_m,
                         seed,
                         flora,
-                        false,
+                        flora, // LOD 0 yeraltı taşı dolu üretilir: doğuş bölgesinde kazma boşluğu 0!
                         caves_enabled,
                     );
                     let mesh = greedy_mesh_chunk(&padded, origin[1], vox_m);

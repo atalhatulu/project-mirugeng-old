@@ -216,6 +216,127 @@ impl EditableMicroWorld {
         Some((origin, mesh))
     }
 
+    /// Uzak LOD (`lod >= 1`) bir chunk'ın kapsadığı bölgede oyuncunun kazma/sürtme/moloz deltası varsa
+    /// kaba chunk'ı bu deltalarla yeniden örüp döndürür; böylece uzaklaşınca hasarlar kaybolmaz, kalıcı olur!
+    pub fn remesh_coarse_if_edited(
+        &self,
+        lod: u8,
+        cx: i32,
+        cy: i32,
+        cz: i32,
+    ) -> Option<([f32; 3], GreedyChunkMesh)> {
+        if lod == 0 || (lod as usize) >= crate::chunk_streamer::LOD_COUNT || self.voxel_deltas.is_empty()
+        {
+            return None;
+        }
+        let vox_m = crate::chunk_streamer::LOD_VOXEL_M[lod as usize];
+        let ratio = (vox_m / MICRO_VOXEL_M).round().max(1.0) as i32;
+        let x0 = cx * ratio;
+        let y0 = cy * ratio;
+        let z0 = cz * ratio;
+        let x1 = x0 + ratio;
+        let y1 = y0 + ratio;
+        let z1 = z0 + ratio;
+
+        // Bu kaba chunk'ı etkileyen en az 1 delta var mı hızlı kontrol (çoğu chunk için O(1) erken çıkış)
+        let mut touched_lod0: Vec<(i32, i32, i32)> = Vec::new();
+        for &(dx, dy, dz) in self.voxel_deltas.keys() {
+            if dx >= x0 && dx < x1 && dy >= y0 && dy < y1 && dz >= z0 && dz < z1 {
+                touched_lod0.push((dx, dy, dz));
+            }
+        }
+        if touched_lod0.is_empty() {
+            return None;
+        }
+
+        let cs = GREEDY_CHUNK_SIZE as i32;
+        let mut padded = crate::greedy_mesher::generate_landscape_chunk_ex(
+            cx,
+            cy,
+            cz,
+            vox_m,
+            self.seed,
+            false,
+            true,
+            false,
+        );
+        // Her kaba hücre için kaç AIR vs kaç SOLID delta yazıldığını say (gerçekçi downsampling)
+        let cell_count = (GREEDY_CHUNK_SIZE * GREEDY_CHUNK_SIZE * GREEDY_CHUNK_SIZE) as usize;
+        let mut air_votes = vec![0u16; cell_count];
+        let mut solid_votes = vec![0u16; cell_count];
+        let mut solid_mat = vec![0u8; cell_count];
+
+        for &(dx, dy, dz) in &touched_lod0 {
+            let Some(dmap) = self.voxel_deltas.get(&(dx, dy, dz)) else {
+                continue;
+            };
+            let base_ox = (dx - x0) * cs;
+            let base_oy = (dy - y0) * cs;
+            let base_oz = (dz - z0) * cs;
+            for (&packed, &mat) in dmap {
+                let lx = (packed & 31) as i32;
+                let ly = ((packed >> 5) & 31) as i32;
+                let lz = ((packed >> 10) & 31) as i32;
+                let clx = ((base_ox + lx) / ratio).clamp(0, cs - 1) as usize;
+                let cly = ((base_oy + ly) / ratio).clamp(0, cs - 1) as usize;
+                let clz = ((base_oz + lz) / ratio).clamp(0, cs - 1) as usize;
+                let ci = clx + GREEDY_CHUNK_SIZE * (clz + GREEDY_CHUNK_SIZE * cly);
+                if mat == material::AIR {
+                    air_votes[ci] = air_votes[ci].saturating_add(1);
+                } else {
+                    solid_votes[ci] = solid_votes[ci].saturating_add(1);
+                    solid_mat[ci] = mat;
+                }
+            }
+        }
+
+        // Kaba hücrenin en az %20'si oyulduysa (veya dolgu yazıldıysa) kaba LOD'da da görünür yap!
+        let vox_per_cell = (ratio * ratio * ratio) as u16;
+        let thresh = (vox_per_cell / 5).max(1);
+        for cly in 0..GREEDY_CHUNK_SIZE {
+            for clz in 0..GREEDY_CHUNK_SIZE {
+                for clx in 0..GREEDY_CHUNK_SIZE {
+                    let ci = clx + GREEDY_CHUNK_SIZE * (clz + GREEDY_CHUNK_SIZE * cly);
+                    if air_votes[ci] >= thresh && air_votes[ci] >= solid_votes[ci] {
+                        padded.set(clx + 1, cly + 1, clz + 1, material::AIR);
+                    } else if solid_votes[ci] >= thresh {
+                        padded.set(clx + 1, cly + 1, clz + 1, solid_mat[ci]);
+                    }
+                }
+            }
+        }
+
+        let span = GREEDY_CHUNK_SIZE as f32 * vox_m;
+        let origin = [cx as f32 * span, cy as f32 * span, cz as f32 * span];
+        let mesh = greedy_mesh_chunk(&padded, origin[1], vox_m);
+        Some((origin, mesh))
+    }
+
+    /// Değişen `LOD 0` chunk'larının ebeveyn `LOD 1` ve `LOD 2` chunk'larını da deltalarla günceller.
+    pub fn remesh_coarse_parents_for_lod0(
+        &self,
+        dirty_lod0: &[(i32, i32, i32)],
+    ) -> Vec<((u8, i32, i32, i32), [f32; 3], f32, GreedyChunkMesh)> {
+        if dirty_lod0.is_empty() || self.voxel_deltas.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for lod in [1u8, 2u8] {
+            let vox_m = crate::chunk_streamer::LOD_VOXEL_M[lod as usize];
+            let ratio = (vox_m / MICRO_VOXEL_M).round().max(1.0) as i32;
+            let mut parents: HashSet<(i32, i32, i32)> = HashSet::new();
+            for &(x, y, z) in dirty_lod0 {
+                parents.insert((x.div_euclid(ratio), y.div_euclid(ratio), z.div_euclid(ratio)));
+            }
+            for (px, py, pz) in parents {
+                if let Some((origin, mesh)) = self.remesh_coarse_if_edited(lod, px, py, pz) {
+                    out.push(((lod, px, py, pz), origin, vox_m, mesh));
+                }
+            }
+        }
+        out
+    }
+
     /// Prosedürel / fiziksel üst örtü kontrolü: oyuncunun başının üstünde gerçek katı kaya/tavan
     /// vokseli varsa (doğal mağara, kazılmış tünel veya çıkıntı) `true` döner.
     pub fn has_overhead_cover(&self, eye: Vec3, max_check_m: f32) -> bool {

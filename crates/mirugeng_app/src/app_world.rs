@@ -637,6 +637,49 @@ impl MirugengApp {
                 }
             }
         }
+        // Uzaklaşınca krater ve sürtme izlerinin kapanmaması için ebeveyn LOD 1 & LOD 2 chunk'larını da güncelle!
+        let dirty_lod0: Vec<(i32, i32, i32)> = res
+            .dirty_chunks
+            .iter()
+            .filter_map(|((lod, cx, cy, cz), _, _)| (*lod == 0).then_some((*cx, *cy, *cz)))
+            .collect();
+        let coarse_updates = self.world.remesh_coarse_parents_for_lod0(&dirty_lod0);
+        if !coarse_updates.is_empty() {
+            if let Some(state) = self.render.as_mut() {
+                let mut cuploads = Vec::with_capacity(coarse_updates.len());
+                for (key, origin, vox_m, mesh) in &coarse_updates {
+                    if mesh.is_empty() {
+                        continue;
+                    }
+                    cuploads.push(DynamicChunkUpload {
+                        key: *key,
+                        origin: *origin,
+                        voxel_m: *vox_m,
+                        aabb_min: [
+                            origin[0] + mesh.local_aabb_min[0],
+                            origin[1] + mesh.local_aabb_min[1],
+                            origin[2] + mesh.local_aabb_min[2],
+                        ],
+                        aabb_max: [
+                            origin[0] + mesh.local_aabb_max[0],
+                            origin[1] + mesh.local_aabb_max[1],
+                            origin[2] + mesh.local_aabb_max[2],
+                        ],
+                        vertex_bytes: bytemuck::cast_slice(&mesh.vertices),
+                        index_bytes: bytemuck::cast_slice(&mesh.indices),
+                        index_count: mesh.indices.len() as u32,
+                        dir_index_counts: mesh.dir_index_counts,
+                        water_vertex_bytes: bytemuck::cast_slice(&mesh.water_vertices),
+                        water_index_bytes: bytemuck::cast_slice(&mesh.water_indices),
+                        water_index_count: mesh.water_indices.len() as u32,
+                        voxel_count: (mesh.naive_quad_count / 6).max(1),
+                    });
+                }
+                if !cuploads.is_empty() {
+                    let _ = state.pipeline.update_dynamic_chunks(&state.ctx, &cuploads);
+                }
+            }
+        }
         for cl in res.detached_clusters {
             self.spawn_rigid_cluster_on_gpu(cl, false, 3.5);
         }
@@ -746,6 +789,14 @@ impl MirugengApp {
                     }
                 }
                 continue;
+            }
+            if lod >= 1 {
+                if let Some((origin, mesh)) = self.world.remesh_coarse_if_edited(lod, cx, cy, cz) {
+                    if !mesh.is_empty() {
+                        meshes_to_upload.push((res.key, origin, res.voxel_m, mesh));
+                    }
+                    continue;
+                }
             }
             if !res.mesh.is_empty() {
                 if let Some(padded) = res.padded_lod0 {

@@ -87,6 +87,8 @@ pub struct FallingClusterBody {
     #[allow(dead_code)]
     pub sample_offsets: Vec<([f32; 3], u8)>,
     pub age: f32,
+    /// Küçük parçaların (`<= 120` voksel) yerde durduktan 20 sn sonra otomatik temizlenmesi için sayaç.
+    pub rest_age: f32,
     pub scrape_dist: f32,
     pub scrape_cd: f32,
     pub side_scrape_dist: f32,
@@ -967,6 +969,7 @@ impl DebrisSystem {
             voxels,
             sample_offsets,
             age: 0.0,
+            rest_age: 0.0,
             scrape_dist: 0.0,
             scrape_cd: 0.0,
             side_scrape_dist: 0.0,
@@ -1447,6 +1450,47 @@ impl DebrisSystem {
             }
 
             if self.falling_bodies[i].resting {
+                // Küçük parçalar (<= 120 voksel) yerde 20 sn bekledikten sonra kırıntı parçacığı olarak temizlenir
+                if self.falling_bodies[i].voxel_count <= 120 {
+                    self.falling_bodies[i].rest_age += step_dt;
+                    if self.falling_bodies[i].rest_age >= 20.0 {
+                        let body = self.falling_bodies.swap_remove(i);
+                        let center = body.origin + body.size_m * 0.5;
+                        let stride = (body.voxels.len() / 16).max(1);
+                        let samples: Vec<([f32; 3], u8)> = body
+                            .voxels
+                            .iter()
+                            .step_by(stride)
+                            .take(16)
+                            .map(|&([lx, ly, lz], m)| {
+                                (
+                                    [
+                                        body.origin.x + (lx as f32 + 0.5) * MICRO_VOXEL_M,
+                                        body.origin.y + (ly as f32 + 0.5) * MICRO_VOXEL_M,
+                                        body.origin.z + (lz as f32 + 0.5) * MICRO_VOXEL_M,
+                                    ],
+                                    m,
+                                )
+                            })
+                            .collect();
+                        self.spawn_carve_debris(&samples, center);
+                        impacts.push(ClusterImpact {
+                            body_id: body.id,
+                            evict_keys: body.sub_chunks.into_iter().map(|(k, _, _)| k).collect(),
+                            land_origin: body.origin,
+                            size_m: body.size_m,
+                            impact_center: center.as_dvec3(),
+                            erode_depth_vox: 0,
+                            can_erode_stone: false,
+                            shatter_all: true,
+                            remesh_body: false,
+                            dominant_material: body.dominant_material,
+                            shatter_shards: Vec::new(),
+                            granular_pile: None,
+                        });
+                        continue;
+                    }
+                }
                 // Altındaki zemin veya alttaki blok sonradan kaldırıldıysa otomatik uyanıp tekrar düşsün!
                 let (left, right) = self.falling_bodies.split_at_mut(i);
                 let (b, right_rest) = right.split_first_mut().unwrap();
