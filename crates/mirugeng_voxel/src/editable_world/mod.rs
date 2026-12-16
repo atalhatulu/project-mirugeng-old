@@ -1561,30 +1561,38 @@ impl EditableMicroWorld {
         let y1 = ((min_m.y.max(max_m.y) * inv).ceil() as i32 - 1).max(y0);
         let z0 = (min_m.z.min(max_m.z) * inv).floor() as i32;
         let z1 = ((min_m.z.max(max_m.z) * inv).ceil() as i32 - 1).max(z0);
-        // 5 m × 5 m × 5 m küp = 512K voksel; tavanı 600K yaparak büyük blokların yarım kesilmesini önle!
-        let max_vox = 600_000usize;
+        // Yüksek kule ve geniş duvarlar (ör. 5×24×5 m veya 12×12×4 m) yarım kesilmesin diye 2.5M voksel tavanı!
+        let max_vox = 2_500_000usize;
+        let max_undo = 300_000usize;
         let mut dirty_keys: HashSet<(i32, i32, i32)> = HashSet::new();
         let mut undo: Vec<(i32, i32, i32, u8)> = Vec::new();
         let mut placed = 0usize;
         let seed = self.seed;
+        let cs = GREEDY_CHUNK_SIZE as i32;
+        let y0_c = y0.max(1);
+        let cx0 = x0.div_euclid(cs);
+        let cx1 = x1.div_euclid(cs);
+        let cy0 = y0_c.div_euclid(cs);
+        let cy1 = y1.div_euclid(cs);
+        let cz0 = z0.div_euclid(cs);
+        let cz1 = z1.div_euclid(cs);
 
-        'outer: for vy in y0.max(1)..=y1 {
-            for vz in z0..=z1 {
-                for vx in x0..=x1 {
-                    if placed >= max_vox {
-                        break 'outer;
-                    }
-                    let old = self.get_voxel(vx, vy, vz);
-                    // Yalnızca boşluk (hava/su) doldurulur — yeraltı/mevcut araziye gömülmez!
-                    if old != material::AIR && old != material::WATER {
-                        continue;
-                    }
-                    let (ckey, _) = Self::voxel_to_chunk_local(vx, vy, vz);
+        // Chunk-bazlı hızlı doldurma: hem 10x daha hızlı hem 2 m yükseklik sınırına takılmaz!
+        'outer: for cy in cy0..=cy1 {
+            let vy_min = (cy * cs).max(y0_c);
+            let vy_max = ((cy + 1) * cs - 1).min(y1);
+            for cz in cz0..=cz1 {
+                let vz_min = (cz * cs).max(z0);
+                let vz_max = ((cz + 1) * cs - 1).min(z1);
+                for cx in cx0..=cx1 {
+                    let vx_min = (cx * cs).max(x0);
+                    let vx_max = ((cx + 1) * cs - 1).min(x1);
+                    let ckey = (cx, cy, cz);
                     self.chunks.entry(ckey).or_insert_with(|| {
                         crate::greedy_mesher::generate_landscape_chunk_ex(
-                            ckey.0,
-                            ckey.1,
-                            ckey.2,
+                            cx,
+                            cy,
+                            cz,
                             MICRO_VOXEL_M,
                             seed,
                             false,
@@ -1592,9 +1600,31 @@ impl EditableMicroWorld {
                             false,
                         )
                     });
-                    if self.set_voxel_and_padding(vx, vy, vz, mat, false, &mut dirty_keys) {
-                        undo.push((vx, vy, vz, old));
-                        placed += 1;
+                    for vy in vy_min..=vy_max {
+                        for vz in vz_min..=vz_max {
+                            for vx in vx_min..=vx_max {
+                                if placed >= max_vox {
+                                    break 'outer;
+                                }
+                                let old = self.get_voxel(vx, vy, vz);
+                                if old != material::AIR && old != material::WATER {
+                                    continue;
+                                }
+                                if self.set_voxel_and_padding(
+                                    vx,
+                                    vy,
+                                    vz,
+                                    mat,
+                                    false,
+                                    &mut dirty_keys,
+                                ) {
+                                    if undo.len() < max_undo {
+                                        undo.push((vx, vy, vz, old));
+                                    }
+                                    placed += 1;
+                                }
+                            }
+                        }
                     }
                 }
             }

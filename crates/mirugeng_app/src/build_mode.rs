@@ -159,7 +159,7 @@ impl BuildState {
     ) -> DVec3 {
         let fd = fwd.normalize_or_zero().as_dvec3();
         let step_y = self.size_m().y as f64;
-        let max_reach = 24.0f64;
+        let max_reach = 48.0f64;
 
         let intersect_horiz = || -> DVec3 {
             let plane_y = start.y;
