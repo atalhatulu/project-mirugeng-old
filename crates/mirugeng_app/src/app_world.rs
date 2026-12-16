@@ -637,7 +637,8 @@ impl MirugengApp {
                 }
             }
         }
-        // Uzaklaşınca krater ve sürtme izlerinin kapanmaması için ebeveyn LOD 1 & LOD 2 chunk'larını da güncelle!
+        // Yakın bölgede halihazırda `covered_parents` içinde gizli duran ebeveyn LOD 1 & LOD 2 chunk'larını
+        // güncelle (daha önce var olmayan yeni bir LOD 1 chunk'ını LOD 0'ın üstüne bindirip Z-fighting yaratma!).
         let dirty_lod0: Vec<(i32, i32, i32)> = res
             .dirty_chunks
             .iter()
@@ -648,7 +649,7 @@ impl MirugengApp {
             if let Some(state) = self.render.as_mut() {
                 let mut cuploads = Vec::with_capacity(coarse_updates.len());
                 for (key, origin, vox_m, mesh) in &coarse_updates {
-                    if mesh.is_empty() {
+                    if mesh.is_empty() || !self.covered_parents.contains(key) {
                         continue;
                     }
                     cuploads.push(DynamicChunkUpload {
