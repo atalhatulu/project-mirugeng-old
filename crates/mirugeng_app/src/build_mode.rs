@@ -26,15 +26,54 @@ pub enum ToolMode {
     Build,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildAxisMode {
+    /// Zemine veya boşlukta yatay düzleme otomatik kenetlenir.
+    Auto,
+    /// Yatay düzlem (`XZ`) — havada köprü, tavan, zemin çekmek için.
+    HorizontalXZ,
+    /// Dikey duvar düzlemi (`Y`) — havaya doğru düz duvar/sütun çekmek için.
+    VerticalWall,
+    /// Sadece `X` ekseni boyunca tek sıra kiriş/çit.
+    AxisX,
+    /// Sadece `Z` ekseni boyunca tek sıra kiriş/çit.
+    AxisZ,
+}
+
+impl BuildAxisMode {
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Auto => Self::HorizontalXZ,
+            Self::HorizontalXZ => Self::VerticalWall,
+            Self::VerticalWall => Self::AxisX,
+            Self::AxisX => Self::AxisZ,
+            Self::AxisZ => Self::Auto,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "OTO",
+            Self::HorizontalXZ => "XZ",
+            Self::VerticalWall => "DUVAR",
+            Self::AxisX => "X",
+            Self::AxisZ => "Z",
+        }
+    }
+}
+
 pub struct BuildState {
     /// X, Y, Z eksenleri için bağımsız boyut indeksleri (`CARVE_BOX_SIZES_M`).
     pub size_idx: [usize; 3],
     /// `B` tuşu: Küp/Prizma (`false`) veya Voksel Küre (`true`).
     pub sphere_mode: bool,
+    /// `X` tuşu: Planet dalındaki 5 eksen kilidi (`OTO / XZ / DUVAR / X / Z`).
+    pub axis_mode: BuildAxisMode,
     /// `Q` / `E` ile seçilen aktif malzeme indeksi (`BUILD_MATERIALS`).
     pub mat_idx: usize,
-    /// Sağ-tık 2-nokta Çek & Doldur başlangıç köşesi.
+    /// Sağ-tık 2-nokta Çek & Doldur başlangıç köşesi + tekerlekle ek yükseklik katmanı.
     pub drag_start: Option<DVec3>,
+    pub drag_extra_y: i32,
     /// Sol-tık basılı tutulduğunda akışkan fırça modu + yanlışlıkla çift koymayı önleyen gecikme.
     pub paint_held: bool,
     pub paint_cooldown: f32,
@@ -48,8 +87,10 @@ impl Default for BuildState {
         Self {
             size_idx: [4, 4, 4], // Varsayılan: 1.00 × 1.00 × 1.00 m
             sphere_mode: false,
+            axis_mode: BuildAxisMode::Auto,
             mat_idx: 0, // TAS
             drag_start: None,
+            drag_extra_y: 0,
             paint_held: false,
             paint_cooldown: 0.0,
             last_paint_pos: None,
@@ -103,16 +144,91 @@ impl BuildState {
         (center - half, center + half)
     }
 
-    /// Eğer 2-nokta Çek & Doldur aktifse başlangıç köşesiyle mevcut hedef arasındaki kapsayan 3B kutuyu döndürür.
-    pub fn active_box_at(&self, hit_pos: DVec3, hit_normal: Vec3) -> (DVec3, DVec3) {
-        let (cur_min, cur_max) = self.single_box_at(hit_pos, hit_normal);
+    /// Planet dalındaki pürüzsüz düzlem izdüşümü: `OTO / XZ / DUVAR / X / Z` eksen kilidine göre
+    /// boşluğa bakarken bile 2. köşeyi düzleme oturtur (+ `drag_extra_y` katman yüksekliği).
+    pub fn project_drag_end(
+        &self,
+        start: DVec3,
+        eye: DVec3,
+        fwd: Vec3,
+        fallback_hit: Option<DVec3>,
+    ) -> DVec3 {
+        let fd = fwd.normalize_or_zero().as_dvec3();
+        let step_y = self.size_m().y as f64;
+        let max_reach = 24.0f64;
+
+        let intersect_horiz = || -> DVec3 {
+            let plane_y = start.y;
+            if fd.y.abs() > 1e-3 {
+                let t = (plane_y - eye.y) / fd.y;
+                if t > 0.4 && t < max_reach {
+                    let p = eye + fd * t;
+                    return DVec3::new(p.x, start.y, p.z);
+                }
+            }
+            let p = eye + fd * 7.0;
+            DVec3::new(p.x, start.y, p.z)
+        };
+
+        let intersect_vert = || -> DVec3 {
+            if fd.x.abs() >= fd.z.abs() {
+                if fd.x.abs() > 1e-3 {
+                    let t = (start.x - eye.x) / fd.x;
+                    if t > 0.4 && t < max_reach {
+                        let p = eye + fd * t;
+                        return DVec3::new(start.x, p.y, p.z);
+                    }
+                }
+            } else if fd.z.abs() > 1e-3 {
+                let t = (start.z - eye.z) / fd.z;
+                if t > 0.4 && t < max_reach {
+                    let p = eye + fd * t;
+                    return DVec3::new(p.x, p.y, start.z);
+                }
+            }
+            let p = eye + fd * 7.0;
+            DVec3::new(start.x, p.y, start.z)
+        };
+
+        let mut end = match self.axis_mode {
+            BuildAxisMode::Auto => fallback_hit.unwrap_or_else(intersect_horiz),
+            BuildAxisMode::HorizontalXZ => intersect_horiz(),
+            BuildAxisMode::VerticalWall => intersect_vert(),
+            BuildAxisMode::AxisX => {
+                let h = intersect_horiz();
+                DVec3::new(h.x, start.y, start.z)
+            }
+            BuildAxisMode::AxisZ => {
+                let h = intersect_horiz();
+                DVec3::new(start.x, start.y, h.z)
+            }
+        };
+        end.y += self.drag_extra_y as f64 * step_y;
+        end
+    }
+
+    /// 2-nokta Çek & Doldur aktifse `project_drag_end` ile (boşluğa bakarken bile!) 3B kutuyu hesaplar.
+    pub fn active_box_projected(
+        &self,
+        eye: DVec3,
+        fwd: Vec3,
+        hit: Option<(DVec3, Vec3)>,
+    ) -> Option<(DVec3, DVec3)> {
+        let half = self.size_m().as_dvec3() * 0.5;
         if let Some(start_center) = self.drag_start {
-            let half = self.size_m().as_dvec3() * 0.5;
+            let fallback = hit.map(|(hp, hn)| {
+                let (bmin, bmax) = self.single_box_at(hp, hn);
+                (bmin + bmax) * 0.5
+            });
+            let end_center = self.project_drag_end(start_center, eye, fwd, fallback);
             let s_min = start_center - half;
             let s_max = start_center + half;
-            (s_min.min(cur_min), s_max.max(cur_max))
+            let e_min = end_center - half;
+            let e_max = end_center + half;
+            Some((s_min.min(e_min), s_max.max(e_max)))
         } else {
-            (cur_min, cur_max)
+            let (hp, hn) = hit?;
+            Some(self.single_box_at(hp, hn))
         }
     }
 
@@ -128,18 +244,19 @@ impl BuildState {
 
     pub fn hud_label(&self, active_extents: Option<Vec3>) -> String {
         let mat_lbl = material::tr_label(self.material());
+        let ax = self.axis_mode.label();
         if let Some(ext) = active_extents {
             if self.drag_start.is_some() {
-                return format!("CEK | {mat_lbl} | {:.2}X{:.2}X{:.2}M", ext.x, ext.y, ext.z);
+                return format!("CEK[{ax}] {mat_lbl} {:.1}X{:.1}X{:.1}M", ext.x, ext.y, ext.z);
             }
         }
         let sz = self.size_m();
         if self.sphere_mode {
-            format!("INSA | {mat_lbl} | KURE {:.2}M", sz.x)
+            format!("INSA[{ax}] {mat_lbl} KURE {:.2}M", sz.x)
         } else if (sz.x - sz.y).abs() < 0.005 && (sz.y - sz.z).abs() < 0.005 {
-            format!("INSA | {mat_lbl} | KUP {:.2}M", sz.x)
+            format!("INSA[{ax}] {mat_lbl} {:.2}M", sz.x)
         } else {
-            format!("INSA | {mat_lbl} | {:.2}X{:.2}X{:.2}M", sz.x, sz.y, sz.z)
+            format!("INSA[{ax}] {mat_lbl} {:.1}X{:.1}X{:.1}M", sz.x, sz.y, sz.z)
         }
     }
 }
@@ -206,22 +323,30 @@ impl MirugengApp {
         }
     }
 
-    /// İnşa modu (`2`) sağ-tık: 1. tıkta başlangıç köşesini sabitler, 2. tıkta arayı tek hamlede doldurur.
+    /// İnşa modu (`2`) sağ-tık: 1. tıkta başlangıç köşesini sabitler, 2. tıkta (havada bile!) arayı doldurur.
     pub(crate) fn perform_build_drag_click(&mut self) {
-        let Some((hit_pos, hit_normal, _)) = self.raycast_break_target() else {
-            self.build.drag_start = None;
-            return;
-        };
+        let hit = self.raycast_break_target().map(|(p, n, _)| (p, n));
         if self.build.drag_start.is_none() {
+            let Some((hit_pos, hit_normal)) = hit else {
+                return;
+            };
             let (bmin, bmax) = self.build.single_box_at(hit_pos, hit_normal);
             self.build.drag_start = Some((bmin + bmax) * 0.5);
+            self.build.drag_extra_y = 0;
             self.audio.play(crate::audio::SoundId::UiClick);
             return;
         }
-        let (bmin, bmax) = self.build.active_box_at(hit_pos, hit_normal);
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        let Some((bmin, bmax)) = self.build.active_box_projected(eye, fwd, hit) else {
+            self.build.drag_start = None;
+            self.build.drag_extra_y = 0;
+            return;
+        };
         let center = (bmin + bmax) * 0.5;
         let mat = self.build.material();
         self.build.drag_start = None;
+        self.build.drag_extra_y = 0;
         let (res, undo) = self.world.place_box_extents_f64(bmin, bmax, mat);
         if res.carved_voxels > 0 {
             self.build.push_undo(undo);

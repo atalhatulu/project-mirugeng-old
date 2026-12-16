@@ -160,12 +160,9 @@ impl MirugengApp {
                             }
                             KeyCode::KeyX => {
                                 if self.tool_mode == crate::build_mode::ToolMode::Build {
-                                    if self.build.drag_start.is_some() {
-                                        self.build.drag_start = None;
-                                    } else {
-                                        let base = self.build.size_idx[0];
-                                        self.build.size_idx = [base, base, base];
-                                    }
+                                    // Planet dalındaki 5 eksen kilidi döngüsü: OTO -> XZ -> DUVAR -> X -> Z
+                                    self.build.axis_mode = self.build.axis_mode.next();
+                                    self.audio.play(crate::audio::SoundId::UiClick);
                                 } else if self.debris.has_held_body() {
                                     self.debris.reset_held_rotation();
                                 }

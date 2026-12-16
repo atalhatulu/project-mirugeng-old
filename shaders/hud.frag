@@ -357,15 +357,41 @@ void main() {
     // Not: mode = 3.0 oyma önizlemesi artık havada yüzen küre yerine doğrudan `voxel_mesh.frag` ve `flora.frag`
     // içinde kırılacak gerçek 12.5 cm voksel kutularının yüzeyi üzerine çizilir!
 
-    // 3B Blok / Sürükle-İnşa (1.0), Sürükle-Kır (2.0) & Minecraft Tarzı İnce Nesne/Blok Dış Hattı (2.5)
+    // 3B Blok / Sürükle-İnşa Kutusu (1.0), 3B İnşa Küresi (1.25), Sürükle-Kır (2.0) & Minecraft Dış Hattı (2.5)
     if (scene.brush_sphere.w > 0.01 && scene.brush_sphere.w < 2.75) {
         vec2 ndc = v_uv * 2.0 - 1.0;
         vec4 p_far = scene.inv_view_proj * vec4(ndc, 0.5, 1.0);
         vec3 rd = normalize(p_far.xyz / p_far.w);
         vec3 b_center = scene.brush_sphere.xyz;
+        bool is_build_sphere = (scene.brush_sphere.w > 1.15 && scene.brush_sphere.w < 1.40);
         bool is_mc_outline = (scene.brush_sphere.w > 2.25);
         bool is_break_box = (!is_mc_outline && scene.brush_sphere.w > 1.5);
-        vec3 he = max(scene.point_light_meta.yzw, vec3(0.08));
+        vec3 he = max(scene.point_light_meta.yzw, vec3(0.03125));
+
+        if (is_build_sphere) {
+            // Gerçek 3B şeffaf küre + ekvator/meridyen telkafes halkaları (havada nerede duracağını 3B gösterir!)
+            float r = he.x;
+            float b_dot = dot(b_center, rd);
+            vec3 closest = rd * max(b_dot, 0.0) - b_center;
+            float d2 = dot(closest, closest);
+            if (b_dot > 0.05 && d2 <= r * r) {
+                float th = sqrt(max(r * r - d2, 0.0));
+                float t_hit = max(b_dot - th, 0.05);
+                vec3 p_loc = (rd * t_hit - b_center) / max(r, 0.01);
+                float rim = pow(1.0 - clamp(abs(dot(normalize(p_loc), rd)), 0.0, 1.0), 2.2);
+                float ring_w = clamp(0.045 / max(r, 0.2), 0.025, 0.12);
+                float eq_y = 1.0 - smoothstep(ring_w * 0.4, ring_w, abs(p_loc.y));
+                float eq_x = 1.0 - smoothstep(ring_w * 0.4, ring_w, abs(p_loc.x));
+                float eq_z = 1.0 - smoothstep(ring_w * 0.4, ring_w, abs(p_loc.z));
+                float wire_s = max(rim, max(eq_y, max(eq_x, eq_z)) * 0.72);
+                vec3 col_s = mix(vec3(0.18, 0.86, 1.0), vec3(1.0, 0.95, 0.65), wire_s);
+                float alpha_s = clamp(0.09 + wire_s * 0.78, 0.0, 0.92);
+                out_color = vec4(col_s, alpha_s);
+                return;
+            }
+            discard;
+        }
+
         vec3 b_min = b_center - he;
         vec3 b_max = b_center + he;
 

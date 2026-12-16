@@ -351,13 +351,15 @@ impl MirugengApp {
         self.build_preview_extents = None;
         if self.cursor_locked && !self.menu_open && self.tool_mode == crate::build_mode::ToolMode::Build
         {
-            if let Some((hit_pos, hit_normal, _)) = self.raycast_break_target() {
-                let (bmin, bmax) = self.build.active_box_at(hit_pos, hit_normal);
+            let (fwd_b, _, _) = self.player.basis();
+            let hit = self.raycast_break_target().map(|(p, n, _)| (p, n));
+            if let Some((bmin, bmax)) = self.build.active_box_projected(eye_f64, fwd_b, hit) {
                 let center = (bmin + bmax) * 0.5;
                 let half = ((bmax - bmin) * 0.5).as_vec3();
                 let rel = (center - eye_f64).as_vec3();
                 let use_sphere = self.build.sphere_mode && self.build.drag_start.is_none();
-                brush_sphere = [rel.x, rel.y, rel.z, if use_sphere { 6.0 } else { 5.0 }];
+                // hud.frag gerçek 3B ray-box (1.0) / 3B ray-sphere (1.25) hayalet telkafes önizlemesi!
+                brush_sphere = [rel.x, rel.y, rel.z, if use_sphere { 1.25 } else { 1.0 }];
                 brush_half_ext = [half.x, half.y, half.z];
                 self.build_preview_extents = Some(half * 2.0);
             }
