@@ -43,6 +43,10 @@ impl MirugengApp {
             auto_sun: self.auto_sun,
             sun_phase: phase,
             fly_mode: self.player.fly_mode,
+            windowed_mode: self.windowed_mode,
+            window_res_label: crate::WINDOW_RESOLUTIONS
+                [self.window_res_idx.min(crate::WINDOW_RESOLUTIONS.len() - 1)]
+                .2,
             master_volume: self.audio.master_volume,
             sfx_volume: self.audio.sfx_volume,
             ambience_volume: self.audio.ambience_volume,
@@ -318,15 +322,28 @@ impl MirugengApp {
                 self.set_cursor_lock(true);
             }
             1 => {
-                self.cloud_mode = if self.cloud_mode > 0 { 0 } else { 2 };
+                self.windowed_mode = !self.windowed_mode;
+                self.apply_window_mode();
                 settings_changed = true;
             }
             2 => {
+                let len = crate::WINDOW_RESOLUTIONS.len() as i32;
+                let step = if delta >= 0 { 1 } else { -1 };
+                self.window_res_idx = (self.window_res_idx as i32 + step).rem_euclid(len) as usize;
+                self.windowed_mode = true;
+                self.apply_window_mode();
+                settings_changed = true;
+            }
+            3 => {
+                self.cloud_mode = if self.cloud_mode > 0 { 0 } else { 2 };
+                settings_changed = true;
+            }
+            4 => {
                 self.shadows_enabled = !self.shadows_enabled;
                 settings_changed = true;
             }
-            3 => self.auto_sun = !self.auto_sun,
-            4 => {
+            5 => self.auto_sun = !self.auto_sun,
+            6 => {
                 let sy = self.sun_direction().y;
                 self.sun_angle = if sy > 0.45 {
                     0.26
@@ -336,8 +353,8 @@ impl MirugengApp {
                     1.15
                 };
             }
-            5 => self.player.fly_mode = !self.player.fly_mode,
-            6 => {
+            7 => self.player.fly_mode = !self.player.fly_mode,
+            8 => {
                 event_loop.exit();
             }
             _ => {}

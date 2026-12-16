@@ -39,6 +39,8 @@ pub struct MenuViewState<'a> {
     pub auto_sun: bool,
     pub sun_phase: &'a str,
     pub fly_mode: bool,
+    pub windowed_mode: bool,
+    pub window_res_label: &'a str,
     pub master_volume: f32,
     pub sfx_volume: f32,
     pub ambience_volume: f32,
@@ -307,14 +309,22 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
         }
     } else {
         let _ = (st.lod_quality, st.fps_cap);
+        let screen_val = if st.windowed_mode {
+            ("PENCERE", HUD_CYAN)
+        } else {
+            ("TAM EKRAN", HUD_GREEN)
+        };
+        let res_val = (st.window_res_label, HUD_GOLD);
         let cld_val = on_off(st.cloud_mode > 0, HUD_GREEN, HUD_RED);
         let csm_val = on_off(st.shadows_enabled, HUD_GREEN, HUD_RED);
         let auto_val = on_off(st.auto_sun, HUD_GREEN, HUD_WHITE);
         let sun_val = (st.sun_phase, HUD_GOLD);
         let fly_val = on_off(st.fly_mode, HUD_GREEN, HUD_WHITE);
 
-        let items: [(&str, Option<(&str, u8)>, u8); 7] = [
+        let items: [(&str, Option<(&str, u8)>, u8); 9] = [
             ("DEVAM ET (ESC)", None, HUD_GREEN),
+            ("EKRAN MODU (F11)", Some(screen_val), HUD_WHITE),
+            ("COZUNURLUK", Some(res_val), HUD_WHITE),
             ("BULUTLAR (MAX)", Some(cld_val), HUD_WHITE),
             ("GOLGELER (CSM)", Some(csm_val), HUD_WHITE),
             ("GUN/GECE DONGUSU", Some(auto_val), HUD_WHITE),

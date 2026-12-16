@@ -161,17 +161,9 @@ impl MirugengApp {
         }
     }
 
-    fn toggle_fullscreen(&self) {
-        if let Some(st) = self.render.as_ref() {
-            if st.window.fullscreen().is_some() {
-                st.window.set_fullscreen(None);
-                let _ = st
-                    .window
-                    .request_inner_size(winit::dpi::LogicalSize::new(1920, 1080));
-            } else {
-                st.window
-                    .set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
-            }
-        }
+    fn toggle_fullscreen(&mut self) {
+        self.windowed_mode = !self.windowed_mode;
+        self.apply_window_mode();
+        self.menu_dirty = true;
     }
 }

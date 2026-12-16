@@ -135,9 +135,16 @@ pub(crate) struct MirugengApp {
     pub(crate) debris: physics::DebrisSystem,
     pub(crate) carve_size_idx: usize,
     pub(crate) carve_sphere_mode: bool,
+    pub(crate) windowed_mode: bool,
+    pub(crate) window_res_idx: usize,
 }
 
 pub(crate) const CARVE_BOX_SIZES_M: [f32; 10] = [0.0625, 0.125, 0.25, 0.50, 1.00, 1.50, 2.00, 3.00, 4.00, 5.00];
+pub(crate) const WINDOW_RESOLUTIONS: [(u32, u32, &str); 3] = [
+    (1920, 1080, "1080P (1920X1080)"),
+    (1280, 720, "720P (1280X720)"),
+    (854, 480, "480P (854X480)"),
+];
 
 impl MirugengApp {
     fn new() -> Self {
@@ -148,6 +155,17 @@ impl MirugengApp {
         let wireframe = std::env::var("MIRUGENG_WIREFRAME").is_ok();
         let random_face_colors = std::env::var("MIRUGENG_RANDOM_COLORS").is_ok();
         let far_fly = std::env::var("MIRUGENG_FAR_FLY").is_ok();
+        let window_res_idx = match std::env::var("MIRUGENG_RES")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "480p" | "480" => 2,
+            "720p" | "720" => 1,
+            _ => 0,
+        };
+        let windowed_mode = std::env::var("MIRUGENG_WINDOWED").is_ok() || window_res_idx > 0;
         let seed = match std::env::var("MIRUGENG_SEED") {
             Ok(raw) if !raw.trim().is_empty() && !raw.trim().eq_ignore_ascii_case("random") => {
                 parse_world_seed(&raw)
@@ -301,6 +319,22 @@ impl MirugengApp {
             debris: physics::DebrisSystem::new(seed),
             carve_size_idx: 4, // Varsayılan: 1.00 m (6.25 cm .. 5.00 m)
             carve_sphere_mode: true, // Varsayılan: Voksel Küre (B ile Küp/Küre geçişi)
+            windowed_mode,
+            window_res_idx,
+        }
+    }
+
+    pub(crate) fn apply_window_mode(&mut self) {
+        if let Some(st) = self.render.as_mut() {
+            if self.windowed_mode {
+                st.window.set_fullscreen(None);
+                let (w, h, _) = WINDOW_RESOLUTIONS[self.window_res_idx.min(WINDOW_RESOLUTIONS.len() - 1)];
+                let _ = st.window.request_inner_size(LogicalSize::new(w, h));
+            } else {
+                st.window
+                    .set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+            }
+            st.ctx.resized = true;
         }
     }
 
@@ -362,10 +396,14 @@ impl ApplicationHandler for MirugengApp {
         if self.render.is_some() {
             return;
         }
-        let attrs = Window::default_attributes()
+        let (init_w, init_h, _) =
+            WINDOW_RESOLUTIONS[self.window_res_idx.min(WINDOW_RESOLUTIONS.len() - 1)];
+        let mut attrs = Window::default_attributes()
             .with_title("Mirugeng 0.4 — Greedy-Meshed Micro-Voxel Engine (Vulkan 1.3)")
-            .with_inner_size(LogicalSize::new(1920, 1080))
-            .with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+            .with_inner_size(LogicalSize::new(init_w, init_h));
+        if !self.windowed_mode {
+            attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+        }
 
         let window = Arc::new(
             event_loop
