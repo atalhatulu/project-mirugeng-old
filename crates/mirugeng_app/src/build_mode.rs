@@ -35,8 +35,9 @@ pub struct BuildState {
     pub mat_idx: usize,
     /// Sağ-tık 2-nokta Çek & Doldur başlangıç köşesi.
     pub drag_start: Option<DVec3>,
-    /// Sol-tık basılı tutulduğunda akışkan fırça modu.
+    /// Sol-tık basılı tutulduğunda akışkan fırça modu + yanlışlıkla çift koymayı önleyen gecikme.
     pub paint_held: bool,
+    pub paint_cooldown: f32,
     pub last_paint_pos: Option<DVec3>,
     /// `U` (Geri Al) için son 6 inşa hamlesinin eski voksel kayıtları.
     pub undo_stack: Vec<Vec<(i32, i32, i32, u8)>>,
@@ -50,6 +51,7 @@ impl Default for BuildState {
             mat_idx: 0, // TAS
             drag_start: None,
             paint_held: false,
+            paint_cooldown: 0.0,
             last_paint_pos: None,
             undo_stack: Vec::new(),
         }
@@ -144,15 +146,34 @@ impl BuildState {
 
 impl MirugengApp {
     /// İnşa modu (`2`) sol-tık veya fırça hareketi: baktığımız yüzeye blok/küre yerleştirir.
+    /// Oyuncunun kendi kapsülüyle kesişen bölgeye blok koymaz (duvarın içinde sıkışma 0!).
     pub(crate) fn perform_build_place(&mut self, is_paint_tick: bool) {
+        if is_paint_tick && self.build.paint_cooldown > 0.0 {
+            return;
+        }
         let Some((hit_pos, hit_normal, _)) = self.raycast_break_target() else {
             return;
         };
         let (bmin, bmax) = self.build.single_box_at(hit_pos, hit_normal);
         let center = (bmin + bmax) * 0.5;
+
+        // Oyuncu gövde kapsülü koruması: oyuncu kendi koyduğu bloğun içine gömülmesin!
+        let feet = self.player.feet_position_f32().as_dvec3();
+        let p_min = DVec3::new(feet.x - 0.42, feet.y + 0.02, feet.z - 0.42);
+        let p_max = DVec3::new(feet.x + 0.42, feet.y + 1.85, feet.z + 0.42);
+        let overlaps_player = bmax.x > p_min.x
+            && bmin.x < p_max.x
+            && bmax.y > p_min.y
+            && bmin.y < p_max.y
+            && bmax.z > p_min.z
+            && bmin.z < p_max.z;
+        if overlaps_player {
+            return;
+        }
+
         if is_paint_tick {
             if let Some(prev) = self.build.last_paint_pos {
-                let min_step = (self.build.size_m().min_element() * 0.45).max(0.08) as f64;
+                let min_step = (self.build.size_m().min_element() * 0.65).max(0.12) as f64;
                 if (center - prev).length() < min_step {
                     return;
                 }
@@ -167,6 +188,8 @@ impl MirugengApp {
         };
         if res.carved_voxels > 0 {
             self.build.last_paint_pos = Some(center);
+            // İlk basışta 0.22 sn gecikme (tek tıkta asla çift koymaz), fırça sürüklerken 0.12 sn aralık!
+            self.build.paint_cooldown = if is_paint_tick { 0.12 } else { 0.22 };
             self.build.push_undo(undo);
             self.apply_carve_result(res, center.as_vec3());
             let sfx = if matches!(

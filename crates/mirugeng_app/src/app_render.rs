@@ -60,6 +60,9 @@ impl MirugengApp {
                     self.debris.rotate_held_body(dq);
                 }
             }
+            if self.build.paint_cooldown > 0.0 {
+                self.build.paint_cooldown = (self.build.paint_cooldown - dt).max(0.0);
+            }
             if self.tool_mode == crate::build_mode::ToolMode::Build
                 && self.build.paint_held
                 && self.cursor_locked
