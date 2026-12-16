@@ -357,6 +357,8 @@ impl VoxelMeshPipeline {
                             flags: [0, 0, 0, 0],
                             aabb_min: [0.0; 4],
                             aabb_max: [0.0; 4],
+                            rot_quat: [0.0, 0.0, 0.0, 1.0],
+                            pivot_local: [0.0; 4],
                         });
                         for &(first_index, index_count) in &ranges[..range_cnt] {
                             if sh_cmds[ci].len() >= MAX_MDI_DRAWS {
@@ -400,11 +402,21 @@ impl VoxelMeshPipeline {
                             let ro = rel_origin(dch.origin);
                             let meta_idx = chunk_metas.len() as u32;
                             let is_phys = if dch.key.1 <= -900_000 { 1u32 } else { 0u32 };
+                            let (rq, pv) = if is_phys != 0 {
+                                self.dynamic_rotations
+                                    .get(&dch.key)
+                                    .copied()
+                                    .unwrap_or(([0.0, 0.0, 0.0, 1.0], [0.0; 3]))
+                            } else {
+                                ([0.0, 0.0, 0.0, 1.0], [0.0; 3])
+                            };
                             chunk_metas.push(GpuChunkMeta {
                                 origin_scale: [ro[0], ro[1], ro[2], dch.voxel_m],
                                 flags: [0, 0, is_phys, 0],
                                 aabb_min: [0.0; 4],
                                 aabb_max: [0.0; 4],
+                                rot_quat: rq,
+                                pivot_local: [pv[0], pv[1], pv[2], 0.0],
                             });
                             for &(first_index, index_count) in &ranges[..range_cnt] {
                                 if sh_cmds[ci].len() >= MAX_MDI_DRAWS {
@@ -460,6 +472,8 @@ impl VoxelMeshPipeline {
                     flags: [fade_raw, flash_u32, 0, chunk_key_hash(ch.key)],
                     aabb_min: [cmin[0], cmin[1], cmin[2], 0.0],
                     aabb_max: [cmax[0], cmax[1], cmax[2], 0.0],
+                    rot_quat: [0.0, 0.0, 0.0, 1.0],
+                    pivot_local: [0.0; 4],
                 });
                 if range_cnt > 0 {
                     let (cam_rmin, cam_rmax) = rel_aabb(ch.aabb_min, ch.aabb_max, cam_pos);
@@ -503,7 +517,12 @@ impl VoxelMeshPipeline {
                 if chunk_metas.len() >= max_metas {
                     continue;
                 }
-                let dir_mask = visible_face_dir_mask(cull_cam_pos, dch.aabb_min, dch.aabb_max);
+                let dir_mask = if dch.key.1 <= -900_000 {
+                    // Dönmüş fiziksel cisimlerde eksen-hizalı yüz elemesi uygulanmaz (GPU backface culling yeterli!)
+                    [true; 6]
+                } else {
+                    visible_face_dir_mask(cull_cam_pos, dch.aabb_min, dch.aabb_max)
+                };
                 let solid_slices = if let (Some(vb), Some(ib)) = (dch.solid_vb, dch.solid_ib) {
                     if dch.solid_index_count > 0 {
                         let (ranges, range_cnt) = coalesce_dir_index_ranges(
@@ -565,11 +584,21 @@ impl VoxelMeshPipeline {
                 } else {
                     chunk_key_hash(dch.key)
                 };
+                let (rq, pv) = if is_phys != 0 {
+                    self.dynamic_rotations
+                        .get(&dch.key)
+                        .copied()
+                        .unwrap_or(([0.0, 0.0, 0.0, 1.0], [0.0; 3]))
+                } else {
+                    ([0.0, 0.0, 0.0, 1.0], [0.0; 3])
+                };
                 chunk_metas.push(GpuChunkMeta {
                     origin_scale: [ro[0], ro[1], ro[2], dch.voxel_m],
                     flags: [fade_raw, flash_u32, is_phys, chunk_hash],
                     aabb_min: [cmin[0], cmin[1], cmin[2], f32::from_bits(tex_shift_bits)],
                     aabb_max: [cmax[0], cmax[1], cmax[2], 0.0],
+                    rot_quat: rq,
+                    pivot_local: [pv[0], pv[1], pv[2], 0.0],
                 });
                 if let Some((v_off, ranges, range_cnt)) = solid_slices {
                     if range_cnt > 0 {
@@ -707,6 +736,8 @@ impl VoxelMeshPipeline {
                         flags: [0; 4],
                         aabb_min: [kmin[0], kmin[1], kmin[2], 0.0],
                         aabb_max: [kmax[0], kmax[1], kmax[2], 0.0],
+                        rot_quat: [0.0, 0.0, 0.0, 1.0],
+                        pivot_local: [0.0; 4],
                     });
                     flora_cmds.push(vk::DrawIndexedIndirectCommand {
                         index_count: rng.index_count,
@@ -756,6 +787,8 @@ impl VoxelMeshPipeline {
                     flags: [0, 0, 0, 0],
                     aabb_min: [0.0; 4],
                     aabb_max: [0.0; 4],
+                    rot_quat: [0.0, 0.0, 0.0, 1.0],
+                    pivot_local: [0.0; 4],
                 });
                 refl_cmds.push(vk::DrawIndexedIndirectCommand {
                     index_count: ch.index_count,
@@ -783,11 +816,22 @@ impl VoxelMeshPipeline {
                 }
                 let ro = rel_origin(dch.origin);
                 let meta_idx = chunk_metas.len() as u32;
+                let is_phys_r = if dch.key.1 <= -900_000 { 1u32 } else { 0u32 };
+                let (rq, pv) = if is_phys_r != 0 {
+                    self.dynamic_rotations
+                        .get(&dch.key)
+                        .copied()
+                        .unwrap_or(([0.0, 0.0, 0.0, 1.0], [0.0; 3]))
+                } else {
+                    ([0.0, 0.0, 0.0, 1.0], [0.0; 3])
+                };
                 chunk_metas.push(GpuChunkMeta {
                     origin_scale: [ro[0], ro[1], ro[2], dch.voxel_m],
-                    flags: [0, 0, 0, 0],
+                    flags: [0, 0, is_phys_r, 0],
                     aabb_min: [0.0; 4],
                     aabb_max: [0.0; 4],
+                    rot_quat: rq,
+                    pivot_local: [pv[0], pv[1], pv[2], 0.0],
                 });
                 refl_cmds.push(vk::DrawIndexedIndirectCommand {
                     index_count: dch.solid_index_count,

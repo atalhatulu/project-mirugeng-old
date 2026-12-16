@@ -20,10 +20,17 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
 
 struct GpuChunkMeta {
     vec4 origin_scale; // xyz: kamera-merkezli (RTE) chunk başlangıcı (m), w: voxel_m
-    uvec4 flags;       // x: fade_u32, y: active_load_flash (0..65535)
+    uvec4 flags;       // x: fade_u32, y: active_load_flash (0..65535), z: phys/held/hovered, w: chunk_hash
     vec4 aabb_min;
     vec4 aabb_max;
+    vec4 rot_quat;     // Dinamik fiziksel cisim 3B dönüş quaternion'ı (x,y,z,w)
+    vec4 pivot_local;  // Alt-chunk yerel başlangıcından ağırlık merkezine (CoM) ofset (m)
 };
+
+vec3 quat_rotate(vec4 q, vec3 v) {
+    vec3 t = 2.0 * cross(q.xyz, v);
+    return v + q.w * t + cross(q.xyz, t);
+}
 
 layout(std430, set = 0, binding = 5) readonly buffer ChunkMetaBuf {
     GpuChunkMeta chunk_metas[];
@@ -99,6 +106,12 @@ void main() {
         rel_pos = origin_scale.xyz + vec3(lx, ly, lz) * origin_scale.w;
         normal = NORMALS[face_n_id];
         ao = 0.48 + float(ao_i) * 0.173;
+        if ((meta.flags.z & 1u) != 0u) {
+            vec3 local_v = vec3(lx, ly, lz) * origin_scale.w;
+            vec3 pv = meta.pivot_local.xyz;
+            rel_pos = origin_scale.xyz + pv + quat_rotate(meta.rot_quat, local_v - pv);
+            normal = normalize(quat_rotate(meta.rot_quat, normal));
+        }
     }
 
     uint flags_low = (in_color_rgba >> 24u) & 0x0Fu;

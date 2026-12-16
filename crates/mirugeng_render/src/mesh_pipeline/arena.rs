@@ -15,18 +15,22 @@ pub(super) const STAGING_RING_BYTES: u64 = 64 * 1024 * 1024;
 /// Tek çizim geçişinde maksimum Multi-Draw Indirect komutu (`16,384` görünür chunk).
 pub(super) const MAX_MDI_DRAWS: usize = 16_384;
 
-/// GPU `binding = 5` SSBO (`std430`) chunk metaverisi — `gl_InstanceIndex` ile okunur (64 bayt).
+/// GPU `binding = 5` SSBO (`std430`) chunk metaverisi — `gl_InstanceIndex` ile okunur (96 bayt).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub(super) struct GpuChunkMeta {
     /// `xyz`: kamera-merkezli (RTE) chunk başlangıcı (m), `w`: `voxel_m`
     pub(super) origin_scale: [f32; 4],
-    /// `x`: `fade_u32`, `y`: `flash_u32`, `z..w`: ayrılmış
+    /// `x`: `fade_u32`, `y`: `flash_u32`, `z`: phys/held/hovered bitleri, `w`: `chunk_hash`
     pub(super) flags: [u32; 4],
-    /// `xyz`: kamera-merkezli (RTE) AABB alt köşe (m)
+    /// `xyz`: kamera-merkezli (RTE) AABB alt köşe (m), `w`: `tex_shift_bits`
     pub(super) aabb_min: [f32; 4],
     /// `xyz`: kamera-merkezli (RTE) AABB üst köşe (m)
     pub(super) aabb_max: [f32; 4],
+    /// Dinamik fiziksel cisimler için 3B birim dönüş quaternion'ı `[x, y, z, w]` (`[0,0,0,1]` = dönüş yok).
+    pub(super) rot_quat: [f32; 4],
+    /// `xyz`: alt-chunk yerel başlangıcından bloğun gerçek ağırlık merkezine (CoM) ofset (m).
+    pub(super) pivot_local: [f32; 4],
 }
 
 /// Mega-Buffer içinde bir chunk'ın kapladığı eleman dilimi (köşe veya indeks adedi).

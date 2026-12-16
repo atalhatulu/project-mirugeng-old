@@ -19,7 +19,14 @@ struct GpuChunkMeta {
     uvec4 flags;
     vec4 aabb_min;
     vec4 aabb_max;
+    vec4 rot_quat;
+    vec4 pivot_local;
 };
+
+vec3 quat_rotate(vec4 q, vec3 v) {
+    vec3 t = 2.0 * cross(q.xyz, v);
+    return v + q.w * t + cross(q.xyz, t);
+}
 
 layout(std430, set = 0, binding = 5) readonly buffer ChunkMetaBuf {
     GpuChunkMeta chunk_metas[];
@@ -31,7 +38,8 @@ layout(push_constant) uniform ShadowPush {
 } pc;
 
 void main() {
-    vec4 origin_scale = chunk_metas[gl_InstanceIndex].origin_scale;
+    GpuChunkMeta meta = chunk_metas[gl_InstanceIndex];
+    vec4 origin_scale = meta.origin_scale;
     vec3 world_pos;
     if ((in_packed0 & 0x80000000u) != 0u) {
         float lx = float(in_packed0 & 0x3Fu);
@@ -47,7 +55,13 @@ void main() {
         float lx = float(in_packed0 & 0x3Fu);
         float ly = float((in_packed0 >> 6u) & 0x3Fu);
         float lz = float((in_packed0 >> 12u) & 0x3Fu);
-        world_pos = origin_scale.xyz + vec3(lx, ly, lz) * origin_scale.w;
+        vec3 local_v = vec3(lx, ly, lz) * origin_scale.w;
+        if ((meta.flags.z & 1u) != 0u) {
+            vec3 pv = meta.pivot_local.xyz;
+            world_pos = origin_scale.xyz + pv + quat_rotate(meta.rot_quat, local_v - pv);
+        } else {
+            world_pos = origin_scale.xyz + local_v;
+        }
     }
     uint ci = min(pc.cascade_pad.x, 1u);
     gl_Position = scene.light_vp[ci] * vec4(world_pos, 1.0);

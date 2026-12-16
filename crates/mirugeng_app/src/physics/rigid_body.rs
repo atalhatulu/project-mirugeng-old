@@ -1,7 +1,7 @@
 //! Katı düşen/taşınan voksel kütleleri, Gravity Gun, zemin/duvar sürtmesi,
 //! blok-üstü-blok istifleme, oyuncu çarpışması ve duran blok yontma fiziği.
 
-use glam::{DVec3, Vec3};
+use glam::{DVec3, Quat, Vec3};
 use mirugeng_voxel::editable_world::normalize_cluster_voxels;
 use mirugeng_voxel::{material, MICRO_VOXEL_M};
 
@@ -73,10 +73,14 @@ pub struct FallingClusterBody {
     pub hold_dist: f32,
     pub voxel_count: usize,
     pub dominant_material: u8,
-    /// Bloğun toplam kütlesi (`kg`), ortalama sertliği (`hardness`) ve darbe dayanımı (`toughness`).
+    /// Bloğun toplam kütlesi (`kg`), ortalama sertliği (`hardness`), darbe dayanımı (`toughness`) ve gerçek 3B ağırlık merkezi (`com_local`).
     pub mass_kg: f32,
     pub avg_hardness: f32,
     pub avg_toughness: f32,
+    pub com_local: Vec3,
+    /// 3B dönüş quaternion'ı ve açısal hızı (`rad/s`) — ağırlık merkezi etrafında döner/devrilir!
+    pub rot: Quat,
+    pub ang_vel: Vec3,
     /// Aşınma/normalize sonrası kalan voksellerin sabit doku koordinatını koruyan ofset (`[sx, sy, sz]`).
     pub tex_shift_vox: [u16; 3],
     pub voxels: Vec<([u16; 3], u8)>,
@@ -95,21 +99,33 @@ pub struct FallingClusterBody {
     pub(super) occupancy: VoxelOccupancy,
 }
 
-fn compute_voxel_material_stats(voxels: &[([u16; 3], u8)], fallback_mat: u8) -> (f32, f32, f32, u8) {
+fn compute_voxel_material_stats(
+    voxels: &[([u16; 3], u8)],
+    fallback_mat: u8,
+) -> (f32, f32, f32, u8, Vec3) {
     if voxels.is_empty() {
         let p = material::props(fallback_mat);
-        return (0.0, p.hardness, p.toughness, fallback_mat);
+        return (0.0, p.hardness, p.toughness, fallback_mat, Vec3::ZERO);
     }
     let vox_vol_m3 = MICRO_VOXEL_M * MICRO_VOXEL_M * MICRO_VOXEL_M;
     let mut total_mass = 0.0f32;
     let mut sum_hard = 0.0f32;
     let mut sum_tough = 0.0f32;
+    let mut weighted_pos = Vec3::ZERO;
+    let mut total_w = 0.0f32;
     let mut counts = [0u32; 64];
-    for &(_, m) in voxels {
+    for &([lx, ly, lz], m) in voxels {
         let p = material::props(m);
+        let w = p.density_kg_m3.max(100.0);
         total_mass += p.density_kg_m3 * vox_vol_m3;
         sum_hard += p.hardness;
         sum_tough += p.toughness;
+        weighted_pos += Vec3::new(
+            (lx as f32 + 0.5) * MICRO_VOXEL_M,
+            (ly as f32 + 0.5) * MICRO_VOXEL_M,
+            (lz as f32 + 0.5) * MICRO_VOXEL_M,
+        ) * w;
+        total_w += w;
         if (m as usize) < counts.len() {
             counts[m as usize] += 1;
         }
@@ -123,52 +139,173 @@ fn compute_voxel_material_stats(voxels: &[([u16; 3], u8)], fallback_mat: u8) -> 
             dom = m as u8;
         }
     }
-    (total_mass, sum_hard / n, sum_tough / n, dom)
+    let com_local = if total_w > 1e-3 {
+        weighted_pos / total_w
+    } else {
+        Vec3::ZERO
+    };
+    (total_mass, sum_hard / n, sum_tough / n, dom, com_local)
+}
+
+/// GPU'ya gönderilen dinamik fiziksel alt-chunk dönüşüm güncellemesi.
+pub struct MovedSubChunk {
+    pub key: (u8, i32, i32, i32),
+    pub origin: [f32; 3],
+    pub aabb_min: [f32; 3],
+    pub aabb_max: [f32; 3],
+    pub rot_quat: [f32; 4],
+    pub pivot_local: [f32; 3],
 }
 
 impl FallingClusterBody {
-    /// Dünya noktasının bu bloğun gerçek dolu bir vokseline denk gelip gelmediğini O(1) kontrol eder.
+    #[inline]
+    pub fn world_com(&self) -> Vec3 {
+        self.origin + self.com_local
+    }
+
+    #[inline]
+    pub fn local_to_world(&self, local_p: Vec3) -> Vec3 {
+        self.origin + self.com_local + self.rot * (local_p - self.com_local)
+    }
+
+    #[inline]
+    pub fn world_to_local(&self, world_p: Vec3) -> Vec3 {
+        self.rot.inverse() * (world_p - (self.origin + self.com_local)) + self.com_local
+    }
+
+    /// Dönmüş 8 köşeyi kapsayan gerçek dünya AABB'sini döndürür.
+    pub fn world_aabb(&self) -> (Vec3, Vec3) {
+        let mut bmin = Vec3::splat(f32::MAX);
+        let mut bmax = Vec3::splat(f32::MIN);
+        for sx in [0.0, self.size_m.x] {
+            for sy in [0.0, self.size_m.y] {
+                for sz in [0.0, self.size_m.z] {
+                    let wp = self.local_to_world(Vec3::new(sx, sy, sz));
+                    bmin = bmin.min(wp);
+                    bmax = bmax.max(wp);
+                }
+            }
+        }
+        (bmin, bmax)
+    }
+
+    /// Yere temas eden en alt 2 voksel katmanının gerçek ortalama sertliğini döndürür.
+    /// (Karışık bloklarda üstü toprak altı taş olsa bile temas eden taş yüzeyi gerçek sertliğiyle aşındırır!)
+    pub fn contact_hardness_bottom(&self) -> f32 {
+        if self.voxels.is_empty() {
+            return self.avg_hardness;
+        }
+        let inv_rot = self.rot.inverse();
+        let local_down = (inv_rot * Vec3::NEG_Y).normalize_or_zero();
+        // Bloğun dünya-uzayında en altta kalan voksellerini projeksiyonla bul
+        let mut min_proj = f32::MAX;
+        for &([lx, ly, lz], _) in &self.voxels {
+            let p = Vec3::new(lx as f32, ly as f32, lz as f32);
+            let pr = -p.dot(local_down);
+            if pr < min_proj {
+                min_proj = pr;
+            }
+        }
+        let mut sum_h = 0.0f32;
+        let mut cnt = 0usize;
+        for &([lx, ly, lz], m) in &self.voxels {
+            let p = Vec3::new(lx as f32, ly as f32, lz as f32);
+            let pr = -p.dot(local_down);
+            if pr <= min_proj + 1.6 {
+                sum_h += material::props(m).hardness;
+                cnt += 1;
+            }
+        }
+        if cnt > 0 {
+            sum_h / cnt as f32
+        } else {
+            self.avg_hardness
+        }
+    }
+
+    /// Yatay `dir_xz` yönünde duvara temas eden yan yüz voksellerinin gerçek ortalama sertliğini döndürür.
+    pub fn contact_hardness_side(&self, dir_xz: Vec3) -> f32 {
+        if self.voxels.is_empty() {
+            return self.avg_hardness;
+        }
+        let local_dir = (self.rot.inverse() * dir_xz).normalize_or_zero();
+        let mut max_proj = f32::MIN;
+        for &([lx, ly, lz], _) in &self.voxels {
+            let pr = Vec3::new(lx as f32, ly as f32, lz as f32).dot(local_dir);
+            if pr > max_proj {
+                max_proj = pr;
+            }
+        }
+        let mut sum_h = 0.0f32;
+        let mut cnt = 0usize;
+        for &([lx, ly, lz], m) in &self.voxels {
+            let pr = Vec3::new(lx as f32, ly as f32, lz as f32).dot(local_dir);
+            if pr >= max_proj - 1.6 {
+                sum_h += material::props(m).hardness;
+                cnt += 1;
+            }
+        }
+        if cnt > 0 {
+            sum_h / cnt as f32
+        } else {
+            self.avg_hardness
+        }
+    }
+
+    fn emit_moved_sub_chunks(&self, out: &mut Vec<MovedSubChunk>) {
+        let (wmin, wmax) = self.world_aabb();
+        let rq = self.rot.to_array();
+        for &(k, off, _) in &self.sub_chunks {
+            let pivot = self.com_local - off;
+            out.push(MovedSubChunk {
+                key: k,
+                origin: (self.origin + off).to_array(),
+                aabb_min: wmin.to_array(),
+                aabb_max: wmax.to_array(),
+                rot_quat: rq,
+                pivot_local: pivot.to_array(),
+            });
+        }
+    }
+
+    /// Dünya noktasının bu bloğun (dönmüş) gerçek dolu bir vokseline denk gelip gelmediğini O(1) kontrol eder.
     #[inline]
     pub(super) fn contains_world_point(&self, x: f64, y: f64, z: f64) -> bool {
-        let ox = self.origin.x as f64;
-        let oy = self.origin.y as f64;
-        let oz = self.origin.z as f64;
-        if x < ox
-            || y < oy
-            || z < oz
-            || x >= ox + self.size_m.x as f64
-            || y >= oy + self.size_m.y as f64
-            || z >= oz + self.size_m.z as f64
+        let lp = self.world_to_local(Vec3::new(x as f32, y as f32, z as f32));
+        if lp.x < 0.0
+            || lp.y < 0.0
+            || lp.z < 0.0
+            || lp.x >= self.size_m.x
+            || lp.y >= self.size_m.y
+            || lp.z >= self.size_m.z
         {
             return false;
         }
-        let inv_vox = 1.0 / (MICRO_VOXEL_M as f64);
-        let lx = ((x - ox) * inv_vox).floor() as i32;
-        let ly = ((y - oy) * inv_vox).floor() as i32;
-        let lz = ((z - oz) * inv_vox).floor() as i32;
+        let inv_vox = 1.0 / MICRO_VOXEL_M;
+        let lx = (lp.x * inv_vox).floor() as i32;
+        let ly = (lp.y * inv_vox).floor() as i32;
+        let lz = (lp.z * inv_vox).floor() as i32;
         self.occupancy.contains(lx, ly, lz)
     }
 
-    /// Oyuncu kapsülü için 1 voksel toleranslı katı kontrolü (küçük girintilerden sızmayı önler).
+    /// Oyuncu kapsülü için 1 voksel toleranslı (dönüş-duyarlı) katı kontrolü.
     #[inline]
     pub(super) fn contains_world_point_for_player(&self, x: f64, y: f64, z: f64) -> bool {
-        let pad = MICRO_VOXEL_M as f64 * 0.6;
-        let ox = self.origin.x as f64;
-        let oy = self.origin.y as f64;
-        let oz = self.origin.z as f64;
-        if x < ox - pad
-            || y < oy - pad
-            || z < oz - pad
-            || x >= ox + self.size_m.x as f64 + pad
-            || y >= oy + self.size_m.y as f64 + pad
-            || z >= oz + self.size_m.z as f64 + pad
+        let pad = MICRO_VOXEL_M * 0.6;
+        let lp = self.world_to_local(Vec3::new(x as f32, y as f32, z as f32));
+        if lp.x < -pad
+            || lp.y < -pad
+            || lp.z < -pad
+            || lp.x >= self.size_m.x + pad
+            || lp.y >= self.size_m.y + pad
+            || lp.z >= self.size_m.z + pad
         {
             return false;
         }
-        let inv_vox = 1.0 / (MICRO_VOXEL_M as f64);
-        let lx = ((x - ox) * inv_vox).floor() as i32;
-        let ly = ((y - oy) * inv_vox).floor() as i32;
-        let lz = ((z - oz) * inv_vox).floor() as i32;
+        let inv_vox = 1.0 / MICRO_VOXEL_M;
+        let lx = (lp.x * inv_vox).floor() as i32;
+        let ly = (lp.y * inv_vox).floor() as i32;
+        let lz = (lp.z * inv_vox).floor() as i32;
         if self.occupancy.contains(lx, ly, lz) {
             return true;
         }
@@ -180,7 +317,7 @@ impl FallingClusterBody {
         false
     }
 
-    /// Voksel silindikten sonra AABB'yi ve yerel koordinatları sıkılaştırır; doku ofsetini ve kütle/sertliği günceller.
+    /// Voksel silindikten sonra AABB'yi ve yerel koordinatları sıkılaştırır; doku ofsetini ve kütle/CoM/sertliği günceller.
     fn normalize_and_rebuild_occupancy(&mut self) -> bool {
         let prev_origin = self.origin;
         let prev_size = self.size_m;
@@ -195,12 +332,13 @@ impl FallingClusterBody {
         self.origin = norm_origin;
         self.size_m = norm_size;
         self.voxel_count = self.voxels.len();
-        let (mass_kg, avg_h, avg_t, dom) =
+        let (mass_kg, avg_h, avg_t, dom, com_local) =
             compute_voxel_material_stats(&self.voxels, self.dominant_material);
         self.mass_kg = mass_kg;
         self.avg_hardness = avg_h;
         self.avg_toughness = avg_t;
         self.dominant_material = dom;
+        self.com_local = com_local;
         self.occupancy = VoxelOccupancy::from_voxels(&self.voxels);
         (self.origin - prev_origin).length_squared() > 1e-8
             || (self.size_m - prev_size).length_squared() > 1e-8
@@ -332,11 +470,12 @@ impl DebrisSystem {
             if b.held || b.crumble_stage > 0 || b.voxels.is_empty() {
                 continue;
             }
+            let (wmin, wmax) = b.world_aabb();
             if let Some(t) = ray_aabb_hit(
                 eye.as_vec3(),
                 dir.as_vec3(),
-                b.origin,
-                b.origin + b.size_m,
+                wmin,
+                wmax,
                 best_t as f32,
             ) {
                 best_t = t as f64;
@@ -363,6 +502,14 @@ impl DebrisSystem {
             .find(|b| b.id == body_id)
             .map(|b| b.tex_shift_vox)
             .unwrap_or([0, 0, 0])
+    }
+
+    pub fn body_rot_and_com(&self, body_id: i32) -> ([f32; 4], Vec3) {
+        self.falling_bodies
+            .iter()
+            .find(|b| b.id == body_id)
+            .map(|b| (b.rot.to_array(), b.com_local))
+            .unwrap_or(([0.0, 0.0, 0.0, 1.0], Vec3::ZERO))
     }
 
     pub fn has_held_body(&self) -> bool {
@@ -612,7 +759,8 @@ impl DebrisSystem {
             if b.held || b.crumble_stage > 0 {
                 continue;
             }
-            if let Some(t) = ray_aabb_hit(eye, dir, b.origin, b.origin + b.size_m, best_t) {
+            let (wmin, wmax) = b.world_aabb();
+            if let Some(t) = ray_aabb_hit(eye, dir, wmin, wmax, best_t) {
                 best_t = t;
                 best_idx = Some(idx);
             }
@@ -644,7 +792,7 @@ impl DebrisSystem {
         }
     }
 
-    /// Gravity Gun ile tutulan kütleyi kameranın baktığı yöne kütlesine (`mass_kg`) uygun hızla fırlatır!
+    /// Gravity Gun ile tutulan kütleyi kameranın baktığı yöne kütlesine (`mass_kg`) uygun hızla ve doğal ileri takla spiniyle fırlatır!
     pub fn throw_held_body(&mut self, forward: Vec3) -> bool {
         if let Some(b) = self.falling_bodies.iter_mut().find(|b| b.held) {
             b.held = false;
@@ -652,8 +800,12 @@ impl DebrisSystem {
             b.age = 0.0;
             // Ağır taş daha tok, hafif toprak/odun daha seri fırlatılır (oynanışı kilitlemeyen yumuşak eğri)
             let weight_factor = (1.0 / (1.0 + (b.mass_kg / 950.0).powf(0.42))).clamp(0.54, 1.15);
-            b.vel = forward.normalize_or_zero() * (22.5 * weight_factor)
-                + Vec3::new(0.0, 3.2 * weight_factor, 0.0);
+            let fwd = forward.normalize_or_zero();
+            b.vel = fwd * (22.5 * weight_factor) + Vec3::new(0.0, 3.2 * weight_factor, 0.0);
+            // Fırlatma yönüne dik doğal ileri takla + hafif yan dönme
+            let right = fwd.cross(Vec3::Y).normalize_or_zero();
+            let spin = (3.4 * weight_factor).clamp(1.2, 4.5);
+            b.ang_vel = right * spin + Vec3::Y * (spin * 0.35);
             true
         } else {
             false
@@ -731,8 +883,14 @@ impl DebrisSystem {
         let id = self.next_body_id;
         self.next_body_id = self.next_body_id.wrapping_add(1).max(1);
         let occupancy = VoxelOccupancy::from_voxels(&voxels);
-        let (mass_kg, avg_hardness, avg_toughness, dom_mat) =
+        let (mass_kg, avg_hardness, avg_toughness, dom_mat, com_local) =
             compute_voxel_material_stats(&voxels, dominant_material);
+        let init_ang_vel = if !held && (init_vel.x * init_vel.x + init_vel.z * init_vel.z) > 1.0 {
+            let axis = Vec3::new(-init_vel.z, 0.4, init_vel.x).normalize_or_zero();
+            axis * (init_vel.length() * 0.45).clamp(0.8, 4.2)
+        } else {
+            Vec3::ZERO
+        };
         self.falling_bodies.push(FallingClusterBody {
             id,
             sub_chunks,
@@ -747,6 +905,9 @@ impl DebrisSystem {
             mass_kg,
             avg_hardness,
             avg_toughness,
+            com_local,
+            rot: Quat::IDENTITY,
+            ang_vel: init_ang_vel,
             tex_shift_vox: [0, 0, 0],
             voxels,
             sample_offsets,
@@ -800,11 +961,7 @@ impl DebrisSystem {
         forward: Vec3,
         is_solid_at: F,
         sample_mat_at: M,
-    ) -> (
-        Vec<((u8, i32, i32, i32), [f32; 3], f32)>,
-        Vec<ClusterImpact>,
-        Vec<ScrapeEvent>,
-    )
+    ) -> (Vec<MovedSubChunk>, Vec<ClusterImpact>, Vec<ScrapeEvent>)
     where
         F: Fn(DVec3) -> bool,
         M: Fn(DVec3) -> u8,
@@ -883,14 +1040,19 @@ impl DebrisSystem {
                     let horiz_vel = Vec3::new(b.vel.x, 0.0, b.vel.z);
                     let horiz_speed = horiz_vel.length();
 
+                    // Elde taşırken yumuşakça dik duruşa hizalanır (deli gibi dönmez, rahat taşınır)
+                    b.rot = b.rot.slerp(Quat::IDENTITY, (step_dt * 6.0).min(1.0));
+                    b.ang_vel *= (-step_dt * 10.0).exp();
+
                     let mut ground_erode_vox = 0i32;
                     let mut side_dir_xz: Option<Vec3> = None;
                     let mut side_erode_vox = 0i32;
                     let mut aabb_changed = false;
-                    let held_hardness = b.avg_hardness;
-                    let can_erode_stone = held_hardness >= 6.5;
+                    // Karışık bloklarda tüm bloğun ortalaması yerine GERÇEK TEMAS YÜZEYİNİN sertliğini kullan!
+                    let bottom_hardness = b.contact_hardness_bottom();
+                    let mut can_erode_stone = bottom_hardness >= 6.5;
 
-                    // 1) Zemin sürtmesi (sertlik oranı: taş toprağı derin yarar, toprak taşa sürtülünce hızla erir!)
+                    // 1) Zemin sürtmesi (temas yüzeyi sertlik oranı: altı taş üstü toprak blok taş gibi aşındırır!)
                     if touched_terrain && step_move > 0.006 {
                         b.scrape_dist += step_move;
                         if b.scrape_dist >= 0.16 && b.scrape_cd <= 0.0 {
@@ -903,7 +1065,7 @@ impl DebrisSystem {
                             );
                             let ground_mat = sample_mat_at(foot_pt);
                             let ground_hardness = material::props(ground_mat).hardness.max(0.5);
-                            let ratio = held_hardness / ground_hardness;
+                            let ratio = bottom_hardness / ground_hardness;
                             // Kütle çarpanı: 22 ton taş toprağı derin (4..7 voksel) yarar, 50 kg toprak taşı hiç aşındıramaz!
                             let mass_boost = (b.mass_kg / 350.0).powf(0.36).clamp(0.75, 3.2);
 
@@ -983,7 +1145,11 @@ impl DebrisSystem {
                                 );
                                 let wall_mat = sample_mat_at(side_pt);
                                 let wall_hardness = material::props(wall_mat).hardness.max(0.5);
-                                let ratio = held_hardness / wall_hardness;
+                                let side_hardness = b.contact_hardness_side(dir_xz);
+                                if side_hardness >= 6.5 {
+                                    can_erode_stone = true;
+                                }
+                                let ratio = side_hardness / wall_hardness;
                                 let mass_boost = (b.mass_kg / 350.0).powf(0.36).clamp(0.75, 3.2);
 
                                 side_dir_xz = Some(dir_xz);
@@ -1078,11 +1244,8 @@ impl DebrisSystem {
                         None
                     };
 
-                    let subs: Vec<_> = b
-                        .sub_chunks
-                        .iter()
-                        .map(|&(k, off, sp)| (k, (b.origin + off).to_array(), sp))
-                        .collect();
+                    let mut subs = Vec::with_capacity(b.sub_chunks.len());
+                    b.emit_moved_sub_chunks(&mut subs);
                     (subs, ev)
                 };
                 moved.extend(moved_subs);
@@ -1122,11 +1285,8 @@ impl DebrisSystem {
                     }
                     b.origin = next;
                     b.crumble_timer -= step_dt;
-                    let subs: Vec<_> = b
-                        .sub_chunks
-                        .iter()
-                        .map(|&(k, off, sp)| (k, (b.origin + off).to_array(), sp))
-                        .collect();
+                    let mut subs = Vec::with_capacity(b.sub_chunks.len());
+                    b.emit_moved_sub_chunks(&mut subs);
                     (b.crumble_timer <= 0.0, subs)
                 };
                 moved.extend(moved_subs);
@@ -1572,13 +1732,62 @@ impl DebrisSystem {
                                 remesh = true;
                             }
                         }
-                        b.vel = Vec3::ZERO;
-                        b.resting = true;
+                        // Ağırlık Merkezi (CoM) bazlı devrilme & yuvarlanma kontrolü:
+                        // Bloğun tabanındaki destek noktalarının ortalaması ile gerçek ağırlık merkezi arasında
+                        // yatay kaldıraç kolu varsa blok boşluk tarafa devrilir ve yamaçtan aşağı yuvarlanır!
+                        let (wmin, wmax) = b.world_aabb();
+                        let sample_y = (wmin.y - 0.06) as f64;
+                        let mut sup_sum = Vec3::ZERO;
+                        let mut sup_cnt = 0u32;
+                        for fx in [0.15f32, 0.5, 0.85] {
+                            for fz in [0.15f32, 0.5, 0.85] {
+                                let sx = wmin.x + (wmax.x - wmin.x) * fx;
+                                let sz = wmin.z + (wmax.z - wmin.z) * fz;
+                                if is_solid_at(DVec3::new(sx as f64, sample_y, sz as f64)) {
+                                    sup_sum += Vec3::new(sx, wmin.y, sz);
+                                    sup_cnt += 1;
+                                }
+                            }
+                        }
+                        let w_com = b.world_com();
+                        let mut still_tipping = false;
+                        if sup_cnt > 0 && sup_cnt < 9 && b.age < 7.0 {
+                            let sup_c = sup_sum / sup_cnt as f32;
+                            let lever = Vec3::new(w_com.x - sup_c.x, 0.0, w_com.z - sup_c.z);
+                            let lever_len = lever.length();
+                            if lever_len > 0.075 {
+                                let tip_axis = Vec3::Y.cross(lever).normalize_or_zero();
+                                b.ang_vel += tip_axis * (lever_len * 9.5 * step_dt);
+                                b.ang_vel = b.ang_vel.clamp_length_max(5.5);
+                                b.rot = (Quat::from_scaled_axis(b.ang_vel * step_dt) * b.rot)
+                                    .normalize();
+                                let slide_dir = lever / lever_len;
+                                b.vel.x = (b.vel.x * 0.72) + slide_dir.x * (lever_len * 3.4);
+                                b.vel.z = (b.vel.z * 0.72) + slide_dir.z * (lever_len * 3.4);
+                                b.vel.y = b.vel.y.max(0.0);
+                                b.resting = false;
+                                still_tipping = true;
+                            }
+                        }
+                        if !still_tipping {
+                            b.ang_vel *= (-step_dt * 10.0).exp();
+                            if b.ang_vel.length() > 0.14 && b.age < 6.5 {
+                                b.rot = (Quat::from_scaled_axis(b.ang_vel * step_dt) * b.rot)
+                                    .normalize();
+                                b.vel *= 0.65;
+                                b.resting = false;
+                            } else {
+                                b.ang_vel = Vec3::ZERO;
+                                b.vel = Vec3::ZERO;
+                                b.resting = true;
+                            }
+                        }
                         let old_keys = if remesh {
                             b.sub_chunks.iter().map(|&(k, _, _)| k).collect()
                         } else {
                             Vec::new()
                         };
+                        b.emit_moved_sub_chunks(&mut moved);
                         (b.id, old_keys, b.origin, b.size_m, b.dominant_material, remesh)
                     };
                     if !chipped_world.is_empty() {
@@ -1607,9 +1816,12 @@ impl DebrisSystem {
             } else {
                 let b = &mut self.falling_bodies[i];
                 b.origin = next_origin;
-                for &(k, off, sp) in &b.sub_chunks {
-                    moved.push((k, (b.origin + off).to_array(), sp));
+                // Havada düşerken / fırlatıldığında açısal hızıyla ağırlık merkezi etrafında döner
+                if b.ang_vel.length_squared() > 1e-4 {
+                    b.rot = (Quat::from_scaled_axis(b.ang_vel * step_dt) * b.rot).normalize();
+                    b.ang_vel *= (-step_dt * 0.25).exp();
                 }
+                b.emit_moved_sub_chunks(&mut moved);
                 i += 1;
             }
         }

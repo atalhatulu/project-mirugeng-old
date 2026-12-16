@@ -24,6 +24,24 @@ use super::{
 };
 
 impl VoxelMeshPipeline {
+    /// Dinamik fiziksel bloğun konumunu, dönmüş AABB sınırlarını, 3B dönüş quaternion'ını ve ağırlık merkezi pivotunu günceller.
+    pub fn set_dynamic_chunk_transform(
+        &mut self,
+        key: (u8, i32, i32, i32),
+        new_origin: [f32; 3],
+        aabb_min: [f32; 3],
+        aabb_max: [f32; 3],
+        rot_quat: [f32; 4],
+        pivot_local: [f32; 3],
+    ) {
+        if let Some(dch) = self.dynamic_chunks.get_mut(&key) {
+            dch.origin = new_origin;
+            dch.aabb_min = aabb_min;
+            dch.aabb_max = aabb_max;
+        }
+        self.dynamic_rotations.insert(key, (rot_quat, pivot_local));
+    }
+
     pub fn move_dynamic_chunk_origin(
         &mut self,
         key: (u8, i32, i32, i32),

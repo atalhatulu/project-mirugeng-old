@@ -41,10 +41,15 @@ impl MirugengApp {
             );
             let debris_dirty = self.debris.update(dt, |p| self.world.is_solid_at_f64(p));
             if let Some(state) = self.render.as_mut() {
-                for (key, new_origin, span_m) in moved_bodies {
-                    state
-                        .pipeline
-                        .move_dynamic_chunk_origin(key, new_origin, span_m);
+                for m in moved_bodies {
+                    state.pipeline.set_dynamic_chunk_transform(
+                        m.key,
+                        m.origin,
+                        m.aabb_min,
+                        m.aabb_max,
+                        m.rot_quat,
+                        m.pivot_local,
+                    );
                 }
                 if !cluster_impacts.is_empty() || !scrape_events.is_empty() {
                     let evict_keys: Vec<_> = cluster_impacts

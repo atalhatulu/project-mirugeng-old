@@ -245,6 +245,8 @@ pub struct VoxelMeshPipeline {
     hovered_chunk_keys: HashSet<(u8, i32, i32, i32)>,
     /// Dinamik fiziksel blokların aşınma sonrası sabit doku ofseti (`[sx, sy, sz]` voksel cinsinden).
     dynamic_tex_shifts: HashMap<(u8, i32, i32, i32), [u16; 3]>,
+    /// Dinamik fiziksel blokların 3B dönüş quaternion'ı ve ağırlık merkezi pivotu (`rot_quat`, `pivot_local`).
+    dynamic_rotations: HashMap<(u8, i32, i32, i32), ([f32; 4], [f32; 3])>,
     retired_vb_slices: [Vec<ArenaSlice>; FRAMES_IN_FLIGHT],
     retired_ib_slices: [Vec<ArenaSlice>; FRAMES_IN_FLIGHT],
     last_fade_instant: Instant,
@@ -1097,6 +1099,7 @@ impl VoxelMeshPipeline {
             held_chunk_keys: HashSet::new(),
             hovered_chunk_keys: HashSet::new(),
             dynamic_tex_shifts: HashMap::new(),
+            dynamic_rotations: HashMap::new(),
             retired_vb_slices: std::array::from_fn(|_| Vec::new()),
             retired_ib_slices: std::array::from_fn(|_| Vec::new()),
             last_fade_instant: Instant::now(),
@@ -1267,6 +1270,7 @@ impl VoxelMeshPipeline {
         self.held_chunk_keys.clear();
         self.hovered_chunk_keys.clear();
         self.dynamic_tex_shifts.clear();
+        self.dynamic_rotations.clear();
         for q in &mut self.retired_vb_slices {
             q.clear();
         }

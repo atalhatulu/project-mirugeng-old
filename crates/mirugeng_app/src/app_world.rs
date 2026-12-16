@@ -385,6 +385,7 @@ impl MirugengApp {
             return;
         };
         let tex_shift = self.debris.body_tex_shift(body_id);
+        let (rot_quat, com_local) = self.debris.body_rot_and_com(body_id);
         let sub_meshes =
             mirugeng_voxel::editable_world::build_cluster_sub_meshes(vox_slice, new_origin.y);
         let mut new_meta = Vec::with_capacity(sub_meshes.len());
@@ -429,6 +430,27 @@ impl MirugengApp {
                     voxel_count: (mesh.naive_quad_count / 6).max(1),
                 });
                 state.pipeline.set_dynamic_chunk_tex_shift(key, tex_shift);
+                let pivot = [
+                    com_local.x - off[0],
+                    com_local.y - off[1],
+                    com_local.z - off[2],
+                ];
+                state.pipeline.set_dynamic_chunk_transform(
+                    key,
+                    origin,
+                    [
+                        origin[0] + mesh.local_aabb_min[0],
+                        origin[1] + mesh.local_aabb_min[1],
+                        origin[2] + mesh.local_aabb_min[2],
+                    ],
+                    [
+                        origin[0] + mesh.local_aabb_max[0],
+                        origin[1] + mesh.local_aabb_max[1],
+                        origin[2] + mesh.local_aabb_max[2],
+                    ],
+                    rot_quat,
+                    pivot,
+                );
             }
             if !uploads.is_empty() {
                 if let Err(e) = state.pipeline.update_dynamic_chunks(&state.ctx, &uploads) {

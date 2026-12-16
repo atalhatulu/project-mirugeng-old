@@ -23,7 +23,14 @@ struct GpuChunkMeta {
     uvec4 flags;
     vec4 aabb_min;
     vec4 aabb_max;
+    vec4 rot_quat;
+    vec4 pivot_local;
 };
+
+vec3 quat_rotate(vec4 q, vec3 v) {
+    vec3 t = 2.0 * cross(q.xyz, v);
+    return v + q.w * t + cross(q.xyz, t);
+}
 
 layout(std430, set = 0, binding = 5) readonly buffer ChunkMetaBuf {
     GpuChunkMeta chunk_metas[];
@@ -78,6 +85,12 @@ void main() {
         rel_pos = origin_scale.xyz + vec3(lx, ly, lz) * origin_scale.w;
         normal = NORMALS[face_n_id];
         ao = 0.42 + (float(ao_q) / 3.0) * 0.58;
+        if ((meta.flags.z & 1u) != 0u) {
+            vec3 local_v = vec3(lx, ly, lz) * origin_scale.w;
+            vec3 pv = meta.pivot_local.xyz;
+            rel_pos = origin_scale.xyz + pv + quat_rotate(meta.rot_quat, local_v - pv);
+            normal = normalize(quat_rotate(meta.rot_quat, normal));
+        }
     }
 
     vec3 color = vec3(
