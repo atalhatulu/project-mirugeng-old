@@ -13,11 +13,14 @@ use crate::context::VulkanContext;
 use super::gpu_resources::GpuBuf;
 use super::pipelines::create_shader_module;
 
-pub const GI_DIM_XZ: u32 = 96;
-pub const GI_DIM_Y: u32 = 64;
-pub const GI_CELL_M: f32 = 0.50;
+pub const GI_DIM_XZ: u32 = 64;
+pub const GI_DIM_Y: u32 = 48;
+pub const GI_CELL_M: f32 = 0.75;
 pub const GI_VOXEL_COUNT: usize = (GI_DIM_XZ * GI_DIM_Y * GI_DIM_XZ) as usize;
-const GI_PROPAGATE_STEPS: u32 = 14; // Çift sayı -> sonuç her zaman rad_a üzerinde biter!
+/// Toplam 10 çift adım: ilk karede 4 adım anında, kalan 6 adım 2'şer adım/kare kademeli (0 takılma!)
+const GI_TOTAL_STEPS: u32 = 10;
+const GI_INITIAL_STEPS: u32 = 4;
+const GI_STEPS_PER_FRAME: u32 = 2;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -135,7 +138,8 @@ pub(super) struct VoxelGiVolume {
     /// `[0]`: rad_a -> rad_b, `[1]`: rad_b -> rad_a
     sets: [vk::DescriptorSet; 2],
     pending_upload: bool,
-    pending_propagate: bool,
+    pending_inject: bool,
+    remaining_steps: u32,
     pub(super) origin_m: [f32; 3],
     pub(super) initialized: bool,
 }
@@ -150,13 +154,13 @@ impl VoxelGiVolume {
         )?;
         let rad_a = Image3DRes::create(
             ctx,
-            vk::Format::R16G16B16A16_SFLOAT,
+            vk::Format::R8G8B8A8_UNORM,
             vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED,
             "gi_rad_a_3d",
         )?;
         let rad_b = Image3DRes::create(
             ctx,
-            vk::Format::R16G16B16A16_SFLOAT,
+            vk::Format::R8G8B8A8_UNORM,
             vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED,
             "gi_rad_b_3d",
         )?;
@@ -328,7 +332,8 @@ impl VoxelGiVolume {
             pool,
             sets,
             pending_upload: true,
-            pending_propagate: true,
+            pending_inject: true,
+            remaining_steps: GI_TOTAL_STEPS,
             origin_m: [0.0, 0.0, 0.0],
             initialized: false,
         })
@@ -355,13 +360,15 @@ impl VoxelGiVolume {
         }
         self.origin_m = origin_m;
         self.pending_upload = true;
-        self.pending_propagate = true;
+        self.pending_inject = true;
+        self.remaining_steps = GI_TOTAL_STEPS;
         self.initialized = true;
     }
 
     pub(super) fn mark_sun_dirty(&mut self) {
         if self.initialized {
-            self.pending_propagate = true;
+            self.pending_inject = true;
+            self.remaining_steps = GI_TOTAL_STEPS;
         }
     }
 
@@ -382,7 +389,7 @@ impl VoxelGiVolume {
             layer_count: 1,
         };
 
-        if !self.pending_upload && !self.pending_propagate {
+        if !self.pending_upload && !self.pending_inject && self.remaining_steps == 0 {
             // İlk karede bile `rad_a` SHADER_READ_ONLY_OPTIMAL düzeninde olmalı
             if self.rad_a.layout != vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL {
                 let b = [vk::ImageMemoryBarrier2::default()
@@ -498,42 +505,54 @@ impl VoxelGiVolume {
         self.rad_a.layout = vk::ImageLayout::GENERAL;
         self.rad_b.layout = vk::ImageLayout::GENERAL;
 
-        // 3) Pass 0: Gökyüzü + güneş sekmesi + emissive enjeksiyonu -> rad_a (sets[1] out = rad_a)
+        // 3) Pass 0: Yalnızca yeni doluluk/güneş geldiğinde enjeksiyon çalışır -> rad_a (sets[1] out = rad_a)
         let gx = GI_DIM_XZ / 4;
         let gy = GI_DIM_Y / 4;
         let gz = GI_DIM_XZ / 4;
 
-        unsafe {
-            ctx.device
-                .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipeline);
-            ctx.device.cmd_bind_descriptor_sets(
-                cmd,
-                vk::PipelineBindPoint::COMPUTE,
-                self.pipeline_layout,
-                0,
-                &[self.sets[1]],
-                &[],
-            );
-            let push0 = GiPush {
-                dims_pass: [GI_DIM_XZ as i32, GI_DIM_Y as i32, GI_DIM_XZ as i32, 0],
-                sun_col_day: [sun_bounce_rgb[0], sun_bounce_rgb[1], sun_bounce_rgb[2], day_t],
-            };
-            ctx.device.cmd_push_constants(
-                cmd,
-                self.pipeline_layout,
-                vk::ShaderStageFlags::COMPUTE,
-                0,
-                bytemuck::bytes_of(&push0),
-            );
-            ctx.device.cmd_dispatch(cmd, gx, 1, gz);
-        }
+        let steps_now = if self.pending_inject {
+            unsafe {
+                ctx.device
+                    .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipeline);
+                ctx.device.cmd_bind_descriptor_sets(
+                    cmd,
+                    vk::PipelineBindPoint::COMPUTE,
+                    self.pipeline_layout,
+                    0,
+                    &[self.sets[1]],
+                    &[],
+                );
+                let push0 = GiPush {
+                    dims_pass: [GI_DIM_XZ as i32, GI_DIM_Y as i32, GI_DIM_XZ as i32, 0],
+                    sun_col_day: [sun_bounce_rgb[0], sun_bounce_rgb[1], sun_bounce_rgb[2], day_t],
+                };
+                ctx.device.cmd_push_constants(
+                    cmd,
+                    self.pipeline_layout,
+                    vk::ShaderStageFlags::COMPUTE,
+                    0,
+                    bytemuck::bytes_of(&push0),
+                );
+                ctx.device.cmd_dispatch(cmd, gx, 1, gz);
+            }
+            self.pending_inject = false;
+            GI_INITIAL_STEPS.min(self.remaining_steps)
+        } else {
+            unsafe {
+                ctx.device
+                    .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipeline);
+            }
+            GI_STEPS_PER_FRAME.min(self.remaining_steps)
+        };
+        // Her karede çift sayıda adım çalıştır -> sonuç daima `rad_a` üzerinde kalır!
+        let steps_even = (steps_now / 2) * 2;
 
-        // 4) Pass 1: 14 ping-pong yayılım adımı (çift adım -> sonuç rad_a'da biter!)
+        // 4) Pass 1: Kademeli ping-pong yayılım (0.78M invocation/kare -> < 0.12 ms GPU!)
         let push1 = GiPush {
             dims_pass: [GI_DIM_XZ as i32, GI_DIM_Y as i32, GI_DIM_XZ as i32, 1],
             sun_col_day: [sun_bounce_rgb[0], sun_bounce_rgb[1], sun_bounce_rgb[2], day_t],
         };
-        for step in 0..GI_PROPAGATE_STEPS {
+        for step in 0..steps_even {
             let written_img = if step % 2 == 0 {
                 self.rad_a.image
             } else {
@@ -553,7 +572,6 @@ impl VoxelGiVolume {
                     cmd,
                     &vk::DependencyInfo::default().image_memory_barriers(&mem_b),
                 );
-                // step 0: sets[0] (rad_a -> rad_b), step 1: sets[1] (rad_b -> rad_a), ..., step 13: sets[1] (rad_b -> rad_a)
                 ctx.device.cmd_bind_descriptor_sets(
                     cmd,
                     vk::PipelineBindPoint::COMPUTE,
@@ -572,6 +590,7 @@ impl VoxelGiVolume {
                 ctx.device.cmd_dispatch(cmd, gx, gy, gz);
             }
         }
+        self.remaining_steps = self.remaining_steps.saturating_sub(steps_even);
 
         // 5) rad_a -> SHADER_READ_ONLY_OPTIMAL (fragment shader trilinear okuma için)
         let to_read = [vk::ImageMemoryBarrier2::default()
@@ -590,7 +609,6 @@ impl VoxelGiVolume {
             );
         }
         self.rad_a.layout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
-        self.pending_propagate = false;
     }
 
     pub(super) fn destroy(&mut self, ctx: &VulkanContext) {

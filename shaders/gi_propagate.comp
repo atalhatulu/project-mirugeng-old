@@ -3,8 +3,8 @@
 layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
 
 layout(set = 0, binding = 0, r8ui) uniform readonly uimage3D u_occ;
-layout(set = 0, binding = 1, rgba16f) uniform readonly image3D u_rad_in;
-layout(set = 0, binding = 2, rgba16f) uniform writeonly image3D u_rad_out;
+layout(set = 0, binding = 1, rgba8) uniform readonly image3D u_rad_in;
+layout(set = 0, binding = 2, rgba8) uniform writeonly image3D u_rad_out;
 
 layout(push_constant) uniform GiPush {
     ivec4 dims_pass;   // x: dim_x, y: dim_y, z: dim_z, w: 0 = inject, 1 = propagate
@@ -26,8 +26,8 @@ void main() {
             ivec3 cp = ivec3(p.x, y, p.z);
             uint occ = imageLoad(u_occ, cp).r;
             if (occ == 255u) {
-                // Emissive ışık kaynağı (parlak küre / fener bloğu)
-                imageStore(u_rad_out, cp, vec4(3.2, 2.05, 1.10, 0.0));
+                // Emissive ışık kaynağı (RGB 0..4.0 aralığı 0..1.0 içine 0.25 ile paketlenir)
+                imageStore(u_rad_out, cp, vec4(vec3(3.2, 2.05, 1.10) * 0.25, 0.0));
                 sky_open = false;
             } else if (occ == 0u) {
                 if (sky_open) {
@@ -36,7 +36,7 @@ void main() {
                         uint below = imageLoad(u_occ, ivec3(p.x, y - 1, p.z)).r;
                         if (below > 0u && below < 255u) {
                             // Güneşin çarptığı zemin/tavan üstünden sıcak dolaylı sekme ışığı enjekte et
-                            bounce = pc.sun_col_day.xyz * (0.45 * pc.sun_col_day.w);
+                            bounce = pc.sun_col_day.xyz * (0.45 * pc.sun_col_day.w) * 0.25;
                         }
                     }
                     imageStore(u_rad_out, cp, vec4(bounce, 1.0));
@@ -58,7 +58,7 @@ void main() {
     }
     uint occ = imageLoad(u_occ, p).r;
     if (occ == 255u) {
-        imageStore(u_rad_out, p, vec4(3.2, 2.05, 1.10, 0.0));
+        imageStore(u_rad_out, p, vec4(vec3(3.2, 2.05, 1.10) * 0.25, 0.0));
         return;
     }
     if (occ > 0u) {
@@ -81,9 +81,9 @@ void main() {
         ivec3( 0,  0,  1),
         ivec3( 0,  0, -1)
     );
-    // Gökyüzü ışığı yukarıdan aşağıya daha rahat akar, yatayda pencereden içeri ~8-10m yumuşak sönümlenir
-    const float SKY_ATT[6] = float[6](0.86, 0.86, 0.90, 0.80, 0.86, 0.86);
-    const float RGB_ATT = 0.85;
+    // 0.75 m hücre için sönümleme: 10 adımda ~7.5 m yumuşak pencere/mağara ışık akışı
+    const float SKY_ATT[6] = float[6](0.81, 0.81, 0.87, 0.74, 0.81, 0.81);
+    const float RGB_ATT = 0.80;
 
     for (int i = 0; i < 6; ++i) {
         ivec3 np = p + OFF[i];

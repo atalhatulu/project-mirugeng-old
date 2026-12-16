@@ -445,12 +445,11 @@ void main() {
         ao_lin *= mix(1.0, 0.82, bevel_edge * (1.0 - shadow * 0.55));
     }
 
-    // 3B Voksel Işık Hacmi (Mini Lumen GI): her piksel kendi gerçek 3B konumunda ve normal yönünde
-    // gökyüzü görünürlüğü (gi_sky_vis) ile dolaylı sekme/emissive ışığını (gi_bounce) okur.
+    // 3B Voksel Işık Hacmi (Mini Lumen GI): yalnızca 46 m içi yakın piksellerde çalışır (uzak dağ/ağaçta 0 texel read!)
     vec3 gi_bounce = vec3(0.0);
     float gi_sky_vis = 1.0;
-    if (scene.gi_origin_cell.w > 0.01) {
-        vec3 gi_ext = vec3(96.0, 64.0, 96.0) * scene.gi_origin_cell.w;
+    if (dist < 46.0 && scene.gi_origin_cell.w > 0.01) {
+        vec3 gi_ext = vec3(64.0, 48.0, 64.0) * scene.gi_origin_cell.w;
         vec3 gi_sample_pos = v_world_pos + n * (scene.gi_origin_cell.w * 0.85);
         vec3 gi_uvw = (gi_sample_pos - scene.gi_origin_cell.xyz) / gi_ext;
         vec3 edge_d = min(gi_uvw, 1.0 - gi_uvw);
@@ -458,7 +457,7 @@ void main() {
         if (gi_blend > 0.001) {
             vec4 gi_val = texture(gi_volume_tex, clamp(gi_uvw, 0.005, 0.995));
             gi_sky_vis = mix(1.0, clamp(gi_val.a, 0.0, 1.0), gi_blend);
-            gi_bounce = gi_val.rgb * gi_blend;
+            gi_bounce = (gi_val.rgb * 4.0) * gi_blend;
         }
     }
     // Yalnızca gerçek yeraltı mağara derinliği için yumuşak yedek karartma (hacim dışındaki uzak duvarlar)

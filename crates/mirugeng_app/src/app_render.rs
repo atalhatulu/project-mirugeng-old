@@ -537,17 +537,21 @@ impl MirugengApp {
             (cam_surf_y - eye.y).max(0.0)
         };
 
-        // 3B Voksel GI (Mini Lumen): 48×32×48 m hacim kamerayı 2.0 m adımlarla takip eder;
+        // 3B Voksel GI (Mini Lumen): 48×36×48 m hacim kamerayı 3.0 m (4 hücre) adımlarla takip eder;
         // yalnızca hareket / dünya düzenlemesi / yeni LOD 0 chunk geldiğinde GPU'ya güncellenir.
         let gi_half_xz = (mirugeng_render::GI_DIM_XZ as f32) * mirugeng_render::GI_CELL_M * 0.5;
         let gi_half_y = (mirugeng_render::GI_DIM_Y as f32) * mirugeng_render::GI_CELL_M * 0.5;
+        let gi_snap = mirugeng_render::GI_CELL_M * 4.0; // 3.0 m
         let gi_target_origin = Vec3::new(
-            ((eye.x - gi_half_xz) / 2.0).floor() * 2.0,
-            ((eye.y - gi_half_y) / 2.0).floor() * 2.0,
-            ((eye.z - gi_half_xz) / 2.0).floor() * 2.0,
+            ((eye.x - gi_half_xz) / gi_snap).floor() * gi_snap,
+            ((eye.y - gi_half_y) / gi_snap).floor() * gi_snap,
+            ((eye.z - gi_half_xz) / gi_snap).floor() * gi_snap,
         );
         let cur_lod0_gen = state.pipeline.lod0_upload_gen();
-        if cur_lod0_gen != self.gi_last_lod0_gen {
+        if cur_lod0_gen != self.gi_last_lod0_gen && self.gi_last_origin.is_none() {
+            self.gi_last_lod0_gen = cur_lod0_gen;
+            self.gi_dirty = true;
+        } else if cur_lod0_gen.saturating_sub(self.gi_last_lod0_gen) >= 16 {
             self.gi_last_lod0_gen = cur_lod0_gen;
             self.gi_dirty = true;
         }
