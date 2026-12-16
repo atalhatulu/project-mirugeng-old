@@ -1786,50 +1786,82 @@ impl DebrisSystem {
                                 remesh = true;
                             }
                         }
-                        // Ağırlık Merkezi (CoM) bazlı devrilme & yuvarlanma kontrolü (sonlu ve kararlı!):
-                        // Yalnızca bloğun yarısından fazlası boşluktaysa (`sup_cnt <= 4`) ve `age < 2.2 s` ise devrilir;
-                        // aksi halde sönümlenip kesinlikle `resting = true` olarak oturur (asla sonsuz fırıldak olmaz!).
-                        let (wmin, wmax) = b.world_aabb();
-                        let sample_y = (wmin.y - 0.06) as f64;
-                        let mut sup_sum = Vec3::ZERO;
-                        let mut sup_cnt = 0u32;
-                        for fx in [0.15f32, 0.5, 0.85] {
-                            for fz in [0.15f32, 0.5, 0.85] {
-                                let sx = wmin.x + (wmax.x - wmin.x) * fx;
-                                let sz = wmin.z + (wmax.z - wmin.z) * fz;
-                                if is_solid_at(DVec3::new(sx as f64, sample_y, sz as f64)) {
-                                    sup_sum += Vec3::new(sx, wmin.y, sz);
-                                    sup_cnt += 1;
+                        // GERÇEK Ağırlık Merkezi (CoM) devrilme fiziği:
+                        // AABB köşeleri yerine bloğun ZEMİNE GERÇEKTEN DEĞEN dolu alt voksellerinin
+                        // ortalama temas noktasını (`sup_c`) bul. `world_com` bu temas bölgesinin dışına
+                        // sarkıyorsa yerçekimi torku bloğu ağır tarafa doğru yatırır; geniş yüzü yere
+                        // oturduğunda `lever` sıfırlanır ve blok kendiliğinden kararlı durur!
+                        let (sup_c_opt, support_spread) = {
+                            let stride = (b.voxels.len() / 96).max(1);
+                            let pivot = b.origin + b.com_local;
+                            let mut lowest_y = f32::MAX;
+                            let mut pts = Vec::with_capacity(96);
+                            for &([lx, ly, lz], _) in b.voxels.iter().step_by(stride) {
+                                let lp = Vec3::new(
+                                    (lx as f32 + 0.5) * MICRO_VOXEL_M,
+                                    (ly as f32) * MICRO_VOXEL_M,
+                                    (lz as f32 + 0.5) * MICRO_VOXEL_M,
+                                );
+                                let wp = pivot + b.rot * (lp - b.com_local);
+                                if wp.y < lowest_y {
+                                    lowest_y = wp.y;
+                                }
+                                pts.push(wp);
+                            }
+                            let band_top = lowest_y + 0.14;
+                            let mut s_sum = Vec3::ZERO;
+                            let mut s_min = Vec3::splat(f32::MAX);
+                            let mut s_max = Vec3::splat(f32::MIN);
+                            let mut s_cnt = 0u32;
+                            for wp in pts {
+                                if wp.y <= band_top
+                                    && is_solid_at(DVec3::new(
+                                        wp.x as f64,
+                                        (wp.y - 0.055) as f64,
+                                        wp.z as f64,
+                                    ))
+                                {
+                                    s_sum += wp;
+                                    s_min = s_min.min(wp);
+                                    s_max = s_max.max(wp);
+                                    s_cnt += 1;
                                 }
                             }
-                        }
+                            if s_cnt > 0 {
+                                let spread = ((s_max.x - s_min.x).max(s_max.z - s_min.z)) * 0.5;
+                                (Some(s_sum / s_cnt as f32), spread)
+                            } else {
+                                (None, 0.0)
+                            }
+                        };
                         let w_com = b.world_com();
                         let mut still_tipping = false;
-                        if sup_cnt > 0 && sup_cnt <= 4 && b.age < 2.2 {
-                            let sup_c = sup_sum / sup_cnt as f32;
+                        if let Some(sup_c) = sup_c_opt {
                             let lever = Vec3::new(w_com.x - sup_c.x, 0.0, w_com.z - sup_c.z);
                             let lever_len = lever.length();
-                            if lever_len > 0.12 {
+                            // CoM, gerçek temas tabanının yarı-genişliğini (`support_spread * 0.65`) aşıyorsa devrilir!
+                            let stable_margin = (support_spread * 0.65).max(0.08);
+                            if lever_len > stable_margin && b.age < 3.5 {
+                                let excess = (lever_len - stable_margin).min(1.5);
                                 let tip_axis = Vec3::Y.cross(lever).normalize_or_zero();
-                                b.ang_vel += tip_axis * (lever_len * 5.2 * step_dt);
-                                b.ang_vel *= (-step_dt * 3.5).exp();
-                                b.ang_vel = b.ang_vel.clamp_length_max(3.2);
+                                b.ang_vel += tip_axis * (excess * 7.5 * step_dt);
+                                b.ang_vel *= (-step_dt * 3.0).exp();
+                                b.ang_vel = b.ang_vel.clamp_length_max(3.6);
                                 b.rot = (Quat::from_scaled_axis(b.ang_vel * step_dt) * b.rot)
                                     .normalize();
-                                let slide_dir = lever / lever_len;
-                                let slide_step = slide_dir * (lever_len * 2.2 * step_dt);
-                                let cand_orig = b.origin + slide_step;
-                                if !aabb_hits_solid(cand_orig, b.size_m, &is_solid_at) {
-                                    b.origin = cand_orig;
+                                // Dönerken alt nokta yerin içine girmesin diye yumuşak yukarı kaldırma
+                                let (new_min, _) = b.world_aabb();
+                                if new_min.y < sup_c.y - 0.03 {
+                                    b.origin.y += (sup_c.y - new_min.y).min(0.08);
                                 }
-                                b.vel = Vec3::new(slide_dir.x * 1.4, 0.0, slide_dir.z * 1.4);
+                                b.vel = Vec3::ZERO;
                                 b.resting = false;
                                 still_tipping = true;
                             }
                         }
                         if !still_tipping {
                             b.ang_vel *= (-step_dt * 14.0).exp();
-                            if b.ang_vel.length() > 0.25 && b.age < 2.4 {
+                            if b.ang_vel.length() > 0.25 && b.age < 3.6 {
                                 b.rot = (Quat::from_scaled_axis(b.ang_vel * step_dt) * b.rot)
                                     .normalize();
                                 b.vel *= 0.55;
