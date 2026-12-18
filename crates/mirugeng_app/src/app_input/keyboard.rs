@@ -19,7 +19,17 @@ impl MirugengApp {
                 ElementState::Pressed => {
                     if code == KeyCode::Escape {
                         if !event.repeat {
-                            if self.menu_open {
+                            if self.render_panel.open {
+                                self.render_panel.open = false;
+                                self.render_panel.hovered_idx = None;
+                                self.menu_dirty = true;
+                                self.set_cursor_lock(true);
+                            } else if self.hotbar.catalog_open {
+                                self.hotbar.catalog_open = false;
+                                self.hotbar.catalog_hover = None;
+                                self.menu_dirty = true;
+                                self.set_cursor_lock(true);
+                            } else if self.menu_open {
                                 self.menu_open = false;
                                 self.menu_dirty = true;
                                 self.set_cursor_lock(true);
@@ -28,12 +38,44 @@ impl MirugengApp {
                                 self.menu_dirty = true;
                                 self.hovered_menu_idx = None;
                                 self.pressed_keys.clear();
+                                self.build.paint_held = false;
+                                self.build.last_paint_pos = None;
                                 self.set_cursor_lock(false);
                             }
                         }
                         return;
                     }
                     if !event.repeat {
+                        if code == KeyCode::F4 && !self.menu_open {
+                            self.toggle_render_panel();
+                            return;
+                        }
+                        if self.render_panel.open {
+                            return;
+                        }
+                        if code == KeyCode::Tab && !self.menu_open {
+                            self.toggle_catalog_menu();
+                            return;
+                        }
+                        if self.hotbar.catalog_open {
+                            let slot_opt = match code {
+                                KeyCode::Digit1 => Some(0),
+                                KeyCode::Digit2 => Some(1),
+                                KeyCode::Digit3 => Some(2),
+                                KeyCode::Digit4 => Some(3),
+                                KeyCode::Digit5 => Some(4),
+                                KeyCode::Digit6 => Some(5),
+                                KeyCode::Digit7 => Some(6),
+                                KeyCode::Digit8 => Some(7),
+                                KeyCode::Digit9 => Some(8),
+                                _ => None,
+                            };
+                            if let Some(s) = slot_opt {
+                                self.select_hotbar_slot(s);
+                                self.audio.play(crate::audio::SoundId::UiClick);
+                            }
+                            return;
+                        }
                         if self.menu_open {
                             if code == KeyCode::F11 {
                                 self.toggle_fullscreen();
@@ -98,18 +140,30 @@ impl MirugengApp {
                                 self.menu_dirty = true;
                                 println!("[Mirugeng] Zaman hizi: {:.0}x (1 gun = 48 dk)", self.time_scale);
                             }
-                            KeyCode::Digit1 => {
-                                self.tool_mode = crate::build_mode::ToolMode::DestroyPhysics;
-                                self.build.drag_start = None;
-                                self.build.paint_held = false;
-                                self.audio.play(crate::audio::SoundId::UiClick);
-                            }
-                            KeyCode::Digit2 => {
-                                if self.debris.has_held_body() {
+                            KeyCode::Digit1
+                            | KeyCode::Digit2
+                            | KeyCode::Digit3
+                            | KeyCode::Digit4
+                            | KeyCode::Digit5
+                            | KeyCode::Digit6
+                            | KeyCode::Digit7
+                            | KeyCode::Digit8
+                            | KeyCode::Digit9 => {
+                                let slot = match code {
+                                    KeyCode::Digit1 => 0,
+                                    KeyCode::Digit2 => 1,
+                                    KeyCode::Digit3 => 2,
+                                    KeyCode::Digit4 => 3,
+                                    KeyCode::Digit5 => 4,
+                                    KeyCode::Digit6 => 5,
+                                    KeyCode::Digit7 => 6,
+                                    KeyCode::Digit8 => 7,
+                                    _ => 8,
+                                };
+                                if slot != 0 && self.debris.has_held_body() {
                                     let _ = self.debris.release_held_body();
                                 }
-                                self.tool_mode = crate::build_mode::ToolMode::Build;
-                                self.build.drag_start = None;
+                                self.select_hotbar_slot(slot);
                                 self.audio.play(crate::audio::SoundId::UiClick);
                             }
                             KeyCode::KeyQ => {
@@ -138,7 +192,7 @@ impl MirugengApp {
                             }
                             KeyCode::KeyB => {
                                 if self.tool_mode == crate::build_mode::ToolMode::Build {
-                                    self.build.sphere_mode = !self.build.sphere_mode;
+                                    self.build.shape = self.build.shape.next();
                                     self.build.drag_start = None;
                                     self.audio.play(crate::audio::SoundId::UiClick);
                                 } else if !self.debris.has_held_body() {
@@ -171,10 +225,6 @@ impl MirugengApp {
                             KeyCode::KeyC => {
                                 self.random_face_colors = !self.random_face_colors
                             }
-                            KeyCode::F1 => {
-                                self.profiler_open = !self.profiler_open;
-                                self.menu_dirty = true;
-                            }
                             KeyCode::F2 => self.wireframe = !self.wireframe,
                             KeyCode::F3 => self.show_hud = !self.show_hud,
                             KeyCode::F4 => self.shadows_enabled = !self.shadows_enabled,
@@ -202,7 +252,7 @@ impl MirugengApp {
                                 self.show_chunk_borders = !self.show_chunk_borders;
                             }
                             KeyCode::F11 => self.toggle_fullscreen(),
-                            KeyCode::Tab => self.set_cursor_lock(!self.cursor_locked),
+                            KeyCode::Tab => {}
                             KeyCode::PageUp | KeyCode::Equal => {
                                 self.player.adjust_fly_speed(2.0);
                             }

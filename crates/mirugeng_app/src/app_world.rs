@@ -41,7 +41,7 @@ impl MirugengApp {
         self.seed = new_seed;
         self.world = world;
         self.streamer = streamer;
-        self.covered_parents.clear();
+        self.reset_world_state(new_seed);
         self.stream_loaded = init_len;
         self.stream_pending = 0;
         self.stream_vis_loaded = init_len;
@@ -88,70 +88,125 @@ impl MirugengApp {
         );
     }
 
-    /// Nişangahın baktığı arazi veya ağacı 18 m menzilde tarar -> `(hit_world, hit_normal, Option<(tree_variant, inst_idx)>)`.
-    pub(crate) fn raycast_break_target(&self) -> Option<(DVec3, Vec3, Option<(usize, usize)>)> {
+    /// Yeni ada üretildiğinde (`R`) önceki dünyaya ait fizik gövdelerini, kuyrukları ve inşa geçmişini sıfırlar.
+    pub(crate) fn reset_world_state(&mut self, new_seed: u64) {
+        self.covered_parents = std::sync::Arc::new(std::collections::HashSet::new());
+        self.debris = crate::physics::DebrisSystem::new(new_seed);
+        self.pending_coarse_lod0.clear();
+        self.pending_coarse_tasks.clear();
+        self.pending_cluster_extracts.clear();
+        self.pending_gpu_chunk_uploads.clear();
+        self.coarse_remesh_timer = 0.0;
+        self.gi_nearby_trees.clear();
+        self.gi_trees_eye = None;
+        self.gi_trees_count = 0;
+        self.rt_pending_dirty = true;
+        self.build.undo_stack.clear();
+        self.build.paint_held = false;
+        self.build.last_paint_pos = None;
+        self.build.drag_start = None;
+        self.build.last_placed_box = None;
+    }
+
+    /// Nişangahın baktığı araziyi 18 m menzilde tarar (statik ağaç, kaya ve bitki etkileşimi kapalıdır).
+    pub(crate) fn raycast_break_target(
+        &self,
+    ) -> Option<(DVec3, Vec3, Option<(crate::flora_physics::FloraHitKind, usize)>)> {
         let eye = self.player.eye_position_f64();
         let (cy, sy) = (self.player.yaw.cos() as f64, self.player.yaw.sin() as f64);
         let (cp, sp) = (self.player.pitch.cos() as f64, self.player.pitch.sin() as f64);
         let fwd = DVec3::new(cy * cp, sp, sy * cp).normalize_or_zero();
         let max_dist = 18.0f64;
 
-        let terrain_hit = self.world.raycast_solid_f64(eye, fwd, max_dist);
-        let mut best_t = terrain_hit
-            .map(|(p, _)| (p - eye).length())
-            .unwrap_or(max_dist + 1.0);
-        let mut best_tree: Option<(DVec3, Vec3, usize, usize)> = None;
-
-        // Yakındaki ağaçları (gövde + taç silindiri) ışınla kontrol et
-        let tree_base = mirugeng_render::flora::SPECIES_TREE_BASE;
-        let lod_count = mirugeng_render::flora::TREE_LOD_COUNT;
-        let kind_count = mirugeng_render::flora::TREE_KIND_COUNT;
-        if self.flora_lists.len() >= tree_base + kind_count * lod_count {
-            for vi in 0..kind_count {
-                let list = &self.flora_lists[tree_base + vi * lod_count];
-                for (idx, inst) in list.iter().enumerate() {
-                    let tx = inst.pos_scale[0] as f64;
-                    let ty = inst.pos_scale[1] as f64;
-                    let tz = inst.pos_scale[2] as f64;
-                    let sc = (inst.pos_scale[3] as f64).clamp(0.5, 1.8);
-                    let dx = tx - eye.x;
-                    let dz = tz - eye.z;
-                    if dx * dx + dz * dz > (max_dist + 3.0) * (max_dist + 3.0) {
-                        continue;
-                    }
-                    // Işının (tx, tz) eksenine en yakın t noktası (XZ projeksiyonu)
-                    let f_xz2 = fwd.x * fwd.x + fwd.z * fwd.z;
-                    if f_xz2 < 1e-6 {
-                        continue;
-                    }
-                    let t_axis = (dx * fwd.x + dz * fwd.z) / f_xz2;
-                    if t_axis < 0.4 || t_axis >= best_t {
-                        continue;
-                    }
-                    let hit_p = eye + fwd * t_axis;
-                    let h_rel = hit_p.y - ty;
-                    if h_rel < -0.2 || h_rel > 18.0 * sc {
-                        continue;
-                    }
-                    let rad = if h_rel < 3.2 * sc { 0.55 * sc } else { 1.45 * sc };
-                    let rx = hit_p.x - tx;
-                    let rz = hit_p.z - tz;
-                    if rx * rx + rz * rz <= rad * rad {
-                        best_t = t_axis;
-                        let n = Vec3::new(rx as f32, 0.0, rz as f32).normalize_or_zero();
-                        best_tree = Some((hit_p, if n.length_squared() > 0.1 { n } else { Vec3::Y }, vi, idx));
-                    }
-                }
-            }
-        }
-
-        if let Some((hp, hn, vi, idx)) = best_tree {
-            return Some((hp, hn, Some((vi, idx))));
-        }
-        terrain_hit.map(|(hp, hn)| (hp, hn, None))
+        self.world
+            .raycast_solid_f64(eye, fwd, max_dist)
+            .map(|(hp, hn)| (hp, hn, None))
     }
 
-    /// Sol tıkla hedef alınan duran bloğu, ağacı veya `carve_size_m` boyutunda (varsayılan 1 m) arazi küpünü kırar.
+    /// Statik flora örneğini (ağaç, kaya/taş/kütük, bitki) dünyadan söküp fiziksel `DetachedCluster` haline getirir.
+    fn extract_flora_as_cluster(
+        &mut self,
+        kind: crate::flora_physics::FloraHitKind,
+        idx: usize,
+    ) -> Option<(mirugeng_voxel::editable_world::DetachedCluster, crate::audio::SoundId)> {
+        use crate::flora_physics::{build_plant_cluster, build_prop_cluster, FloraHitKind};
+        let (cl, sfx, removed_slots, removed_pos_scale) = match kind {
+            FloraHitKind::Tree(vi) => {
+                let tree_base = mirugeng_render::flora::SPECIES_TREE_BASE;
+                let lod_count = mirugeng_render::flora::TREE_LOD_COUNT;
+                let base_slot = tree_base + vi * lod_count;
+                let inst = self.flora_lists.get(base_slot).and_then(|l| l.get(idx)).copied()?;
+                let mut slots = Vec::with_capacity(lod_count);
+                for lod in 0..lod_count {
+                    let sp = base_slot + lod;
+                    if let Some(list) = self.flora_lists.get_mut(sp) {
+                        if idx < list.len() {
+                            list.swap_remove(idx);
+                            slots.push(sp);
+                        }
+                    }
+                }
+                let pos = Vec3::new(inst.pos_scale[0], inst.pos_scale[1], inst.pos_scale[2]);
+                let sc = inst.pos_scale[3];
+                let yaw = inst.rot_color[0];
+                let cl = crate::space_trees::voxelize_tree_cluster(vi, pos, sc, yaw)?;
+                (cl, crate::audio::SoundId::HitWood, slots, inst.pos_scale)
+            }
+            FloraHitKind::Prop(sp) => {
+                let inst = self.flora_lists.get(sp).and_then(|l| l.get(idx)).copied()?;
+                if let Some(list) = self.flora_lists.get_mut(sp) {
+                    if idx < list.len() {
+                        list.swap_remove(idx);
+                    }
+                }
+                let pos = Vec3::new(inst.pos_scale[0], inst.pos_scale[1], inst.pos_scale[2]);
+                let sc = inst.pos_scale[3];
+                let yaw = inst.rot_color[0];
+                let cl = build_prop_cluster(sp, pos, sc, yaw)?;
+                let sfx = if sp >= mirugeng_render::flora::SPECIES_PROP_LOG_BASE {
+                    crate::audio::SoundId::HitWood
+                } else if (mirugeng_render::flora::SPECIES_PROP_ROCK_BASE
+                    ..mirugeng_render::flora::SPECIES_PROP_MUSHROOM_BASE)
+                    .contains(&sp)
+                {
+                    crate::audio::SoundId::HitStone
+                } else {
+                    crate::audio::SoundId::HitDirt
+                };
+                (cl, sfx, vec![sp], inst.pos_scale)
+            }
+            FloraHitKind::Plant(sp) => {
+                let inst = self.flora_lists.get(sp).and_then(|l| l.get(idx)).copied()?;
+                if let Some(list) = self.flora_lists.get_mut(sp) {
+                    if idx < list.len() {
+                        list.swap_remove(idx);
+                    }
+                }
+                let pos = Vec3::new(inst.pos_scale[0], inst.pos_scale[1], inst.pos_scale[2]);
+                let cl = build_plant_cluster(sp, pos, inst.pos_scale[3])?;
+                (cl, crate::audio::SoundId::HitDirt, vec![sp], inst.pos_scale)
+            }
+        };
+        if let Some(state) = self.render.as_mut() {
+            let mut all_removed = !removed_slots.is_empty();
+            for sp in removed_slots {
+                if !state
+                    .pipeline
+                    .remove_static_flora_instance(sp, removed_pos_scale)
+                {
+                    all_removed = false;
+                }
+            }
+            if !all_removed {
+                state
+                    .pipeline
+                    .update_static_flora_instances(DVec3::ZERO, &self.flora_lists);
+            }
+        }
+        Some((cl, sfx))
+    }
+
+    /// Sol tıkla hedef alınan duran bloğu, ağacı/objeyi/bitkiyi veya `carve_size_m` boyutunda arazi küpünü kırar.
     pub(crate) fn perform_box_break(&mut self) {
         let eye = self.player.eye_position_f64();
         let (cy, sy) = (self.player.yaw.cos() as f64, self.player.yaw.sin() as f64);
@@ -220,33 +275,56 @@ impl MirugengApp {
             }
         }
 
-        let Some((hit_pos, hit_normal, tree_hit)) = world_hit else {
+        let Some((hit_pos, hit_normal, flora_hit)) = world_hit else {
             return;
         };
 
-        if let Some((vi, idx)) = tree_hit {
-            let tree_base = mirugeng_render::flora::SPECIES_TREE_BASE;
-            let lod_count = mirugeng_render::flora::TREE_LOD_COUNT;
-            let base_slot = tree_base + vi * lod_count;
-            if let Some(inst) = self.flora_lists.get(base_slot).and_then(|l| l.get(idx)) {
-                self.debris.spawn_tree_debris(
-                    Vec3::new(inst.pos_scale[0], inst.pos_scale[1], inst.pos_scale[2]),
-                    inst.pos_scale[3],
-                );
-            }
-            for lod in 0..lod_count {
-                if let Some(list) = self.flora_lists.get_mut(base_slot + lod) {
-                    if idx < list.len() {
-                        list.swap_remove(idx);
+        if let Some((kind, idx)) = flora_hit {
+            if let Some((cl, sfx)) = self.extract_flora_as_cluster(kind, idx) {
+                let (cl_origin, sub_chunks, sub_meta) =
+                    self.register_cluster_body(cl, false, 0.0);
+                let mut carved = false;
+                if let Some(body_id) = self.debris.last_body_id() {
+                    let size_m = self.carve_size_m();
+                    if let Some(res) = self.debris.carve_resting_body(
+                        body_id,
+                        hit_pos.as_vec3(),
+                        size_m,
+                        self.carve_sphere_mode,
+                    ) {
+                        carved = true;
+                        if let Some(state) = self.render.as_mut() {
+                            let p_slot = mirugeng_render::flora::SPECIES_PARTICLE_CUBE;
+                            self.debris.write_instances(&mut self.flora_lists[p_slot]);
+                            state
+                                .pipeline
+                                .update_dynamic_flora_instances(&self.flora_lists);
+                        }
+                        if !res.destroyed {
+                            self.remesh_settled_body(res.body_id, res.new_origin, false);
+                            if matches!(kind, crate::flora_physics::FloraHitKind::Tree(_)) {
+                                self.debris.apply_tree_tip_impulse(
+                                    res.body_id,
+                                    Vec3::new(fwd.x as f32, 0.0, fwd.z as f32),
+                                );
+                            }
+                        }
+                        for (s_orig, s_size, s_vox, fgen) in res.split_shards {
+                            self.spawn_shatter_shard(
+                                s_orig,
+                                s_size,
+                                s_vox,
+                                Vec3::new(0.0, -0.35, 0.0),
+                                fgen,
+                            );
+                        }
                     }
                 }
+                if !carved {
+                    self.upload_cluster_sub_chunks(cl_origin, &sub_chunks, &sub_meta);
+                }
+                self.audio.play(sfx);
             }
-            if let Some(state) = self.render.as_mut() {
-                state
-                    .pipeline
-                    .update_static_flora_instances(DVec3::ZERO, &self.flora_lists);
-            }
-            self.audio.play(crate::audio::SoundId::HitWood);
             return;
         }
 
@@ -259,9 +337,9 @@ impl MirugengApp {
         };
         let center = hit_pos - hit_normal.as_dvec3() * inset;
         let res = if self.carve_sphere_mode {
-            self.world.carve_sphere_f64(center, size_m * 0.5, true)
+            self.world.carve_sphere_async_f64(center, size_m * 0.5, true)
         } else {
-            self.world.carve_box_f64(center, size_m, true)
+            self.world.carve_box_async_f64(center, size_m, true)
         };
         if res.carved_voxels == 0 {
             return;
@@ -271,8 +349,9 @@ impl MirugengApp {
 
     /// Sağ tık Gravity Gun:
     /// 1) Elde blok varsa bırakır.
-    /// 2) Yere düşmüş/bırakılmış bir bloğa bakıyorsa (küre/kare fark etmeksizin) o bloğu BÜTÜN halde tekrar alır.
-    /// 3) Aksi halde seçili küre/kutu boyutunu (`5 m`'ye kadar) araziden koparıp önünde taşır!
+    /// 2) Yere düşmüş/bırakılmış bir bloğa bakıyorsa o bloğu BÜTÜN halde tekrar alır.
+    /// 3) Ağaç, taş/kaya/kütük veya bitkiye bakıyorsa fiziksel voksele çevirip bütün halde alır.
+    /// 4) Aksi halde seçili küre/kutu boyutunu araziden koparıp önünde taşır!
     pub(crate) fn perform_gravity_grab_or_drop(&mut self) {
         if self.debris.release_held_body() {
             return;
@@ -284,11 +363,24 @@ impl MirugengApp {
             self.audio.play(crate::audio::SoundId::HitStone);
             return;
         }
-        let Some((hit_pos, hit_normal)) = self
-            .world
-            .raycast_solid_f64(eye_f64, forward.as_dvec3(), 18.0)
-        else {
-            return;
+        let (hit_pos, hit_normal) = match self.raycast_break_target() {
+            Some((_, _, Some((kind, idx)))) => {
+                if let Some((cl, sfx)) = self.extract_flora_as_cluster(kind, idx) {
+                    let hold_dist = (cl.span_m * 0.75 + 2.4).clamp(2.4, 9.5);
+                    self.spawn_rigid_cluster_on_gpu(cl, true, hold_dist);
+                    self.audio.play(sfx);
+                    return;
+                }
+                let Some((hp, hn)) =
+                    self.world
+                        .raycast_solid_f64(eye_f64, forward.as_dvec3(), 18.0)
+                else {
+                    return;
+                };
+                (hp, hn)
+            }
+            Some((hp, hn, None)) => (hp, hn),
+            None => return,
         };
         let size_m = self.carve_size_m();
         let inset = if size_m <= mirugeng_voxel::MICRO_VOXEL_M * 1.1 {
@@ -297,25 +389,34 @@ impl MirugengApp {
             size_m as f64 * 0.35
         };
         let center = hit_pos - hit_normal.as_dvec3() * inset;
-        let (res, grabbed) =
+        let (res, pending_grab) =
             self.world
-                .extract_cluster_f64(center, size_m, self.carve_sphere_mode);
+                .extract_cluster_async_f64(center, size_m, self.carve_sphere_mode);
         if res.carved_voxels == 0 {
             return;
         }
         self.apply_carve_result(res, center.as_vec3());
-        if let Some(cl) = grabbed {
-            let hold_dist = (cl.span_m * 1.15 + 2.2).clamp(2.4, 7.5);
-            self.spawn_rigid_cluster_on_gpu(cl, true, hold_dist);
+        if let Some(p) = pending_grab {
+            let hold_dist = (p.span_m * 1.15 + 2.2).clamp(2.4, 7.5);
+            let job_id = self.next_cluster_job_id;
+            self.next_cluster_job_id = self.next_cluster_job_id.wrapping_add(1).max(1);
+            let origin = p.origin;
+            let voxels = p.voxels.clone();
+            self.pending_cluster_extracts.insert(job_id, (p, hold_dist));
+            self.world.enqueue_cluster_submesh(job_id, origin, voxels);
         }
     }
 
-    /// Çoklu alt-chunk destekli katı voksel kütlesini GPU dinamik havuzuna yükler ve fiziğe kaydeder.
-    fn spawn_rigid_cluster_on_gpu(
+    /// Küme gövdesini fiziğe kaydeder ve taşma varsa eski gövdeleri GPU'dan siler; henüz GPU'ya yüklemez.
+    fn register_cluster_body(
         &mut self,
         cl: mirugeng_voxel::editable_world::DetachedCluster,
         held: bool,
         hold_dist: f32,
+    ) -> (
+        [f32; 3],
+        Vec<([f32; 3], f32, mirugeng_voxel::GreedyChunkMesh)>,
+        Vec<((u8, i32, i32, i32), Vec3, f32)>,
     ) {
         let mut sub_meta = Vec::with_capacity(cl.sub_chunks.len());
         for &(off, sp, _) in &cl.sub_chunks {
@@ -333,50 +434,74 @@ impl MirugengApp {
             held,
             hold_dist,
         );
-        if let Some(state) = self.render.as_mut() {
-            if !overflow_evict.is_empty() {
+        if !overflow_evict.is_empty() {
+            if let Some(state) = self.render.as_mut() {
                 state.pipeline.evict_chunks(&state.ctx, &overflow_evict);
             }
-            let mut uploads = Vec::with_capacity(cl.sub_chunks.len());
-            for ((off, _, mesh), &(key, _, _)) in cl.sub_chunks.iter().zip(&sub_meta) {
-                if mesh.is_empty() {
-                    continue;
-                }
-                let origin = [
-                    cl.origin[0] + off[0],
-                    cl.origin[1] + off[1],
-                    cl.origin[2] + off[2],
-                ];
-                uploads.push(DynamicChunkUpload {
-                    key,
-                    origin,
-                    voxel_m: mirugeng_voxel::MICRO_VOXEL_M,
-                    aabb_min: [
-                        origin[0] + mesh.local_aabb_min[0],
-                        origin[1] + mesh.local_aabb_min[1],
-                        origin[2] + mesh.local_aabb_min[2],
-                    ],
-                    aabb_max: [
-                        origin[0] + mesh.local_aabb_max[0],
-                        origin[1] + mesh.local_aabb_max[1],
-                        origin[2] + mesh.local_aabb_max[2],
-                    ],
-                    vertex_bytes: bytemuck::cast_slice(&mesh.vertices),
-                    index_bytes: bytemuck::cast_slice(&mesh.indices),
-                    index_count: mesh.indices.len() as u32,
-                    dir_index_counts: mesh.dir_index_counts,
-                    water_vertex_bytes: bytemuck::cast_slice(&mesh.water_vertices),
-                    water_index_bytes: bytemuck::cast_slice(&mesh.water_indices),
-                    water_index_count: mesh.water_indices.len() as u32,
-                    voxel_count: (mesh.naive_quad_count / 6).max(1),
-                });
+        }
+        (cl.origin, cl.sub_chunks, sub_meta)
+    }
+
+    /// Kayıtlı kümenin alt-chunk meshlerini GPU dinamik havuzuna yükler.
+    fn upload_cluster_sub_chunks(
+        &mut self,
+        cl_origin: [f32; 3],
+        sub_chunks: &[([f32; 3], f32, mirugeng_voxel::GreedyChunkMesh)],
+        sub_meta: &[((u8, i32, i32, i32), Vec3, f32)],
+    ) {
+        let Some(state) = self.render.as_mut() else {
+            return;
+        };
+        let mut uploads = Vec::with_capacity(sub_chunks.len());
+        for ((off, _, mesh), &(key, _, _)) in sub_chunks.iter().zip(sub_meta) {
+            if mesh.is_empty() {
+                continue;
             }
-            if !uploads.is_empty() {
-                if let Err(e) = state.pipeline.update_dynamic_chunks(&state.ctx, &uploads) {
-                    eprintln!("[Mirugeng] Kati kutle chunk yukleme hatasi: {e}");
-                }
+            let origin = [
+                cl_origin[0] + off[0],
+                cl_origin[1] + off[1],
+                cl_origin[2] + off[2],
+            ];
+            uploads.push(DynamicChunkUpload {
+                key,
+                origin,
+                voxel_m: mirugeng_voxel::MICRO_VOXEL_M,
+                aabb_min: [
+                    origin[0] + mesh.local_aabb_min[0],
+                    origin[1] + mesh.local_aabb_min[1],
+                    origin[2] + mesh.local_aabb_min[2],
+                ],
+                aabb_max: [
+                    origin[0] + mesh.local_aabb_max[0],
+                    origin[1] + mesh.local_aabb_max[1],
+                    origin[2] + mesh.local_aabb_max[2],
+                ],
+                vertex_bytes: bytemuck::cast_slice(&mesh.vertices),
+                index_bytes: bytemuck::cast_slice(&mesh.indices),
+                index_count: mesh.indices.len() as u32,
+                dir_index_counts: mesh.dir_index_counts,
+                water_vertex_bytes: bytemuck::cast_slice(&mesh.water_vertices),
+                water_index_bytes: bytemuck::cast_slice(&mesh.water_indices),
+                water_index_count: mesh.water_indices.len() as u32,
+                voxel_count: (mesh.naive_quad_count / 6).max(1),
+            });
+        }
+        if !uploads.is_empty() {
+            if let Err(e) = state.pipeline.update_dynamic_chunks(&state.ctx, &uploads) {
+                eprintln!("[Mirugeng] Kati kutle chunk yukleme hatasi: {e}");
             }
         }
+    }
+
+    /// Çoklu alt-chunk destekli katı voksel kütlesini GPU dinamik havuzuna yükler ve fiziğe kaydeder.
+    fn spawn_rigid_cluster_on_gpu(
+        &mut self,
+        cl: mirugeng_voxel::editable_world::DetachedCluster,
+        held: bool,
+        hold_dist: f32,
+    ) {
+        let (cl_origin, sub_chunks, sub_meta) = self.register_cluster_body(cl, held, hold_dist);
+        self.upload_cluster_sub_chunks(cl_origin, &sub_chunks, &sub_meta);
     }
 
     /// Çarpma veya sürtünme sonrası kendini aşındıran bloğu yeni konumuyla yeniden greedy-mesh edip GPU'ya yükler.
@@ -395,31 +520,108 @@ impl MirugengApp {
         }
         self.debris
             .apply_remeshed_body(body_id, new_origin, new_meta.clone(), keep_held);
+        self.upload_body_sub_meshes(
+            new_origin,
+            mirugeng_voxel::MICRO_VOXEL_M,
+            tex_shift,
+            rot_quat,
+            com_local,
+            &sub_meshes,
+            &new_meta,
+        );
+    }
+
+    /// Uzaktaki durgun fizik parçalarını kare başına en fazla 1 adet olmak üzere LOD1/LOD2'ye düşürür (veya yaklaşınca LOD0'a döndürür).
+    pub(crate) fn update_distant_phys_lod(&mut self, eye: Vec3) {
+        let Some((body_id, target_lod, origin, old_keys)) =
+            self.debris.take_distant_lod_update(eye)
+        else {
+            return;
+        };
+        let Some((_, vox_slice)) = self.debris.body_voxels(body_id) else {
+            return;
+        };
+        let tex_shift = self.debris.body_tex_shift(body_id);
+        let (rot_quat, com_local) = self.debris.body_rot_and_com(body_id);
+        let sub_meshes = mirugeng_voxel::editable_world::build_cluster_sub_meshes_lod(
+            vox_slice,
+            origin.y,
+            target_lod,
+        );
+        let mut new_meta = Vec::with_capacity(sub_meshes.len());
+        for &(off, sp, _) in &sub_meshes {
+            let base_k = self.debris.alloc_sub_key();
+            let k = (target_lod, base_k.1, base_k.2, base_k.3);
+            new_meta.push((k, Vec3::from_array(off), sp));
+        }
         if let Some(state) = self.render.as_mut() {
+            if !old_keys.is_empty() {
+                state.pipeline.evict_chunks(&state.ctx, &old_keys);
+            }
+        }
+        self.debris
+            .apply_remeshed_body_lod(body_id, target_lod, new_meta.clone());
+        let vox_m = mirugeng_voxel::MICRO_VOXEL_M * ((1u16 << target_lod.min(2)) as f32);
+        self.upload_body_sub_meshes(
+            origin,
+            vox_m,
+            tex_shift,
+            rot_quat,
+            com_local,
+            &sub_meshes,
+            &new_meta,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn upload_body_sub_meshes(
+        &mut self,
+        origin_base: Vec3,
+        voxel_m: f32,
+        tex_shift: [u16; 3],
+        rot_quat: [f32; 4],
+        com_local: Vec3,
+        sub_meshes: &[([f32; 3], f32, GreedyChunkMesh)],
+        new_meta: &[((u8, i32, i32, i32), Vec3, f32)],
+    ) {
+        if let Some(state) = self.render.as_mut() {
+            let rot = glam::Quat::from_array(rot_quat);
             let mut uploads = Vec::with_capacity(sub_meshes.len());
-            for ((off, _, mesh), &(key, _, _)) in sub_meshes.iter().zip(&new_meta) {
+            for ((off, _, mesh), &(key, _, _)) in sub_meshes.iter().zip(new_meta) {
                 if mesh.is_empty() {
                     continue;
                 }
                 let origin = [
-                    new_origin.x + off[0],
-                    new_origin.y + off[1],
-                    new_origin.z + off[2],
+                    origin_base.x + off[0],
+                    origin_base.y + off[1],
+                    origin_base.z + off[2],
                 ];
+                let pivot = [
+                    com_local.x - off[0],
+                    com_local.y - off[1],
+                    com_local.z - off[2],
+                ];
+                let origin_v = Vec3::from_array(origin);
+                let pivot_v = Vec3::from_array(pivot);
+                let lmin = Vec3::from_array(mesh.local_aabb_min);
+                let lmax = Vec3::from_array(mesh.local_aabb_max);
+                let mut wmin = Vec3::splat(f32::MAX);
+                let mut wmax = Vec3::splat(f32::MIN);
+                for sx in [lmin.x, lmax.x] {
+                    for sy in [lmin.y, lmax.y] {
+                        for sz in [lmin.z, lmax.z] {
+                            let wp = origin_v + pivot_v + rot * (Vec3::new(sx, sy, sz) - pivot_v);
+                            wmin = wmin.min(wp);
+                            wmax = wmax.max(wp);
+                        }
+                    }
+                }
                 uploads.push(DynamicChunkUpload {
                     key,
                     origin,
-                    voxel_m: mirugeng_voxel::MICRO_VOXEL_M,
-                    aabb_min: [
-                        origin[0] + mesh.local_aabb_min[0],
-                        origin[1] + mesh.local_aabb_min[1],
-                        origin[2] + mesh.local_aabb_min[2],
-                    ],
-                    aabb_max: [
-                        origin[0] + mesh.local_aabb_max[0],
-                        origin[1] + mesh.local_aabb_max[1],
-                        origin[2] + mesh.local_aabb_max[2],
-                    ],
+                    voxel_m,
+                    aabb_min: wmin.to_array(),
+                    aabb_max: wmax.to_array(),
                     vertex_bytes: bytemuck::cast_slice(&mesh.vertices),
                     index_bytes: bytemuck::cast_slice(&mesh.indices),
                     index_count: mesh.indices.len() as u32,
@@ -430,24 +632,11 @@ impl MirugengApp {
                     voxel_count: (mesh.naive_quad_count / 6).max(1),
                 });
                 state.pipeline.set_dynamic_chunk_tex_shift(key, tex_shift);
-                let pivot = [
-                    com_local.x - off[0],
-                    com_local.y - off[1],
-                    com_local.z - off[2],
-                ];
                 state.pipeline.set_dynamic_chunk_transform(
                     key,
                     origin,
-                    [
-                        origin[0] + mesh.local_aabb_min[0],
-                        origin[1] + mesh.local_aabb_min[1],
-                        origin[2] + mesh.local_aabb_min[2],
-                    ],
-                    [
-                        origin[0] + mesh.local_aabb_max[0],
-                        origin[1] + mesh.local_aabb_max[1],
-                        origin[2] + mesh.local_aabb_max[2],
-                    ],
+                    wmin.to_array(),
+                    wmax.to_array(),
                     rot_quat,
                     pivot,
                 );
@@ -544,6 +733,14 @@ impl MirugengApp {
         if dirty.is_empty() {
             return;
         }
+        let dirty_lod0: Vec<(i32, i32, i32)> = dirty
+            .iter()
+            .filter(|(k, _, _)| k.0 == 0)
+            .map(|(k, _, _)| (k.1, k.2, k.3))
+            .collect();
+        if !dirty_lod0.is_empty() {
+            self.streamer.invalidate_mesh_cache_for_lod0(&dirty_lod0);
+        }
         if let Some(state) = self.render.as_mut() {
             let mut uploads = Vec::with_capacity(dirty.len());
             for (key, origin, mesh) in &dirty {
@@ -597,63 +794,134 @@ impl MirugengApp {
         if !res.detached_voxels.is_empty() {
             self.debris.spawn_falling_cluster(&res.detached_voxels);
         }
+        if !res.dirty_chunks.is_empty() {
+            let mut dirty_lod0: Vec<(i32, i32, i32)> = Vec::new();
+            for (key, origin, mesh) in res.dirty_chunks {
+                if key.0 == 0 {
+                    self.pending_coarse_lod0.insert((key.1, key.2, key.3));
+                    dirty_lod0.push((key.1, key.2, key.3));
+                }
+                self.queue_gpu_upload(key, origin, mirugeng_voxel::MICRO_VOXEL_M, mesh);
+            }
+            if !dirty_lod0.is_empty() {
+                self.streamer.invalidate_mesh_cache_for_lod0(&dirty_lod0);
+            }
+            if !self.pending_coarse_lod0.is_empty() {
+                self.coarse_remesh_timer = 0.45;
+            }
+        }
+        for cl in res.detached_clusters {
+            self.spawn_rigid_cluster_on_gpu(cl, false, 3.5);
+        }
+        let sfx = if matches!(
+            res.dominant_material,
+            mirugeng_voxel::material::STONE
+                | mirugeng_voxel::material::MOSS_STONE
+                | mirugeng_voxel::material::BASALT
+        ) {
+            crate::audio::SoundId::HitStone
+        } else {
+            crate::audio::SoundId::HitDirt
+        };
+        self.audio.play(sfx);
+    }
+
+    /// `ChunkKey` başına yalnızca en güncel mesh'i tutarak GPU yükleme kuyruğuna ekler.
+    fn queue_gpu_upload(
+        &mut self,
+        key: ChunkKey,
+        origin: [f32; 3],
+        vox_m: f32,
+        mesh: mirugeng_voxel::GreedyChunkMesh,
+    ) {
+        self.pending_gpu_chunk_uploads.retain(|e| e.0 != key);
+        self.pending_gpu_chunk_uploads
+            .push_back((key, origin, vox_m, mesh));
+    }
+
+    /// Arka plan `WorldWorkerPool` çıktılarından hazır olan mesh'leri toplar ve kare başına
+    /// bütçeli (`MAX_GPU_UPLOADS_PER_FRAME`) şekilde GPU'ya yükler.
+    pub(crate) fn poll_async_world_jobs(&mut self) {
+        use mirugeng_voxel::editable_world::WorldJobResult;
+        let results = self.world.poll_worker_results(32);
+        let mut added_lod0 = false;
+        for item in results {
+            match item {
+                WorldJobResult::Lod0Mesh((key, origin, mesh)) => {
+                    self.pending_coarse_lod0.insert((key.1, key.2, key.3));
+                    added_lod0 = true;
+                    self.streamer
+                        .invalidate_mesh_cache_for_lod0(&[(key.1, key.2, key.3)]);
+                    self.queue_gpu_upload(key, origin, mirugeng_voxel::MICRO_VOXEL_M, mesh);
+                }
+                WorldJobResult::CoarseLod((key, origin, vox_m, mesh)) => {
+                    // Boş mesh de kuyruğa girer: oyulmuş kaba chunk GPU'dan temiz biçimde atılır.
+                    if self.streamer.is_loaded(key) {
+                        self.queue_gpu_upload(key, origin, vox_m, mesh);
+                    }
+                }
+                WorldJobResult::ClusterSubMesh {
+                    job_id,
+                    origin: _,
+                    sub_chunks,
+                } => {
+                    if let Some((p, hold_dist)) = self.pending_cluster_extracts.remove(&job_id) {
+                        if !sub_chunks.is_empty() {
+                            let cl = mirugeng_voxel::editable_world::DetachedCluster {
+                                origin: p.origin,
+                                size_m: p.size_m,
+                                span_m: p.span_m,
+                                voxel_count: p.voxel_count,
+                                dominant_material: p.dominant_material,
+                                sub_chunks,
+                                voxels: p.voxels,
+                                sample_offsets: p.sample_offsets,
+                            };
+                            self.spawn_rigid_cluster_on_gpu(cl, true, hold_dist);
+                        }
+                    }
+                }
+            }
+        }
+        if added_lod0 && self.coarse_remesh_timer <= 0.0 {
+            self.coarse_remesh_timer = 0.45;
+        }
+        if self.pending_gpu_chunk_uploads.is_empty() {
+            return;
+        }
+        // Lod0 (kullanıcıya en yakın / düzenlenen) önce; CoarseLod sonra. Kararlı sıralama.
+        self.pending_gpu_chunk_uploads
+            .make_contiguous()
+            .sort_by_key(|e| e.0 .0 != 0);
+        const MAX_GPU_UPLOADS_PER_FRAME: usize = 12;
         if let Some(state) = self.render.as_mut() {
-            let mut uploads = Vec::with_capacity(res.dirty_chunks.len());
+            let mut batch: Vec<(ChunkKey, [f32; 3], f32, mirugeng_voxel::GreedyChunkMesh)> =
+                Vec::with_capacity(MAX_GPU_UPLOADS_PER_FRAME);
             let mut evicts = Vec::new();
-            for (key, origin, mesh) in &res.dirty_chunks {
+            while batch.len() < MAX_GPU_UPLOADS_PER_FRAME {
+                let Some((key, origin, vox_m, mesh)) = self.pending_gpu_chunk_uploads.pop_front()
+                else {
+                    break;
+                };
                 if mesh.is_empty() {
-                    evicts.push(*key);
+                    evicts.push(key);
+                } else if (key.0 as usize) < mirugeng_voxel::LOD_COUNT
+                    && key.1 > -900_000
+                    && !self.streamer.is_loaded(key)
+                {
+                    // Bu arada akıştan atılmış arazi chunk'ı: yükleme VRAM sızıntısı olur.
+                    continue;
                 } else {
-                    uploads.push(DynamicChunkUpload {
-                        key: *key,
-                        origin: *origin,
-                        voxel_m: mirugeng_voxel::MICRO_VOXEL_M,
-                        aabb_min: [
-                            origin[0] + mesh.local_aabb_min[0],
-                            origin[1] + mesh.local_aabb_min[1],
-                            origin[2] + mesh.local_aabb_min[2],
-                        ],
-                        aabb_max: [
-                            origin[0] + mesh.local_aabb_max[0],
-                            origin[1] + mesh.local_aabb_max[1],
-                            origin[2] + mesh.local_aabb_max[2],
-                        ],
-                        vertex_bytes: bytemuck::cast_slice(&mesh.vertices),
-                        index_bytes: bytemuck::cast_slice(&mesh.indices),
-                        index_count: mesh.indices.len() as u32,
-                        dir_index_counts: mesh.dir_index_counts,
-                        water_vertex_bytes: bytemuck::cast_slice(&mesh.water_vertices),
-                        water_index_bytes: bytemuck::cast_slice(&mesh.water_indices),
-                        water_index_count: mesh.water_indices.len() as u32,
-                        voxel_count: mesh.naive_quad_count / 6,
-                    });
+                    batch.push((key, origin, vox_m, mesh));
                 }
             }
             if !evicts.is_empty() {
                 state.pipeline.evict_chunks(&state.ctx, &evicts);
             }
-            if !uploads.is_empty() {
-                if let Err(e) = state.pipeline.update_dynamic_chunks(&state.ctx, &uploads) {
-                    eprintln!("[Mirugeng] Kirma chunk yukleme hatasi: {e}");
-                }
-            }
-        }
-        // Yakın bölgede halihazırda `covered_parents` içinde gizli duran ebeveyn LOD 1 & LOD 2 chunk'larını
-        // güncelle (daha önce var olmayan yeni bir LOD 1 chunk'ını LOD 0'ın üstüne bindirip Z-fighting yaratma!).
-        let dirty_lod0: Vec<(i32, i32, i32)> = res
-            .dirty_chunks
-            .iter()
-            .filter_map(|((lod, cx, cy, cz), _, _)| (*lod == 0).then_some((*cx, *cy, *cz)))
-            .collect();
-        let coarse_updates = self.world.remesh_coarse_parents_for_lod0(&dirty_lod0);
-        if !coarse_updates.is_empty() {
-            if let Some(state) = self.render.as_mut() {
-                let mut cuploads = Vec::with_capacity(coarse_updates.len());
-                for (key, origin, vox_m, mesh) in &coarse_updates {
-                    if mesh.is_empty() || !self.covered_parents.contains(key) {
-                        continue;
-                    }
-                    cuploads.push(DynamicChunkUpload {
+            if !batch.is_empty() {
+                let mut uploads = Vec::with_capacity(batch.len());
+                for (key, origin, vox_m, mesh) in &batch {
+                    uploads.push(DynamicChunkUpload {
                         key: *key,
                         origin: *origin,
                         voxel_m: *vox_m,
@@ -677,25 +945,32 @@ impl MirugengApp {
                         voxel_count: (mesh.naive_quad_count / 6).max(1),
                     });
                 }
-                if !cuploads.is_empty() {
-                    let _ = state.pipeline.update_dynamic_chunks(&state.ctx, &cuploads);
+                if let Err(e) = state.pipeline.update_dynamic_chunks(&state.ctx, &uploads) {
+                    eprintln!("[Mirugeng] Asenkron chunk yukleme hatasi: {e}");
                 }
             }
         }
-        for cl in res.detached_clusters {
-            self.spawn_rigid_cluster_on_gpu(cl, false, 3.5);
+    }
+
+    /// Kazı/sürtme durduktan 0.45 sn sonra biriken tüm üst LOD (1..4) ebeveyn chunk'larını
+    /// ana thread'i bloklamadan arka plan `WorldWorkerPool` kuyruğuna gönderir.
+    pub(crate) fn flush_pending_coarse_lod_remesh(&mut self) {
+        if !self.pending_coarse_lod0.is_empty() {
+            let dirty_lod0: Vec<(i32, i32, i32)> = self.pending_coarse_lod0.drain().collect();
+            let new_tasks = self
+                .world
+                .collect_coarse_parents_filtered(&dirty_lod0, |k| self.streamer.is_loaded(k));
+            if !new_tasks.is_empty() {
+                self.pending_coarse_tasks.extend(new_tasks);
+            }
         }
-        let sfx = if matches!(
-            res.dominant_material,
-            mirugeng_voxel::material::STONE
-                | mirugeng_voxel::material::MOSS_STONE
-                | mirugeng_voxel::material::BASALT
-        ) {
-            crate::audio::SoundId::HitStone
-        } else {
-            crate::audio::SoundId::HitDirt
-        };
-        self.audio.play(sfx);
+        self.pending_coarse_tasks.sort_unstable();
+        self.pending_coarse_tasks.dedup();
+        if self.pending_coarse_tasks.is_empty() {
+            return;
+        }
+        let tasks: Vec<(u8, i32, i32, i32)> = self.pending_coarse_tasks.drain(..).collect();
+        self.world.enqueue_coarse_tasks(&tasks);
     }
 
     pub(crate) fn pump_infinite_streaming(&mut self) {
@@ -755,19 +1030,14 @@ impl MirugengApp {
             let mut gpu_evict = Vec::with_capacity(tick.evicted.len());
             for &(lod, cx, cy, cz) in &tick.evicted {
                 if lod == 0 {
-                    if self.world.is_edited_lod0((cx, cy, cz)) {
-                        // Kazılmış yer altı / yüzey chunk'ları oyuncu yakınındayken (<= 192 m) VRAM'den silinmez
-                        let ch_span = mirugeng_voxel::GREEDY_CHUNK_SIZE as f32
-                            * mirugeng_voxel::MICRO_VOXEL_M;
-                        let dx = (cx as f32 + 0.5) * ch_span - feet_p.x;
-                        let dz = (cz as f32 + 0.5) * ch_span - feet_p.z;
-                        if dx * dx + dz * dz <= 192.0 * 192.0 {
-                            continue;
-                        }
-                    }
                     self.world.evict_lod0((cx, cy, cz));
                 }
                 gpu_evict.push((lod, cx, cy, cz));
+            }
+            if !gpu_evict.is_empty() {
+                let ev: std::collections::HashSet<ChunkKey> = gpu_evict.iter().copied().collect();
+                self.pending_gpu_chunk_uploads.retain(|e| !ev.contains(&e.0));
+                self.pending_coarse_tasks.retain(|t| !ev.contains(t));
             }
             if !gpu_evict.is_empty() {
                 if let Some(state) = self.render.as_mut() {
@@ -792,25 +1062,26 @@ impl MirugengApp {
                 }
                 continue;
             }
-            if lod >= 1 {
-                if let Some((origin, mesh)) = self.world.remesh_coarse_if_edited(lod, cx, cy, cz) {
-                    if !mesh.is_empty() {
-                        meshes_to_upload.push((res.key, origin, res.voxel_m, mesh));
+            if lod >= 1 && self.world.has_coarse_deltas(res.key) {
+                if !self.pending_coarse_tasks.contains(&res.key) {
+                    self.pending_coarse_tasks.push(res.key);
+                }
+                if self.coarse_remesh_timer <= 0.0 {
+                    self.coarse_remesh_timer = 0.05;
+                }
+            }
+            // Boş mesh olsa bile RAM'deki LOD 0 verisi (kazı/halo için) kaydedilmeli.
+            if let Some(padded) = res.padded_lod0 {
+                if self.world.insert_streamed_lod0((cx, cy, cz), padded) {
+                    if let Some((origin, mesh)) = self.world.remesh_lod0((cx, cy, cz)) {
+                        if !mesh.is_empty() {
+                            meshes_to_upload.push((res.key, origin, res.voxel_m, mesh));
+                        }
                     }
                     continue;
                 }
             }
             if !res.mesh.is_empty() {
-                if let Some(padded) = res.padded_lod0 {
-                    if self.world.insert_streamed_lod0((cx, cy, cz), padded) {
-                        if let Some((origin, mesh)) = self.world.remesh_lod0((cx, cy, cz)) {
-                            if !mesh.is_empty() {
-                                meshes_to_upload.push((res.key, origin, res.voxel_m, mesh));
-                            }
-                        }
-                        continue;
-                    }
-                }
                 meshes_to_upload.push((res.key, res.origin, res.voxel_m, res.mesh));
             }
         }

@@ -142,12 +142,19 @@ pub(super) fn visible_face_dir_mask(
         .max(((aabb_max[2] as f64) - cam_pos.z).abs());
     let d_sq = dx * dx + dz * dz;
     let drop_margin = d_sq / (2.0 * 1_737_400.0) * 1.15 + 4.0;
+    let nx = (aabb_min[0] as f64 - cam_pos.x)
+        .max(cam_pos.x - aabb_max[0] as f64)
+        .max(0.0);
+    let nz = (aabb_min[2] as f64 - cam_pos.z)
+        .max(cam_pos.z - aabb_max[2] as f64)
+        .max(0.0);
+    let drop_min = (nx * nx + nz * nz) / (2.0 * 1_737_400.0) * 1.15;
     const MARGIN: f64 = 0.5;
     [
         cam_pos.x >= aabb_min[0] as f64 - MARGIN,               // +X
         cam_pos.x <= aabb_max[0] as f64 + MARGIN,               // -X
         cam_pos.y >= aabb_min[1] as f64 - drop_margin - MARGIN, // +Y
-        cam_pos.y <= aabb_max[1] as f64 + MARGIN,               // -Y
+        cam_pos.y <= aabb_max[1] as f64 - drop_min + MARGIN,      // -Y
         cam_pos.z >= aabb_min[2] as f64 - MARGIN,               // +Z
         cam_pos.z <= aabb_max[2] as f64 + MARGIN,               // -Z
     ]

@@ -22,10 +22,6 @@ layout(std430, set = 0, binding = 1) readonly buffer HudOverlay {
     uint hud_data[];
 };
 
-layout(std430, set = 0, binding = 4) readonly buffer PlanetAtlasBuf {
-    vec4 atlas_data[]; // 512 x 256: x=elevation_m, y=uplift, z=temperature, w=moisture
-};
-
 layout(push_constant) uniform OverlayPush {
     vec4 mode_pad; // x: 0.0 = sky pass, 1.0 = hud+crosshair pass
     uvec4 cascade_pad;
@@ -37,62 +33,77 @@ void main() {
     // HUD + Nisangah veya ESC Duraklatma/Ayarlar Menusu katmani (alpha harmanlamali)
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     ivec2 img_size = ivec2(scene.screen_hud_params.xy);
-    bool menu_open = (pc.mode_pad.y > 0.5);
+    bool menu_open = (pc.mode_pad.y > 0.5 && pc.mode_pad.y < 1.5);
+    bool side_panel_open = (pc.mode_pad.y > 1.5);
+
+    if (side_panel_open) {
+        // Ortalanmış Canlı Render Kontrol Paneli (380×362 px) — Minimalist Translucent Glass
+        ivec2 p_orig = (img_size - ivec2(380, 362)) / 2;
+        ivec2 lp = pixel - p_orig;
+        if (lp.x >= 0 && lp.x < 380 && lp.y >= 0 && lp.y < 362) {
+            uint idx = uint(lp.y * 512 + lp.x);
+            uint code = (hud_data[idx >> 2u] >> ((idx & 3u) * 8u)) & 0xFFu;
+            if (code == 1u)  { out_color = vec4(0.118, 0.133, 0.169, 0.48); return; }
+            if (code == 2u)  { out_color = vec4(0.080, 0.090, 0.115, 0.56); return; }
+            if (code == 3u)  { out_color = vec4(0.96, 0.97, 0.99, 1.0); return; }
+            if (code == 4u)  { out_color = vec4(0.94, 0.96, 1.00, 1.0); return; }
+            if (code == 5u)  { out_color = vec4(0.52, 0.92, 0.64, 1.0); return; }
+            if (code == 6u)  { out_color = vec4(0.150, 0.170, 0.215, 0.48); return; }
+            if (code == 7u)  { out_color = vec4(0.260, 0.295, 0.365, 0.66); return; }
+            if (code == 8u)  { out_color = vec4(1.00, 1.00, 1.00, 0.25); return; }
+            if (code == 9u)  { out_color = vec4(0.92, 0.42, 0.40, 1.0); return; }
+            if (code == 10u) { out_color = vec4(0.118, 0.133, 0.169, 0.52); return; }
+            if (code == 11u) { out_color = vec4(1.00, 1.00, 1.00, 0.78); return; }
+            if (code == 12u) { out_color = vec4(0.76, 0.80, 0.86, 0.88); return; }
+        }
+        // Kutu dışındaki piksellerde return ETME -> nişangah ve hotbar görünmeye devam eder!
+    }
 
     if (menu_open) {
         ivec2 origin = (img_size - ivec2(512, 480)) / 2;
         ivec2 lp = pixel - origin;
-        vec2 half_sz = vec2(256.0, 240.0);
-        vec2 q = abs(vec2(lp) + 0.5 - half_sz) - (half_sz - vec2(10.0));
-        float panel_sdf = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 10.0;
 
-        if (lp.x >= 0 && lp.x < 512 && lp.y >= 0 && lp.y < 480 && panel_sdf <= 0.0) {
+        if (lp.x >= 0 && lp.x < 512 && lp.y >= 0 && lp.y < 480) {
             uint idx = uint(lp.y * 512 + lp.x);
             uint code = (hud_data[idx >> 2u] >> ((idx & 3u) * 8u)) & 0xFFu;
-            float vy = float(lp.y) / 480.0;
             if (code == 1u) {
-                vec3 top_bg = vec3(0.075, 0.105, 0.175);
-                vec3 bot_bg = vec3(0.038, 0.052, 0.095);
-                out_color = vec4(mix(top_bg, bot_bg, vy), 0.94);
+                out_color = vec4(0.118, 0.133, 0.169, 0.46);
                 return;
             } else if (code == 2u) {
-                out_color = vec4(0.01, 0.02, 0.04, 0.90);
+                out_color = vec4(0.080, 0.090, 0.115, 0.54);
                 return;
             } else if (code == 3u) {
-                out_color = vec4(0.95, 0.97, 1.00, 1.0);
+                out_color = vec4(0.96, 0.97, 0.99, 1.0);
                 return;
             } else if (code == 4u) {
-                out_color = vec4(1.00, 0.84, 0.40, 1.0);
+                out_color = vec4(0.94, 0.96, 1.00, 1.0);
                 return;
             } else if (code == 5u) {
-                out_color = vec4(0.42, 0.95, 0.58, 1.0);
+                out_color = vec4(0.52, 0.92, 0.64, 1.0);
                 return;
             } else if (code == 6u) {
-                vec3 btn_col = mix(vec3(0.14, 0.19, 0.29), vec3(0.09, 0.13, 0.21), vy);
-                out_color = vec4(btn_col, 0.96);
+                out_color = vec4(0.150, 0.170, 0.215, 0.46);
                 return;
             } else if (code == 7u) {
-                vec3 hov_col = mix(vec3(0.24, 0.36, 0.56), vec3(0.16, 0.25, 0.42), vy);
-                out_color = vec4(hov_col, 0.99);
+                out_color = vec4(0.260, 0.295, 0.365, 0.66);
                 return;
             } else if (code == 8u) {
-                out_color = vec4(0.96, 0.80, 0.42, 0.92);
+                out_color = vec4(1.00, 1.00, 1.00, 0.25);
                 return;
             } else if (code == 9u) {
-                out_color = vec4(0.98, 0.38, 0.36, 1.0);
+                out_color = vec4(0.92, 0.42, 0.40, 1.0);
                 return;
             } else if (code == 10u) {
-                vec3 hdr = mix(vec3(0.11, 0.16, 0.27), vec3(0.07, 0.10, 0.18), float(lp.y) / 56.0);
-                out_color = vec4(hdr, 0.97);
+                out_color = vec4(0.118, 0.133, 0.169, 0.50);
                 return;
             } else if (code == 11u) {
-                out_color = vec4(0.32, 0.88, 0.98, 1.0);
+                out_color = vec4(1.00, 1.00, 1.00, 0.78);
                 return;
             } else if (code == 12u) {
-                out_color = vec4(0.62, 0.70, 0.82, 1.0);
+                out_color = vec4(0.76, 0.80, 0.86, 0.88);
                 return;
             } else if (code == 13u) {
-                out_color = vec4(0.04, 0.06, 0.10, 0.98);
+                out_color = vec4(0.080, 0.090, 0.115, 0.64);
                 return;
             } else if (code == 14u) {
                 out_color = vec4(0.68, 0.48, 0.28, 1.0);
@@ -147,27 +158,18 @@ void main() {
                 return;
             }
         }
-        // Panel dışı yumuşak dış gölge + vinyet karartması
-        float shadow = exp(-max(panel_sdf, 0.0) * 0.09) * 0.45;
-        vec2 uv_scr = vec2(pixel) / vec2(img_size);
-        float vig = length(uv_scr - 0.5) * 0.45;
-        out_color = vec4(0.015, 0.025, 0.055, clamp(0.42 + shadow + vig, 0.0, 0.88));
+        // Panel dışı hafif yarı-saydam karartma
+        out_color = vec4(0.06, 0.07, 0.09, 0.26);
         return;
     }
 
-    // 1. Ekran ortasında modern, keskin konturlu nişangah (merkez nokta + boşluklu 4 kol, karda ve ormanda net okunur)
+    // 1. Minimalist 12x12 px, 1px inceliğinde nişangah (tasarım rehberi: 12x12 px, 1px thickness)
     ivec2 center = img_size / 2;
     ivec2 d = abs(pixel - center);
-    bool ch_dot = (d.x <= 1 && d.y <= 1);
-    bool ch_arm = ((d.x >= 5 && d.x <= 11) && d.y == 0) || ((d.y >= 5 && d.y <= 11) && d.x == 0);
+    bool ch_dot = (d.x == 0 && d.y == 0);
+    bool ch_arm = ((d.x >= 3 && d.x <= 6) && d.y == 0) || ((d.y >= 3 && d.y <= 6) && d.x == 0);
     if (ch_dot || ch_arm) {
-        out_color = vec4(0.96, 0.98, 1.00, 0.94);
-        return;
-    }
-    bool ch_dot_out = (d.x <= 2 && d.y <= 2);
-    bool ch_arm_out = ((d.x >= 4 && d.x <= 12) && d.y <= 1) || ((d.y >= 4 && d.y <= 12) && d.x <= 1);
-    if (ch_dot_out || ch_arm_out) {
-        out_color = vec4(0.02, 0.03, 0.05, 0.62);
+        out_color = vec4(1.00, 1.00, 1.00, 0.88);
         return;
     }
 
@@ -179,43 +181,43 @@ void main() {
             uint idx = uint((380 + hp.y) * 512 + hp.x);
             uint code = (hud_data[idx >> 2u] >> ((idx & 3u) * 8u)) & 0xFFu;
             if (code == 1u) {
-                out_color = vec4(0.05, 0.075, 0.13, 0.86);
+                out_color = vec4(0.118, 0.133, 0.169, 0.45);
                 return;
             } else if (code == 2u) {
-                out_color = vec4(0.01, 0.02, 0.04, 0.90);
+                out_color = vec4(0.080, 0.090, 0.115, 0.56);
                 return;
             } else if (code == 3u) {
-                out_color = vec4(0.96, 0.98, 1.00, 1.0);
+                out_color = vec4(0.96, 0.97, 0.99, 1.0);
                 return;
             } else if (code == 4u) {
-                out_color = vec4(1.00, 0.86, 0.38, 1.0);
+                out_color = vec4(0.94, 0.96, 1.00, 1.0);
                 return;
             } else if (code == 5u) {
-                out_color = vec4(0.42, 0.95, 0.58, 1.0);
+                out_color = vec4(0.52, 0.92, 0.64, 1.0);
                 return;
             } else if (code == 6u) {
-                out_color = vec4(0.12, 0.17, 0.26, 0.92);
+                out_color = vec4(0.150, 0.170, 0.215, 0.45);
                 return;
             } else if (code == 7u) {
-                out_color = vec4(0.24, 0.36, 0.56, 0.96);
+                out_color = vec4(0.260, 0.295, 0.365, 0.62);
                 return;
             } else if (code == 8u) {
-                out_color = vec4(0.96, 0.80, 0.42, 0.92);
+                out_color = vec4(1.00, 1.00, 1.00, 0.25);
                 return;
             } else if (code == 9u) {
-                out_color = vec4(0.98, 0.38, 0.36, 1.0);
+                out_color = vec4(0.92, 0.42, 0.40, 1.0);
                 return;
             } else if (code == 10u) {
-                out_color = vec4(0.09, 0.13, 0.22, 0.90);
+                out_color = vec4(0.118, 0.133, 0.169, 0.50);
                 return;
             } else if (code == 11u) {
-                out_color = vec4(0.32, 0.88, 0.98, 1.0);
+                out_color = vec4(1.00, 1.00, 1.00, 0.78);
                 return;
             } else if (code == 12u) {
-                out_color = vec4(0.68, 0.75, 0.86, 1.0);
+                out_color = vec4(0.76, 0.80, 0.86, 0.88);
                 return;
             } else if (code == 13u) {
-                out_color = vec4(0.03, 0.05, 0.09, 0.94);
+                out_color = vec4(0.080, 0.090, 0.115, 0.62);
                 return;
             } else if ((code >= 40u && code <= 52u) || (code >= 14u && code <= 26u)) {
                 const vec3 ICON_PAL[13] = vec3[13](
@@ -241,7 +243,7 @@ void main() {
     }
 
     // 3. Ekranın sol altında Minecraft tarzı Sohbet & Komut Konsolu (hud_data satır 200..372)
-    {
+    if (!side_panel_open) {
         ivec2 con_orig = ivec2(16, img_size.y - 284);
         ivec2 cp = pixel - con_orig;
         if (cp.x >= 0 && cp.x < 512 && cp.y >= 0 && cp.y < 172) {
@@ -282,7 +284,7 @@ void main() {
     }
 
     // 3b. Crosshair sağ kenarında bakılan hedef etiketi (hud_data satır 176..200)
-    {
+    if (!side_panel_open) {
         ivec2 tip_orig = ivec2(img_size.x / 2 + 18, img_size.y / 2 - 11);
         ivec2 tp = pixel - tip_orig;
         if (tp.x >= 0 && tp.x < 380 && tp.y >= 0 && tp.y < 24) {
@@ -317,7 +319,7 @@ void main() {
     }
 
     // 4. Sol Üst (y=0..176) & Sağ Üst (y=480..656) Temiz İki Sütunlu Debug HUD (Voxelia / F3 tarzı)
-    if (scene.screen_hud_params.z > 0.5 && pixel.y < 176) {
+    if (scene.screen_hud_params.z > 0.5 && !side_panel_open && pixel.y < 176) {
         uint code = 0u;
         if (pixel.x < 512) {
             uint idx = uint(pixel.y * 512 + pixel.x);
@@ -369,23 +371,29 @@ void main() {
         vec3 he = max(scene.point_light_meta.yzw, vec3(0.03125));
 
         if (is_build_sphere) {
-            // Gerçek 3B şeffaf küre + ekvator/meridyen telkafes halkaları (havada nerede duracağını 3B gösterir!)
+            // Voksel basamaklı 3B küre önizlemesi (pürüzsüz değil; 6.25 cm voksel dış hattı + ince ızgara!)
             float r = he.x;
             float b_dot = dot(b_center, rd);
             vec3 closest = rd * max(b_dot, 0.0) - b_center;
             float d2 = dot(closest, closest);
-            if (b_dot > 0.05 && d2 <= r * r) {
-                float th = sqrt(max(r * r - d2, 0.0));
+            if (b_dot > 0.05 && d2 <= (r + 0.04) * (r + 0.04)) {
+                float th = sqrt(max(r * r - min(d2, r * r), 0.0));
                 float t_hit = max(b_dot - th, 0.05);
-                vec3 p_loc = (rd * t_hit - b_center) / max(r, 0.01);
-                float rim = pow(1.0 - clamp(abs(dot(normalize(p_loc), rd)), 0.0, 1.0), 2.2);
-                float ring_w = clamp(0.045 / max(r, 0.2), 0.025, 0.12);
-                float eq_y = 1.0 - smoothstep(ring_w * 0.4, ring_w, abs(p_loc.y));
-                float eq_x = 1.0 - smoothstep(ring_w * 0.4, ring_w, abs(p_loc.x));
-                float eq_z = 1.0 - smoothstep(ring_w * 0.4, ring_w, abs(p_loc.z));
-                float wire_s = max(rim, max(eq_y, max(eq_x, eq_z)) * 0.72);
-                vec3 col_s = mix(vec3(0.18, 0.86, 1.0), vec3(1.0, 0.95, 0.65), wire_s);
-                float alpha_s = clamp(0.09 + wire_s * 0.78, 0.0, 0.92);
+                vec3 hit_rel = rd * t_hit - b_center;
+                // 0.0625 m voksel ızgarasına oturtulmuş basamaklı dış kontur ve voksel çizgileri
+                float vox_s = 0.0625;
+                vec3 q_vox = (floor(hit_rel / vox_s) + 0.5) * vox_s;
+                float q_dist = length(q_vox);
+                if (q_dist > r + vox_s * 0.55) {
+                    discard;
+                }
+                vec3 v_frac = abs(fract(hit_rel / vox_s) - 0.5);
+                float vox_edge = 1.0 - smoothstep(0.36, 0.48, max(max(v_frac.x, v_frac.y), v_frac.z));
+                float outer_rim = smoothstep(r - vox_s * 1.4, r + vox_s * 0.2, q_dist);
+                float rim_view = pow(1.0 - clamp(abs(dot(normalize(q_vox), rd)), 0.0, 1.0), 1.8);
+                float wire_s = max(max(outer_rim * 0.85, rim_view * 0.90), vox_edge * 0.42);
+                vec3 col_s = mix(vec3(0.22, 0.88, 1.0), vec3(1.0, 0.94, 0.62), wire_s);
+                float alpha_s = clamp(0.06 + wire_s * 0.82, 0.0, 0.92);
                 out_color = vec4(col_s, alpha_s);
                 return;
             }

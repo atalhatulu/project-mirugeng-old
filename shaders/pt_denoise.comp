@@ -1,0 +1,155 @@
+#version 460
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 0) uniform SceneUBO {
+    mat4 view_proj;
+    mat4 inv_view_proj;
+    mat4 light_vp[2];
+    vec4 cam_pos_time;
+    vec4 sun_dir_intensity;
+    vec4 fog_color_density;
+    vec4 screen_hud_params;
+    vec4 shadow_params;
+    vec4 planet_seed_params;
+    vec4 brush_sphere;
+    vec4 weather_params;
+    vec4 wind_params;
+    vec4 point_light_meta;
+    vec4 point_lights_pos_rad[32];
+    vec4 point_lights_col_int[32];
+    vec4 point_lights_occ_a[32];
+    vec4 point_lights_occ_b[32];
+    vec4 cloud_params;
+    vec4 gi_origin_cell;
+    vec4 mirror_plane;
+    vec4 rt_origin_cell;
+} scene;
+
+layout(std140, set = 0, binding = 1) uniform PtUBO {
+    mat4 prev_view_proj;
+    vec4 prev_cam_pos;
+    uvec4 frame_dims; // x: frame_idx, y: width, z: height, w: bounces
+} pt;
+
+layout(set = 0, binding = 2) uniform sampler2D depth_tex;
+layout(rgba16f, set = 0, binding = 6) uniform image2D io_color;
+layout(rgba16f, set = 0, binding = 7) uniform readonly image2D pt_raw;
+layout(rgba16f, set = 0, binding = 8) uniform writeonly image2D pt_history_out;
+layout(set = 0, binding = 9) uniform sampler2D pt_history_prev;
+
+vec3 view_pos_at_uv(vec2 uv, float d) {
+    vec4 p = scene.inv_view_proj * vec4(uv * 2.0 - 1.0, d, 1.0);
+    return p.xyz / p.w;
+}
+
+vec3 reconstruct_normal(vec2 uv, vec2 tx, float d0, vec3 rel0) {
+    float dr = texture(depth_tex, uv + vec2(tx.x, 0.0)).r;
+    float dl = texture(depth_tex, uv - vec2(tx.x, 0.0)).r;
+    float du = texture(depth_tex, uv - vec2(0.0, tx.y)).r;
+    float dd = texture(depth_tex, uv + vec2(0.0, tx.y)).r;
+    vec3 ph = (abs(dr - d0) < abs(dl - d0))
+        ? (view_pos_at_uv(uv + vec2(tx.x, 0.0), dr) - rel0)
+        : (rel0 - view_pos_at_uv(uv - vec2(tx.x, 0.0), dl));
+    vec3 pv = (abs(dd - d0) < abs(du - d0))
+        ? (view_pos_at_uv(uv + vec2(0.0, tx.y), dd) - rel0)
+        : (rel0 - view_pos_at_uv(uv - vec2(0.0, tx.y), du));
+    vec3 n = normalize(cross(pv, ph));
+    if (dot(n, -rel0) < 0.0) n = -n;
+    return n;
+}
+
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dims = ivec2(pt.frame_dims.yz);
+    if (px.x >= dims.x || px.y >= dims.y) {
+        return;
+    }
+
+    vec4 center_pt = imageLoad(pt_raw, px);
+    if (center_pt.a < 0.5) {
+        // Gökyüzü veya brickmap dışı uzak arazi -> mevcut raster çıktısını koru (history_length = 0)
+        imageStore(pt_history_out, px, vec4(center_pt.rgb, 0.0));
+        return;
+    }
+
+    vec2 uv = (vec2(px) + 0.5) / vec2(dims);
+    vec2 tx = 1.0 / vec2(dims);
+    float d0 = texture(depth_tex, uv).r;
+    if (d0 >= 0.99999) {
+        imageStore(pt_history_out, px, vec4(center_pt.rgb, 0.0));
+        return;
+    }
+
+    vec3 rel_pos0 = view_pos_at_uv(uv, d0);
+    float lin_d0 = length(rel_pos0);
+    vec3 n0 = reconstruct_normal(uv, tx, d0, rel_pos0);
+
+    // 1. Hızlı 3x3 Merkez-Düzlem (Plane-Distance) + Lineer Derinlik Bilateral Filtresi
+    //    `n0` sadece merkez pikselde 1 kez hesaplanır; 90° köşeler `dot(n0, q_rel - rel_pos0)` ile korunur (~12x daha hızlı!).
+    vec3 sum_c = center_pt.rgb;
+    float sum_w = 1.0;
+    vec3 n_min = center_pt.rgb;
+    vec3 n_max = center_pt.rgb;
+    float plane_tol = max(lin_d0 * 0.018, 0.035);
+    float depth_tol = max(lin_d0 * 0.032, 0.055);
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            if (dx == 0 && dy == 0) continue;
+            ivec2 qx = clamp(px + ivec2(dx, dy), ivec2(0), dims - 1);
+            vec4 qc = imageLoad(pt_raw, qx);
+            if (qc.a < 0.5) continue;
+            vec2 quv = (vec2(qx) + 0.5) / vec2(dims);
+            float qd = texture(depth_tex, quv).r;
+            if (qd >= 0.99999) continue;
+            vec3 q_rel = view_pos_at_uv(quv, qd);
+            float lin_qd = length(q_rel);
+            float rel_diff = abs(lin_qd - lin_d0) / depth_tol;
+            if (rel_diff > 2.5) continue;
+            float plane_diff = abs(dot(n0, q_rel - rel_pos0)) / plane_tol;
+            if (plane_diff > 1.8) continue;
+            float w = exp(-rel_diff * rel_diff - plane_diff * plane_diff) * exp(-float(dx * dx + dy * dy) * 0.40);
+            sum_c += qc.rgb * w;
+            sum_w += w;
+            n_min = min(n_min, qc.rgb);
+            n_max = max(n_max, qc.rgb);
+        }
+    }
+    vec3 spatial_c = sum_c / max(sum_w, 1e-4);
+    if (sum_w > 1.05) {
+        vec3 nbr_avg = (sum_c - center_pt.rgb) / max(sum_w - 1.0, 1e-4);
+        spatial_c = min(spatial_c, max(nbr_avg * 3.5, vec3(0.45)));
+    }
+
+    // 2. Dinamik Zamansal Biriktirme (harekette ghosting'i önlemek için dinamik max_hist)
+    vec3 world_pos = scene.cam_pos_time.xyz + rel_pos0;
+    vec3 prev_rel = world_pos - pt.prev_cam_pos.xyz;
+    vec4 prev_clip = pt.prev_view_proj * vec4(prev_rel, 1.0);
+    vec2 prev_uv = (prev_clip.xy / max(prev_clip.w, 1e-4)) * 0.5 + 0.5;
+    float cam_delta = length(scene.cam_pos_time.xyz - pt.prev_cam_pos.xyz);
+    float max_hist = (cam_delta > 0.015) ? 8.0 : 24.0;
+
+    vec3 final_c = spatial_c;
+    float hist_len = 1.0;
+    if (pt.frame_dims.x > 0u && prev_clip.w > 0.01 && prev_uv.x > 0.002 && prev_uv.x < 0.998 && prev_uv.y > 0.002 && prev_uv.y < 0.998) {
+        vec4 prev_hist = texture(pt_history_prev, prev_uv);
+        if (prev_hist.a >= 0.5) {
+            vec3 pad = max((n_max - n_min) * 0.18, vec3(0.025));
+            vec3 box_lo = max(n_min - pad, vec3(0.0));
+            vec3 box_hi = n_max + pad;
+            vec3 clamped_hist = clamp(prev_hist.rgb, box_lo, box_hi);
+            // Büyük renk sapması (disocclusion) varsa history_length'i düşür
+            float disocc = length(prev_hist.rgb - clamped_hist) / max(length(spatial_c) + 0.05, 0.05);
+            if (disocc > 0.45) {
+                hist_len = 1.0;
+            } else {
+                hist_len = min(prev_hist.a + 1.0, max_hist);
+            }
+            float blend_alpha = 1.0 / max(hist_len, 1.0);
+            final_c = mix(clamped_hist, spatial_c, blend_alpha);
+        }
+    }
+
+    float prev_a = imageLoad(io_color, px).a;
+    imageStore(pt_history_out, px, vec4(final_c, hist_len));
+    imageStore(io_color, px, vec4(final_c, prev_a));
+}

@@ -8,9 +8,6 @@ mod tests;
 
 use bytemuck::{Pod, Zeroable};
 
-use crate::sprite_extrude::{load_png_sprite, SpriteImage};
-use crate::vox_loader::VoxModel;
-
 pub const SPECIES_TREE_BASE: usize = 15;
 pub const TREE_KIND_COUNT: usize = 10;
 pub const TREE_LOD_COUNT: usize = 3;
@@ -27,37 +24,15 @@ pub const SPECIES_PROP_LOG_BASE: usize = SPECIES_PROP_MUSHROOM_BASE + PROP_MUSHR
 pub const PROP_SPECIES_COUNT: usize =
     PROP_CACTUS_VARIANTS + PROP_ROCK_VARIANTS + PROP_MUSHROOM_VARIANTS + PROP_LOG_VARIANTS; // 14
 pub const SPECIES_OBJ_BASE: usize = SPECIES_PROP_BASE + PROP_SPECIES_COUNT; // 59
-pub const SPECIES_OBJ_CUBE: usize = SPECIES_OBJ_BASE; // 59
-pub const SPECIES_OBJ_TORCH: usize = SPECIES_OBJ_BASE + 1; // 60
-pub const SPECIES_OBJ_LAMP: usize = SPECIES_OBJ_BASE + 2; // 61
-pub const SPECIES_OBJ_CAMPFIRE: usize = SPECIES_OBJ_BASE + 3; // 62
-pub const SPECIES_OBJ_WORKBENCH: usize = SPECIES_OBJ_BASE + 4; // 63
-pub const SPECIES_OBJ_FURNACE: usize = SPECIES_OBJ_BASE + 5; // 64
-pub const OBJ_SPECIES_COUNT: usize = 6;
-pub const SPECIES_CREATURE_BASE: usize = SPECIES_OBJ_BASE + OBJ_SPECIES_COUNT; // 65
-pub const SPECIES_BUTTERFLY: usize = SPECIES_CREATURE_BASE; // 65
-pub const SPECIES_RABBIT: usize = SPECIES_CREATURE_BASE + 1; // 66
-pub const SPECIES_FOX: usize = SPECIES_CREATURE_BASE + 2; // 67
-pub const SPECIES_DUCK: usize = SPECIES_CREATURE_BASE + 3; // 68
-pub const SPECIES_DEER: usize = SPECIES_CREATURE_BASE + 4; // 69
-pub const SPECIES_LILYPAD: usize = SPECIES_CREATURE_BASE + 5; // 70
-pub const SPECIES_TULIP_CLUSTER: usize = SPECIES_CREATURE_BASE + 6; // 71
-pub const CREATURE_SPECIES_COUNT: usize = 7;
-pub const SPECIES_VM_BASE: usize = SPECIES_CREATURE_BASE + CREATURE_SPECIES_COUNT; // 72
-pub const SPECIES_VM_HAND: usize = SPECIES_VM_BASE; // 72
-pub const SPECIES_VM_AXE: usize = SPECIES_VM_BASE + 1; // 73
-pub const SPECIES_VM_PICKAXE: usize = SPECIES_VM_BASE + 2; // 74
-pub const SPECIES_VM_STICK: usize = SPECIES_VM_BASE + 3; // 75
-pub const SPECIES_VM_LOG: usize = SPECIES_VM_BASE + 4; // 76
-pub const SPECIES_PARTICLE_CUBE: usize = SPECIES_VM_BASE + 5; // 77
-pub const SPECIES_VM_RAW_MEAT: usize = SPECIES_VM_BASE + 6; // 78
-pub const SPECIES_VM_COOKED_MEAT: usize = SPECIES_VM_BASE + 7; // 79
-pub const SPECIES_VM_IRON_ORE: usize = SPECIES_VM_BASE + 8; // 80
-pub const SPECIES_VM_IRON_INGOT: usize = SPECIES_VM_BASE + 9; // 81
-pub const VM_SPECIES_COUNT: usize = 10;
-pub const FLORA_SPECIES_COUNT: usize = SPECIES_VM_BASE + VM_SPECIES_COUNT; // 82
-pub const SPECIES_TOOL_BASE: usize = SPECIES_VM_BASE;
-pub const SPECIES_VM_ARM: usize = SPECIES_VM_HAND;
+pub const OBJ_SPECIES_COUNT: usize = 0;
+pub const SPECIES_CREATURE_BASE: usize = SPECIES_OBJ_BASE + OBJ_SPECIES_COUNT; // 59
+pub const SPECIES_LILYPAD: usize = SPECIES_CREATURE_BASE; // 59
+pub const SPECIES_TULIP_CLUSTER: usize = SPECIES_CREATURE_BASE + 1; // 60
+pub const CREATURE_SPECIES_COUNT: usize = 2;
+pub const SPECIES_VM_BASE: usize = SPECIES_CREATURE_BASE + CREATURE_SPECIES_COUNT; // 61
+pub const SPECIES_PARTICLE_CUBE: usize = SPECIES_VM_BASE; // 61
+pub const VM_SPECIES_COUNT: usize = 1;
+pub const FLORA_SPECIES_COUNT: usize = SPECIES_VM_BASE + VM_SPECIES_COUNT; // 62
 
 pub const SPECIES_GRASS: usize = 0;
 pub const SPECIES_FLOWER: usize = 1;
@@ -67,9 +42,6 @@ pub const SPECIES_OAK: usize = 4;
 pub const SPECIES_JUNGLE: usize = 5;
 pub const SPECIES_CACTUS: usize = 6;
 pub const SPECIES_BOULDER: usize = 7;
-pub const SPECIES_BIRD: usize = 8;
-pub const SPECIES_FISH: usize = 9;
-pub const SPECIES_FIREFLY: usize = 10;
 pub const SPECIES_KELP: usize = 11;
 pub const SPECIES_CORAL: usize = 12;
 pub const SPECIES_DISTANT_TREE: usize = 13;
@@ -182,67 +154,6 @@ pub(super) fn add_voxel_box(
     push_quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], w0, w0, w1, w1, ao0, ao0, ao1, ao1);
     push_quad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], w1, w1, w1, w1, ao1, ao1, ao1, ao1);
     push_quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], w0, w0, w0, w0, ao0, ao0, ao0, ao0);
-}
-
-pub(super) fn try_load_vox(_filename: &str) -> Option<VoxModel> {
-    // .vox dosya yüklemesi şimdilik kapalı (tüm varlıklar prosedürel)
-    None
-}
-
-/// `assets/sprites/<filename>` 2B PNG piksel çizimini diskten arayıp yükler.
-pub(super) fn try_load_sprite(filename: &str) -> Option<SpriteImage> {
-    let candidates = [
-        std::path::PathBuf::from("assets/sprites").join(filename),
-        std::path::PathBuf::from("../../assets/sprites").join(filename),
-    ];
-    for p in &candidates {
-        if p.exists() {
-            if let Ok(img) = load_png_sprite(p) {
-                return Some(img);
-            }
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            for up in [dir.to_path_buf(), dir.join("../..")] {
-                let p = up.join("assets/sprites").join(filename);
-                if p.exists() {
-                    if let Ok(img) = load_png_sprite(&p) {
-                        return Some(img);
-                    }
-                }
-            }
-        }
-    }
-    None
-}
-
-pub(super) fn fox_limb_wind(_cidx: u8, x: f32, y: f32, z: f32) -> f32 {
-    if y < 0.24 {
-        let w = ((0.24 - y) / 0.24).clamp(0.0, 1.0);
-        if (x > 0.0) == (z > 0.0) {
-            w
-        } else {
-            -w
-        }
-    } else if z < -0.22 {
-        let tw = ((-z - 0.22) / 0.30).clamp(0.0, 1.0);
-        0.5 * tw
-    } else {
-        0.0
-    }
-}
-
-pub(super) fn rabbit_limb_wind(_cidx: u8, _x: f32, y: f32, z: f32) -> f32 {
-    if y >= 0.35 {
-        ((y - 0.35) / 0.20).clamp(0.0, 1.0)
-    } else if y < 0.12 && z > 0.04 {
-        ((0.12 - y) / 0.12).clamp(0.0, 1.0)
-    } else if y < 0.12 && z < -0.02 {
-        -((0.12 - y) / 0.12).clamp(0.0, 1.0)
-    } else {
-        0.0
-    }
 }
 
 /// Gerçek 6.25 cm (`0.0625 m`) tam-sayı 3B voksel küp ızgarası:
@@ -504,28 +415,10 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         let mut verts = Vec::with_capacity(4096);
         let mut idxs = Vec::with_capacity(8192);
         let mut ranges = [FloraMeshRange::default(); FLORA_SPECIES_COUNT];
-        let mut vox_loaded_count = 0usize;
-        let mut sprite_loaded_count = 0usize;
 
         plants::append_plants_and_trees(&mut verts, &mut idxs, &mut ranges);
-        props_objects::append_props_and_objects(&mut verts, &mut idxs, &mut ranges, &mut vox_loaded_count);
-        creatures_vm::append_creatures_and_viewmodel(
-            &mut verts,
-            &mut idxs,
-            &mut ranges,
-            &mut vox_loaded_count,
-            &mut sprite_loaded_count,
-        );
-
-        if vox_loaded_count > 0 {
-            println!("[Mirugeng] {} adet .vox modeli yuklendi (assets/models/)", vox_loaded_count);
-        }
-        if sprite_loaded_count > 0 {
-            println!(
-                "[Mirugeng] {} adet 2B->3B kabartmali sprite yuklendi (assets/sprites/)",
-                sprite_loaded_count
-            );
-        }
+        props_objects::append_props_and_objects(&mut verts, &mut idxs, &mut ranges);
+        creatures_vm::append_creatures_and_viewmodel(&mut verts, &mut idxs, &mut ranges);
 
         (verts, idxs, ranges)
     });

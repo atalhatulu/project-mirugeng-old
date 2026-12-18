@@ -63,6 +63,7 @@ use super::*;
             behind: 0,
             underground: 0,
             caves_allowed: false,
+            ridge_occluded: None,
             dist_sq: 100.0,
         };
         let j_lod1_cone = StreamJob {
@@ -71,6 +72,7 @@ use super::*;
             behind: 0,
             underground: 0,
             caves_allowed: false,
+            ridge_occluded: None,
             dist_sq: 900.0,
         };
         let j_lod4_cone = StreamJob {
@@ -79,6 +81,7 @@ use super::*;
             behind: 0,
             underground: 0,
             caves_allowed: false,
+            ridge_occluded: None,
             dist_sq: 50_000.0,
         };
         let j_far_lod0 = StreamJob {
@@ -87,6 +90,7 @@ use super::*;
             behind: 0,
             underground: 0,
             caves_allowed: false,
+            ridge_occluded: None,
             dist_sq: 1600.0,
         };
         let j_side = StreamJob {
@@ -95,6 +99,7 @@ use super::*;
             behind: 0,
             underground: 0,
             caves_allowed: false,
+            ridge_occluded: None,
             dist_sq: 400.0,
         };
         let j_underground = StreamJob {
@@ -103,6 +108,7 @@ use super::*;
             behind: 0,
             underground: 1,
             caves_allowed: true,
+            ridge_occluded: None,
             dist_sq: 50.0,
         };
         let mut heap = BinaryHeap::from(vec![
@@ -180,6 +186,7 @@ use super::*;
             None,
             lod0_bounds,
             &empty_covered,
+            None,
         );
         // Same distance, but raised high above the ridge (sky-visible)
         let visible_job = make_stream_job(
@@ -192,6 +199,7 @@ use super::*;
             None,
             lod0_bounds,
             &empty_covered,
+            None,
         );
         assert!(
             occluded_job.tier >= 40 && occluded_job.tier < 50,
@@ -406,6 +414,7 @@ use super::*;
             None,
             [-4.0, 4.0, -4.0, 4.0, 0.0, 8.0],
             &streamer.true_covered_parents,
+            None,
         );
         let behind_cave = make_stream_job(
             seed,
@@ -417,6 +426,7 @@ use super::*;
             None,
             [-4.0, 4.0, -4.0, 4.0, 0.0, 8.0],
             &streamer.true_covered_parents,
+            None,
         );
         let far_surface = make_stream_job(
             seed,
@@ -428,6 +438,7 @@ use super::*;
             None,
             [-4.0, 4.0, -4.0, 4.0, 0.0, 8.0],
             &streamer.true_covered_parents,
+            None,
         );
         assert!(
             fwd_cave > behind_cave,

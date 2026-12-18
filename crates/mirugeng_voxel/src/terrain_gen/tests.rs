@@ -226,6 +226,11 @@
 
     #[test]
     fn test_underground_skip_boundary_seals_bottom_faces() {
+        let _guard = crate::terrain_noise::TEST_CFG_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let prev_cfg = crate::terrain_noise::active_world_gen_config();
+        crate::terrain_noise::set_active_world_gen_config(crate::terrain_noise::WorldGenConfig::default());
         let seed = 421337u64;
         let vox_m = 0.50f32;
         let span = GREEDY_CHUNK_SIZE as f32 * vox_m;
@@ -263,6 +268,7 @@
                 }
             }
         }
+        crate::terrain_noise::set_active_world_gen_config(prev_cfg);
         let (cy_bot, chunk_bot) = found.expect("En az bir dag/yeralti sinir chunki bulunmali");
         assert_eq!(
             chunk_bot.get(16, 0, 16),

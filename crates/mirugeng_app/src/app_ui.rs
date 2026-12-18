@@ -28,6 +28,7 @@ impl MirugengApp {
             weather_label: self.weather.mode.label(),
             wireframe: self.wireframe,
             cloud_mode: self.cloud_mode,
+            gi_quality: self.gi_quality,
             cloud_min_y: self.cloud_min_y,
             cloud_max_y: self.cloud_max_y,
             cloud_coverage: self.cloud_coverage,
@@ -342,8 +343,14 @@ impl MirugengApp {
                 self.shadows_enabled = !self.shadows_enabled;
                 settings_changed = true;
             }
-            5 => self.auto_sun = !self.auto_sun,
-            6 => {
+            5 => {
+                let step = if delta >= 0 { 1 } else { -1 };
+                self.gi_quality = (self.gi_quality as i32 + step).rem_euclid(4) as u8;
+                self.gi_dirty = true;
+                settings_changed = true;
+            }
+            6 => self.auto_sun = !self.auto_sun,
+            7 => {
                 let sy = self.sun_direction().y;
                 self.sun_angle = if sy > 0.45 {
                     0.26
@@ -353,8 +360,8 @@ impl MirugengApp {
                     1.15
                 };
             }
-            7 => self.player.fly_mode = !self.player.fly_mode,
-            8 => {
+            8 => self.player.fly_mode = !self.player.fly_mode,
+            9 => {
                 event_loop.exit();
             }
             _ => {}
@@ -381,11 +388,18 @@ impl MirugengApp {
         self.sys_mon.poll();
         let p_pos = self.player.feet_position_f32();
         let ground_y = mirugeng_voxel::sample_landscape_height_m(p_pos.x, p_pos.z, self.seed);
-        let build_hud_str = (self.tool_mode == crate::build_mode::ToolMode::Build)
-            .then(|| self.build.hud_label(self.build_preview_extents, self.build_snapped));
+        let build_hud_str = (self.tool_mode == crate::build_mode::ToolMode::Build).then(|| {
+            self.build.hud_label(
+                self.build_preview_extents,
+                self.build_snapped,
+                self.build_over_limit,
+            )
+        });
         let view = HudViewState {
             seed: self.seed,
             fps: self.current_fps,
+            fps_history: &self.fps_history,
+            fps_hist_idx: self.fps_hist_idx,
             fps_cap: self.fps_cap,
             frame_ms: self.current_frame_ms,
             extent_w,
@@ -433,68 +447,15 @@ impl MirugengApp {
             build_hud_label: build_hud_str.as_deref(),
         };
         draw_debug_hud(&mut self.hud_canvas, &view);
+        crate::catalog::draw_hotbar(&mut self.hud_canvas, &self.hotbar);
         if let Some(state) = self.render.as_mut() {
             state.pipeline.update_hud(self.hud_canvas.as_bytes());
         }
     }
 
-    pub(crate) fn refresh_profiler(&mut self, extent_w: u32, extent_h: u32) {
-        self.sys_mon.poll();
-        let mode_label = if self.player.fly_mode { "FLY" } else { "WALK" };
-        let p_pos = self.player.feet_position_f32();
-        let ground_y = mirugeng_voxel::sample_landscape_height_m(p_pos.x, p_pos.z, self.seed);
-        let build_hud_str = (self.tool_mode == crate::build_mode::ToolMode::Build)
-            .then(|| self.build.hud_label(self.build_preview_extents, self.build_snapped));
-        let view = HudViewState {
-            seed: self.seed,
-            fps: self.current_fps,
-            fps_cap: self.fps_cap,
-            frame_ms: self.current_frame_ms,
-            extent_w,
-            extent_h,
-            pos: p_pos,
-            mode_label,
-            stats: self.last_stats,
-            stream_loaded: self.stream_loaded,
-            stream_pending: self.stream_pending,
-            stream_vis_loaded: self.stream_vis_loaded,
-            stream_vis_pending: self.stream_vis_pending,
-            stream_unseen_loaded: self.stream_unseen_loaded,
-            stream_unseen_pending: self.stream_unseen_pending,
-            frustum_frozen: self.frozen_cull_vp.is_some(),
-            cloud_mode: self.cloud_mode,
-            shadows_enabled: self.shadows_enabled,
-            wireframe: self.wireframe,
-            cursor_locked: self.cursor_locked,
-            greedy_ratio: self.greedy_ratio,
-            weather_label: self.weather.mode.label(),
-            biome_label: weather::biome_label(self.weather.active_biome),
-            discovery_label: None,
-            cpu_pct: self.sys_mon.cpu_pct,
-            gpu_pct: self.sys_mon.gpu_pct,
-            ram_mb: self.sys_mon.ram_mb,
-            hw_vram_mb: self.sys_mon.hw_vram_mb,
-            sun_angle: self.sun_angle,
-            time_scale: self.time_scale,
-            yaw_deg: self.player.yaw.to_degrees(),
-            pitch_deg: self.player.pitch.to_degrees(),
-            ground_y,
-            held_voxels: self
-                .debris
-                .held_voxel_count()
-                .or_else(|| self.inspected_body_info.map(|(v, _, _)| v)),
-            held_mass_kg: self
-                .debris
-                .held_mass_kg()
-                .or_else(|| self.inspected_body_info.map(|(_, kg, _)| kg)),
-            held_mat_label: self
-                .debris
-                .held_dominant_material()
-                .or_else(|| self.inspected_body_info.map(|(_, _, m)| m))
-                .map(mirugeng_voxel::material::tr_label),
-            build_hud_label: build_hud_str.as_deref(),
-        };
-        crate::ui_menu::draw_profiler_overlay(&mut self.hud_canvas, &view);
+    pub(crate) fn refresh_catalog(&mut self) {
+        self.hud_canvas.clear();
+        crate::catalog::draw_catalog_menu(&mut self.hud_canvas, &self.hotbar);
         if let Some(state) = self.render.as_mut() {
             state.pipeline.update_hud(self.hud_canvas.as_bytes());
         }

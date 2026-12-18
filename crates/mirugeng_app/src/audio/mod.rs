@@ -180,34 +180,50 @@ impl AudioSystem {
                 err_fn,
                 None,
             ),
-            cpal::SampleFormat::I16 => device.build_output_stream(
-                &config.into(),
-                move |data: &mut [i16], _| {
-                    let mut tmp = vec![0.0f32; data.len()];
-                    if let Some(mut m) = mixer_cb.try_lock() {
-                        m.render_stereo_frames(&mut tmp, channels);
-                    }
-                    for (dst, &src) in data.iter_mut().zip(tmp.iter()) {
-                        *dst = (src.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
-                    }
-                },
-                err_fn,
-                None,
-            ),
-            cpal::SampleFormat::U16 => device.build_output_stream(
-                &config.into(),
-                move |data: &mut [u16], _| {
-                    let mut tmp = vec![0.0f32; data.len()];
-                    if let Some(mut m) = mixer_cb.try_lock() {
-                        m.render_stereo_frames(&mut tmp, channels);
-                    }
-                    for (dst, &src) in data.iter_mut().zip(tmp.iter()) {
-                        *dst = ((src.clamp(-1.0, 1.0) * 0.5 + 0.5) * u16::MAX as f32) as u16;
-                    }
-                },
-                err_fn,
-                None,
-            ),
+            cpal::SampleFormat::I16 => {
+                let mut tmp = vec![0.0f32; 4096];
+                device.build_output_stream(
+                    &config.into(),
+                    move |data: &mut [i16], _| {
+                        if tmp.len() < data.len() {
+                            tmp.resize(data.len(), 0.0);
+                        }
+                        let buf = &mut tmp[..data.len()];
+                        if let Some(mut m) = mixer_cb.try_lock() {
+                            m.render_stereo_frames(buf, channels);
+                        } else {
+                            buf.fill(0.0);
+                        }
+                        for (dst, &src) in data.iter_mut().zip(buf.iter()) {
+                            *dst = (src.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+                        }
+                    },
+                    err_fn,
+                    None,
+                )
+            }
+            cpal::SampleFormat::U16 => {
+                let mut tmp = vec![0.0f32; 4096];
+                device.build_output_stream(
+                    &config.into(),
+                    move |data: &mut [u16], _| {
+                        if tmp.len() < data.len() {
+                            tmp.resize(data.len(), 0.0);
+                        }
+                        let buf = &mut tmp[..data.len()];
+                        if let Some(mut m) = mixer_cb.try_lock() {
+                            m.render_stereo_frames(buf, channels);
+                        } else {
+                            buf.fill(0.0);
+                        }
+                        for (dst, &src) in data.iter_mut().zip(buf.iter()) {
+                            *dst = ((src.clamp(-1.0, 1.0) * 0.5 + 0.5) * u16::MAX as f32) as u16;
+                        }
+                    },
+                    err_fn,
+                    None,
+                )
+            }
             _ => return Self::disabled(),
         };
 

@@ -15,6 +15,40 @@ impl MirugengApp {
     ) {
         match button {
             MouseButton::Right => {
+                if self.render_panel.open {
+                    if state == ElementState::Pressed {
+                        if let Some(st) = self.render.as_ref() {
+                            let ext = st.ctx.swapchain.extent;
+                            if let Some(idx) = crate::render_panel::panel_hit_test(
+                                self.cursor_pos.0,
+                                self.cursor_pos.1,
+                                ext.width,
+                                ext.height,
+                            ) {
+                                self.activate_render_panel_item(idx, -1);
+                            }
+                        }
+                    }
+                    return;
+                }
+                if self.hotbar.catalog_open {
+                    if state == ElementState::Pressed {
+                        if let Some(st) = self.render.as_ref() {
+                            let ext = st.ctx.swapchain.extent;
+                            let cnt = self.hotbar.filtered_indices().len();
+                            if let Some(idx) = crate::catalog::catalog_hit_test(
+                                self.cursor_pos.0,
+                                self.cursor_pos.1,
+                                ext.width,
+                                ext.height,
+                                cnt,
+                            ) {
+                                self.handle_catalog_click(idx, false);
+                            }
+                        }
+                    }
+                    return;
+                }
                 if self.menu_open {
                     if state == ElementState::Pressed {
                         if let Some(st) = self.render.as_ref() {
@@ -45,6 +79,40 @@ impl MirugengApp {
                 }
             }
             MouseButton::Left => {
+                if self.render_panel.open {
+                    if state == ElementState::Pressed {
+                        if let Some(st) = self.render.as_ref() {
+                            let ext = st.ctx.swapchain.extent;
+                            if let Some(idx) = crate::render_panel::panel_hit_test(
+                                self.cursor_pos.0,
+                                self.cursor_pos.1,
+                                ext.width,
+                                ext.height,
+                            ) {
+                                self.activate_render_panel_item(idx, 1);
+                            }
+                        }
+                    }
+                    return;
+                }
+                if self.hotbar.catalog_open {
+                    if state == ElementState::Pressed {
+                        if let Some(st) = self.render.as_ref() {
+                            let ext = st.ctx.swapchain.extent;
+                            let cnt = self.hotbar.filtered_indices().len();
+                            if let Some(idx) = crate::catalog::catalog_hit_test(
+                                self.cursor_pos.0,
+                                self.cursor_pos.1,
+                                ext.width,
+                                ext.height,
+                                cnt,
+                            ) {
+                                self.handle_catalog_click(idx, true);
+                            }
+                        }
+                    }
+                    return;
+                }
                 if self.menu_open {
                     if state == ElementState::Pressed {
                         if let Some(st) = self.render.as_ref() {

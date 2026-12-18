@@ -31,9 +31,12 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 point_lights_occ_b[32];
     vec4 cloud_params; // x: mode, y: min_y, z: max_y, w: coverage
     vec4 gi_origin_cell;
+    vec4 mirror_plane;
+    vec4 rt_origin_cell;
 } scene;
 
 layout(set = 0, binding = 2) uniform sampler2DArrayShadow shadow_map;
+layout(set = 0, binding = 12) uniform samplerCube env_cube_tex;
 
 layout(location = 0) out vec4 out_color;
 
@@ -139,6 +142,12 @@ float sample_csm_flora(vec3 rel_pos, vec3 normal, vec3 light_dir, float dist) {
 }
 
 void main() {
+    if (scene.screen_hud_params.z < -0.5) {
+        vec3 mp_n = scene.mirror_plane.xyz;
+        if (dot(mp_n, mp_n) >= 0.25 && dot(v_rel_pos, normalize(mp_n)) < scene.mirror_plane.w - 0.04) {
+            discard;
+        }
+    }
     vec3 base_col = v_color;
     float dist_pre = length(v_rel_pos);
     bool is_atomic_tree_f = (v_uv_kind.z > 5.5 && v_uv_kind.z < 6.5);
@@ -247,6 +256,38 @@ void main() {
 
     bool is_placed_solid = (v_uv_kind.z > 3.5 && v_uv_kind.z < 4.5);
     bool is_placed_emissive = (v_uv_kind.z > 4.5 && v_uv_kind.z < 5.5);
+    if (v_color.r < -0.4) {
+        // Krom / Ayna Fizik Küresi: gerçek 360° Çevre Cubemap'i (`env_cube_tex`) + güneş & nokta ışığı specular parıltısı
+        vec3 refl_d = normalize(reflect(rd, n));
+        vec3 env_c = max(texture(env_cube_tex, refl_d).rgb, vec3(0.0));
+        float fres_c = mix(0.68, 1.0, pow(1.0 - max(dot(n, -rd), 0.0), 4.0));
+        vec3 chrome_col = env_c * fres_c * vec3(0.95, 0.97, 1.00);
+        vec3 h_sun = normalize(light_dir - rd);
+        float sp_sun = pow(max(dot(n, h_sun), 0.0), 120.0) * vis * active_int * 1.4;
+        chrome_col += direct_col * sp_sun;
+        int n_pl = int(clamp(scene.point_light_meta.x, 0.0, 32.0));
+        for (int li = 0; li < n_pl; ++li) {
+            vec4 pr = scene.point_lights_pos_rad[li];
+            vec4 ci = scene.point_lights_col_int[li];
+            vec3 to_l = pr.xyz - v_rel_pos;
+            float ld = length(to_l);
+            if (ld < pr.w && ld > 0.001) {
+                vec3 ldir = to_l / ld;
+                vec3 hl = normalize(ldir - rd);
+                float att = pow(1.0 - ld / pr.w, 1.6);
+                chrome_col += ci.rgb * ci.w * pow(max(dot(n, hl), 0.0), 64.0) * att * 0.85;
+            }
+        }
+        out_color = vec4(chrome_col, 1.0);
+        return;
+    }
+    if (v_color.r > 2.0) {
+        // Hareketli Sıcak Lumen Işık Topu (`GlowOrb`): parlak çekirdek + sıcak altın halo
+        float fres_g = pow(1.0 - max(dot(n, -rd), 0.0), 2.2);
+        vec3 glow_c = mix(vec3(3.4, 2.95, 2.05), vec3(2.8, 1.45, 0.45), fres_g * 0.7);
+        out_color = vec4(glow_c, 1.0);
+        return;
+    }
     if (is_placed_emissive) {
         float pulse = 0.94 + 0.08 * sin(scene.cam_pos_time.w * 7.2 + v_world_pos.x * 2.1 + v_world_pos.z * 1.9);
         vec3 em_lin = pow(clamp(v_color, 0.0, 1.5), vec3(2.15)) * 2.85 * pulse;

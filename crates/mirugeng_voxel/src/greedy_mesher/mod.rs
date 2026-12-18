@@ -197,6 +197,7 @@ pub(crate) fn compute_local_aabb(
 }
 
 /// 1 voksel kenarlıklı (`34x34x34`) chunk voksel verisi.
+#[derive(Clone)]
 pub struct PaddedChunk {
     pub voxels: Vec<u8>,
 }
@@ -316,13 +317,16 @@ pub(crate) fn material_color_rgba(mat: u8, world_y_m: f32, normal_id: u32) -> [u
         material::CACTUS => [66, 132, 54, 0],        // çöl kaktüsü (flags=0: yaprak rüzgarı yok!)
         material::ICE_CORE => [130, 214, 255, 2],    // soğuk mavi parlayan buz çekirdeği (emissive)
         material::PACKED_ICE => [176, 218, 244, 0],  // kutup deniz buzu / buzul kütlesi
+        material::PRISM => [120, 175, 255, 1],       // kozmik/prizmatik kırılma camı
+        material::PINE_WOOD => [54, 46, 40, 0],      // koyu kuzey çamı/ladin kabuğu
+        material::PINE_LEAVES => [38, 56, 48, 4],    // derin kuzey çam/ladin yaprağı
         _ => [180, 180, 180, 0],
     }
 }
 
 #[inline]
 fn is_opaque(mat: u8) -> bool {
-    mat != material::AIR && mat != material::WATER
+    mat != material::AIR && mat != material::WATER && mat != material::PRISM
 }
 
 #[inline]
@@ -343,12 +347,68 @@ pub fn greedy_mesh_chunk(
     greedy_mesh_chunk_with_merge(chunk, origin_y_m, voxel_m, greedy_meshing_enabled())
 }
 
+struct MesherBitmasks {
+    cols_x: [[u64; PADDED_SIZE]; PADDED_SIZE],
+    cols_y: [[u64; PADDED_SIZE]; PADDED_SIZE],
+    cols_z: [[u64; PADDED_SIZE]; PADDED_SIZE],
+    water_x: [[u64; PADDED_SIZE]; PADDED_SIZE],
+    water_y: [[u64; PADDED_SIZE]; PADDED_SIZE],
+    water_z: [[u64; PADDED_SIZE]; PADDED_SIZE],
+    prev_had_water: bool,
+}
+
+impl MesherBitmasks {
+    fn new() -> Self {
+        Self {
+            cols_x: [[0u64; PADDED_SIZE]; PADDED_SIZE],
+            cols_y: [[0u64; PADDED_SIZE]; PADDED_SIZE],
+            cols_z: [[0u64; PADDED_SIZE]; PADDED_SIZE],
+            water_x: [[0u64; PADDED_SIZE]; PADDED_SIZE],
+            water_y: [[0u64; PADDED_SIZE]; PADDED_SIZE],
+            water_z: [[0u64; PADDED_SIZE]; PADDED_SIZE],
+            prev_had_water: false,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.cols_x.fill([0u64; PADDED_SIZE]);
+        self.cols_y.fill([0u64; PADDED_SIZE]);
+        self.cols_z.fill([0u64; PADDED_SIZE]);
+        if self.prev_had_water {
+            self.water_x.fill([0u64; PADDED_SIZE]);
+            self.water_y.fill([0u64; PADDED_SIZE]);
+            self.water_z.fill([0u64; PADDED_SIZE]);
+            self.prev_had_water = false;
+        }
+    }
+}
+
+thread_local! {
+    static MESHER_BITMASKS: std::cell::RefCell<Box<MesherBitmasks>> =
+        std::cell::RefCell::new(Box::new(MesherBitmasks::new()));
+}
+
 /// Bir `PaddedChunk` içinden opsiyonel 2B Greedy Meshing birleştirmesi ile üçgen ağı üretir.
 pub fn greedy_mesh_chunk_with_merge(
     chunk: &PaddedChunk,
     origin_y_m: f32,
     voxel_m: f32,
     merge: bool,
+) -> GreedyChunkMesh {
+    MESHER_BITMASKS.with(|cell| {
+        let mut scratch = cell.borrow_mut();
+        scratch.reset();
+        let bm = &mut **scratch;
+        greedy_mesh_chunk_with_scratch(chunk, origin_y_m, voxel_m, merge, bm)
+    })
+}
+
+fn greedy_mesh_chunk_with_scratch(
+    chunk: &PaddedChunk,
+    origin_y_m: f32,
+    voxel_m: f32,
+    merge: bool,
+    bm: &mut MesherBitmasks,
 ) -> GreedyChunkMesh {
     let mut out = GreedyChunkMesh::default();
     let mut naive_solid_voxels = 0u32;
@@ -357,13 +417,14 @@ pub fn greedy_mesh_chunk_with_merge(
     // axis 0 (X): [y][z] boyunca x bitleri (bit 0..33)
     // axis 1 (Y): [x][z] boyunca y bitleri (bit 0..33)
     // axis 2 (Z): [x][y] boyunca z bitleri (bit 0..33)
-    let mut cols_x = [[0u64; PADDED_SIZE]; PADDED_SIZE];
-    let mut cols_y = [[0u64; PADDED_SIZE]; PADDED_SIZE];
-    let mut cols_z = [[0u64; PADDED_SIZE]; PADDED_SIZE];
-    let mut water_x = [[0u64; PADDED_SIZE]; PADDED_SIZE];
-    let mut water_y = [[0u64; PADDED_SIZE]; PADDED_SIZE];
-    let mut water_z = [[0u64; PADDED_SIZE]; PADDED_SIZE];
+    let cols_x = &mut bm.cols_x;
+    let cols_y = &mut bm.cols_y;
+    let cols_z = &mut bm.cols_z;
+    let water_x = &mut bm.water_x;
+    let water_y = &mut bm.water_y;
+    let water_z = &mut bm.water_z;
     let mut has_water = false;
+    let mut has_inner_water = false;
 
     for z in 0..PADDED_SIZE {
         for y in 0..PADDED_SIZE {
@@ -380,21 +441,29 @@ pub fn greedy_mesh_chunk_with_merge(
                     {
                         naive_solid_voxels += 1;
                     }
-                } else if m == material::WATER {
+                } else if m == material::WATER || m == material::PRISM {
                     water_x[y][z] |= 1u64 << x;
                     water_y[x][z] |= 1u64 << y;
                     water_z[x][y] |= 1u64 << z;
                     has_water = true;
+                    if (1..=GREEDY_CHUNK_SIZE).contains(&x)
+                        && (1..=GREEDY_CHUNK_SIZE).contains(&y)
+                        && (1..=GREEDY_CHUNK_SIZE).contains(&z)
+                    {
+                        has_inner_water = true;
+                    }
                 }
             }
         }
     }
+    bm.prev_had_water = has_water;
     out.naive_quad_count = naive_solid_voxels * 6;
-    if naive_solid_voxels == 0 && !has_water {
+    if naive_solid_voxels == 0 && !has_inner_water {
         return out;
     }
 
     // 32 iç bit maskesi (bit 1..=32)
+    const PADDED_MASK: u64 = (1u64 << PADDED_SIZE) - 1;
     const INNER_MASK: u64 = ((1u64 << GREEDY_CHUNK_SIZE) - 1) << 1;
 
     // 2B greedy birleştirme anahtarı: (mat, strata_band, ao_4corners_packed)
@@ -402,7 +471,7 @@ pub fn greedy_mesh_chunk_with_merge(
     let mut mask = [0u32; GREEDY_CHUNK_SIZE * GREEDY_CHUNK_SIZE];
     let mut strata_colors = [[0u8; 4]; GREEDY_CHUNK_SIZE * GREEDY_CHUNK_SIZE];
 
-    let allow_skirts = voxel_m <= 32.0;
+    let allow_skirts = voxel_m > MICRO_VOXEL_M && voxel_m <= 32.0;
     let skirt_depth: usize = if voxel_m >= 4.0 { 1 } else { 2 };
 
     // 6 yön: 0:+X, 1:-X, 2:+Y, 3:-Y, 4:+Z, 5:-Z
@@ -437,12 +506,23 @@ pub fn greedy_mesh_chunk_with_merge(
                 vis_cols[u + v * GREEDY_CHUNK_SIZE] = vis_bits;
                 slice_active_mask |= vis_bits;
                 if skirt_axis && (col & skirt_bit) != 0 {
-                    slice_active_mask |= skirt_bit;
+                    let (bx, bz) = if axis == 0 {
+                        (if is_pos { GREEDY_CHUNK_SIZE } else { 1 }, pv)
+                    } else {
+                        (pu, if is_pos { GREEDY_CHUNK_SIZE } else { 1 })
+                    };
+                    if (cols_y[bx][bz] & PADDED_MASK) != PADDED_MASK {
+                        slice_active_mask |= skirt_bit;
+                    }
                 }
             }
         }
         if slice_active_mask == 0 {
             continue;
+        }
+        if out.vertices.capacity() == 0 {
+            out.vertices.reserve(1024);
+            out.indices.reserve(1536);
         }
 
         // Her dilim (slice = 0..32) için görünür yüzleri bitmask'tan çıkar ve 2B greedy birleştir
@@ -539,8 +619,11 @@ pub fn greedy_mesh_chunk_with_merge(
                     let ao10 = corner_ao(s_up, s_vm, occ(1, -1));
                     let ao11 = corner_ao(s_up, s_vp, occ(1, 1));
                     let ao01 = corner_ao(s_um, s_vp, occ(-1, 1));
-                    let ao_pack =
-                        (ao00 as u32) | ((ao10 as u32) << 2) | ((ao11 as u32) << 4) | ((ao01 as u32) << 6);
+                    let ao_pack = if is_visible {
+                        (ao00 as u32) | ((ao10 as u32) << 2) | ((ao11 as u32) << 4) | ((ao01 as u32) << 6)
+                    } else {
+                        0xFF // etek yüzleri: nötr AO (3), simsiyah değil
+                    };
 
                     let wy_m = origin_y_m + (py as f32 - 0.5) * voxel_m;
                     let rgba = material_color_rgba(mat, wy_m, face_dir);
@@ -628,17 +711,22 @@ pub fn greedy_mesh_chunk_with_merge(
                     let p11 = make_pos(u1, v1);
                     let p01 = make_pos(u0, v1);
 
-                    let base = out.vertices.len() as u32;
-                    out.vertices.push(VoxelVertex::pack(
+                    let (dst_verts, dst_inds) = if mat_id == material::CRYSTAL as u32 {
+                        (&mut out.water_vertices, &mut out.water_indices)
+                    } else {
+                        (&mut out.vertices, &mut out.indices)
+                    };
+                    let base = dst_verts.len() as u32;
+                    dst_verts.push(VoxelVertex::pack(
                         p00.0, p00.1, p00.2, face_dir, ao00, mat_id, rgba,
                     ));
-                    out.vertices.push(VoxelVertex::pack(
+                    dst_verts.push(VoxelVertex::pack(
                         p10.0, p10.1, p10.2, face_dir, ao10, mat_id, rgba,
                     ));
-                    out.vertices.push(VoxelVertex::pack(
+                    dst_verts.push(VoxelVertex::pack(
                         p11.0, p11.1, p11.2, face_dir, ao11, mat_id, rgba,
                     ));
-                    out.vertices.push(VoxelVertex::pack(
+                    dst_verts.push(VoxelVertex::pack(
                         p01.0, p01.1, p01.2, face_dir, ao01, mat_id, rgba,
                     ));
 
@@ -651,10 +739,10 @@ pub fn greedy_mesh_chunk_with_merge(
 
                     if !flip_winding {
                         if !flip_ao {
-                            out.indices
+                            dst_inds
                                 .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
                         } else {
-                            out.indices.extend_from_slice(&[
+                            dst_inds.extend_from_slice(&[
                                 base + 1,
                                 base + 2,
                                 base + 3,
@@ -664,10 +752,10 @@ pub fn greedy_mesh_chunk_with_merge(
                             ]);
                         }
                     } else if !flip_ao {
-                        out.indices
+                        dst_inds
                             .extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
                     } else {
-                        out.indices.extend_from_slice(&[
+                        dst_inds.extend_from_slice(&[
                             base + 1,
                             base + 3,
                             base + 2,
@@ -687,7 +775,7 @@ pub fn greedy_mesh_chunk_with_merge(
 
     // 3. Yansımalı sakin su yüzeyi (+Y üst yüzleri) ve şelale / yüksek akarsu dikey yan duvarları (±X, ±Z)
     // İç su-su ve su-opak yüzleri elenir; yalnızca `WATER` -> `AIR` sınırlarında 2B greedy birleştirilmiş yüz üretilir.
-    if has_water {
+    if has_inner_water {
         let mut wvis_cols = [0u64; GREEDY_CHUNK_SIZE * GREEDY_CHUNK_SIZE];
         let mut wmask = [0u32; GREEDY_CHUNK_SIZE * GREEDY_CHUNK_SIZE];
 
@@ -724,7 +812,6 @@ pub fn greedy_mesh_chunk_with_merge(
                 continue;
             }
 
-            let rgba = material_color_rgba(material::WATER, LANDSCAPE_WATER_Y_M, face_dir);
             let flip_winding = match face_dir {
                 0 | 3 | 4 => false, // +X, -Y, +Z
                 _ => true,          // -X, +Y, -Z
@@ -745,6 +832,11 @@ pub fn greedy_mesh_chunk_with_merge(
                     for u in 0..GREEDY_CHUNK_SIZE {
                         let pu = u + 1;
                         if (wvis_cols[u + v * GREEDY_CHUNK_SIZE] & slice_bit) != 0 {
+                            let w_mat = match axis {
+                                0 => chunk.get(p_slice, pu, pv),
+                                1 => chunk.get(pu, p_slice, pv),
+                                _ => chunk.get(pu, pv, p_slice),
+                            };
                             let ao_pack = if face_dir == 2 {
                                 // +Y su yüzeyinde üst komşu düzlemden kıyı/duvar AO hesapla (shore_damp + kıyı köpüğü için!)
                                 let occ = |du: isize, dv: isize| -> bool {
@@ -767,7 +859,7 @@ pub fn greedy_mesh_chunk_with_merge(
                             } else {
                                 0xFF
                             };
-                            wmask[u + v * GREEDY_CHUNK_SIZE] = 1 | (ao_pack << 1);
+                            wmask[u + v * GREEDY_CHUNK_SIZE] = (w_mat as u32) | (ao_pack << 8);
                             any_w = true;
                             out.culled_quad_count += 1;
                         }
@@ -817,7 +909,9 @@ pub fn greedy_mesh_chunk_with_merge(
                             }
                         }
 
-                        let ao_pack = key >> 1;
+                        let w_mat = (key & 0xFF) as u8;
+                        let ao_pack = key >> 8;
+                        let rgba = material_color_rgba(w_mat, LANDSCAPE_WATER_Y_M, face_dir);
                         let ao00 = ao_pack & 3;
                         let ao10 = (ao_pack >> 2) & 3;
                         let ao11 = (ao_pack >> 4) & 3;
@@ -839,7 +933,7 @@ pub fn greedy_mesh_chunk_with_merge(
                             p00.2,
                             face_dir,
                             ao00,
-                            material::WATER as u32,
+                            w_mat as u32,
                             rgba,
                         ));
                         out.water_vertices.push(VoxelVertex::pack(
@@ -848,7 +942,7 @@ pub fn greedy_mesh_chunk_with_merge(
                             p10.2,
                             face_dir,
                             ao10,
-                            material::WATER as u32,
+                            w_mat as u32,
                             rgba,
                         ));
                         out.water_vertices.push(VoxelVertex::pack(
@@ -857,7 +951,7 @@ pub fn greedy_mesh_chunk_with_merge(
                             p11.2,
                             face_dir,
                             ao11,
-                            material::WATER as u32,
+                            w_mat as u32,
                             rgba,
                         ));
                         out.water_vertices.push(VoxelVertex::pack(
@@ -866,7 +960,7 @@ pub fn greedy_mesh_chunk_with_merge(
                             p01.2,
                             face_dir,
                             ao01,
-                            material::WATER as u32,
+                            w_mat as u32,
                             rgba,
                         ));
                         let flip_ao = (ao00 + ao11) < (ao10 + ao01);

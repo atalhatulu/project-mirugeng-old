@@ -185,16 +185,22 @@ fn synthesize_sound(id: SoundId, sr: u32) -> Vec<f32> {
                 .collect()
         }
         SoundId::Land => {
-            let n = (0.16 * sr_f) as usize;
+            let n = (0.22 * sr_f) as usize;
             let mut lp = 0.0f32;
+            let mut lp_rumble = 0.0f32;
             (0..n)
                 .map(|i| {
                     let t = i as f32 / sr_f;
-                    let env = (-t * 22.0).exp();
+                    let env = (-t * 17.5).exp();
                     let w = synth_noise(&mut rng);
-                    lp += (w - lp) * 0.12;
-                    let thump = (TAU * (92.0 - t * 220.0).max(36.0) * t).sin() * (-t * 26.0).exp() * 0.65;
-                    (thump + lp * 0.55) * env * 0.72
+                    lp += (w - lp) * 0.14;
+                    lp_rumble += (lp - lp_rumble) * 0.05;
+                    let thump =
+                        (TAU * (96.0 - t * 220.0).max(42.0) * t).sin() * (-t * 25.0).exp() * 0.55;
+                    let sub =
+                        (TAU * (65.0 - t * 140.0).max(40.0) * t).sin() * (-t * 16.0).exp() * 0.52;
+                    let rumble_tail = lp_rumble * 1.45 * (t / 0.015).min(1.0) * (-t * 11.5).exp();
+                    ((thump + sub) * env + rumble_tail + lp * env * 0.35) * 0.78
                 })
                 .collect()
         }
@@ -258,45 +264,105 @@ fn synthesize_sound(id: SoundId, sr: u32) -> Vec<f32> {
                 .collect()
         }
         SoundId::BlockBreak => {
-            let n = (0.20 * sr_f) as usize;
+            let n = (0.26 * sr_f) as usize;
             let mut lp = 0.0f32;
+            let mut hp = 0.0f32;
+            let debris_hits = [
+                (0.045f32, 420.0f32, 0.30f32),
+                (0.092, 610.0, 0.24),
+                (0.148, 350.0, 0.18),
+                (0.195, 520.0, 0.13),
+            ];
             (0..n)
                 .map(|i| {
                     let t = i as f32 / sr_f;
-                    let env = (-t * 17.0).exp();
                     let w = synth_noise(&mut rng);
-                    lp += (w - lp) * 0.35;
-                    let crunch = (TAU * (150.0 - t * 260.0).max(55.0) * t).sin() * (-t * 25.0).exp() * 0.5
-                        + lp * (0.7 + 0.3 * (TAU * 45.0 * t).sin());
-                    crunch * env * 0.78
+                    lp += (w - lp) * 0.34;
+                    hp += (w - hp) * 0.18;
+                    let crack_hp = w - hp;
+                    // 1) Keskin başlangıç çatlama transient'i
+                    let transient =
+                        (crack_hp * 0.75 + (TAU * 920.0 * t).sin() * 0.35) * (-t * 95.0).exp();
+                    // 2) 60-110 Hz arası tok gövde vuruşu
+                    let body = (TAU * (110.0 - t * 320.0).max(60.0) * t).sin()
+                        * (-t * 24.0).exp()
+                        * 0.58;
+                    // 3) Kuyrukta zamanı kaydırılmış 4 kısa enkaz/çakıl sekmesi
+                    let mut bounces = 0.0f32;
+                    for &(dt, freq, amp) in &debris_hits {
+                        if t >= dt {
+                            let tb = t - dt;
+                            let b_env = (-tb * 68.0).exp();
+                            bounces += ((TAU * freq * tb).sin() * 0.55 + lp * 0.55) * b_env * amp;
+                        }
+                    }
+                    ((transient * 0.65 + body + lp * (-t * 20.0).exp() * 0.32 + bounces) * 0.80)
+                        .clamp(-0.98, 0.98)
                 })
                 .collect()
         }
         SoundId::TreeFall => {
-            let n = (0.68 * sr_f) as usize;
+            let n = (1.05 * sr_f) as usize;
             let mut lp = 0.0f32;
+            let mut hp = 0.0f32;
             (0..n)
                 .map(|i| {
                     let t = i as f32 / sr_f;
                     let w = synth_noise(&mut rng);
-                    lp += (w - lp) * 0.16;
-                    // 0..0.28s ahşap çatırdama, 0.28..0.68s yere düşme ve yaprak hışırtısı
-                    let creak = if t < 0.32 {
-                        let c_env = (t / 0.04).min(1.0) * (1.0 - t / 0.32);
-                        let f = 140.0 - t * 180.0;
-                        (TAU * f * t).sin() * (0.5 + 0.5 * (TAU * 22.0 * t).sin()) * c_env * 0.55
+                    lp += (w - lp) * 0.22;
+                    hp += (lp - hp) * 0.06;
+                    let bp_leaves = lp - hp;
+
+                    // Faz 1 (0..0.46s): Giderek sıklaşan ahşap gerilme ve çatırdama çıtırtıları
+                    let creak = if t < 0.46 {
+                        let prog = t / 0.46;
+                        let c_env = (t / 0.03).min(1.0) * (1.0 - prog * 0.35);
+                        let crack_rate = 10.0 + prog * 38.0;
+                        let pulse = ((TAU * crack_rate * t).sin().max(0.0)).powf(3.0);
+                        let wood_tone = (TAU * (155.0 - prog * 45.0) * t).sin();
+                        (wood_tone * 0.45 + bp_leaves * 0.65) * pulse * c_env * 0.72
                     } else {
                         0.0
                     };
-                    let crash = if t >= 0.24 {
-                        let tc = t - 0.24;
-                        let imp = (TAU * (78.0 - tc * 90.0).max(32.0) * tc).sin() * (-tc * 9.0).exp() * 0.75;
-                        let leaves = lp * (-tc * 6.5).exp() * 0.65;
-                        imp + leaves
+
+                    // Faz 2 (0.22..0.78s): Düşüş sırasında band-pass yaprak ve rüzgar hışırtısı
+                    let swoosh = if t >= 0.22 && t < 0.80 {
+                        let ts = (t - 0.22) / 0.58;
+                        let s_env = (ts * std::f32::consts::PI).sin().powf(0.8);
+                        bp_leaves * s_env * 0.68
                     } else {
                         0.0
                     };
-                    (creak + crash) * 0.80
+
+                    // Faz 3 (0.60..1.05s): Ağır gövde yere çarpma sub-bass (35-75 Hz) + ikincil dal kırılması
+                    let impact = if t >= 0.60 {
+                        let tc = t - 0.60;
+                        let sub = (TAU * (75.0 - tc * 115.0).max(35.0) * tc).sin()
+                            * (-tc * 7.5).exp()
+                            * 0.82;
+                        let thump_noise = lp * (-tc * 9.0).exp() * 0.48;
+                        let branch1 = if tc >= 0.11 {
+                            let tb = tc - 0.11;
+                            (bp_leaves * 0.7 + (TAU * 280.0 * tb).sin() * 0.35)
+                                * (-tb * 28.0).exp()
+                                * 0.45
+                        } else {
+                            0.0
+                        };
+                        let branch2 = if tc >= 0.22 {
+                            let tb = tc - 0.22;
+                            (bp_leaves * 0.65 + (TAU * 360.0 * tb).sin() * 0.3)
+                                * (-tb * 34.0).exp()
+                                * 0.32
+                        } else {
+                            0.0
+                        };
+                        sub + thump_noise + branch1 + branch2
+                    } else {
+                        0.0
+                    };
+
+                    ((creak + swoosh + impact) * 0.82).clamp(-0.98, 0.98)
                 })
                 .collect()
         }
@@ -334,19 +400,41 @@ fn synthesize_sound(id: SoundId, sr: u32) -> Vec<f32> {
                 .collect()
         }
         SoundId::SplashEnter | SoundId::SplashExit => {
-            let dur = if id == SoundId::SplashEnter { 0.36 } else { 0.22 };
+            let is_enter = id == SoundId::SplashEnter;
+            let dur = if is_enter { 0.38 } else { 0.24 };
             let n = (dur * sr_f) as usize;
             let mut lp = 0.0f32;
             let mut hp = 0.0f32;
+            let bubble_count = if is_enter { 5 } else { 3 };
+            let mut bubbles = [(0.0f32, 0.0f32, 0.0f32); 5];
+            for b in bubbles.iter_mut().take(bubble_count) {
+                let r0 = synth_noise(&mut rng) * 0.5 + 0.5;
+                let r1 = synth_noise(&mut rng) * 0.5 + 0.5;
+                let delay = 0.025 + r0 * (dur * 0.58);
+                let f0 = 280.0 + r1 * 340.0;
+                let rise = 1100.0 + r0 * 1400.0;
+                *b = (delay, f0, rise);
+            }
             (0..n)
                 .map(|i| {
                     let t = i as f32 / sr_f;
-                    let env = (t / 0.015).min(1.0) * (-t * if id == SoundId::SplashEnter { 8.5 } else { 14.0 }).exp();
+                    let env = (t / 0.015).min(1.0)
+                        * (-t * if is_enter { 8.5 } else { 14.0 }).exp();
                     let w = synth_noise(&mut rng);
                     lp += (w - lp) * 0.28;
                     hp += (lp - hp) * 0.05;
-                    let plunge = (TAU * (190.0 - t * 240.0).max(65.0) * t).sin() * (-t * 18.0).exp() * 0.32;
-                    ((lp - hp) * 0.85 + plunge) * env * 0.72
+                    let plunge = (TAU * (190.0 - t * 240.0).max(65.0) * t).sin()
+                        * (-t * 18.0).exp()
+                        * 0.32;
+                    let mut bub_sum = 0.0f32;
+                    for &(delay, f0, rise) in bubbles.iter().take(bubble_count) {
+                        if t >= delay {
+                            let tb = t - delay;
+                            let b_env = (tb / 0.004).min(1.0) * (-tb * 36.0).exp();
+                            bub_sum += (TAU * (f0 + tb * rise) * tb).sin() * b_env * 0.16;
+                        }
+                    }
+                    (((lp - hp) * 0.85 + plunge) * env + bub_sum) * 0.72
                 })
                 .collect()
         }

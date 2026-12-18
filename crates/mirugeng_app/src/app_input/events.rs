@@ -21,6 +21,8 @@ impl MirugengApp {
                 self.set_cursor_lock(false);
                 self.pressed_keys.clear();
                 self.right_mouse_looking = false;
+                self.build.paint_held = false;
+                self.build.last_paint_pos = None;
             }
             WindowEvent::Resized(_) => {
                 if let Some(state) = self.render.as_mut() {
@@ -29,6 +31,40 @@ impl MirugengApp {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_pos = (position.x as f32, position.y as f32);
+                if self.render_panel.open {
+                    if let Some(state) = self.render.as_ref() {
+                        let ext = state.ctx.swapchain.extent;
+                        let hit = crate::render_panel::panel_hit_test(
+                            self.cursor_pos.0,
+                            self.cursor_pos.1,
+                            ext.width,
+                            ext.height,
+                        );
+                        if hit != self.render_panel.hovered_idx {
+                            self.render_panel.hovered_idx = hit;
+                            self.menu_dirty = true;
+                        }
+                    }
+                    return;
+                }
+                if self.hotbar.catalog_open {
+                    if let Some(state) = self.render.as_ref() {
+                        let ext = state.ctx.swapchain.extent;
+                        let cnt = self.hotbar.filtered_indices().len();
+                        let hit = crate::catalog::catalog_hit_test(
+                            self.cursor_pos.0,
+                            self.cursor_pos.1,
+                            ext.width,
+                            ext.height,
+                            cnt,
+                        );
+                        if hit != self.hotbar.catalog_hover {
+                            self.hotbar.catalog_hover = hit;
+                            self.menu_dirty = true;
+                        }
+                    }
+                    return;
+                }
                 if self.menu_open {
                     if let Some(state) = self.render.as_ref() {
                         let ext = state.ctx.swapchain.extent;
@@ -73,7 +109,7 @@ impl MirugengApp {
                 self.handle_mouse_input(event_loop, state, button);
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                if !self.menu_open && self.cursor_locked {
+                if !self.menu_open && !self.hotbar.catalog_open && !self.render_panel.open && self.cursor_locked {
                     let dy = match delta {
                         winit::event::MouseScrollDelta::LineDelta(_, y) => y,
                         winit::event::MouseScrollDelta::PixelDelta(p) => (p.y as f32) * 0.05,
@@ -111,7 +147,11 @@ impl MirugengApp {
 
     pub(crate) fn handle_device_event(&mut self, event: DeviceEvent) {
         if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
-            if !self.menu_open && (self.cursor_locked || self.right_mouse_looking) {
+            if !self.menu_open
+                && !self.hotbar.catalog_open
+                && !self.render_panel.open
+                && (self.cursor_locked || self.right_mouse_looking)
+            {
                 self.saw_raw_motion = true;
                 // E tuşuna basılı tutarken fareyle tutulan bloğu her yöne (sağa/sola, ileri/geri, çapraz) 3B döndür!
                 if self.debris.has_held_body()

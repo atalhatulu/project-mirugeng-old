@@ -6,7 +6,7 @@ use mirugeng_voxel::material;
 
 use crate::{MirugengApp, CARVE_BOX_SIZES_M};
 
-pub const BUILD_MATERIALS: [u8; 9] = [
+pub const BUILD_MATERIALS: [u8; 12] = [
     material::STONE,
     material::WOOD,
     material::RED_SANDSTONE,
@@ -16,6 +16,9 @@ pub const BUILD_MATERIALS: [u8; 9] = [
     material::SAND,
     material::SNOW,
     material::PACKED_ICE,
+    material::CAMPFIRE_EMBER,
+    material::CRYSTAL,
+    material::PRISM,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,11 +65,39 @@ impl BuildAxisMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildShape {
+    Box,
+    Sphere,
+    HollowBox,
+    Ramp,
+}
+
+impl BuildShape {
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Box => Self::Sphere,
+            Self::Sphere => Self::HollowBox,
+            Self::HollowBox => Self::Ramp,
+            Self::Ramp => Self::Box,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Box => "KUP",
+            Self::Sphere => "KURE",
+            Self::HollowBox => "ODA",
+            Self::Ramp => "RAMPA",
+        }
+    }
+}
+
 pub struct BuildState {
     /// X, Y, Z eksenleri için bağımsız boyut indeksleri (`CARVE_BOX_SIZES_M`).
     pub size_idx: [usize; 3],
-    /// `B` tuşu: Küp/Prizma (`false`) veya Voksel Küre (`true`).
-    pub sphere_mode: bool,
+    /// `B` tuşu: İnşa şekli (`Box`, `Sphere`, `HollowBox`, `Ramp`).
+    pub shape: BuildShape,
     /// `X` tuşu: Planet dalındaki 5 eksen kilidi (`OTO / XZ / DUVAR / X / Z`).
     pub axis_mode: BuildAxisMode,
     /// `Q` / `E` ile seçilen aktif malzeme indeksi (`BUILD_MATERIALS`).
@@ -78,6 +109,8 @@ pub struct BuildState {
     pub paint_held: bool,
     pub paint_cooldown: f32,
     pub last_paint_pos: Option<DVec3>,
+    /// Son konulan bloğun AABB sınırları (ekstra dünya voksel sorgusu olmadan O(1) mıknatıs hizalama).
+    pub last_placed_box: Option<(DVec3, DVec3)>,
     /// `U` (Geri Al) için son 6 inşa hamlesinin eski voksel kayıtları.
     pub undo_stack: Vec<Vec<(i32, i32, i32, u8)>>,
 }
@@ -86,7 +119,7 @@ impl Default for BuildState {
     fn default() -> Self {
         Self {
             size_idx: [4, 4, 4], // Varsayılan: 1.00 × 1.00 × 1.00 m
-            sphere_mode: false,
+            shape: BuildShape::Box,
             axis_mode: BuildAxisMode::Auto,
             mat_idx: 0, // TAS
             drag_start: None,
@@ -94,6 +127,7 @@ impl Default for BuildState {
             paint_held: false,
             paint_cooldown: 0.0,
             last_paint_pos: None,
+            last_placed_box: None,
             undo_stack: Vec::new(),
         }
     }
@@ -131,6 +165,12 @@ impl BuildState {
     pub fn cycle_material(&mut self, delta: i32) {
         let len = BUILD_MATERIALS.len() as i32;
         self.mat_idx = (self.mat_idx as i32 + delta).rem_euclid(len) as usize;
+    }
+
+    pub fn set_material(&mut self, mat: u8) {
+        if let Some(pos) = BUILD_MATERIALS.iter().position(|&m| m == mat) {
+            self.mat_idx = pos;
+        }
     }
 
     /// Baktığımız yüzey noktasına tam yapışık ve HER ZAMAN zemin üstünde kalan yerleştirme kutusunu hesaplar.
@@ -194,10 +234,30 @@ impl BuildState {
             DVec3::new(start.x, p.y, start.z)
         };
 
+        let sz = self.size_m().as_dvec3();
         let mut end = match self.axis_mode {
             BuildAxisMode::Auto => fallback_hit.unwrap_or_else(intersect_horiz),
-            BuildAxisMode::HorizontalXZ => intersect_horiz(),
-            BuildAxisMode::VerticalWall => intersect_vert(),
+            BuildAxisMode::HorizontalXZ => {
+                let mut p = intersect_horiz();
+                let sx = sz.x.max(0.0625);
+                let sz_m = sz.z.max(0.0625);
+                p.x = start.x + ((p.x - start.x) / sx).round() * sx;
+                p.z = start.z + ((p.z - start.z) / sz_m).round() * sz_m;
+                p
+            }
+            BuildAxisMode::VerticalWall => {
+                let mut p = intersect_vert();
+                let sy = sz.y.max(0.0625);
+                p.y = start.y + ((p.y - start.y) / sy).round() * sy;
+                if fd.x.abs() >= fd.z.abs() {
+                    let sz_m = sz.z.max(0.0625);
+                    p.z = start.z + ((p.z - start.z) / sz_m).round() * sz_m;
+                } else {
+                    let sx = sz.x.max(0.0625);
+                    p.x = start.x + ((p.x - start.x) / sx).round() * sx;
+                }
+                p
+            }
             BuildAxisMode::AxisX => {
                 let h = intersect_horiz();
                 DVec3::new(h.x, start.y, start.z)
@@ -221,22 +281,35 @@ impl BuildState {
         self.undo_stack.push(edits);
     }
 
-    pub fn hud_label(&self, active_extents: Option<Vec3>, snapped: bool) -> String {
+    pub fn hud_label(&self, active_extents: Option<Vec3>, snapped: bool, over_limit: bool) -> String {
         let mat_lbl = material::tr_label(self.material());
         let ax = self.axis_mode.label();
-        let snap_tag = if snapped { " [MIK]" } else { "" };
+        let tag = if over_limit {
+            " [LIMIT!]"
+        } else if snapped {
+            " [MIK]"
+        } else {
+            ""
+        };
+        let shp = self.shape.label();
         if let Some(ext) = active_extents {
             if self.drag_start.is_some() {
-                return format!("CEK[{ax}] {mat_lbl} {:.1}X{:.1}X{:.1}M{snap_tag}", ext.x, ext.y, ext.z);
+                return format!(
+                    "CEK[{ax}/{shp}] {mat_lbl} {:.1}X{:.1}X{:.1}M{tag}",
+                    ext.x, ext.y, ext.z
+                );
             }
         }
         let sz = self.size_m();
-        if self.sphere_mode {
-            format!("INSA[{ax}] {mat_lbl} KURE {:.2}M{snap_tag}", sz.x)
+        if self.shape == BuildShape::Sphere {
+            format!("INSA[{ax}] {mat_lbl} KURE {:.2}M{tag}", sz.x)
         } else if (sz.x - sz.y).abs() < 0.005 && (sz.y - sz.z).abs() < 0.005 {
-            format!("INSA[{ax}] {mat_lbl} {:.2}M{snap_tag}", sz.x)
+            format!("INSA[{ax}/{shp}] {mat_lbl} {:.2}M{tag}", sz.x)
         } else {
-            format!("INSA[{ax}] {mat_lbl} {:.1}X{:.1}X{:.1}M{snap_tag}", sz.x, sz.y, sz.z)
+            format!(
+                "INSA[{ax}/{shp}] {mat_lbl} {:.1}X{:.1}X{:.1}M{tag}",
+                sz.x, sz.y, sz.z
+            )
         }
     }
 }
@@ -275,6 +348,8 @@ impl MirugengApp {
         // Çarpılan duvarın içi (dış kenar araması) ve yeni bloğun boş tarafı (iç köşe araması)
         let inner_base = hit_pos - n * (vox * 0.65);
         let outer_base = hit_pos + n * (vox * 0.65);
+        let inner_base_solid = self.world.is_solid_at_f64(inner_base);
+        let outer_base_solid = self.world.is_solid_at_f64(outer_base);
         let mut any_snapped = false;
 
         for axis in [t1, t2] {
@@ -294,16 +369,27 @@ impl MirugengApp {
 
             // 1) Dış kenar taraması: çarpılan yüzey boyunca (+) ve (-) yönde dolu -> boş geçişi
             for sign in [1.0f64, -1.0f64] {
-                let mut prev_solid = self.world.is_solid_at_f64(inner_base);
-                for s in 1..=steps {
+                let mut prev_solid = inner_base_solid;
+                let mut s = 1;
+                while s <= steps {
+                    let stride = if s <= 6 { 1 } else { 2 };
+                    let next_s = (s + stride - 1).min(steps);
                     let mut p = inner_base;
-                    p[axis] += sign * (s as f64) * vox;
+                    p[axis] += sign * (next_s as f64) * vox;
                     let cur_solid = self.world.is_solid_at_f64(p);
                     if prev_solid && !cur_solid {
+                        let mut exact_p = p;
+                        if next_s > s {
+                            let mut mid_p = inner_base;
+                            mid_p[axis] += sign * (s as f64) * vox;
+                            if !self.world.is_solid_at_f64(mid_p) {
+                                exact_p = mid_p;
+                            }
+                        }
                         let edge = if sign > 0.0 {
-                            (p[axis] / vox).floor() * vox
+                            (exact_p[axis] / vox).floor() * vox
                         } else {
-                            ((p[axis] / vox).floor() + 1.0) * vox
+                            ((exact_p[axis] / vox).floor() + 1.0) * vox
                         };
                         if sign > 0.0 {
                             consider(edge - bmax[axis]);
@@ -313,21 +399,33 @@ impl MirugengApp {
                         break;
                     }
                     prev_solid = cur_solid;
+                    s = next_s + 1;
                 }
             }
 
             // 2) İç L-köşe taraması: yeni bloğun tarafında (+) ve (-) yönde boş -> dolu duvar yüzeyi
             for sign in [1.0f64, -1.0f64] {
-                let mut prev_solid = self.world.is_solid_at_f64(outer_base);
-                for s in 1..=steps {
+                let mut prev_solid = outer_base_solid;
+                let mut s = 1;
+                while s <= steps {
+                    let stride = if s <= 6 { 1 } else { 2 };
+                    let next_s = (s + stride - 1).min(steps);
                     let mut p = outer_base;
-                    p[axis] += sign * (s as f64) * vox;
+                    p[axis] += sign * (next_s as f64) * vox;
                     let cur_solid = self.world.is_solid_at_f64(p);
                     if !prev_solid && cur_solid {
+                        let mut exact_p = p;
+                        if next_s > s {
+                            let mut mid_p = outer_base;
+                            mid_p[axis] += sign * (s as f64) * vox;
+                            if self.world.is_solid_at_f64(mid_p) {
+                                exact_p = mid_p;
+                            }
+                        }
                         let edge = if sign > 0.0 {
-                            (p[axis] / vox).floor() * vox
+                            (exact_p[axis] / vox).floor() * vox
                         } else {
-                            ((p[axis] / vox).floor() + 1.0) * vox
+                            ((exact_p[axis] / vox).floor() + 1.0) * vox
                         };
                         if sign > 0.0 {
                             consider(edge - bmax[axis]);
@@ -337,6 +435,18 @@ impl MirugengApp {
                         break;
                     }
                     prev_solid = cur_solid;
+                    s = next_s + 1;
+                }
+            }
+
+            if let Some((prev_min, prev_max)) = self.build.last_placed_box {
+                let prev_center = (prev_min + prev_max) * 0.5;
+                let cur_center = (bmin + bmax) * 0.5;
+                if (prev_center - cur_center).length_squared() <= 144.0 {
+                    consider(prev_min[axis] - bmin[axis]);
+                    consider(prev_max[axis] - bmax[axis]);
+                    consider(prev_min[axis] - bmax[axis]);
+                    consider(prev_max[axis] - bmin[axis]);
                 }
             }
 
@@ -416,30 +526,43 @@ impl MirugengApp {
             }
         }
         let mat = self.build.material();
-        let (res, undo) = if self.build.sphere_mode {
-            let r = self.build.size_m().x * 0.5;
-            self.world.place_sphere_f64(center, r, mat)
-        } else {
-            self.world.place_box_extents_f64(bmin, bmax, mat)
+        let (fwd, _, _) = self.player.basis();
+        let (res, undo) = match self.build.shape {
+            BuildShape::Sphere => {
+                let r = self.build.size_m().x * 0.5;
+                self.world.place_sphere_f64(center, r, mat)
+            }
+            BuildShape::HollowBox => self.world.place_hollow_box_extents_f64(bmin, bmax, mat),
+            BuildShape::Ramp => {
+                self.world
+                    .place_ramp_extents_f64(bmin, bmax, mat, fwd.x as f64, fwd.z as f64)
+            }
+            BuildShape::Box => self.world.place_box_extents_f64(bmin, bmax, mat),
         };
         if res.carved_voxels > 0 {
             self.build.last_paint_pos = Some(center);
+            self.build.last_placed_box = Some((bmin, bmax));
             // İlk basışta 0.22 sn gecikme (tek tıkta asla çift koymaz), fırça sürüklerken 0.12 sn aralık!
             self.build.paint_cooldown = if is_paint_tick { 0.12 } else { 0.22 };
             self.build.push_undo(undo);
             self.apply_carve_result(res, center.as_vec3());
-            let sfx = if matches!(
-                mat,
-                material::STONE | material::BASALT | material::RED_SANDSTONE | material::PACKED_ICE
-            ) {
-                crate::audio::SoundId::HitStone
-            } else if matches!(mat, material::WOOD) {
-                crate::audio::SoundId::HitWood
-            } else {
-                crate::audio::SoundId::HitDirt
-            };
-            self.audio.play(sfx);
+            self.play_build_place_sfx(mat);
         }
+    }
+
+    fn play_build_place_sfx(&mut self, mat: u8) {
+        self.audio.play(crate::audio::SoundId::BlockPlace);
+        let sfx = if matches!(
+            mat,
+            material::STONE | material::BASALT | material::RED_SANDSTONE | material::PACKED_ICE
+        ) {
+            crate::audio::SoundId::HitStone
+        } else if matches!(mat, material::WOOD) {
+            crate::audio::SoundId::HitWood
+        } else {
+            crate::audio::SoundId::HitDirt
+        };
+        self.audio.play(sfx);
     }
 
     /// İnşa modu (`2`) sağ-tık: 1. tıkta başlangıç köşesini sabitler, 2. tıkta (havada bile!) arayı doldurur.
@@ -462,15 +585,32 @@ impl MirugengApp {
             self.build.drag_extra_y = 0;
             return;
         };
+        if mirugeng_voxel::EditableMicroWorld::estimate_box_voxels(bmin, bmax)
+            > mirugeng_voxel::EditableMicroWorld::MAX_BUILD_VOXELS
+        {
+            // Sınır aşıldığında yarım/delikli inşa etme; oyuncu kutuyu küçültebilsin diye drag_start'ı koru!
+            self.audio.play(crate::audio::SoundId::UiClick);
+            return;
+        }
         let center = (bmin + bmax) * 0.5;
         let mat = self.build.material();
         self.build.drag_start = None;
         self.build.drag_extra_y = 0;
-        let (res, undo) = self.world.place_box_extents_f64(bmin, bmax, mat);
+        let (res, undo) = match self.build.shape {
+            BuildShape::HollowBox => self.world.place_hollow_box_extents_f64(bmin, bmax, mat),
+            BuildShape::Ramp => {
+                self.world
+                    .place_ramp_extents_f64(bmin, bmax, mat, fwd.x as f64, fwd.z as f64)
+            }
+            BuildShape::Box | BuildShape::Sphere => {
+                self.world.place_box_extents_f64(bmin, bmax, mat)
+            }
+        };
         if res.carved_voxels > 0 {
+            self.build.last_placed_box = Some((bmin, bmax));
             self.build.push_undo(undo);
             self.apply_carve_result(res, center.as_vec3());
-            self.audio.play(crate::audio::SoundId::HitStone);
+            self.play_build_place_sfx(mat);
         }
     }
 
@@ -489,22 +629,23 @@ impl MirugengApp {
 
     /// `1` (Fizik) modunda elde tutulup döndürülen bloğu `F` tuşuyla dünyaya kalıcı yapı olarak kaynatır!
     pub(crate) fn perform_weld_held_body(&mut self) {
-        let Some((origin, com_local, rot, voxels, evict_keys)) =
-            self.debris.take_held_body_for_stamp()
-        else {
+        let Some((origin, com_local, rot, voxels)) = self.debris.held_body_for_stamp() else {
             return;
         };
-        if let Some(state) = self.render.as_mut() {
-            if !evict_keys.is_empty() {
-                state.pipeline.evict_chunks(&state.ctx, &evict_keys);
-            }
-        }
         let res = self
             .world
             .stamp_rotated_cluster_f64(origin, com_local, rot, &voxels);
-        if res.carved_voxels > 0 {
-            self.apply_carve_result(res, origin + com_local);
-            self.audio.play(crate::audio::SoundId::HitStone);
+        if res.carved_voxels == 0 {
+            return;
         }
+        if let Some((_, _, _, _, evict_keys)) = self.debris.take_held_body_for_stamp() {
+            if let Some(state) = self.render.as_mut() {
+                if !evict_keys.is_empty() {
+                    state.pipeline.evict_chunks(&state.ctx, &evict_keys);
+                }
+            }
+        }
+        self.apply_carve_result(res, origin + com_local);
+        self.audio.play(crate::audio::SoundId::HitStone);
     }
 }

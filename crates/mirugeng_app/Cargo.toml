@@ -10,5 +10,4 @@ winit = { workspace = true }
 glam = { workspace = true }
 bytemuck = { workspace = true }
 cpal = { workspace = true }
-flate2 = { workspace = true }
 parking_lot = { workspace = true }

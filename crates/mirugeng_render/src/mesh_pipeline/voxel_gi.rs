@@ -17,9 +17,7 @@ pub const GI_DIM_XZ: u32 = 64;
 pub const GI_DIM_Y: u32 = 48;
 pub const GI_CELL_M: f32 = 0.75;
 pub const GI_VOXEL_COUNT: usize = (GI_DIM_XZ * GI_DIM_Y * GI_DIM_XZ) as usize;
-/// Toplam 10 çift adım: ilk karede 4 adım anında, kalan 6 adım 2'şer adım/kare kademeli (0 takılma!)
-const GI_TOTAL_STEPS: u32 = 10;
-const GI_INITIAL_STEPS: u32 = 4;
+/// Varsayılan kademeli yayılım sabitleri (kalite ayarıyla dinamik geçilir).
 const GI_STEPS_PER_FRAME: u32 = 2;
 
 #[repr(C)]
@@ -140,6 +138,7 @@ pub(super) struct VoxelGiVolume {
     pending_upload: bool,
     pending_inject: bool,
     remaining_steps: u32,
+    initial_steps: u32,
     pub(super) origin_m: [f32; 3],
     pub(super) initialized: bool,
 }
@@ -333,7 +332,8 @@ impl VoxelGiVolume {
             sets,
             pending_upload: true,
             pending_inject: true,
-            remaining_steps: GI_TOTAL_STEPS,
+            remaining_steps: 10,
+            initial_steps: 4,
             origin_m: [0.0, 0.0, 0.0],
             initialized: false,
         })
@@ -346,7 +346,13 @@ impl VoxelGiVolume {
             .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
     }
 
-    pub(super) fn upload_occupancy(&mut self, origin_m: [f32; 3], occ_bytes: &[u8]) {
+    pub(super) fn upload_occupancy(
+        &mut self,
+        origin_m: [f32; 3],
+        occ_bytes: &[u8],
+        total_steps: u32,
+        initial_steps: u32,
+    ) {
         if occ_bytes.len() != GI_VOXEL_COUNT {
             return;
         }
@@ -361,14 +367,16 @@ impl VoxelGiVolume {
         self.origin_m = origin_m;
         self.pending_upload = true;
         self.pending_inject = true;
-        self.remaining_steps = GI_TOTAL_STEPS;
+        self.remaining_steps = total_steps.max(2);
+        self.initial_steps = initial_steps.max(2);
         self.initialized = true;
     }
 
-    pub(super) fn mark_sun_dirty(&mut self) {
+    pub(super) fn mark_sun_dirty(&mut self, total_steps: u32, initial_steps: u32) {
         if self.initialized {
             self.pending_inject = true;
-            self.remaining_steps = GI_TOTAL_STEPS;
+            self.remaining_steps = total_steps.max(2);
+            self.initial_steps = initial_steps.max(2);
         }
     }
 
@@ -536,7 +544,7 @@ impl VoxelGiVolume {
                 ctx.device.cmd_dispatch(cmd, gx, 1, gz);
             }
             self.pending_inject = false;
-            GI_INITIAL_STEPS.min(self.remaining_steps)
+            self.initial_steps.min(self.remaining_steps)
         } else {
             unsafe {
                 ctx.device

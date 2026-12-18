@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::sync::Arc;
 
 use glam::Vec3;
 
@@ -109,7 +110,7 @@ pub struct StreamTick {
     pub added: Vec<StreamedChunkResult>,
     pub evicted: Vec<ChunkKey>,
     /// Tüm alt çocukları (2x2x2 = 8 çocuk) GPU'ya hazır olan üst kademe chunk'ları (yalnızca değiştiğinde dolu döner).
-    pub covered_parents: Option<HashSet<ChunkKey>>,
+    pub covered_parents: Option<Arc<HashSet<ChunkKey>>>,
     pub loaded_count: usize,
     pub pending_count: usize,
     pub visible_loaded_count: usize,
@@ -126,12 +127,14 @@ pub(super) struct StreamJob {
     pub(super) behind: u8,
     pub(super) underground: u8,
     pub(super) caves_allowed: bool,
+    /// `None`: henüz test edilmedi (ör. koni 0 dışında); `Some`: önbelleğe alınmış sonuç.
+    pub(super) ridge_occluded: Option<bool>,
     pub(super) dist_sq: f32,
 }
 
 impl PartialEq for StreamJob {
     fn eq(&self, other: &Self) -> bool {
-        self.key == other.key
+        self.cmp(other) == Ordering::Equal
     }
 }
 impl Eq for StreamJob {}
@@ -143,12 +146,8 @@ impl Ord for StreamJob {
             .tier
             .cmp(&self.tier)
             .then_with(|| other.behind.cmp(&self.behind))
-            .then_with(|| {
-                other
-                    .dist_sq
-                    .partial_cmp(&self.dist_sq)
-                    .unwrap_or(Ordering::Equal)
-            })
+            .then_with(|| other.dist_sq.total_cmp(&self.dist_sq))
+            .then_with(|| other.key.cmp(&self.key))
     }
 }
 
@@ -292,8 +291,8 @@ pub(super) fn is_chunk_in_visible_cone(key: ChunkKey, player_pos: Vec3, fwd_xz: 
     if dist2 <= safety_r * safety_r {
         return true;
     }
-    let dot_f = (dx * fwd_xz.x + dz * fwd_xz.z) / dist2.sqrt();
-    dot_f > 0.15
+    let dot_raw = dx * fwd_xz.x + dz * fwd_xz.z;
+    dot_raw > 0.0 && dot_raw * dot_raw > 0.0225 * dist2
 }
 
 #[inline]
@@ -334,6 +333,7 @@ pub(super) fn make_stream_job(
     zoom_focus: Option<Vec3>,
     lod0_bounds: [f32; 6],
     covered: &HashSet<ChunkKey>,
+    cached_ridge: Option<bool>,
 ) -> StreamJob {
     let (lod, cx, cy, cz) = key;
     let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod as usize];
@@ -355,9 +355,9 @@ pub(super) fn make_stream_job(
     }
     let dir_xz = Vec3::new(dx, 0.0, dz).normalize_or_zero();
     let dot_f = dir_xz.dot(fwd_xz);
-    // 18 m içi tam çevre (360°): ayak altındaki LOD 3 karesinin arkada kalan yarısı
+    // 6 m içi tam çevre (360°): ayak altındaki LOD 3 karesinin arkada kalan yarısı
     // asla bekletilmez, en yakın kare tek seferde 64/64 açılır!
-    let immediate_bubble = lod == 0 && d2 < 18.0 * 18.0;
+    let immediate_bubble = lod == 0 && d2 < 6.0 * 6.0;
     let cone = if immediate_bubble || d2 < span * span * 2.5 || dot_f > 0.45 {
         0u8
     } else if dot_f > -0.10 {
@@ -384,7 +384,7 @@ pub(super) fn make_stream_job(
     } else {
         false
     };
-    let is_shield = if (1..=8).contains(&lod) && !inside_lod0_fully {
+    let is_shield = if lod >= 1 && (lod as usize) + 1 < LOD_COUNT && !inside_lod0_fully {
         let p_span = span * 2.0;
         let px0 = cx.div_euclid(2) as f32 * p_span;
         let pz0 = cz.div_euclid(2) as f32 * p_span;
@@ -400,14 +400,18 @@ pub(super) fn make_stream_job(
         false
     };
 
-    let ridge_occluded = lod <= 6
-        && cone == 0
-        && !is_shield
-        && underground == 0
-        && {
-            let chunk_top_y = wy + span * 0.5 + 8.0;
-            is_ridge_occluded(player_pos, wx, chunk_top_y, wz, seed)
-        };
+    let ridge_cache: Option<bool> = match cached_ridge {
+        Some(v) => Some(v),
+        None => {
+            if cone == 0 && !is_shield && underground == 0 {
+                let chunk_top_y = wy + span * 0.5 + 8.0;
+                Some(is_ridge_occluded(player_pos, wx, chunk_top_y, wz, seed))
+            } else {
+                None
+            }
+        }
+    };
+    let ridge_occluded = ridge_cache.unwrap_or(false);
 
     let tier = if caves_allowed {
         if lod == 0 && d2 < 24.0 * 24.0 {
@@ -424,7 +428,7 @@ pub(super) fn make_stream_job(
             35 + cone * 5 + lod
         }
     } else if immediate_bubble {
-        // 1. Öncelik (0): Oyuncunun dibindeki 18 m yarıçap (360°, yamaç altı dahil) -> LOD 3 asla takılı kalmaz!
+        // 1. Öncelik (0): Oyuncunun dibindeki 6 m yarıçap (360°, yamaç altı dahil) -> LOD 3 asla takılı kalmaz!
         0
     } else if inside_lod0_fully {
         // Zaten LOD 0 kutusunun tamamen içindeki ara katman (LOD 1..3): en düşük öncelik,
@@ -444,7 +448,7 @@ pub(super) fn make_stream_job(
         } else if lod <= 3 {
             6 + lod // 7..=9
         } else {
-            10 + (9 - lod) // 10..=15
+            10 + (LOD_COUNT as u8 - 1 - lod) // 10..
         }
     } else if cone == 1 {
         // 3. Öncelik: Çevre yan halkası (uzaklığa göre LOD 0 -> mühür -> LOD 1..3)
@@ -494,6 +498,7 @@ pub(super) fn make_stream_job(
         behind,
         underground,
         caves_allowed,
+        ridge_occluded: ridge_cache,
         dist_sq: eff_d2,
     }
 }

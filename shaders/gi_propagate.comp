@@ -21,32 +21,46 @@ void main() {
         if (p.y != 0 || p.x >= dims.x || p.z >= dims.z) {
             return;
         }
-        bool sky_open = true;
+        float sky_col = 1.0;
         for (int y = dims.y - 1; y >= 0; --y) {
             ivec3 cp = ivec3(p.x, y, p.z);
             uint occ = imageLoad(u_occ, cp).r;
             if (occ == 255u) {
-                // Emissive ışık kaynağı (RGB 0..4.0 aralığı 0..1.0 içine 0.25 ile paketlenir)
-                imageStore(u_rad_out, cp, vec4(vec3(3.2, 2.05, 1.10) * 0.25, 0.0));
-                sky_open = false;
+                // Emissive dolaylı sekme ışığı (doğrudan N·L parlaklık point_lights ile birleşir -> gerçek Lumen kontrastı!)
+                imageStore(u_rad_out, cp, vec4(vec3(1.85, 1.25, 0.68) * 0.25, 0.0));
+                sky_col = 0.0;
             } else if (occ == 0u) {
-                if (sky_open) {
+                if (sky_col > 0.005) {
+                    // Dar kuyu / dikey çukur fiziği: 4 yatay komşuda duvar varsa gökyüzü açısı (solid angle) daralır
+                    // -> aşağı doğru dimdik kazdıkça kuyu gerçekçi biçimde kararır!
+                    int wall_n = 0;
+                    if (p.x + 1 < dims.x && imageLoad(u_occ, ivec3(p.x + 1, y, p.z)).r > 0u) wall_n++;
+                    if (p.x - 1 >= 0     && imageLoad(u_occ, ivec3(p.x - 1, y, p.z)).r > 0u) wall_n++;
+                    if (p.z + 1 < dims.z && imageLoad(u_occ, ivec3(p.x, y, p.z + 1)).r > 0u) wall_n++;
+                    if (p.z - 1 >= 0     && imageLoad(u_occ, ivec3(p.x, y, p.z - 1)).r > 0u) wall_n++;
+                    if (wall_n >= 4) {
+                        sky_col *= 0.74; // Tam kapalı dar kuyu: her 0.75m inişte hızla kararır
+                    } else if (wall_n == 3) {
+                        sky_col *= 0.84; // Yarı kapalı kuyu / yarık
+                    } else if (wall_n == 2) {
+                        sky_col *= 0.94; // Köşe / dar kanyon
+                    }
                     vec3 bounce = vec3(0.0);
                     if (y > 0) {
                         uint below = imageLoad(u_occ, ivec3(p.x, y - 1, p.z)).r;
                         if (below > 0u && below < 255u) {
                             // Güneşin çarptığı zemin/tavan üstünden sıcak dolaylı sekme ışığı enjekte et
-                            bounce = pc.sun_col_day.xyz * (0.45 * pc.sun_col_day.w) * 0.25;
+                            bounce = pc.sun_col_day.xyz * (0.45 * pc.sun_col_day.w * sky_col) * 0.25;
                         }
                     }
-                    imageStore(u_rad_out, cp, vec4(bounce, 1.0));
+                    imageStore(u_rad_out, cp, vec4(bounce, sky_col));
                 } else {
                     imageStore(u_rad_out, cp, vec4(0.0));
                 }
             } else {
                 // Katı blok: ışığı fiziksel olarak keser
                 imageStore(u_rad_out, cp, vec4(0.0));
-                sky_open = false;
+                sky_col = 0.0;
             }
         }
         return;
@@ -58,7 +72,7 @@ void main() {
     }
     uint occ = imageLoad(u_occ, p).r;
     if (occ == 255u) {
-        imageStore(u_rad_out, p, vec4(vec3(3.2, 2.05, 1.10) * 0.25, 0.0));
+        imageStore(u_rad_out, p, vec4(vec3(1.85, 1.25, 0.68) * 0.25, 0.0));
         return;
     }
     if (occ > 0u) {

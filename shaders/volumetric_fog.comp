@@ -1,0 +1,129 @@
+#version 460
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 0) uniform SceneUBO {
+    mat4 view_proj;
+    mat4 inv_view_proj;
+    mat4 light_vp[2];
+    vec4 cam_pos_time;
+    vec4 sun_dir_intensity;
+    vec4 fog_color_density;
+    vec4 screen_hud_params;
+    vec4 shadow_params;
+    vec4 planet_seed_params;
+    vec4 brush_sphere;
+    vec4 weather_params;
+    vec4 wind_params;
+    vec4 point_light_meta;
+    vec4 point_lights_pos_rad[32];
+    vec4 point_lights_col_int[32];
+    vec4 point_lights_occ_a[32];
+    vec4 point_lights_occ_b[32];
+    vec4 cloud_params;
+    vec4 gi_origin_cell;
+    vec4 mirror_plane;
+    vec4 rt_origin_cell;
+} scene;
+
+layout(set = 0, binding = 1) uniform sampler2DArrayShadow shadow_map;
+layout(set = 0, binding = 2) uniform sampler2D depth_tex;
+layout(rgba16f, set = 0, binding = 3) uniform image2D io_color;
+
+float ign(vec2 p) {
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+float hg_phase(float cos_th, float g) {
+    float g2 = g * g;
+    float d = max(1.0 + g2 - 2.0 * g * cos_th, 0.01);
+    return (1.0 - g2) / (4.0 * 3.14159265 * pow(d, 1.5));
+}
+
+float sample_csm_cascade(vec3 rel_pos, int ci) {
+    vec4 sc = scene.light_vp[ci] * vec4(rel_pos, 1.0);
+    vec3 proj = sc.xyz / max(sc.w, 1e-5);
+    vec2 uv = proj.xy * 0.5 + 0.5;
+    if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998 || proj.z <= 0.0 || proj.z >= 1.0) {
+        return 1.0;
+    }
+    return texture(shadow_map, vec4(uv, float(ci), proj.z - 0.0015));
+}
+
+float sample_csm_point(vec3 rel_pos) {
+    float dist = length(rel_pos);
+    float c0 = scene.shadow_params.x;
+    float blend_w = 3.5;
+    if (dist < c0 - blend_w) {
+        return sample_csm_cascade(rel_pos, 0);
+    } else if (dist > c0) {
+        return sample_csm_cascade(rel_pos, 1);
+    }
+    float t = smoothstep(c0 - blend_w, c0, dist);
+    return mix(sample_csm_cascade(rel_pos, 0), sample_csm_cascade(rel_pos, 1), t);
+}
+
+void main() {
+    ivec2 half_px = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 base_px = half_px * 2;
+    ivec2 dims = ivec2(imageSize(io_color));
+    if (base_px.x >= dims.x || base_px.y >= dims.y) {
+        return;
+    }
+
+    vec3 sun_dir = normalize(scene.sun_dir_intensity.xyz);
+    if (sun_dir.y < 0.02 || scene.shadow_params.z < 0.5) {
+        return;
+    }
+
+    // 2×2 blok merkezi (yarım çözünürlüklü tek ray-march -> 4× daha hızlı)
+    vec2 center_uv = (vec2(base_px) + 1.0) / vec2(dims);
+    float d_center = texture(depth_tex, center_uv).r;
+    vec4 p_far = scene.inv_view_proj * vec4(center_uv * 2.0 - 1.0, min(d_center, 0.99999), 1.0);
+    vec3 hit_rel = p_far.xyz / p_far.w;
+    float march_dist = (d_center >= 0.99999) ? 90.0 : min(length(hit_rel), 90.0);
+    if (march_dist < 1.2) {
+        return;
+    }
+
+    vec3 rd = normalize(hit_rel);
+    float jitter = ign(vec2(half_px) + fract(scene.cam_pos_time.w * 7.13) * 37.0);
+    const int STEPS = 12;
+    float step_len = (march_dist - 0.5) / float(STEPS);
+
+    float vis_sum = 0.0;
+    for (int i = 0; i < STEPS; ++i) {
+        float t = 0.5 + (float(i) + jitter) * step_len;
+        vec3 rp = rd * t;
+        float sh = sample_csm_point(rp);
+        float dist_w = exp(-t * 0.016);
+        vis_sum += sh * dist_w;
+    }
+
+    float scatter = vis_sum / float(STEPS);
+    float cos_th = dot(rd, sun_dir);
+    float phase = mix(0.18, min(hg_phase(cos_th, 0.62), 2.2), 0.72);
+    float sunset_t = smoothstep(-0.10, 0.08, sun_dir.y) * (1.0 - smoothstep(0.14, 0.42, sun_dir.y));
+    vec3 shaft_col = mix(vec3(1.05, 0.92, 0.74), vec3(1.18, 0.58, 0.24), sunset_t);
+    float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
+    float strength = scene.sun_dir_intensity.w * 0.14 * (1.0 - overcast * 0.55) * smoothstep(0.02, 0.18, sun_dir.y);
+    vec3 base_vol = shaft_col * (scatter * phase * strength);
+
+    // 2×2 alt piksellere derinlik-duyarlı (bilateral) oranlama ile dağıt (ön plandaki nesne kenarlarına ışık taşmaz!)
+    for (int oy = 0; oy < 2; ++oy) {
+        for (int ox = 0; ox < 2; ++ox) {
+            ivec2 qx = base_px + ivec2(ox, oy);
+            if (qx.x >= dims.x || qx.y >= dims.y) continue;
+            vec2 quv = (vec2(qx) + 0.5) / vec2(dims);
+            float qd = texture(depth_tex, quv).r;
+            float sub_dist = march_dist;
+            if (qd < 0.99999) {
+                vec4 qp = scene.inv_view_proj * vec4(quv * 2.0 - 1.0, qd, 1.0);
+                sub_dist = min(length(qp.xyz / qp.w), 90.0);
+            }
+            float depth_ratio = clamp(sub_dist / max(march_dist, 0.5), 0.0, 1.0);
+            vec3 vol_add = base_vol * (clamp(sub_dist / 24.0, 0.15, 1.0) * depth_ratio);
+            vec4 cur = imageLoad(io_color, qx);
+            imageStore(io_color, qx, vec4(cur.rgb + vol_add, cur.a));
+        }
+    }
+}

@@ -292,14 +292,19 @@ fn build_graphics_pipeline_impl(
         } else {
             vk::BlendFactor::SRC_ALPHA
         };
+        // Alfa harmanlamalı geçişler (GTAO, bulut, güneş huzmesi, su, HUD) hedef alfa kanalına
+        // yazmaz; böylece `color_target.a` içindeki tutulan/bakılan blok silüet etiketi (10/30)
+        // kesinlikle ezilmez ve blok yüzünde iç karıncalanma oluşmaz.
+        let rgb_only =
+            vk::ColorComponentFlags::R | vk::ColorComponentFlags::G | vk::ColorComponentFlags::B;
         vk::PipelineColorBlendAttachmentState::default()
-            .color_write_mask(color_mask)
+            .color_write_mask(rgb_only)
             .blend_enable(true)
             .src_color_blend_factor(src_color)
             .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
             .color_blend_op(vk::BlendOp::ADD)
-            .src_alpha_blend_factor(vk::BlendFactor::ONE)
-            .dst_alpha_blend_factor(vk::BlendFactor::ZERO)
+            .src_alpha_blend_factor(vk::BlendFactor::ZERO)
+            .dst_alpha_blend_factor(vk::BlendFactor::ONE)
             .alpha_blend_op(vk::BlendOp::ADD)
     } else {
         vk::PipelineColorBlendAttachmentState::default()
@@ -393,6 +398,7 @@ pub(super) fn build_flora_pipeline(
     fs: vk::ShaderModule,
     color_format: vk::Format,
     depth_format: vk::Format,
+    cull_mode: vk::CullModeFlags,
 ) -> Result<vk::Pipeline, String> {
     let stages = [
         vk::PipelineShaderStageCreateInfo::default()
@@ -415,7 +421,7 @@ pub(super) fn build_flora_pipeline(
         .scissor_count(1);
     let rasterizer = vk::PipelineRasterizationStateCreateInfo::default()
         .polygon_mode(vk::PolygonMode::FILL)
-        .cull_mode(vk::CullModeFlags::BACK)
+        .cull_mode(cull_mode)
         .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
         .line_width(1.0);
     let multisampling = vk::PipelineMultisampleStateCreateInfo::default()
@@ -558,14 +564,16 @@ pub(super) fn build_weather_pipeline(
         .depth_test_enable(true)
         .depth_write_enable(false)
         .depth_compare_op(vk::CompareOp::LESS_OR_EQUAL);
+    let rgb_only =
+        vk::ColorComponentFlags::R | vk::ColorComponentFlags::G | vk::ColorComponentFlags::B;
     let blend_att = vk::PipelineColorBlendAttachmentState::default()
-        .color_write_mask(vk::ColorComponentFlags::RGBA)
+        .color_write_mask(rgb_only)
         .blend_enable(true)
         .src_color_blend_factor(vk::BlendFactor::SRC_ALPHA)
         .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
         .color_blend_op(vk::BlendOp::ADD)
-        .src_alpha_blend_factor(vk::BlendFactor::ONE)
-        .dst_alpha_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
+        .src_alpha_blend_factor(vk::BlendFactor::ZERO)
+        .dst_alpha_blend_factor(vk::BlendFactor::ONE)
         .alpha_blend_op(vk::BlendOp::ADD);
     let color_blending = vk::PipelineColorBlendStateCreateInfo::default()
         .attachments(std::slice::from_ref(&blend_att));

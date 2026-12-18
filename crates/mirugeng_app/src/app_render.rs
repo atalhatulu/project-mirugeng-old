@@ -15,10 +15,15 @@ use crate::MirugengApp;
 impl MirugengApp {
     pub(crate) fn render_frame(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
-        let dt = (now - self.last_frame_time).as_secs_f32().min(0.1);
+        let raw_dt = (now - self.last_frame_time).as_secs_f32().max(0.0005);
+        let dt = raw_dt.min(0.1);
         self.last_frame_time = now;
+        if self.total_frames > 0 {
+            self.fps_history[self.fps_hist_idx] = (1.0 / raw_dt).clamp(1.0, 999.0);
+            self.fps_hist_idx = (self.fps_hist_idx + 1) % self.fps_history.len();
+        }
 
-        let ui_blocking = self.menu_open;
+        let ui_blocking = self.menu_open || self.hotbar.catalog_open || self.render_panel.open;
         if !ui_blocking {
             let world_ref = &self.world;
             let debris_ref = &self.debris;
@@ -109,17 +114,30 @@ impl MirugengApp {
             for sc in scrape_events {
                 let mut terrain_eroded = false;
                 if sc.ground_erode_vox > 0 {
-                    let eroded = self.world.erode_footprint_f64(
-                        sc.origin,
-                        sc.size_m,
-                        sc.ground_erode_vox,
-                        sc.can_erode_stone,
-                    );
+                    let eroded = if let Some(ref occ) = sc.ground_occ {
+                        self.world.erode_rotated_scrape_f64(
+                            sc.origin,
+                            sc.size_m,
+                            sc.com_local,
+                            sc.rot_quat,
+                            sc.ground_erode_vox,
+                            sc.can_erode_stone,
+                            |lx, ly, lz| occ.contains(lx, ly, lz),
+                        )
+                    } else {
+                        self.world.erode_footprint_scrape_f64(
+                            sc.ground_erode_origin,
+                            sc.ground_erode_size,
+                            sc.ground_erode_vox,
+                            sc.can_erode_stone,
+                        )
+                    };
                     if eroded.carved_voxels > 0 {
                         terrain_eroded = true;
                         self.apply_carve_result(
                             eroded,
-                            sc.origin + Vec3::new(sc.size_m.x * 0.5, 0.0, sc.size_m.z * 0.5),
+                            sc.ground_erode_origin
+                                + Vec3::new(sc.ground_erode_size.x * 0.5, 0.0, sc.ground_erode_size.z * 0.5),
                         );
                     }
                 }
@@ -160,12 +178,27 @@ impl MirugengApp {
             }
             for im in cluster_impacts {
                 if im.erode_depth_vox > 0 {
-                    let eroded = self.world.erode_footprint_f64(
-                        im.land_origin,
-                        im.size_m,
-                        im.erode_depth_vox,
-                        im.can_erode_stone,
-                    );
+                    let eroded = if let Some(ref occ) = im.footprint_occ {
+                        self.world.erode_rotated_footprint_f64(
+                            im.land_origin,
+                            im.size_m,
+                            im.com_local,
+                            im.rot_quat,
+                            im.erode_depth_vox,
+                            im.can_erode_stone,
+                            |lx, ly, lz| occ.contains(lx, ly, lz),
+                        )
+                    } else {
+                        self.world.erode_rotated_footprint_f64(
+                            im.land_origin,
+                            im.size_m,
+                            im.com_local,
+                            im.rot_quat,
+                            im.erode_depth_vox,
+                            im.can_erode_stone,
+                            |_, _, _| true,
+                        )
+                    };
                     if eroded.carved_voxels > 0 {
                         self.apply_carve_result(eroded, im.impact_center.as_vec3());
                     }
@@ -199,7 +232,26 @@ impl MirugengApp {
                     self.audio.play(sfx);
                 }
             }
+            self.update_distant_phys_lod(self.player.eye_position_f64().as_vec3());
+            if self.total_frames % 6 == 0 {
+                if let Some(collapse_res) = self.world.step_pending_collapse() {
+                    let center = collapse_res
+                        .detached_clusters
+                        .first()
+                        .map(|c| Vec3::from_array(c.origin))
+                        .unwrap_or_else(|| self.player.eye_position());
+                    self.apply_carve_result(collapse_res, center);
+                }
+            }
         }
+        if self.coarse_remesh_timer > 0.0 {
+            self.coarse_remesh_timer -= dt;
+            if self.coarse_remesh_timer <= 0.0 {
+                self.coarse_remesh_timer = 0.0;
+                self.flush_pending_coarse_lod_remesh();
+            }
+        }
+        self.poll_async_world_jobs();
         {
             let eye = self.player.eye_position();
             self.weather.update(dt, eye.x, eye.y, eye.z, self.seed);
@@ -259,7 +311,8 @@ impl MirugengApp {
                             | mirugeng_voxel::material::MOSS_STONE
                             | mirugeng_voxel::material::BASALT
                             | mirugeng_voxel::material::WET_GRAVEL
-                            | mirugeng_voxel::material::CRYSTAL => {
+                            | mirugeng_voxel::material::CRYSTAL
+                            | mirugeng_voxel::material::PRISM => {
                                 crate::audio::SoundId::FootstepStone
                             }
                             mirugeng_voxel::material::SAND
@@ -300,21 +353,23 @@ impl MirugengApp {
             self.world_time += dt * 55.0;
         }
 
-        let overlay_open = self.menu_open || self.profiler_open;
+        let overlay_open = self.menu_open || self.hotbar.catalog_open || self.render_panel.open;
 
         if self.menu_open {
             if self.menu_dirty || self.hud_timer.elapsed().as_secs_f32() >= 0.20 {
                 self.refresh_menu();
                 self.hud_timer = Instant::now();
             }
-        } else if self.profiler_open {
-            if self.menu_dirty || self.hud_timer.elapsed().as_secs_f32() >= 0.15 {
-                if let Some(state) = self.render.as_ref() {
-                    let ext = state.ctx.swapchain.extent;
-                    self.refresh_profiler(ext.width, ext.height);
-                    self.menu_dirty = false;
-                    self.hud_timer = Instant::now();
-                }
+        } else if self.hotbar.catalog_open {
+            if self.menu_dirty {
+                self.refresh_catalog();
+                self.menu_dirty = false;
+            }
+        } else if self.render_panel.open {
+            if self.menu_dirty || self.hud_timer.elapsed().as_secs_f32() >= 0.20 {
+                self.refresh_render_panel();
+                self.menu_dirty = false;
+                self.hud_timer = Instant::now();
             }
         } else if self.total_frames == 0
             || self.menu_dirty
@@ -350,26 +405,54 @@ impl MirugengApp {
         self.inspected_body_info = None;
         self.build_preview_extents = None;
         self.build_snapped = false;
-        if self.cursor_locked && !self.menu_open && self.tool_mode == crate::build_mode::ToolMode::Build
+        self.build_over_limit = false;
+        let frame_world_hit = if self.cursor_locked {
+            self.raycast_break_target()
+        } else {
+            None
+        };
+        if self.cursor_locked
+            && !self.menu_open
+            && !self.hotbar.catalog_open
+            && self.tool_mode == crate::build_mode::ToolMode::Build
         {
             let (fwd_b, _, _) = self.player.basis();
-            let hit = self.raycast_break_target().map(|(p, n, _)| (p, n));
+            let hit = frame_world_hit.map(|(p, n, _)| (p, n));
             if let Some((bmin, bmax, snapped)) = self.resolve_build_box(eye_f64, fwd_b, hit) {
                 let center = (bmin + bmax) * 0.5;
                 let half = ((bmax - bmin) * 0.5).as_vec3();
                 let rel = (center - eye_f64).as_vec3();
-                let use_sphere = self.build.sphere_mode && self.build.drag_start.is_none();
-                // hud.frag gerçek 3B ray-box (1.0) / 3B ray-sphere (1.25) hayalet telkafes önizlemesi!
-                brush_sphere = [rel.x, rel.y, rel.z, if use_sphere { 1.25 } else { 1.0 }];
+                let use_sphere = self.build.shape == crate::build_mode::BuildShape::Sphere
+                    && self.build.drag_start.is_none();
+                let over_limit = !use_sphere
+                    && mirugeng_voxel::EditableMicroWorld::estimate_box_voxels(bmin, bmax)
+                        > mirugeng_voxel::EditableMicroWorld::MAX_BUILD_VOXELS;
+                // hud.frag gerçek 3B ray-box (1.0=mavi normal, 1.75=kırmızı LIMIT!) / 3B ray-sphere (1.25)
+                brush_sphere = [
+                    rel.x,
+                    rel.y,
+                    rel.z,
+                    if use_sphere {
+                        1.25
+                    } else if over_limit {
+                        1.75
+                    } else {
+                        1.0
+                    },
+                ];
                 brush_half_ext = [half.x, half.y, half.z];
                 self.build_preview_extents = Some(half * 2.0);
                 self.build_snapped = snapped;
+                self.build_over_limit = over_limit;
             }
-        } else if self.cursor_locked && !self.menu_open && !self.debris.has_held_body() {
+        } else if self.cursor_locked
+            && !self.menu_open
+            && !self.hotbar.catalog_open
+        {
             let (cy, sy) = (self.player.yaw.cos() as f64, self.player.yaw.sin() as f64);
             let (cp, sp) = (self.player.pitch.cos() as f64, self.player.pitch.sin() as f64);
             let fwd_f64 = glam::DVec3::new(cy * cp, sp, sy * cp).normalize_or_zero();
-            let world_hit = self.raycast_break_target();
+            let world_hit = frame_world_hit;
             let world_t = world_hit
                 .as_ref()
                 .map(|(p, _, _)| (*p - eye_f64).length())
@@ -415,6 +498,29 @@ impl MirugengApp {
         }
 
         let held_keys = self.debris.held_chunk_keys();
+        // Aktif planar ayna düzlemi tespiti: baktığımız yüzey AYNA (CRYSTAL) ise gerçek ayna kamerasını ona kilitle!
+        let (fwd_m, _, _) = self.player.basis();
+        if let Some((hp, hn, _)) = frame_world_hit {
+            let probe = hp - hn.as_dvec3() * (mirugeng_voxel::MICRO_VOXEL_M as f64 * 0.5);
+            let vx = (probe.x / mirugeng_voxel::MICRO_VOXEL_M as f64).floor() as i32;
+            let vy = (probe.y / mirugeng_voxel::MICRO_VOXEL_M as f64).floor() as i32;
+            let vz = (probe.z / mirugeng_voxel::MICRO_VOXEL_M as f64).floor() as i32;
+            if self.world.get_voxel(vx, vy, vz) == mirugeng_voxel::material::CRYSTAL {
+                self.last_mirror_plane = Some((hp, hn.normalize_or_zero()));
+            }
+        }
+        let mut mirror_plane = [0.0f32; 4];
+        if let Some((mp, mn)) = self.last_mirror_plane {
+            let rel_p = (mp - eye_f64).as_vec3();
+            let front_dist = (-rel_p).dot(mn);
+            if front_dist > 0.05 && rel_p.length_squared() < 36.0 * 36.0 && fwd_m.dot(mn) < 0.35 {
+                let d_rel = rel_p.dot(mn);
+                mirror_plane = [mn.x, mn.y, mn.z, d_rel];
+            } else if rel_p.length_squared() >= 40.0 * 40.0 {
+                self.last_mirror_plane = None;
+            }
+        }
+
         let Some(state) = self.render.as_mut() else {
             return;
         };
@@ -537,58 +643,51 @@ impl MirugengApp {
             (cam_surf_y - eye.y).max(0.0)
         };
 
-        // 3B Voksel GI (Mini Lumen): 48×36×48 m hacim kamerayı 3.0 m (4 hücre) adımlarla takip eder;
-        // yalnızca hareket / dünya düzenlemesi / yeni LOD 0 chunk geldiğinde GPU'ya güncellenir.
-        let gi_half_xz = (mirugeng_render::GI_DIM_XZ as f32) * mirugeng_render::GI_CELL_M * 0.5;
-        let gi_half_y = (mirugeng_render::GI_DIM_Y as f32) * mirugeng_render::GI_CELL_M * 0.5;
-        let gi_snap = mirugeng_render::GI_CELL_M * 4.0; // 3.0 m
-        let gi_target_origin = Vec3::new(
-            ((eye.x - gi_half_xz) / gi_snap).floor() * gi_snap,
-            ((eye.y - gi_half_y) / gi_snap).floor() * gi_snap,
-            ((eye.z - gi_half_xz) / gi_snap).floor() * gi_snap,
+        self.gi_sync_cd = (self.gi_sync_cd - dt).max(0.0);
+        self.gi_emissive_cd = (self.gi_emissive_cd - dt).max(0.0);
+        let need_rt = self.path_tracing || self.last_mirror_plane.is_some();
+        let gi_out = crate::gi_sync::sync_voxel_gi_and_lights(
+            &self.world,
+            self.flora_lists.as_slice(),
+            &mut state.pipeline,
+            self.gi_quality,
+            &mut self.gi_occ_buf,
+            &mut self.gi_last_origin,
+            &mut self.gi_dirty,
+            &mut self.gi_sync_cd,
+            &mut self.gi_emissive_cd,
+            &mut self.gi_last_sun_y,
+            &mut self.gi_last_lod0_gen,
+            &mut self.cached_emissive_lights,
+            &mut self.gi_nearby_trees,
+            &mut self.gi_trees_eye,
+            &mut self.gi_trees_count,
+            &mut self.rt_grid_buf,
+            &mut self.rt_pool_buf,
+            &mut self.rt_last_origin,
+            &mut self.rt_pending_dirty,
+            need_rt,
+            eye,
+            sun_dir.y,
         );
-        let cur_lod0_gen = state.pipeline.lod0_upload_gen();
-        if cur_lod0_gen != self.gi_last_lod0_gen && self.gi_last_origin.is_none() {
-            self.gi_last_lod0_gen = cur_lod0_gen;
-            self.gi_dirty = true;
-        } else if cur_lod0_gen.saturating_sub(self.gi_last_lod0_gen) >= 16 {
-            self.gi_last_lod0_gen = cur_lod0_gen;
-            self.gi_dirty = true;
-        }
-        if self.gi_dirty || self.gi_last_origin != Some(gi_target_origin) {
-            self.world.fill_gi_occupancy_grid(
-                gi_target_origin,
-                mirugeng_render::GI_DIM_XZ as usize,
-                mirugeng_render::GI_DIM_Y as usize,
-                mirugeng_render::GI_CELL_M,
-                &mut self.gi_occ_buf,
-            );
-            state
-                .pipeline
-                .upload_gi_occupancy(gi_target_origin.to_array(), &self.gi_occ_buf);
-            self.gi_last_origin = Some(gi_target_origin);
-            self.gi_dirty = false;
-            self.gi_last_sun_y = sun_dir.y;
-        } else if (sun_dir.y - self.gi_last_sun_y).abs() > 0.04 {
-            state.pipeline.mark_gi_sun_dirty();
-            self.gi_last_sun_y = sun_dir.y;
-        }
-        let gi_origin_m = self.gi_last_origin.unwrap_or(gi_target_origin);
+        let gi_origin_cell = gi_out.gi_origin_cell;
+        let rt_origin_cell = gi_out.rt_origin_cell;
         if cam_depth > 4.0 {
             let cave_fog_t = ((cam_depth - 4.0) / 16.0).clamp(0.0, 1.0);
             fog_rgb = fog_rgb.lerp(Vec3::new(0.014, 0.017, 0.024), cave_fog_t);
         }
 
+        let point_lights_pos_rad = gi_out.pos_rad;
+        let point_lights_col_int = gi_out.col_int;
+        let point_lights_occ_a = gi_out.occ_a;
+        let point_lights_occ_b = gi_out.occ_b;
+        let active_pl = gi_out.active_pl as u32;
         let point_light_meta = [
-            0.0f32,
+            active_pl as f32,
             brush_half_ext[0],
             brush_half_ext[1],
             brush_half_ext[2],
         ];
-        let point_lights_pos_rad = [[0.0f32; 4]; 32];
-        let point_lights_col_int = [[0.0f32; 4]; 32];
-        let point_lights_occ_a = [[0.0f32; 4]; 32];
-        let point_lights_occ_b = [[0.0f32; 4]; 32];
         let ubo = MeshSceneUniforms {
             view_proj: vp.to_cols_array_2d(),
             inv_view_proj: inv_vp.to_cols_array_2d(),
@@ -608,7 +707,11 @@ impl MirugengApp {
             shadow_params: [
                 52.0,
                 210.0,
-                if shadows_enabled { 1.0 } else { 0.0 },
+                if self.shadows_enabled {
+                    self.mirror_bounces.clamp(1, 4) as f32
+                } else {
+                    -(self.mirror_bounces.clamp(1, 4) as f32)
+                },
                 1.0 / SHADOW_MAP_RES as f32,
             ],
             planet_seed_params: [
@@ -643,12 +746,9 @@ impl MirugengApp {
                 self.cloud_max_y,
                 self.cloud_coverage,
             ],
-            gi_origin_cell: [
-                gi_origin_m.x,
-                gi_origin_m.y,
-                gi_origin_m.z,
-                mirugeng_render::GI_CELL_M,
-            ],
+            gi_origin_cell,
+            mirror_plane,
+            rt_origin_cell,
         };
         state.pipeline.update_scene(&state.ctx, &ubo);
         state
@@ -695,7 +795,16 @@ impl MirugengApp {
             creatures_enabled: self.creatures_enabled,
             water_enabled: self.water_enabled,
             suppress_weather_particles: overhead_cover || cam_depth > 2.2,
+            fsr_mode: self.fsr_mode,
+            bloom_enabled: self.bloom_enabled,
+            god_rays_enabled: self.god_rays_enabled,
+            auto_exposure_enabled: self.auto_exposure_enabled,
+            mirror_bounces: self.mirror_bounces,
+            path_tracing: self.path_tracing,
+            render_panel_open: self.render_panel.open,
         });
+        let center_overlay_open = self.menu_open || self.hotbar.catalog_open;
+        let _ = state.pipeline.ensure_extent(&state.ctx);
         self.last_stats = state.pipeline.record_and_blit(
             &state.ctx,
             cmd,
@@ -708,7 +817,7 @@ impl MirugengApp {
             wireframe,
             eff_shadows,
             eff_clouds,
-            overlay_open,
+            center_overlay_open,
             self.frozen_cull_vp.is_some(),
         );
 

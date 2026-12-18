@@ -8,10 +8,10 @@ use gpu_allocator::MemoryLocation;
 use crate::context::{VulkanContext, FRAMES_IN_FLIGHT};
 use crate::flora::{
     build_flora_mesh_atlas, FloraInstance, FloraMeshRange, FloraVertex, FLORA_SPECIES_COUNT,
-    SPECIES_BIRD, SPECIES_BOULDER, SPECIES_BUSH, SPECIES_CACTUS, SPECIES_CORAL,
-    SPECIES_CREATURE_BASE, SPECIES_DISTANT_PINE, SPECIES_DISTANT_TREE, SPECIES_FIREFLY,
-    SPECIES_FISH, SPECIES_FLOWER, SPECIES_GRASS, SPECIES_JUNGLE, SPECIES_KELP, SPECIES_OAK,
-    SPECIES_OBJ_BASE, SPECIES_PINE, SPECIES_PROP_BASE, SPECIES_TREE_BASE, TREE_ATLAS_SLOTS,
+    SPECIES_BOULDER, SPECIES_BUSH, SPECIES_CACTUS, SPECIES_CORAL, SPECIES_CREATURE_BASE,
+    SPECIES_DISTANT_PINE, SPECIES_DISTANT_TREE, SPECIES_FLOWER, SPECIES_GRASS, SPECIES_JUNGLE,
+    SPECIES_KELP, SPECIES_OAK, SPECIES_OBJ_BASE, SPECIES_PINE, SPECIES_PROP_BASE,
+    SPECIES_TREE_BASE, TREE_ATLAS_SLOTS,
 };
 use crate::hud::HUD_BYTES;
 
@@ -20,7 +20,6 @@ use super::culling::{ChunkDrawRecord, DynamicChunkUpload};
 use super::gpu_resources::{GpuBuf, RenderTargetImage};
 use super::{
     FloraSpatialCell, MeshSceneUniforms, VoxelMeshPipeline, MAX_FLORA_INSTANCES,
-    PLANET_ATLAS_BYTES,
 };
 
 impl VoxelMeshPipeline {
@@ -135,10 +134,7 @@ impl VoxelMeshPipeline {
         species_lists: &[Vec<FloraInstance>; FLORA_SPECIES_COUNT],
     ) {
         const DYNAMIC_RESERVE: usize = 8192;
-        const BASE_ORDER: [usize; SPECIES_TREE_BASE] = [
-            SPECIES_BIRD,
-            SPECIES_FISH,
-            SPECIES_FIREFLY,
+        const BASE_ORDER: [usize; 12] = [
             SPECIES_JUNGLE,
             SPECIES_CACTUS,
             SPECIES_KELP,
@@ -203,8 +199,6 @@ impl VoxelMeshPipeline {
                 (1.4f32, 1.4f32)
             } else if (SPECIES_PROP_BASE..SPECIES_OBJ_BASE).contains(&sp) {
                 (3.0f32, 6.0f32)
-            } else if sp == SPECIES_BIRD {
-                (12.0f32, 6.0f32)
             } else {
                 (4.0f32, 8.0f32)
             };
@@ -278,7 +272,61 @@ impl VoxelMeshPipeline {
         let _ = SPECIES_CREATURE_BASE;
         self.flora_static_len = self.flora_packed_cpu.len();
         self.flora_slot_dirty = [true; FRAMES_IN_FLIGHT];
+        for r in &mut self.flora_dirty_ranges {
+            r.clear();
+        }
         self.flora_dyn_dirty = [true; FRAMES_IN_FLIGHT];
+    }
+
+    /// Tek bir statik flora örneğini tüm dünyayı yeniden paketlemeden yalnızca kendi uzaysal hücresinden siler.
+    /// Hücre bulunamazsa `false` döner (çağıran tam paketlemeye düşebilir).
+    pub fn remove_static_flora_instance(&mut self, sp: usize, pos_scale: [f32; 4]) -> bool {
+        if sp >= SPECIES_OBJ_BASE {
+            return false;
+        }
+        let px = pos_scale[0];
+        let py = pos_scale[1];
+        let pz = pos_scale[2];
+        let cells = &mut self.flora_static_cells[sp];
+        for cell in cells.iter_mut() {
+            if cell.instance_count == 0 {
+                continue;
+            }
+            if px < cell.aabb_min[0]
+                || px > cell.aabb_max[0]
+                || pz < cell.aabb_min[2]
+                || pz > cell.aabb_max[2]
+            {
+                continue;
+            }
+            let first = cell.first_instance as usize;
+            let count = cell.instance_count as usize;
+            let end = first + count;
+            if end > self.flora_packed_cpu.len() {
+                continue;
+            }
+            for i in first..end {
+                let inst = self.flora_packed_cpu[i];
+                if (inst.pos_scale[0] - px).abs() < 1e-3
+                    && (inst.pos_scale[1] - py).abs() < 1e-3
+                    && (inst.pos_scale[2] - pz).abs() < 1e-3
+                {
+                    let last = end - 1;
+                    if i != last {
+                        self.flora_packed_cpu.swap(i, last);
+                    }
+                    cell.instance_count -= 1;
+                    self.flora_counts[sp] = self.flora_counts[sp].saturating_sub(1);
+                    if i != last {
+                        for r in &mut self.flora_dirty_ranges {
+                            r.push((i, i + 1));
+                        }
+                    }
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// Yalnızca dinamik nesne/canlı/düşen eşya/el katmanını (`SPECIES_OBJ_BASE..FLORA_SPECIES_COUNT`)
@@ -340,9 +388,69 @@ impl VoxelMeshPipeline {
         };
 
         for up in uploads {
-            if up.key.0 == 0 {
-                self.lod0_upload_gen = self.lod0_upload_gen.wrapping_add(1);
+            let has_data = up.index_count > 0 || up.water_index_count > 0;
+            // 1) Önce TÜM arena tahsisleri (eski chunk'a dokunmadan)
+            let mut solid_alloc: Option<(ArenaSlice, ArenaSlice)> = None;
+            let mut water_alloc: Option<(ArenaSlice, ArenaSlice)> = None;
+            let mut failed = false;
+            if has_data {
+                if up.index_count > 0 {
+                    let v_cnt = (up.vertex_bytes.len() / 8) as u32;
+                    let i_cnt = (up.index_bytes.len() / 4) as u32;
+                    match (self.vb_arena.alloc(v_cnt), self.ib_arena.alloc(i_cnt)) {
+                        (Some(vs), Some(is)) => solid_alloc = Some((vs, is)),
+                        (Some(vs), None) => {
+                            eprintln!("[Mirugeng] UYARI: ib_arena doldu (used={})!", self.ib_arena.used_elements());
+                            self.vb_arena.free(vs);
+                            failed = true;
+                        }
+                        (None, Some(is)) => {
+                            eprintln!("[Mirugeng] UYARI: vb_arena doldu (used={})!", self.vb_arena.used_elements());
+                            self.ib_arena.free(is);
+                            failed = true;
+                        }
+                        (None, None) => {
+                            eprintln!("[Mirugeng] UYARI: vb_arena & ib_arena doldu!");
+                            failed = true;
+                        }
+                    }
+                }
+                if !failed && up.water_index_count > 0 {
+                    let v_cnt = (up.water_vertex_bytes.len() / 8) as u32;
+                    let i_cnt = (up.water_index_bytes.len() / 4) as u32;
+                    match (self.vb_arena.alloc(v_cnt), self.ib_arena.alloc(i_cnt)) {
+                        (Some(vs), Some(is)) => water_alloc = Some((vs, is)),
+                        (Some(vs), None) => {
+                            eprintln!("[Mirugeng] UYARI: ib_arena doldu (used={})!", self.ib_arena.used_elements());
+                            self.vb_arena.free(vs);
+                            failed = true;
+                        }
+                        (None, Some(is)) => {
+                            eprintln!("[Mirugeng] UYARI: vb_arena doldu (used={})!", self.vb_arena.used_elements());
+                            self.ib_arena.free(is);
+                            failed = true;
+                        }
+                        (None, None) => {
+                            eprintln!("[Mirugeng] UYARI: vb_arena & ib_arena doldu!");
+                            failed = true;
+                        }
+                    }
+                }
+                if failed {
+                    // Atomik geri alma: eski chunk korunur
+                    if let Some((vs, is)) = solid_alloc.take() {
+                        self.vb_arena.free(vs);
+                        self.ib_arena.free(is);
+                    }
+                    if let Some((vs, is)) = water_alloc.take() {
+                        self.vb_arena.free(vs);
+                        self.ib_arena.free(is);
+                    }
+                    continue;
+                }
             }
+
+            // 2) Eski chunk'ı devre dışı bırak / emekliye ayır
             if let Some(&idx) = self.static_index_by_key.get(&up.key) {
                 let ch = &mut self.chunks[idx];
                 if !ch.disabled {
@@ -381,7 +489,7 @@ impl VoxelMeshPipeline {
                     &mut self.retired_ib_slices[slot],
                 );
             }
-            if up.index_count == 0 && up.water_index_count == 0 {
+            if !has_data {
                 continue;
             }
 
@@ -401,75 +509,21 @@ impl VoxelMeshPipeline {
                     bytes: bytes.to_vec(),
                 });
             };
-
-            let (solid_vb, solid_ib) = if up.index_count > 0 {
-                let v_cnt = (up.vertex_bytes.len() / 8) as u32;
-                let i_cnt = (up.index_bytes.len() / 4) as u32;
-                match (self.vb_arena.alloc(v_cnt), self.ib_arena.alloc(i_cnt)) {
-                    (Some(vs), Some(is)) => {
-                        queue_dma(up.key, up.vertex_bytes, false, vs.offset, 8, &mut self.pending_dma);
-                        queue_dma(up.key, up.index_bytes, true, is.offset, 4, &mut self.pending_dma);
-                        (Some(vs), Some(is))
-                    }
-                    (Some(vs), None) => {
-                        eprintln!("[Mirugeng] UYARI: ib_arena doldu (used={})!", self.ib_arena.used_elements());
-                        self.vb_arena.free(vs);
-                        (None, None)
-                    }
-                    (None, Some(is)) => {
-                        eprintln!("[Mirugeng] UYARI: vb_arena doldu (used={})!", self.vb_arena.used_elements());
-                        self.ib_arena.free(is);
-                        (None, None)
-                    }
-                    (None, None) => {
-                        eprintln!("[Mirugeng] UYARI: vb_arena & ib_arena doldu!");
-                        (None, None)
-                    }
+            let (solid_vb, solid_ib) = match solid_alloc {
+                Some((vs, is)) => {
+                    queue_dma(up.key, up.vertex_bytes, false, vs.offset, 8, &mut self.pending_dma);
+                    queue_dma(up.key, up.index_bytes, true, is.offset, 4, &mut self.pending_dma);
+                    (Some(vs), Some(is))
                 }
-            } else {
-                (None, None)
+                None => (None, None),
             };
-
-            let (water_vb, water_ib) = if up.water_index_count > 0 {
-                let v_cnt = (up.water_vertex_bytes.len() / 8) as u32;
-                let i_cnt = (up.water_index_bytes.len() / 4) as u32;
-                match (self.vb_arena.alloc(v_cnt), self.ib_arena.alloc(i_cnt)) {
-                    (Some(vs), Some(is)) => {
-                        queue_dma(
-                            up.key,
-                            up.water_vertex_bytes,
-                            false,
-                            vs.offset,
-                            8,
-                            &mut self.pending_dma,
-                        );
-                        queue_dma(
-                            up.key,
-                            up.water_index_bytes,
-                            true,
-                            is.offset,
-                            4,
-                            &mut self.pending_dma,
-                        );
-                        (Some(vs), Some(is))
-                    }
-                    (Some(vs), None) => {
-                        eprintln!("[Mirugeng] UYARI: ib_arena doldu (used={})!", self.ib_arena.used_elements());
-                        self.vb_arena.free(vs);
-                        (None, None)
-                    }
-                    (None, Some(is)) => {
-                        eprintln!("[Mirugeng] UYARI: vb_arena doldu (used={})!", self.vb_arena.used_elements());
-                        self.ib_arena.free(is);
-                        (None, None)
-                    }
-                    (None, None) => {
-                        eprintln!("[Mirugeng] UYARI: vb_arena & ib_arena doldu!");
-                        (None, None)
-                    }
+            let (water_vb, water_ib) = match water_alloc {
+                Some((vs, is)) => {
+                    queue_dma(up.key, up.water_vertex_bytes, false, vs.offset, 8, &mut self.pending_dma);
+                    queue_dma(up.key, up.water_index_bytes, true, is.offset, 4, &mut self.pending_dma);
+                    (Some(vs), Some(is))
                 }
-            } else {
-                (None, None)
+                None => (None, None),
             };
 
             let solid_ic = if solid_vb.is_some() && solid_ib.is_some() {
@@ -486,6 +540,9 @@ impl VoxelMeshPipeline {
                 continue;
             }
 
+            if up.key.0 == 0 && up.key.1 > -900_000 {
+                self.lod0_upload_gen = self.lod0_upload_gen.wrapping_add(1);
+            }
             self.dynamic_chunks.insert(
                 up.key,
                 ArenaDynamicChunk {
@@ -547,6 +604,13 @@ impl VoxelMeshPipeline {
                 }
             }
             self.pending_dma.retain(|b| b.key != *key);
+            self.dynamic_rotations.remove(key);
+            self.dynamic_tex_shifts.remove(key);
+            self.chunk_flash.remove(key);
+            self.lod_fade_parents.remove(key);
+            self.prev_covered_parents.remove(key);
+            self.held_chunk_keys.remove(key);
+            self.hovered_chunk_keys.remove(key);
             if let Some(old) = self.dynamic_chunks.remove(key) {
                 if let Some(s) = old.solid_vb {
                     self.retired_vb_slices[slot].push(s);
@@ -611,7 +675,9 @@ impl VoxelMeshPipeline {
         let init_v_count = (vertex_bytes.len() / 8) as u32;
         let init_i_count = (index_bytes.len() / 4) as u32;
         if init_v_count > 0 {
-            let _ = self.vb_arena.alloc(init_v_count);
+            self.vb_arena.alloc(init_v_count).ok_or_else(|| {
+                format!("vb_arena: dünya tamponu için yer ayrılamadı ({} eleman)", init_v_count)
+            })?;
             let mut stg = GpuBuf::create(
                 ctx,
                 vertex_bytes.len() as u64,
@@ -636,7 +702,9 @@ impl VoxelMeshPipeline {
             stg.destroy(ctx);
         }
         if init_i_count > 0 {
-            let _ = self.ib_arena.alloc(init_i_count);
+            self.ib_arena.alloc(init_i_count).ok_or_else(|| {
+                format!("ib_arena: dünya tamponu için yer ayrılamadı ({} eleman)", init_i_count)
+            })?;
             let mut stg = GpuBuf::create(
                 ctx,
                 index_bytes.len() as u64,
@@ -672,6 +740,7 @@ impl VoxelMeshPipeline {
     pub fn update_scene(&mut self, ctx: &VulkanContext, ubo: &MeshSceneUniforms) {
         self.last_cam_y = ubo.cam_pos_time[1];
         self.last_sun_y = ubo.sun_dir_intensity[1];
+        self.last_mirror_plane = ubo.mirror_plane;
         self.last_cam_depth = ubo.planet_seed_params[3];
         self.last_time = ubo.cam_pos_time[3];
         self.last_weather_params = ubo.weather_params;
@@ -718,6 +787,40 @@ impl VoxelMeshPipeline {
                 mapped[..bytes.len()].copy_from_slice(bytes);
             }
         }
+        let mp = ubo.mirror_plane;
+        let mp_len_sq = mp[0] * mp[0] + mp[1] * mp[1] + mp[2] * mp[2];
+        if mp_len_sq > 0.25 {
+            let inv_l = 1.0 / mp_len_sq.sqrt();
+            let (nx, ny, nz, d) = (mp[0] * inv_l, mp[1] * inv_l, mp[2] * inv_l, mp[3]);
+            let mirror_m = glam::Mat4::from_cols_array(&[
+                1.0 - 2.0 * nx * nx, -2.0 * nx * ny, -2.0 * nx * nz, 0.0,
+                -2.0 * ny * nx, 1.0 - 2.0 * ny * ny, -2.0 * ny * nz, 0.0,
+                -2.0 * nz * nx, -2.0 * nz * ny, 1.0 - 2.0 * nz * nz, 0.0,
+                2.0 * d * nx, 2.0 * d * ny, 2.0 * d * nz, 1.0,
+            ]);
+            let main_vp = glam::Mat4::from_cols_array_2d(&ubo.view_proj);
+            let main_inv_vp = glam::Mat4::from_cols_array_2d(&ubo.inv_view_proj);
+            let mut m_ubo = *ubo;
+            m_ubo.view_proj = (main_vp * mirror_m).to_cols_array_2d();
+            m_ubo.inv_view_proj = (mirror_m * main_inv_vp).to_cols_array_2d();
+            m_ubo.screen_hud_params = [
+                self.planar_refl_color.extent.width as f32,
+                self.planar_refl_color.extent.height as f32,
+                -1.0, // Ayna kamerası bayrağı (arka düzlem kesimi + ters sargılama)
+                0.0,
+            ];
+            let m_bytes = bytemuck::bytes_of(&m_ubo);
+            if let Some(alloc) = self.mirror_ubos[slot].allocation.as_mut() {
+                if let Some(mapped) = alloc.mapped_slice_mut() {
+                    mapped[..m_bytes.len()].copy_from_slice(m_bytes);
+                }
+            }
+        }
+        let face = self.env_cube.face_cursor;
+        self.env_cube.update_ubo(slot, face, ubo);
+        if self.debug_cfg.path_tracing {
+            self.path_tracer.update_ubo(slot, ubo);
+        }
     }
 
     pub fn update_hud(&mut self, bytes: &[u8]) {
@@ -729,22 +832,22 @@ impl VoxelMeshPipeline {
         }
     }
 
-    /// 512×256 4-aşamalı tektonik `PlanetAtlas` verisini GPU'ya anında (< 0.2 ms) yükler.
-    pub fn update_planet_atlas(&mut self, rgba32f: &[[f32; 4]]) {
-        let bytes = bytemuck::cast_slice(rgba32f);
-        if let Some(alloc) = self.planet_atlas_buffer.allocation.as_mut() {
-            if let Some(mapped) = alloc.mapped_slice_mut() {
-                let len = bytes.len().min(PLANET_ATLAS_BYTES);
-                mapped[..len].copy_from_slice(&bytes[..len]);
-            }
-        }
-    }
-
     pub fn ensure_extent(&mut self, ctx: &VulkanContext) -> Result<(), String> {
-        let target = ctx.swapchain.extent;
-        if target.width == 0 || target.height == 0 || self.color_target.extent == target {
+        let swap_ext = ctx.swapchain.extent;
+        let scale = self.debug_cfg.fsr_scale();
+        let target = vk::Extent2D {
+            width: ((swap_ext.width as f32 * scale).round() as u32).max(160),
+            height: ((swap_ext.height as f32 * scale).round() as u32).max(90),
+        };
+        if swap_ext.width == 0
+            || swap_ext.height == 0
+            || (self.color_target.extent == target
+                && self.post_process.post_target.extent == swap_ext
+                && (self.last_render_scale - scale).abs() < 0.001)
+        {
             return Ok(());
         }
+        self.last_render_scale = scale;
         unsafe {
             ctx.device
                 .device_wait_idle()
@@ -775,8 +878,8 @@ impl VoxelMeshPipeline {
             "mesh_water_refract_target",
         )?;
         let refl_ext = vk::Extent2D {
-            width: (target.width / 4).max(1),
-            height: (target.height / 4).max(1),
+            width: target.width.max(1),
+            height: target.height.max(1),
         };
         self.planar_refl_color = RenderTargetImage::create(
             ctx,
@@ -805,6 +908,7 @@ impl VoxelMeshPipeline {
         self.post_process.resize(
             ctx,
             target,
+            swap_ext,
             self.color_target.view,
             self.depth_target.view,
             self.depth_sampler,
@@ -821,20 +925,25 @@ impl VoxelMeshPipeline {
             .sampler(self.water_refract_sampler)
             .image_view(self.planar_refl_color.view)
             .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
-        for fi in 0..FRAMES_IN_FLIGHT {
+        for &dst_set in self
+            .descriptor_sets
+            .iter()
+            .chain(self.mirror_desc_sets.iter())
+            .chain(self.env_cube.desc_sets.iter())
+        {
             let writes = [
                 vk::WriteDescriptorSet::default()
-                    .dst_set(self.descriptor_sets[fi])
+                    .dst_set(dst_set)
                     .dst_binding(3)
                     .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                     .image_info(std::slice::from_ref(&depth_img_info)),
                 vk::WriteDescriptorSet::default()
-                    .dst_set(self.descriptor_sets[fi])
+                    .dst_set(dst_set)
                     .dst_binding(7)
                     .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                     .image_info(std::slice::from_ref(&refract_img_info)),
                 vk::WriteDescriptorSet::default()
-                    .dst_set(self.descriptor_sets[fi])
+                    .dst_set(dst_set)
                     .dst_binding(8)
                     .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                     .image_info(std::slice::from_ref(&planar_refl_img_info)),
@@ -844,6 +953,29 @@ impl VoxelMeshPipeline {
             }
         }
         self.hiz_cull.resize(ctx, target, self.depth_target.view)?;
+        self.path_tracer.ensure_extent(
+            ctx,
+            target,
+            &self.scene_ubos,
+            self.depth_sampler,
+            self.depth_target.view,
+            self.env_cube.descriptor_image_info(),
+            self.voxel_rt.grid_descriptor_info(),
+            self.voxel_rt.pool_descriptor_info(),
+            self.color_target.view,
+        )?;
+        let shadow_info = vk::DescriptorImageInfo::default()
+            .sampler(self.shadow_map.sampler)
+            .image_view(self.shadow_map.array_view)
+            .image_layout(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+        self.volumetric_fog.update_descriptors(
+            ctx,
+            &self.scene_ubos,
+            shadow_info,
+            self.depth_sampler,
+            self.depth_target.view,
+            self.color_target.view,
+        );
         Ok(())
     }
 

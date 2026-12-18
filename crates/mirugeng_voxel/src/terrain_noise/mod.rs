@@ -1,172 +1,25 @@
 //! Prosedürel gürültü, gezegen iklimi, yükseklik haritası ve yeraltı mağara/kristal alanı.
 
+mod caves;
+mod config;
+mod island;
+#[cfg(test)]
+pub(crate) static TEST_CFG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[cfg(test)]
 mod tests;
 
-use std::sync::atomic::{AtomicU64, Ordering};
+pub(crate) use caves::{chunk_has_potential_cave, sample_cave_override_with_water};
+#[cfg(test)]
+pub(crate) use caves::sample_cave_override;
+pub use config::{active_world_gen_config, set_active_world_gen_config, WorldGenConfig};
+pub use island::{island_seed_basis, IslandBlueprint};
+use island::sample_island_1km_m;
 
 use crate::greedy_mesher::LANDSCAPE_WATER_Y_M;
-
-/// Dünya oluşturma parametreleri (Boyut km, Deniz Oranı, Biyom Modu, Dağ Şiddeti).
-/// Tüm arka plan chunk işçileri ve shader-uyumlu yükseklik sorguları lock-free `AtomicU64` üzerinden okur.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct WorldGenConfig {
-    /// `0=2 KM`, `1=8 KM`, `2=32 KM`, `3=128 KM`, `4=SINIRSIZ`
-    pub size_idx: u8,
-    /// `0=AZ DENIZ`, `1=DENGELI`, `2=TAKIMADA`, `3=OKYANUS`
-    pub sea_idx: u8,
-    /// `0=TUM BIYOMLAR`, `1=ORMAN`, `2=TAYGA / KAR`, `3=COL / SAVAN`, `4=YAGMUR ORMANI`
-    pub biome_idx: u8,
-    /// `0=DUZ (0.55x)`, `1=NORMAL (1.0x)`, `2=DIK DAGLAR (1.45x)`
-    pub mountain_idx: u8,
-}
-
-impl Default for WorldGenConfig {
-    fn default() -> Self {
-        Self {
-            size_idx: 0,     // 2 KM ADA (R=1000 m, varsayılan odaklı oyun alanı)
-            sea_idx: 1,      // DENGELI
-            biome_idx: 1,    // ORMAN (Tek biyom: yeşil çayır + orman + taşlık dağ)
-            mountain_idx: 1, // NORMAL
-        }
-    }
-}
-
-impl WorldGenConfig {
-    pub const SIZE_COUNT: u8 = 5;
-    pub const SEA_COUNT: u8 = 4;
-    pub const BIOME_COUNT: u8 = 5;
-    pub const MOUNTAIN_COUNT: u8 = 3;
-
-    /// `size_idx == 0` seçiliyse tam 1 km çapında (`R = 500 m`) denizle çevrili tek biyomlu ada modu aktiftir.
-    #[inline]
-    pub const fn is_island_mode(self) -> bool {
-        self.size_idx == 0
-    }
-
-    #[inline]
-    pub const fn is_default(self) -> bool {
-        self.size_idx == 0 && self.sea_idx == 1 && self.biome_idx == 1 && self.mountain_idx == 1
-    }
-
-    #[inline]
-    pub const fn pack(self) -> u64 {
-        (self.size_idx as u64)
-            | ((self.sea_idx as u64) << 8)
-            | ((self.biome_idx as u64) << 16)
-            | ((self.mountain_idx as u64) << 24)
-    }
-
-    #[inline]
-    pub const fn unpack(bits: u64) -> Self {
-        Self {
-            size_idx: ((bits & 0xFF) as u8) % Self::SIZE_COUNT,
-            sea_idx: (((bits >> 8) & 0xFF) as u8) % Self::SEA_COUNT,
-            biome_idx: (((bits >> 16) & 0xFF) as u8) % Self::BIOME_COUNT,
-            mountain_idx: (((bits >> 24) & 0xFF) as u8) % Self::MOUNTAIN_COUNT,
-        }
-    }
-
-    /// Seçili gezegen yarıçapı (metre): ada modunda düz doğal ufuk için standart Ay yarıçapı kullanılır.
-    #[inline]
-    pub const fn planet_radius_m(self) -> f32 {
-        match self.size_idx {
-            0 => crate::planet_sim::PLANET_RADIUS_M, // 1 KM ADA (düzgün ufuk eğriliği)
-            1 => 250_000.0,                          // R = 250 km
-            2 => 500_000.0,                          // R = 500 km
-            3 => 1_000_000.0,                        // R = 1,000 km
-            _ => crate::planet_sim::PLANET_RADIUS_M, // R = 1,737.4 km (Ay)
-        }
-    }
-
-    #[inline]
-    pub const fn planet_equator_z_m(self) -> f32 {
-        self.planet_radius_m()
-            * (crate::planet_sim::PLANET_EQUATOR_Z_M / crate::planet_sim::PLANET_RADIUS_M)
-    }
-
-    #[inline]
-    pub const fn terrain_sea_offset_m(self) -> f32 {
-        match self.sea_idx {
-            0 => 28.0,  // AZ DENIZ (arazi +28 m yukarı)
-            1 => 0.0,   // DENGELI
-            2 => -24.0, // TAKIMADA
-            _ => -46.0, // OKYANUS
-        }
-    }
-
-    #[inline]
-    pub const fn mountain_scale(self) -> f32 {
-        match self.mountain_idx {
-            0 => 0.55,
-            1 => 1.0,
-            _ => 1.45,
-        }
-    }
-
-    #[inline]
-    pub const fn size_label(self) -> &'static str {
-        match self.size_idx {
-            0 => "2 KM ADA (R=1000M)",
-            1 => "R=250 KM (ORTA)",
-            2 => "R=500 KM (GENIS)",
-            3 => "R=1000 KM (DEV)",
-            _ => "R=1737 KM (AY)",
-        }
-    }
-
-    #[inline]
-    pub const fn sea_label(self) -> &'static str {
-        match self.sea_idx {
-            0 => "AZ DENIZ",
-            1 => "DENGELI",
-            2 => "TAKIMADA",
-            _ => "OKYANUS",
-        }
-    }
-
-    #[inline]
-    pub const fn biome_label(self) -> &'static str {
-        match self.biome_idx {
-            0 => "TUM BIYOMLAR",
-            1 => "ORMAN",
-            2 => "TAYGA / KAR",
-            3 => "COL / SAVAN",
-            _ => "YAGMUR ORMANI",
-        }
-    }
-
-    #[inline]
-    pub const fn mountain_label(self) -> &'static str {
-        match self.mountain_idx {
-            0 => "DUZ (0.55X)",
-            1 => "NORMAL (1.0X)",
-            _ => "DIK (1.45X)",
-        }
-    }
-}
-
-static ACTIVE_WORLD_GEN_CONFIG: AtomicU64 = AtomicU64::new(WorldGenConfig {
-    size_idx: 0,
-    sea_idx: 1,
-    biome_idx: 1,
-    mountain_idx: 1,
-}
-.pack());
+use crate::hash3_f32;
 
 #[inline]
-pub fn set_active_world_gen_config(cfg: WorldGenConfig) {
-    ACTIVE_WORLD_GEN_CONFIG.store(cfg.pack(), Ordering::Relaxed);
-}
-
-#[inline]
-pub fn active_world_gen_config() -> WorldGenConfig {
-    WorldGenConfig::unpack(ACTIVE_WORLD_GEN_CONFIG.load(Ordering::Relaxed))
-}
-use crate::{hash3_f32, material};
-
-#[inline]
-fn smooth2(t: f32) -> f32 {
+pub(super) fn smooth2(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
@@ -190,7 +43,7 @@ pub(crate) fn vnoise2(x: f32, z: f32, seed: u64) -> f32 {
     x0 + (x1 - x0) * fz
 }
 
-fn fbm2(mut x: f32, mut z: f32, seed: u64, octaves: usize) -> f32 {
+pub(super) fn fbm2(mut x: f32, mut z: f32, seed: u64, octaves: usize) -> f32 {
     let mut sum = 0.0f32;
     let mut amp = 0.5f32;
     let mut norm = 0.0f32;
@@ -280,24 +133,43 @@ pub fn seed_planet_offset(seed: u64) -> (f32, f32) {
     (u1 * 3_600_000.0, u2 * 3_600_000.0)
 }
 
-std::thread_local! {
-    static TL_PLANET_ATLAS: std::cell::RefCell<Option<std::sync::Arc<crate::planet_sim::PlanetAtlas>>> =
-        const { std::cell::RefCell::new(None) };
+#[derive(Clone, Copy)]
+struct MacroTerrainSample {
+    base_elev_m: f32,
+    mountain_uplift: f32,
+    rift_canyon: f32,
+    temp_base: f32,
+    moisture: f32,
+    river_flux: f32,
 }
 
 #[inline]
-fn sample_planet_atlas_fast(wx: f32, wz: f32, seed: u64) -> crate::planet_sim::PlanetSample {
-    TL_PLANET_ATLAS.with(|cell| {
-        let mut opt = cell.borrow_mut();
-        let needs_refresh = match opt.as_ref() {
-            Some(a) => a.seed != seed,
-            None => true,
-        };
-        if needs_refresh {
-            *opt = Some(crate::planet_sim::get_or_build_planet_atlas(seed));
-        }
-        opt.as_ref().unwrap().sample(wx, wz)
-    })
+fn sample_macro_terrain(wx: f32, wz: f32, seed: u64) -> MacroTerrainSample {
+    let cfg = active_world_gen_config();
+    let (ox, oz) = seed_planet_offset(seed);
+    let px = wx + ox;
+    let pz = wz + oz;
+    let cont = shared_fbm2(px * 0.00018 + 2.1, pz * 0.00018 - 3.7, 3);
+    let base_elev_m = LANDSCAPE_WATER_Y_M - 34.0 + cont * 76.0 + cfg.terrain_sea_offset_m();
+    let ridge = shared_soft_ridged2(px * 0.00034 - 5.1, pz * 0.00034 + 1.9, 2);
+    let mountain_uplift = ((ridge - 0.38) / 0.50).clamp(0.0, 1.0) * cfg.mountain_scale();
+    let rift_n = shared_fbm2(px * 0.00014 + 8.3, pz * 0.00014 - 4.4, 2);
+    let rift_canyon = ((0.18 - (rift_n - 0.5).abs()) / 0.18).clamp(0.0, 1.0) * 0.65;
+    let eq_z = cfg.planet_equator_z_m();
+    let lat = ((eq_z - wz) / cfg.planet_radius_m()).sin().abs().clamp(0.0, 1.0);
+    let temp_var = (shared_fbm2(px * 0.00022 - 1.4, pz * 0.00022 + 6.2, 2) - 0.5) * 0.22;
+    let temp_base = (1.0 - lat * 0.88 + temp_var).clamp(0.0, 1.0);
+    let moisture = shared_fbm2(px * 0.00028 + 4.9, pz * 0.00028 - 2.3, 3).clamp(0.05, 0.98);
+    let flux_n = shared_fbm2(px * 0.00007 - 3.1, pz * 0.00007 + 7.4, 2);
+    let river_flux = (((flux_n - 0.56) * 2.2).clamp(0.0, 1.0) * moisture).clamp(0.0, 1.0);
+    MacroTerrainSample {
+        base_elev_m,
+        mountain_uplift,
+        rift_canyon,
+        temp_base,
+        moisture,
+        river_flux,
+    }
 }
 
 /// 4 Aşamalı 3B Küre `PlanetAtlas` tabanlı Dünya iklim modeli (Kuzey/Güney kutbu + rüzgar yağmur gölgesi + irtifa soğuması).
@@ -360,7 +232,7 @@ pub fn sample_planet_climate(wx: f32, wz: f32, h_m: f32, seed: u64) -> (f32, f32
         let moisture = (0.46 + m_var * 0.20).clamp(0.42, 0.68);
         return (0.34, 0.56, moisture, 0.34);
     }
-    let s = sample_planet_atlas_fast(wx, wz, seed);
+    let s = sample_macro_terrain(wx, wz, seed);
     let planet_r = cfg.planet_radius_m();
     let eq_z = cfg.planet_equator_z_m();
     let raw_lat = ((eq_z - wz) / planet_r).sin();
@@ -372,7 +244,7 @@ pub fn sample_planet_climate(wx: f32, wz: f32, h_m: f32, seed: u64) -> (f32, f32
 }
 
 #[inline]
-fn smoothstep_f32(edge0: f32, edge1: f32, x: f32) -> f32 {
+pub(super) fn smoothstep_f32(edge0: f32, edge1: f32, x: f32) -> f32 {
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -413,8 +285,8 @@ fn sample_unmodified_terrain_m(
     wz: f32,
     seed: u64,
     with_micro: bool,
-) -> (f32, f32, crate::planet_sim::PlanetSample, f32, f32, f32) {
-    let s = sample_planet_atlas_fast(wx, wz, seed);
+) -> (f32, f32, MacroTerrainSample, f32, f32, f32) {
+    let s = sample_macro_terrain(wx, wz, seed);
     let (ox, oz) = seed_planet_offset(seed);
     let px = wx + ox;
     let pz = wz + oz;
@@ -619,7 +491,7 @@ fn sample_mountain_lake_at(wx: f32, wz: f32, seed: u64) -> Option<(f32, f32, f32
             let cz =
                 (gz as f32 + 0.28 + hash2_seed(gx, gz, seed ^ 0x4C41_0002) * 0.44) * LAKE_CELL_M;
             let radius = 32.0 + hash2_seed(gx, gz, seed ^ 0x4C41_0003) * 44.0;
-            let s_c = sample_planet_atlas_fast(cx, cz, seed);
+            let s_c = sample_macro_terrain(cx, cz, seed);
             if s_c.moisture <= 0.22 {
                 return None;
             }
@@ -706,388 +578,7 @@ fn sample_mountain_lake_at(wx: f32, wz: f32, seed: u64) -> Option<(f32, f32, f32
 /// Düz Perlin konisi yerine üst üste binmiş, girintili çıkıntılı, kümeli taşlık dağ kütleleri üretir.
 #[allow(dead_code)]
 #[inline]
-fn worley_crag_2d(wx: f32, wz: f32, cell_m: f32, seed: u64) -> (f32, f32, f32) {
-    let px = wx / cell_m;
-    let pz = wz / cell_m;
-    let cx = px.floor() as i32;
-    let cz = pz.floor() as i32;
-    let mut f1 = 1e9f32;
-    let mut f2 = 1e9f32;
-    let mut best_rnd = 0.5f32;
-    for dz in -1..=1 {
-        for dx in -1..=1 {
-            let nx = cx + dx;
-            let nz = cz + dz;
-            let jx = 0.16 + 0.68 * hash2_seed(nx, nz, seed ^ 0xC4A9_0001);
-            let jz = 0.16 + 0.68 * hash2_seed(nx, nz, seed ^ 0xC4A9_0002);
-            let rx = (nx as f32 + jx) - px;
-            let rz = (nz as f32 + jz) - pz;
-            let d = (rx * rx + rz * rz).sqrt();
-            if d < f1 {
-                f2 = f1;
-                f1 = d;
-                best_rnd = hash2_seed(nx, nz, seed ^ 0xC4A9_0003);
-            } else if d < f2 {
-                f2 = d;
-            }
-        }
-    }
-    (f1, (f2 - f1).max(0.0), best_rnd)
-}
 
-/// Tam 1 km çapında (`R = 500 m`) denizle çevrili tek biyomlu ada üreteci:
-/// Her seed için benzersiz 1 km ada yerleşim planı (yarımadalar, koylar, dağ zirveleri, iç göl, adacıklar).
-#[derive(Clone, Copy, Debug)]
-pub struct IslandBlueprint {
-    pub cos_a: f32,
-    pub sin_a: f32,
-    pub core_sx: f32,
-    pub core_sz: f32,
-    pub pen1: (f32, f32, f32), // (lx, lz, radius)
-    pub pen2: (f32, f32, f32),
-    pub bay1: (f32, f32, f32, f32), // (lx, lz, radius, depth)
-    pub bay2: (f32, f32, f32, f32),
-    pub islet1: (f32, f32, f32),
-    pub islet2: (f32, f32, f32),
-    pub mtn_main: (f32, f32, f32, f32), // (lx, lz, radius, height_mult)
-    pub mtn_sub1: (f32, f32, f32, f32),
-    pub mtn_sub2: (f32, f32, f32, f32),
-    pub lake: (f32, f32, f32), // (lx, lz, radius)
-    pub stream_phase: f32,
-    pub stream_amp: f32,
-}
-
-impl IslandBlueprint {
-    #[inline]
-    pub fn from_seed(seed: u64) -> Self {
-        let mut s = seed ^ 0x9E37_79B9_7F4A_7C15;
-        let mut next = || -> f32 {
-            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            (((s >> 40) & 0xFFFFFF) as f32) / 16_777_216.0
-        };
-        let range = |u: f32, lo: f32, hi: f32| lo + u * (hi - lo);
-
-        let angle = next() * std::f32::consts::TAU;
-        let core_sx = range(next(), 0.84, 1.12);
-        let core_sz = range(next(), 0.86, 1.14);
-
-        let pen1 = (
-            range(next(), 310.0, 530.0),
-            range(next(), -140.0, 290.0),
-            range(next(), 390.0, 530.0),
-        );
-        let pen2 = (
-            -range(next(), 300.0, 520.0),
-            range(next(), -250.0, 230.0),
-            range(next(), 370.0, 510.0),
-        );
-
-        let bay1 = (
-            range(next(), -230.0, 190.0),
-            range(next(), 590.0, 730.0),
-            range(next(), 310.0, 440.0),
-            range(next(), 0.34, 0.50),
-        );
-        let bay2_side = if next() > 0.5 { 1.0 } else { -1.0 };
-        let bay2 = (
-            bay2_side * range(next(), 550.0, 710.0),
-            range(next(), -390.0, 90.0),
-            range(next(), 220.0, 330.0),
-            range(next(), 0.22, 0.36),
-        );
-
-        let i1_ang = range(next(), -0.9, 0.8);
-        let i1_r = range(next(), 750.0, 870.0);
-        let islet1 = (i1_ang.cos() * i1_r, i1_ang.sin() * i1_r, range(next(), 96.0, 144.0));
-        let i2_ang = i1_ang + range(next(), 2.2, 4.1);
-        let i2_r = range(next(), 740.0, 860.0);
-        let islet2 = (i2_ang.cos() * i2_r, i2_ang.sin() * i2_r, range(next(), 84.0, 128.0));
-
-        let mtn_main = (
-            range(next(), -190.0, 210.0),
-            -range(next(), 230.0, 390.0),
-            range(next(), 430.0, 550.0),
-            range(next(), 0.88, 1.18),
-        );
-        let mtn_sub1 = (
-            mtn_main.0 - range(next(), 210.0, 370.0),
-            mtn_main.1 + range(next(), -70.0, 170.0),
-            range(next(), 270.0, 370.0),
-            range(next(), 0.62, 0.86),
-        );
-        let mtn_sub2 = (
-            mtn_main.0 + range(next(), 200.0, 360.0),
-            mtn_main.1 + range(next(), -50.0, 190.0),
-            range(next(), 250.0, 350.0),
-            range(next(), 0.52, 0.78),
-        );
-
-        let lake = (
-            range(next(), -190.0, 170.0),
-            range(next(), 90.0, 230.0),
-            range(next(), 105.0, 165.0),
-        );
-        let stream_phase = next() * std::f32::consts::TAU;
-        let stream_amp = range(next(), 64.0, 130.0);
-
-        Self {
-            cos_a: angle.cos(),
-            sin_a: angle.sin(),
-            core_sx,
-            core_sz,
-            pen1,
-            pen2,
-            bay1,
-            bay2,
-            islet1,
-            islet2,
-            mtn_main,
-            mtn_sub1,
-            mtn_sub2,
-            lake,
-            stream_phase,
-            stream_amp,
-        }
-    }
-
-    #[inline]
-    pub fn to_world(&self, lx: f32, lz: f32) -> (f32, f32) {
-        (lx * self.cos_a + lz * self.sin_a, -lx * self.sin_a + lz * self.cos_a)
-    }
-
-    #[inline]
-    pub fn to_local(&self, wx: f32, wz: f32) -> (f32, f32) {
-        (wx * self.cos_a - wz * self.sin_a, wx * self.sin_a + wz * self.cos_a)
-    }
-}
-
-/// Seed'e göre 1 km ada yerel koordinat dönüşümü (her seed'de farklı pusula yönü ve koy/dağ yerleşimi).
-#[inline]
-pub fn island_seed_basis(seed: u64) -> (f32, f32) {
-    let bp = IslandBlueprint::from_seed(seed);
-    (bp.cos_a, bp.sin_a)
-}
-
-/// Yumuşak kenarlı jeolojik teras fonksiyonu (keskin yapay merdiven yerine doğal kaya katmanı).
-#[inline]
-fn smooth_terrace(val: f32, steps: f32, sharpness: f32) -> f32 {
-    let s = val * steps;
-    let fl = s.floor();
-    let fr = s - fl;
-    let smooth_fr = smoothstep_f32(0.5 - sharpness, 0.5 + sharpness, fr);
-    (fl + smooth_fr) / steps
-}
-
-/// Ridged multifractal 2B gürültü (`0.0..1.0`) — keskin dağ sırtları ve erozyon vadileri.
-#[inline]
-fn ridged_fbm2(x: f32, z: f32, seed: u64, octaves: u32) -> f32 {
-    let mut sum = 0.0f32;
-    let mut amp = 0.54f32;
-    let mut freq = 1.0f32;
-    let mut norm = 0.0f32;
-    let mut weight = 1.0f32;
-    for o in 0..octaves {
-        let n = vnoise2(x * freq, z * freq, seed.wrapping_add(o as u64 * 173));
-        let mut ridge = 1.0 - (n * 2.0 - 1.0).abs();
-        ridge = ridge * ridge * weight;
-        weight = (ridge * 1.85).clamp(0.15, 1.0);
-        sum += ridge * amp;
-        norm += amp;
-        freq *= 2.05;
-        amp *= 0.48;
-    }
-    if norm > 0.0 {
-        (sum / norm).clamp(0.0, 1.0)
-    } else {
-        0.0
-    }
-}
-
-/// 2 km Çapında (`R ≈ 1000 m`) Prosedürel Ada v2 (Lay of the Land standardı):
-/// - Her seed için `IslandBlueprint` ile farklı yarımada, 2 koy, 2 adacık, dağ yerleşimi ve iç göl
-/// - Sığ koylarda doğal kum bankaları (sandbar) ve su altı kayalık resif kümeleri
-/// - Ridged erozyonlu + Worley kayalık çıkıntılı + yumuşak teraslı taşlık dağ ve plato sırtı (`y = 155..235 m`)
-#[inline]
-fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
-    let cfg = active_world_gen_config();
-    let r = (wx * wx + wz * wz).sqrt();
-
-    // Hızlı çıkış: adanın dışındaki açık okyanus (tamamen düz 36 m derin taban -> Greedy Mesher chunk başına 2 üçgen!)
-    if r > 1220.0 {
-        return (28.0, 0.0, LANDSCAPE_WATER_Y_M);
-    }
-
-    let bp = IslandBlueprint::from_seed(seed);
-    let (lx, lz) = bp.to_local(wx, wz);
-
-    // 1. Seed'e özel organik çok-loblu ada silüeti + 2 koy + 2 kıyı adacığı (2 km çap)
-    let warp_x = (fbm2(wx * 0.0019 + 3.1, wz * 0.0019 - 5.2, seed ^ 0xA1D1, 3) - 0.5) * 230.0;
-    let warp_z = (fbm2(wx * 0.0019 - 7.4, wz * 0.0019 + 4.8, seed ^ 0xA1D2, 3) - 0.5) * 230.0;
-    let bx = lx + warp_x;
-    let bz = lz + warp_z;
-
-    let d_core = ((bx * bp.core_sx).powi(2) + (bz * bp.core_sz).powi(2)).sqrt() / 870.0;
-    let d_pen1 = (((bx - bp.pen1.0) * 1.06).powi(2) + ((bz - bp.pen1.1) * 1.24).powi(2)).sqrt()
-        / bp.pen1.2;
-    let d_pen2 = (((bx - bp.pen2.0) * 1.10).powi(2) + ((bz - bp.pen2.1) * 1.20).powi(2)).sqrt()
-        / bp.pen2.2;
-    let lobe_d = d_core.min(d_pen1).min(d_pen2);
-
-    let d_bay1 = (((bx - bp.bay1.0) * 1.12).powi(2) + ((bz - bp.bay1.1) * 0.95).powi(2)).sqrt();
-    let d_bay2 = (((bx - bp.bay2.0) * 1.05).powi(2) + ((bz - bp.bay2.1) * 1.05).powi(2)).sqrt();
-    let bay_cut = smoothstep_f32(bp.bay1.2, 84.0, d_bay1) * bp.bay1.3
-        + smoothstep_f32(bp.bay2.2, 68.0, d_bay2) * bp.bay2.3;
-
-    let cliff_n = fbm2(wx * 0.0032 + 11.2, wz * 0.0032 - 8.7, seed ^ 0xC11F, 2);
-    let bay_soft = smoothstep_f32(bp.bay1.2 + 110.0, 190.0, d_bay1)
-        .max(smoothstep_f32(bp.bay2.2 + 90.0, 160.0, d_bay2) * 0.85);
-    let cliff_strength =
-        (smoothstep_f32(0.46, 0.72, cliff_n) * (1.0 - bay_soft * 0.92)).clamp(0.0, 1.0);
-
-    // Dış sınır yumuşak çöküşü: çarpma değil çıkarma (negatif denizi 0'a çekip 1.1 km'de halka ada yapmaz!)
-    let outer_falloff = smoothstep_f32(860.0, 1120.0, r) * 1.25;
-    let signed_land = (1.0 - lobe_d - bay_cut - outer_falloff).clamp(-0.6, 1.0);
-    let edge_lo = -0.06 - (1.0 - cliff_strength) * 0.11;
-    let edge_hi = 0.09 + (1.0 - cliff_strength) * 0.14;
-    let island_mask = smoothstep_f32(edge_lo, edge_hi, signed_land);
-    let inner_mask = smoothstep_f32(0.08, 0.42, signed_land);
-
-    // 2. Zengin deniz tabanı (sığ kum bankaları + resif kayalıkları) + dalgalı çayır platosu + falezler
-    let rolling = fbm2(wx * 0.0048 + 1.7, wz * 0.0048 - 3.3, seed ^ 0x1510, 3);
-    let detail = fbm2(wx * 0.0155 - 5.4, wz * 0.0155 + 2.8, seed ^ 0x1511, 2);
-    let micro = vnoise2(wx * 0.042, wz * 0.042, seed ^ 0x1512);
-
-    // Temiz, pürüzsüz, derinleşen deniz tabanı (gereksiz kabartma yok; Greedy Mesher büyük quad'a sıkıştırır)
-    let shoal_ring = smoothstep_f32(-0.26, 0.0, signed_land);
-    let sea_floor = 18.0 + shoal_ring * (34.0 + rolling * 3.0);
-
-    let raw_meadow = rolling * 0.75 + detail * 0.25;
-    let meadow_terraced = raw_meadow * 0.68 + smooth_terrace(raw_meadow, 4.0, 0.24) * 0.32;
-    let mut land_h = 65.4 + meadow_terraced * 21.0 + micro * 1.8 + inner_mask * 7.5;
-
-    let coast_rim = smoothstep_f32(0.02, 0.14, signed_land) * smoothstep_f32(0.45, 0.12, signed_land);
-    if cliff_strength > 0.05 && coast_rim > 0.02 {
-        // Yapay yuvarlak Worley tepecikleri yerine yumuşak organik kıyı kayalığı
-        let crag_cl = fbm2(wx * 0.014, wz * 0.014, seed ^ 0xC0A5, 3);
-        land_h += cliff_strength * coast_rim * (7.5 + crag_cl * 9.0);
-    }
-
-    // 3. Keskin, kayalık ve erozyonlu Alp zirve sırtları (çok ölçekli alan-bükümlü Ridged Multifractal + buzul olukları + kaya basamakları)
-    let m_warp_x = (fbm2(wx * 0.0024, wz * 0.0024, seed ^ 0xD461, 2) - 0.5) * 145.0;
-    let m_warp_z = (fbm2(wx * 0.0024 + 9.3, wz * 0.0024 - 4.7, seed ^ 0xD462, 2) - 0.5) * 145.0;
-    let mx = lx + m_warp_x;
-    let mz = lz + m_warp_z;
-
-    let d_main = (((mx - bp.mtn_main.0) * 0.80).powi(2) + ((mz - bp.mtn_main.1) * 1.12).powi(2)).sqrt();
-    let d_sub1 = (((mx - bp.mtn_sub1.0) * 0.92).powi(2) + ((mz - bp.mtn_sub1.1) * 1.15).powi(2)).sqrt();
-    let d_sub2 = (((mx - bp.mtn_sub2.0) * 1.04).powi(2) + ((mz - bp.mtn_sub2.1) * 0.94).powi(2)).sqrt();
-    let mtn_env = (smoothstep_f32(bp.mtn_main.2, 28.0, d_main) * bp.mtn_main.3)
-        .max(smoothstep_f32(bp.mtn_sub1.2, 24.0, d_sub1) * bp.mtn_sub1.3)
-        .max(smoothstep_f32(bp.mtn_sub2.2, 26.0, d_sub2) * bp.mtn_sub2.3)
-        .min(1.20)
-        * smoothstep_f32(0.06, 0.36, signed_land);
-
-    if mtn_env > 0.002 {
-        // İkinci aşama yüksek frekanslı alan bükümü: sırtların ızgara hizalı değil organik kırık hatlar çizmesini sağlar
-        let crag_wx = (fbm2(wx * 0.0095 + 4.3, wz * 0.0095 - 7.1, seed ^ 0xA1DC, 2) - 0.5) * 44.0;
-        let crag_wz = (fbm2(wx * 0.0095 - 8.2, wz * 0.0095 + 3.6, seed ^ 0xA1DD, 2) - 0.5) * 44.0;
-        let rw_x = wx + m_warp_x * 0.55 + crag_wx;
-        let rw_z = wz + m_warp_z * 0.55 + crag_wz;
-        // Yan payandalar ve buzul olukları için döndürülmüş koordinat ekseni (doğal çapraz dallanma)
-        let rot_x = rw_x * 0.80 - rw_z * 0.60;
-        let rot_z = rw_x * 0.60 + rw_z * 0.80;
-
-        // 1) Ana bıçak sırtı Alp arête hatları (5 oktav keskin sırt)
-        let ridge_macro = ridged_fbm2(rw_x * 0.0030 + 2.3, rw_z * 0.0030 - 4.1, seed ^ 0xA1D9, 5);
-        let spine_sharp = ridge_macro.powf(1.45);
-        // 2) Çapraz kaya payandaları / çıkıntılı yan sırtlar (buttresses)
-        let ridge_spur = ridged_fbm2(rot_x * 0.0068 - 6.1, rot_z * 0.0068 + 1.9, seed ^ 0xA1DA, 4);
-        let buttress = ridge_spur.powf(1.55);
-        // 3) Üst zirve dişleri ve sarp kaya kuleleri (spires & crags)
-        let ridge_crag = ridged_fbm2(
-            (wx + crag_wx * 0.5) * 0.0155 + 3.7,
-            (wz + crag_wz * 0.5) * 0.0155 - 5.2,
-            seed ^ 0xA1DE,
-            3,
-        );
-        // 4) Aşınmış yamaç olukları / çığ kulvarları (couloirs & gullies)
-        let gully_n = ridged_fbm2(rot_x * 0.0115 + 11.2, rot_z * 0.0115 - 8.4, seed ^ 0xA1DF, 3);
-        let gully_cut = smoothstep_f32(0.46, 0.08, gully_n).powf(1.5);
-        let rock_chisel = (fbm2(wx * 0.028 + 1.7, wz * 0.028 - 3.3, seed ^ 0xA1DB, 2) - 0.5) * 7.5;
-
-        // Zarf profili: eteklerde çayırdan yumuşak yükselir, yukarıda keskin sırtlara ve sarp sivri zirvelere dönüşür
-        let peak_curve = mtn_env.powf(1.28);
-        let high_env = smoothstep_f32(0.20, 0.92, mtn_env);
-        let spire_env = smoothstep_f32(0.48, 1.12, mtn_env);
-        let flank_mask =
-            smoothstep_f32(0.14, 0.45, mtn_env) * (1.0 - smoothstep_f32(0.85, 1.18, mtn_env) * 0.55);
-
-        let spine = 0.24 + 0.76 * spine_sharp;
-        let main_mass = peak_curve * spine * 148.0;
-        let spurs = buttress * 36.0 * mtn_env.powf(0.95);
-        let crag_spires = ridge_crag.powf(1.6) * (16.0 * high_env + 24.0 * spire_env);
-        let gully_carve = gully_cut * 22.0 * flank_mask;
-        let raw_lift = (main_mass + spurs + crag_spires - gully_carve).max(0.0);
-
-        // Eğimli, kırık jeolojik kaya rafları (karın tutunabileceği doğal Alp çıkıntıları, yatay halka yok)
-        let ledge_warp = (fbm2(wx * 0.014 - 2.1, wz * 0.014 + 6.4, seed ^ 0xA1E0, 2) - 0.5) * 9.0;
-        let ledge_base = (raw_lift + ledge_warp).max(0.0);
-        let terraced_lift = smooth_terrace(ledge_base / 180.0, 11.0, 0.22) * 180.0;
-        let ledge_mask = smoothstep_f32(0.24, 0.72, mtn_env) * (0.28 + 0.34 * ridge_crag);
-        let sculpted_lift = raw_lift + (terraced_lift - ledge_base) * ledge_mask * 0.38;
-
-        let chisel_mask = smoothstep_f32(0.18, 0.75, mtn_env);
-        let mtn_lift = (sculpted_lift + rock_chisel * chisel_mask).max(0.0) * cfg.mountain_scale();
-        land_h += mtn_lift;
-    }
-
-    let mut h = sea_floor * (1.0 - island_mask) + land_h * island_mask;
-
-    // 4. Doğal arazi çöküntüleri ve kıvrımlı vadi/dere ağı (sabit zorunlu göl yok!):
-    // Seed'e göre 0, 1 veya daha fazla organik gölet/lagün ve doğal vadi deresi kendiliğinden oluşur.
-    let mut river_factor = 0.0f32;
-    if island_mask > 0.08 && mtn_env < 0.34 {
-        let lowland = smoothstep_f32(0.34, 0.06, mtn_env) * smoothstep_f32(0.08, 0.30, island_mask);
-
-        // A) Doğal çöküntü göletleri / iç lagünler (organik alan-bükümlü havza gürültüsü)
-        let bx_w = wx + (fbm2(wx * 0.0045 + 2.1, wz * 0.0045 - 6.3, seed ^ 0xB451, 2) - 0.5) * 75.0;
-        let bz_w = wz + (fbm2(wx * 0.0045 - 5.9, wz * 0.0045 + 3.7, seed ^ 0xB452, 2) - 0.5) * 75.0;
-        let basin_n = fbm2(bx_w * 0.0023 + 11.4, bz_w * 0.0023 - 8.2, seed ^ 0xB453, 3);
-        if basin_n < 0.36 && inner_mask > 0.14 {
-            let basin_t = smoothstep_f32(0.36, 0.19, basin_n) * lowland * smoothstep_f32(0.14, 0.38, inner_mask);
-            let pond_bed = 42.0 + smoothstep_f32(0.19, 0.36, basin_n) * 14.0 + detail * 2.0;
-            h = h * (1.0 - basin_t) + pond_bed * basin_t;
-            river_factor = river_factor.max(basin_t * 0.85);
-        }
-
-        // B) Doğal sıfır-geçişli (zero-crossing) kıvrımlı vadi & dere ağı
-        let rx_w = wx + (fbm2(wx * 0.0030 - 3.3, wz * 0.0030 + 7.1, seed ^ 0x57A1, 2) - 0.5) * 140.0;
-        let rz_w = wz + (fbm2(wx * 0.0030 + 8.4, wz * 0.0030 - 2.9, seed ^ 0x57A2, 2) - 0.5) * 140.0;
-        let river_field = (fbm2(rx_w * 0.00145, rz_w * 0.00145, seed ^ 0x57A3, 3) - 0.5).abs();
-        // Geniş yumuşak vadi eğimi (kıyı şevleri dik kesilmez)
-        if river_field < 0.095 {
-            let valley_t = smoothstep_f32(0.095, 0.022, river_field) * lowland;
-            let bank_target = LANDSCAPE_WATER_Y_M + 1.6 + smoothstep_f32(0.022, 0.095, river_field) * 6.5 + detail * 1.2;
-            if h > bank_target {
-                h = h * (1.0 - valley_t * 0.82) + bank_target * (valley_t * 0.82);
-            }
-        }
-        // Derin ve doğal tabanlı nehir/dere yatağı (~8-10 m derinlik)
-        if river_field < 0.032 {
-            let carve = smoothstep_f32(0.032, 0.005, river_field) * lowland;
-            let bed = 53.5 + detail * 1.6;
-            h = h * (1.0 - carve) + bed * carve;
-            river_factor = river_factor.max(carve);
-        }
-    }
-
-    let sea_off = cfg.terrain_sea_offset_m();
-    h += sea_off;
-
-    (h.clamp(4.0, LANDSCAPE_WATER_Y_M + 220.0), river_factor, LANDSCAPE_WATER_Y_M)
-}
-
-/// Arazi yüksekliği (m), nehir kanalı faktörü (`0.0..1.0`) ve yerel su seviyesi (`64..240 m`) döndürür.
 pub(crate) fn sample_landscape_full_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
     if is_water_test_scene(seed) {
         return sample_water_test_scene_m(wx, wz);
@@ -1261,288 +752,3 @@ pub(crate) fn sample_landscape_full_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
 
     (h.clamp(4.0, LANDSCAPE_WATER_Y_M + 360.0), river_factor, local_water_y)
 }
-
-#[inline]
-fn hash3_seed(ix: i32, iy: i32, iz: i32, seed: u64) -> f32 {
-    let mut h = (ix as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
-        ^ (iy as i64 as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9)
-        ^ (iz as i64 as u64).wrapping_mul(0x94D0_49BB_1331_11EB)
-        ^ seed;
-    h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    (((h ^ (h >> 31)) >> 40) as f32) / ((1u32 << 24) as f32)
-}
-
-#[inline]
-fn vnoise3(x: f32, y: f32, z: f32, seed: u64) -> f32 {
-    let fx = x.floor();
-    let fy = y.floor();
-    let fz = z.floor();
-    let ix = fx as i32;
-    let iy = fy as i32;
-    let iz = fz as i32;
-    let ux = smooth2(x - fx);
-    let uy = smooth2(y - fy);
-    let uz = smooth2(z - fz);
-
-    let c000 = hash3_seed(ix, iy, iz, seed);
-    let c100 = hash3_seed(ix + 1, iy, iz, seed);
-    let c010 = hash3_seed(ix, iy + 1, iz, seed);
-    let c110 = hash3_seed(ix + 1, iy + 1, iz, seed);
-    let c001 = hash3_seed(ix, iy, iz + 1, seed);
-    let c101 = hash3_seed(ix + 1, iy, iz + 1, seed);
-    let c011 = hash3_seed(ix, iy + 1, iz + 1, seed);
-    let c111 = hash3_seed(ix + 1, iy + 1, iz + 1, seed);
-
-    let x00 = c000 + (c100 - c000) * ux;
-    let x10 = c010 + (c110 - c010) * ux;
-    let x01 = c001 + (c101 - c001) * ux;
-    let x11 = c011 + (c111 - c011) * ux;
-
-    let y0 = x00 + (x10 - x00) * uy;
-    let y1 = x01 + (x11 - x01) * uy;
-    y0 + (y1 - y0) * uz
-}
-
-/// Ham 3B mağara boşluk skoru (> 0.0 ise mağara boşluğu).
-#[inline]
-fn raw_cave_field(wx: f32, wy: f32, wz: f32, seed: u64) -> f32 {
-    let chamber = vnoise3(wx * 0.022, wy * 0.036, wz * 0.022, seed ^ 0xCA02);
-    let t1 = (vnoise3(wx * 0.034, wy * 0.048, wz * 0.034, seed ^ 0xCA03) - 0.5).abs();
-    let t2 = (vnoise3(
-        wx * 0.034 + 19.3,
-        wy * 0.048 - 7.1,
-        wz * 0.034 + 11.7,
-        seed ^ 0xCA04,
-    ) - 0.5)
-        .abs();
-    let tunnel_score = 0.28 - (t1 + t2);
-    (chamber - 0.72).max(tunnel_score * 1.15)
-}
-
-/// `floor_fade * depth_fade` ile ağırlıklandırılmış mağara boşluk skoru (tavan/taban sarkıt tutarlılığı için).
-#[inline]
-fn faded_cave_field(
-    wx: f32,
-    wy: f32,
-    wz: f32,
-    surf_h: f32,
-    slope: f32,
-    seed: u64,
-    allow_sealed: bool,
-) -> f32 {
-    if wy < 10.0 || wy >= surf_h {
-        return -1.0;
-    }
-    let depth = surf_h - wy;
-    let floor_fade = ((wy - 10.0) / 5.0).clamp(0.0, 1.0);
-    let deep_fade = if allow_sealed {
-        ((depth - 3.8) / 4.2).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let entrance_depth_fade = if allow_sealed {
-        1.0
-    } else {
-        ((14.0 - depth) / 4.0).clamp(0.0, 1.0)
-    };
-    let slope_entrance = ((slope - 0.35) / 0.45).clamp(0.0, 1.0)
-        * ((depth - 0.5) / 2.2).clamp(0.0, 1.0)
-        * entrance_depth_fade
-        * if surf_h > LANDSCAPE_WATER_Y_M + 8.0 {
-            1.0
-        } else {
-            0.0
-        };
-    let depth_fade = deep_fade.max(slope_entrance);
-    if floor_fade <= 0.001 || depth_fade <= 0.001 {
-        return -1.0;
-    }
-    raw_cave_field(wx, wy, wz, seed) * floor_fade * depth_fade
-}
-
-/// Verilen dünya koordinatında mağara, çıkıntı (overhang) veya kristal mağarası (grotto)
-/// malzemesini döndürür; `None` ise normal arazi katmanı korunur.
-#[cfg(test)]
-#[inline]
-pub(crate) fn sample_cave_override(
-    wx: f32,
-    wy: f32,
-    wz: f32,
-    surf_h: f32,
-    slope: f32,
-    seed: u64,
-) -> Option<u8> {
-    sample_cave_override_with_water(wx, wy, wz, surf_h, LANDSCAPE_WATER_Y_M, slope, seed, true)
-}
-
-#[inline]
-pub(crate) fn sample_cave_override_with_water(
-    wx: f32,
-    wy: f32,
-    wz: f32,
-    surf_h: f32,
-    local_water_y: f32,
-    slope: f32,
-    seed: u64,
-    allow_sealed_caves: bool,
-) -> Option<u8> {
-    if wy < 10.0 || surf_h <= local_water_y + 5.0 {
-        return None;
-    }
-    // Su seviyesinin altında yalnızca kalın kaya tavanı varsa oy (kıyı/göl tabanından su sızmasını önle)
-    if wy < local_water_y + 3.0 && surf_h <= local_water_y + 10.0 + slope * 6.0 {
-        return None;
-    }
-    // Doğuş alanı (0, 0) çevresinde yüzeye yakın çöküntü açma
-    let r2 = wx * wx + wz * wz;
-    if r2 < 24.0 * 24.0 && wy > surf_h - 14.0 {
-        return None;
-    }
-
-    let depth = surf_h - wy;
-
-    // 1. Dik yamaçlarda ve sırtlarda kontrollü 3B uçurum çıkıntıları (kağıt inceliğinde delik açmadan!)
-    if slope > 0.68 && depth > 0.8 && depth < 8.0 && surf_h > LANDSCAPE_WATER_Y_M + 8.0 {
-        let ov = vnoise3(wx * 0.045, wy * 0.065, wz * 0.045, seed ^ 0xCA01);
-        let cliff_mask = ((slope - 0.68) / 0.55).clamp(0.0, 1.0);
-        if ov * cliff_mask > 0.64 {
-            return Some(material::AIR);
-        }
-    }
-
-    let field = faded_cave_field(wx, wy, wz, surf_h, slope, seed, allow_sealed_caves);
-    if field <= -0.09 || (!allow_sealed_caves && field <= 0.0) {
-        return None;
-    }
-
-    if field > 0.0 {
-        // Mağara içi: sarkıtlar, dikitler ve ince kristal uçları
-        if field < 0.12 && depth > 3.2 {
-            let col = vnoise2(wx * 0.42, wz * 0.42, seed ^ 0x57A1);
-            if col > 0.74 {
-                let near_ceil =
-                    faded_cave_field(wx, wy + 1.8, wz, surf_h, slope, seed, allow_sealed_caves)
-                        <= 0.0;
-                let near_floor =
-                    faded_cave_field(wx, wy - 1.8, wz, surf_h, slope, seed, allow_sealed_caves)
-                        <= 0.0;
-                if near_ceil || near_floor {
-                    let is_grotto =
-                        vnoise3(wx * 0.014, wy * 0.020, wz * 0.014, seed ^ 0xC715) > 0.61;
-                    let tip_crystal = is_grotto && col > 0.83;
-                    return Some(if tip_crystal {
-                        material::CRYSTAL
-                    } else {
-                        material::STONE
-                    });
-                }
-            }
-        }
-
-        if field < 0.08 && depth > 6.0 {
-            let c_noise = vnoise3(wx * 0.72, wy * 0.72, wz * 0.72, seed ^ 0xE317);
-            if c_noise > 0.78 {
-                let is_grotto =
-                    vnoise3(wx * 0.014, wy * 0.020, wz * 0.014, seed ^ 0xC715) > 0.61;
-                if is_grotto {
-                    let near_wall = faded_cave_field(
-                        wx,
-                        wy - 1.0,
-                        wz,
-                        surf_h,
-                        slope,
-                        seed,
-                        allow_sealed_caves,
-                    ) <= 0.0
-                        || faded_cave_field(
-                            wx,
-                            wy + 1.0,
-                            wz,
-                            surf_h,
-                            slope,
-                            seed,
-                            allow_sealed_caves,
-                        ) <= 0.0;
-                    if near_wall {
-                        return Some(material::CRYSTAL);
-                    }
-                }
-            }
-        }
-
-        return Some(material::AIR);
-    }
-
-    let is_grotto = vnoise3(wx * 0.014, wy * 0.020, wz * 0.014, seed ^ 0xC715) > 0.61;
-    // Mağara kabuğu: kristal grottoların duvar/zeminlerinde bazalt & yosunlu taş dokusu
-    if is_grotto && field > -0.09 {
-        let wall_tex = vnoise3(wx * 0.16, wy * 0.16, wz * 0.16, seed ^ 0xBA5A);
-        if wall_tex > 0.64 {
-            return Some(material::MOSS_STONE);
-        } else if wall_tex < 0.38 {
-            return Some(material::BASALT);
-        }
-    }
-
-    None
-}
-
-/// Chunk tamamen yeraltında olsa bile içinde mağara/grotto bulunup bulunmadığını hızlıca kontrol eder.
-#[inline]
-pub(crate) fn chunk_has_potential_cave(
-    base_x: f32,
-    base_y: f32,
-    base_z: f32,
-    chunk_m: f32,
-    max_h: f32,
-    min_water_y: f32,
-    seed: u64,
-) -> bool {
-    if base_y + chunk_m < 10.0 || max_h <= min_water_y + 5.0 || base_y > max_h - 3.5 {
-        return false;
-    }
-    if base_y + chunk_m < min_water_y + 3.0 && max_h <= min_water_y + 10.0 {
-        return false;
-    }
-    let max_cx = base_x.abs().max((base_x + chunk_m).abs());
-    let max_cz = base_z.abs().max((base_z + chunk_m).abs());
-    if max_cx * max_cx + max_cz * max_cz < 24.0 * 24.0 && base_y > max_h - 14.0 {
-        return false;
-    }
-    let thresh = if chunk_m >= 16.0 { -0.26 } else { -0.18 };
-    let pad_m = (chunk_m * 0.08).clamp(0.5, 4.0);
-    for iz in 0..4 {
-        let fz = iz as f32 / 3.0;
-        let wz = (base_z - pad_m) + fz * (chunk_m + pad_m * 2.0);
-        for iy in 0..4 {
-            let fy = iy as f32 / 3.0;
-            let wy = (base_y - pad_m) + fy * (chunk_m + pad_m * 2.0);
-            let wy_hi = wy + chunk_m * 0.25;
-            if wy_hi < 10.0 || wy - chunk_m * 0.25 >= max_h {
-                continue;
-            }
-            let floor_fade = ((wy_hi - 10.0) / 5.0).clamp(0.0, 1.0);
-            let depth_hi = (max_h - (wy - chunk_m * 0.25)).max(0.0);
-            let deep_fade = ((depth_hi - 3.8) / 4.2).clamp(0.0, 1.0);
-            let slope_fade = if max_h > LANDSCAPE_WATER_Y_M + 8.0 {
-                ((depth_hi - 0.5) / 2.2).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let depth_fade = deep_fade.max(slope_fade);
-            if floor_fade <= 0.001 || depth_fade <= 0.001 {
-                continue;
-            }
-            for ix in 0..4 {
-                let fx = ix as f32 / 3.0;
-                let wx = (base_x - pad_m) + fx * (chunk_m + pad_m * 2.0);
-                if raw_cave_field(wx, wy, wz, seed) > thresh {
-                    return true;
-                }
-            }
-        }
-    }
-    false
-}
-

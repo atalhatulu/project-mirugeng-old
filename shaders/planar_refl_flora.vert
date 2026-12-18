@@ -20,6 +20,15 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 brush_sphere;
     vec4 weather_params;
     vec4 wind_params;
+    vec4 point_light_meta;
+    vec4 point_lights_pos_rad[32];
+    vec4 point_lights_col_int[32];
+    vec4 point_lights_occ_a[32];
+    vec4 point_lights_occ_b[32];
+    vec4 cloud_params;
+    vec4 gi_origin_cell;
+    vec4 mirror_plane;
+    vec4 rt_origin_cell;
 } scene;
 
 layout(push_constant) uniform FloraPush {
@@ -62,8 +71,16 @@ void main() {
     v_color = mix(in_color_tint.rgb, in_color_tint.rgb * inst_rot_color.yzw, in_color_tint.a);
     v_ao = in_norm_ao.w;
 
-    // Su yüzeyi (Y = 64.0 m) düzlemine göre RTE dikey ayna yansıması
-    float water_rel_y = 64.0 - scene.cam_pos_time.y;
-    vec3 mirrored_rel = vec3(rel_pos.x, 2.0 * water_rel_y - rel_pos.y, rel_pos.z);
+    // Genel 3B ayna düzlemi (mirror_plane.xyz != 0) veya varsayılan su yüzeyi (Y = 64.0 m)
+    vec3 mp_n = scene.mirror_plane.xyz;
+    float mp_d = scene.mirror_plane.w;
+    if (dot(mp_n, mp_n) < 0.25) {
+        mp_n = vec3(0.0, 1.0, 0.0);
+        mp_d = 64.0 - scene.cam_pos_time.y;
+    } else {
+        mp_n = normalize(mp_n);
+    }
+    float signed_d = dot(rel_pos, mp_n) - mp_d;
+    vec3 mirrored_rel = rel_pos - 2.0 * signed_d * mp_n;
     gl_Position = scene.view_proj * vec4(mirrored_rel, 1.0);
 }

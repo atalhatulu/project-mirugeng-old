@@ -26,6 +26,7 @@ impl VoxelMeshPipeline {
         ind_offsets: [u64; 5],
         cmd_stride: u64,
         solid_count: usize,
+        solid_nofade_count: usize,
         water_count: usize,
         flora_sp_ranges: &[(u32, u32); SPECIES_OBJ_BASE],
         ext: vk::Extent2D,
@@ -38,6 +39,7 @@ impl VoxelMeshPipeline {
         frustum_frozen: bool,
         stats: &mut MeshFrameStats,
     ) {
+        let scene_ext = self.color_target.extent;
         // 1. Color & Depth -> ATTACHMENT_OPTIMAL
         let init_barriers = [
             vk::ImageMemoryBarrier2::default()
@@ -96,7 +98,7 @@ impl VoxelMeshPipeline {
         let render_info = vk::RenderingInfo::default()
             .render_area(vk::Rect2D {
                 offset: vk::Offset2D { x: 0, y: 0 },
-                extent: ext,
+                extent: scene_ext,
             })
             .layer_count(1)
             .color_attachments(std::slice::from_ref(&color_att))
@@ -105,14 +107,14 @@ impl VoxelMeshPipeline {
         let viewport = vk::Viewport {
             x: 0.0,
             y: 0.0,
-            width: ext.width as f32,
-            height: ext.height as f32,
+            width: scene_ext.width as f32,
+            height: scene_ext.height as f32,
             min_depth: 0.0,
             max_depth: 1.0,
         };
         let scissor = vk::Rect2D {
             offset: vk::Offset2D { x: 0, y: 0 },
-            extent: ext,
+            extent: scene_ext,
         };
 
         unsafe {
@@ -168,18 +170,36 @@ impl VoxelMeshPipeline {
                         cmd_stride as u32,
                     );
                 } else {
-                    ctx.device.cmd_bind_pipeline(
-                        cmd,
-                        vk::PipelineBindPoint::GRAPHICS,
-                        self.solid_pipeline,
-                    );
-                    ctx.device.cmd_draw_indexed_indirect(
-                        cmd,
-                        indirect_buf,
-                        ind_offsets[2],
-                        solid_count as u32,
-                        cmd_stride as u32,
-                    );
+                    let fading_count = solid_count - solid_nofade_count.min(solid_count);
+                    let nofade_count = solid_count - fading_count;
+                    if nofade_count > 0 {
+                        ctx.device.cmd_bind_pipeline(
+                            cmd,
+                            vk::PipelineBindPoint::GRAPHICS,
+                            self.solid_earlyz_pipeline,
+                        );
+                        ctx.device.cmd_draw_indexed_indirect(
+                            cmd,
+                            indirect_buf,
+                            ind_offsets[2],
+                            nofade_count as u32,
+                            cmd_stride as u32,
+                        );
+                    }
+                    if fading_count > 0 {
+                        ctx.device.cmd_bind_pipeline(
+                            cmd,
+                            vk::PipelineBindPoint::GRAPHICS,
+                            self.solid_pipeline,
+                        );
+                        ctx.device.cmd_draw_indexed_indirect(
+                            cmd,
+                            indirect_buf,
+                            ind_offsets[2] + nofade_count as u64 * cmd_stride,
+                            fading_count as u32,
+                            cmd_stride as u32,
+                        );
+                    }
                 }
             }
 
@@ -361,81 +381,10 @@ impl VoxelMeshPipeline {
                     .new_layout(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL)
                     .image(self.depth_target.image)
                     .subresource_range(depth_sub),
-                vk::ImageMemoryBarrier2::default()
-                    .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-                    .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
-                    .dst_stage_mask(vk::PipelineStageFlags2::TRANSFER)
-                    .dst_access_mask(vk::AccessFlags2::TRANSFER_READ)
-                    .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                    .new_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
-                    .image(self.color_target.image)
-                    .subresource_range(color_sub),
-                vk::ImageMemoryBarrier2::default()
-                    .src_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
-                    .src_access_mask(vk::AccessFlags2::empty())
-                    .dst_stage_mask(vk::PipelineStageFlags2::TRANSFER)
-                    .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
-                    .old_layout(vk::ImageLayout::UNDEFINED)
-                    .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
-                    .image(self.water_refract_target.image)
-                    .subresource_range(color_sub),
             ];
             ctx.device.cmd_pipeline_barrier2(
                 cmd,
                 &vk::DependencyInfo::default().image_memory_barriers(&pre_water_barriers),
-            );
-            let copy_region = vk::ImageCopy::default()
-                .src_subresource(vk::ImageSubresourceLayers {
-                    aspect_mask: vk::ImageAspectFlags::COLOR,
-                    mip_level: 0,
-                    base_array_layer: 0,
-                    layer_count: 1,
-                })
-                .dst_subresource(vk::ImageSubresourceLayers {
-                    aspect_mask: vk::ImageAspectFlags::COLOR,
-                    mip_level: 0,
-                    base_array_layer: 0,
-                    layer_count: 1,
-                })
-                .extent(vk::Extent3D {
-                    width: ext.width,
-                    height: ext.height,
-                    depth: 1,
-                });
-            ctx.device.cmd_copy_image(
-                cmd,
-                self.color_target.image,
-                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                self.water_refract_target.image,
-                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                std::slice::from_ref(&copy_region),
-            );
-            let post_copy_barriers = [
-                vk::ImageMemoryBarrier2::default()
-                    .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)
-                    .src_access_mask(vk::AccessFlags2::TRANSFER_READ)
-                    .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-                    .dst_access_mask(
-                        vk::AccessFlags2::COLOR_ATTACHMENT_READ
-                            | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
-                    )
-                    .old_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
-                    .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                    .image(self.color_target.image)
-                    .subresource_range(color_sub),
-                vk::ImageMemoryBarrier2::default()
-                    .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)
-                    .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
-                    .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
-                    .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
-                    .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
-                    .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-                    .image(self.water_refract_target.image)
-                    .subresource_range(color_sub),
-            ];
-            ctx.device.cmd_pipeline_barrier2(
-                cmd,
-                &vk::DependencyInfo::default().image_memory_barriers(&post_copy_barriers),
             );
 
             // Pass 1A.5: Yarım çözünürlüklü GTAO temas gölgeleri (opak arazi, ağaç dipleri ve kaya oyukları)
@@ -505,7 +454,7 @@ impl VoxelMeshPipeline {
                     ctx,
                     cmd,
                     self.color_target.view,
-                    ext,
+                    scene_ext,
                     color_sub,
                 );
 
@@ -528,7 +477,248 @@ impl VoxelMeshPipeline {
                 );
             }
 
-            // Su + hava parçacıkları geçişi (depth read-only: hem depth-test hem water shader derinlik okuması!)
+            // Pass 1B (Yarım çözünürlüklü bulutlar + güneş huzmeleri): su ve AYNA'dan ÖNCE çizilir ki
+            // bulutlar ve arkadaki ağaç siluetleri ayna yüzeyinin önüne asla binmesin!
+            if cloud_mode > 0 && !wireframe {
+                let c_ext = self.post_process.cloud_target.extent;
+                let cloud_init = vk::ImageMemoryBarrier2::default()
+                    .src_stage_mask(
+                        vk::PipelineStageFlags2::FRAGMENT_SHADER
+                            | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                    )
+                    .src_access_mask(vk::AccessFlags2::empty())
+                    .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                    .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                    .old_layout(vk::ImageLayout::UNDEFINED)
+                    .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .image(self.post_process.cloud_target.image)
+                    .subresource_range(color_sub);
+                ctx.device.cmd_pipeline_barrier2(
+                    cmd,
+                    &vk::DependencyInfo::default()
+                        .image_memory_barriers(std::slice::from_ref(&cloud_init)),
+                );
+                let color_att_cloud = vk::RenderingAttachmentInfo::default()
+                    .image_view(self.post_process.cloud_target.view)
+                    .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .load_op(vk::AttachmentLoadOp::CLEAR)
+                    .store_op(vk::AttachmentStoreOp::STORE)
+                    .clear_value(vk::ClearValue {
+                        color: vk::ClearColorValue {
+                            float32: [0.0, 0.0, 0.0, 0.0],
+                        },
+                    });
+                let cloud_ri = vk::RenderingInfo::default()
+                    .render_area(vk::Rect2D {
+                        offset: vk::Offset2D { x: 0, y: 0 },
+                        extent: c_ext,
+                    })
+                    .layer_count(1)
+                    .color_attachments(std::slice::from_ref(&color_att_cloud));
+                let cloud_vp = vk::Viewport {
+                    x: 0.0,
+                    y: 0.0,
+                    width: c_ext.width as f32,
+                    height: c_ext.height as f32,
+                    min_depth: 0.0,
+                    max_depth: 1.0,
+                };
+                let cloud_sc = vk::Rect2D {
+                    offset: vk::Offset2D { x: 0, y: 0 },
+                    extent: c_ext,
+                };
+                ctx.device.cmd_begin_rendering(cmd, &cloud_ri);
+                ctx.device.cmd_set_viewport(cmd, 0, &[cloud_vp]);
+                ctx.device.cmd_set_scissor(cmd, 0, &[cloud_sc]);
+                ctx.device.cmd_bind_descriptor_sets(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.pipeline_layout,
+                    0,
+                    &[frame_desc_set],
+                    &[],
+                );
+                ctx.device.cmd_bind_pipeline(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.cloud_pipeline,
+                );
+                let overcast = self.last_weather_params[0]
+                    .max(self.last_weather_params[1] * 0.85)
+                    .clamp(0.0, 1.0);
+                let cov = (self.debug_cfg.cloud_coverage + overcast * 0.16).clamp(0.05, 0.96);
+                let cloud_push = MeshPushConstants {
+                    origin_scale: [
+                        cloud_mode as f32,
+                        self.debug_cfg.cloud_min_y,
+                        self.debug_cfg.cloud_max_y,
+                        cov,
+                    ],
+                    cascade_pad: [0; 4],
+                };
+                ctx.device.cmd_push_constants(
+                    cmd,
+                    self.pipeline_layout,
+                    vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                    0,
+                    bytemuck::bytes_of(&cloud_push),
+                );
+                ctx.device.cmd_draw(cmd, 3, 1, 0, 0);
+                ctx.device.cmd_end_rendering(cmd);
+
+                let below_clouds =
+                    cam_pos.y < (self.debug_cfg.cloud_min_y as f64 - 8.0) && cam_pos.y > 64.5;
+                self.post_process.blend_half_res_clouds(
+                    ctx,
+                    cmd,
+                    self.color_target.view,
+                    scene_ext,
+                    color_sub,
+                    below_clouds,
+                );
+
+                let ug_ray_fade = if !self.debug_cfg.god_rays_enabled {
+                    0.0
+                } else if self.last_cam_depth > 1.5 {
+                    (1.0 - (self.last_cam_depth - 1.5) / 4.0).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                if self.last_cam_depth >= -0.5 && ug_ray_fade > 0.01 {
+                    let pre_rays_color = vk::ImageMemoryBarrier2::default()
+                        .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                        .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                        .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                        .dst_access_mask(
+                            vk::AccessFlags2::COLOR_ATTACHMENT_READ
+                                | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+                        )
+                        .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                        .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                        .image(self.color_target.image)
+                        .subresource_range(color_sub);
+                    ctx.device.cmd_pipeline_barrier2(
+                        cmd,
+                        &vk::DependencyInfo::default()
+                            .image_memory_barriers(std::slice::from_ref(&pre_rays_color)),
+                    );
+                    let sun_y = self.last_sun_y;
+                    let sunset_t = ((sun_y + 0.14) / 0.22).clamp(0.0, 1.0)
+                        * (1.0 - ((sun_y - 0.14) / 0.28).clamp(0.0, 1.0));
+                    let mut sun_screen_ug = self.last_sun_screen;
+                    sun_screen_ug[3] *= ug_ray_fade;
+                    self.post_process.render_god_rays(
+                        ctx,
+                        cmd,
+                        self.color_target.view,
+                        scene_ext,
+                        color_sub,
+                        sun_screen_ug,
+                        sunset_t,
+                        true,
+                    );
+                }
+                let post_cloud_color = vk::ImageMemoryBarrier2::default()
+                    .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                    .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                    .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                    .dst_access_mask(
+                        vk::AccessFlags2::COLOR_ATTACHMENT_READ
+                            | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+                    )
+                    .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .image(self.color_target.image)
+                    .subresource_range(color_sub);
+                ctx.device.cmd_pipeline_barrier2(
+                    cmd,
+                    &vk::DependencyInfo::default()
+                        .image_memory_barriers(std::slice::from_ref(&post_cloud_color)),
+                );
+            }
+
+            if water_count > 0 && !wireframe && self.debug_cfg.water_enabled {
+            // Gökyüzü + Bulutlar + Arazi + Ağaçlar çizildikten SONRA kırılma hedefini (`water_refract_target`) kopyala
+            let refract_pre = [
+                vk::ImageMemoryBarrier2::default()
+                    .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                    .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                    .dst_stage_mask(vk::PipelineStageFlags2::TRANSFER)
+                    .dst_access_mask(vk::AccessFlags2::TRANSFER_READ)
+                    .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .new_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+                    .image(self.color_target.image)
+                    .subresource_range(color_sub),
+                vk::ImageMemoryBarrier2::default()
+                    .src_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                    .src_access_mask(vk::AccessFlags2::empty())
+                    .dst_stage_mask(vk::PipelineStageFlags2::TRANSFER)
+                    .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+                    .old_layout(vk::ImageLayout::UNDEFINED)
+                    .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+                    .image(self.water_refract_target.image)
+                    .subresource_range(color_sub),
+            ];
+            ctx.device.cmd_pipeline_barrier2(
+                cmd,
+                &vk::DependencyInfo::default().image_memory_barriers(&refract_pre),
+            );
+            let refract_copy = vk::ImageCopy::default()
+                .src_subresource(vk::ImageSubresourceLayers {
+                    aspect_mask: vk::ImageAspectFlags::COLOR,
+                    mip_level: 0,
+                    base_array_layer: 0,
+                    layer_count: 1,
+                })
+                .dst_subresource(vk::ImageSubresourceLayers {
+                    aspect_mask: vk::ImageAspectFlags::COLOR,
+                    mip_level: 0,
+                    base_array_layer: 0,
+                    layer_count: 1,
+                })
+                .extent(vk::Extent3D {
+                    width: scene_ext.width,
+                    height: scene_ext.height,
+                    depth: 1,
+                });
+            ctx.device.cmd_copy_image(
+                cmd,
+                self.color_target.image,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                self.water_refract_target.image,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                std::slice::from_ref(&refract_copy),
+            );
+            let refract_post = [
+                vk::ImageMemoryBarrier2::default()
+                    .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)
+                    .src_access_mask(vk::AccessFlags2::TRANSFER_READ)
+                    .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                    .dst_access_mask(
+                        vk::AccessFlags2::COLOR_ATTACHMENT_READ
+                            | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+                    )
+                    .old_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+                    .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .image(self.color_target.image)
+                    .subresource_range(color_sub),
+                vk::ImageMemoryBarrier2::default()
+                    .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)
+                    .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+                    .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                    .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
+                    .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+                    .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                    .image(self.water_refract_target.image)
+                    .subresource_range(color_sub),
+            ];
+            ctx.device.cmd_pipeline_barrier2(
+                cmd,
+                &vk::DependencyInfo::default().image_memory_barriers(&refract_post),
+            );
+            }
+
+            // Su + AYNA + PRİZMA + hava parçacıkları geçişi
             let water_color_att = vk::RenderingAttachmentInfo::default()
                 .image_view(self.color_target.view)
                 .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
@@ -542,7 +732,7 @@ impl VoxelMeshPipeline {
             let water_render_info = vk::RenderingInfo::default()
                 .render_area(vk::Rect2D {
                     offset: vk::Offset2D { x: 0, y: 0 },
-                    extent: ext,
+                    extent: scene_ext,
                 })
                 .layer_count(1)
                 .color_attachments(std::slice::from_ref(&water_color_att))
@@ -663,6 +853,25 @@ impl VoxelMeshPipeline {
             if !frustum_frozen && !wireframe {
                 self.hiz_cull.dispatch_build_hiz(ctx, cmd, frame_slot);
             }
+            if self.debug_cfg.path_tracing && !wireframe {
+                self.path_tracer.dispatch(
+                    ctx,
+                    cmd,
+                    frame_slot,
+                    self.color_target.image,
+                    color_sub,
+                );
+            }
+            if self.debug_cfg.god_rays_enabled && !wireframe {
+                self.volumetric_fog.dispatch(
+                    ctx,
+                    cmd,
+                    frame_slot,
+                    scene_ext,
+                    self.color_target.image,
+                    color_sub,
+                );
+            }
             if self.timestamp_pool != vk::QueryPool::null() {
                 ctx.device.cmd_write_timestamp2(
                     cmd,
@@ -672,147 +881,6 @@ impl VoxelMeshPipeline {
                 );
             }
 
-            // Pass 1B (Yarım çözünürlüklü `cloud_target` 1/2×1/2 -> 4× daha az ışın yürüyüşü -> bilinear harman):
-            if cloud_mode > 0 && !wireframe {
-                let c_ext = self.post_process.cloud_target.extent;
-                let cloud_init = vk::ImageMemoryBarrier2::default()
-                    .src_stage_mask(
-                        vk::PipelineStageFlags2::FRAGMENT_SHADER
-                            | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
-                    )
-                    .src_access_mask(vk::AccessFlags2::empty())
-                    .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-                    .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
-                    .old_layout(vk::ImageLayout::UNDEFINED)
-                    .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                    .image(self.post_process.cloud_target.image)
-                    .subresource_range(color_sub);
-                ctx.device.cmd_pipeline_barrier2(
-                    cmd,
-                    &vk::DependencyInfo::default()
-                        .image_memory_barriers(std::slice::from_ref(&cloud_init)),
-                );
-                let color_att_cloud = vk::RenderingAttachmentInfo::default()
-                    .image_view(self.post_process.cloud_target.view)
-                    .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                    .load_op(vk::AttachmentLoadOp::CLEAR)
-                    .store_op(vk::AttachmentStoreOp::STORE)
-                    .clear_value(vk::ClearValue {
-                        color: vk::ClearColorValue {
-                            float32: [0.0, 0.0, 0.0, 0.0],
-                        },
-                    });
-                let cloud_ri = vk::RenderingInfo::default()
-                    .render_area(vk::Rect2D {
-                        offset: vk::Offset2D { x: 0, y: 0 },
-                        extent: c_ext,
-                    })
-                    .layer_count(1)
-                    .color_attachments(std::slice::from_ref(&color_att_cloud));
-                let cloud_vp = vk::Viewport {
-                    x: 0.0,
-                    y: 0.0,
-                    width: c_ext.width as f32,
-                    height: c_ext.height as f32,
-                    min_depth: 0.0,
-                    max_depth: 1.0,
-                };
-                let cloud_sc = vk::Rect2D {
-                    offset: vk::Offset2D { x: 0, y: 0 },
-                    extent: c_ext,
-                };
-                ctx.device.cmd_begin_rendering(cmd, &cloud_ri);
-                ctx.device.cmd_set_viewport(cmd, 0, &[cloud_vp]);
-                ctx.device.cmd_set_scissor(cmd, 0, &[cloud_sc]);
-                ctx.device.cmd_bind_descriptor_sets(
-                    cmd,
-                    vk::PipelineBindPoint::GRAPHICS,
-                    self.pipeline_layout,
-                    0,
-                    &[frame_desc_set],
-                    &[],
-                );
-                ctx.device.cmd_bind_pipeline(
-                    cmd,
-                    vk::PipelineBindPoint::GRAPHICS,
-                    self.cloud_pipeline,
-                );
-                let overcast = self.last_weather_params[0]
-                    .max(self.last_weather_params[1] * 0.85)
-                    .clamp(0.0, 1.0);
-                let cov = (self.debug_cfg.cloud_coverage + overcast * 0.16).clamp(0.05, 0.96);
-                let cloud_push = MeshPushConstants {
-                    origin_scale: [
-                        cloud_mode as f32,
-                        self.debug_cfg.cloud_min_y,
-                        self.debug_cfg.cloud_max_y,
-                        cov,
-                    ],
-                    cascade_pad: [0; 4],
-                };
-                ctx.device.cmd_push_constants(
-                    cmd,
-                    self.pipeline_layout,
-                    vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
-                    0,
-                    bytemuck::bytes_of(&cloud_push),
-                );
-                ctx.device.cmd_draw(cmd, 3, 1, 0, 0);
-                ctx.device.cmd_end_rendering(cmd);
-
-                let below_clouds =
-                    cam_pos.y < (self.debug_cfg.cloud_min_y as f64 - 8.0) && cam_pos.y > 64.5;
-                self.post_process.blend_half_res_clouds(
-                    ctx,
-                    cmd,
-                    self.color_target.view,
-                    ext,
-                    color_sub,
-                    below_clouds,
-                );
-
-                // Pass 1C: Derinlik + bulut maskeli soğuk Alp güneş huzmeleri (God Rays)
-                // Yer altına kazılan kuyu/mağara içinde (cam_depth > 1.5 m) yapay huzmeyi yumuşakça söndür
-                let ug_ray_fade = if self.last_cam_depth > 1.5 {
-                    (1.0 - (self.last_cam_depth - 1.5) / 4.0).clamp(0.0, 1.0)
-                } else {
-                    1.0
-                };
-                if self.last_cam_depth >= -0.5 && ug_ray_fade > 0.01 {
-                    let pre_rays_color = vk::ImageMemoryBarrier2::default()
-                        .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-                        .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
-                        .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-                        .dst_access_mask(
-                            vk::AccessFlags2::COLOR_ATTACHMENT_READ
-                                | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
-                        )
-                        .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                        .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                        .image(self.color_target.image)
-                        .subresource_range(color_sub);
-                    ctx.device.cmd_pipeline_barrier2(
-                        cmd,
-                        &vk::DependencyInfo::default()
-                            .image_memory_barriers(std::slice::from_ref(&pre_rays_color)),
-                    );
-                    let sun_y = self.last_sun_y;
-                    let sunset_t = ((sun_y + 0.14) / 0.22).clamp(0.0, 1.0)
-                        * (1.0 - ((sun_y - 0.14) / 0.28).clamp(0.0, 1.0));
-                    let mut sun_screen_ug = self.last_sun_screen;
-                    sun_screen_ug[3] *= ug_ray_fade;
-                    self.post_process.render_god_rays(
-                        ctx,
-                        cmd,
-                        self.color_target.view,
-                        ext,
-                        color_sub,
-                        sun_screen_ug,
-                        sunset_t,
-                        true,
-                    );
-                }
-            }
             if self.timestamp_pool != vk::QueryPool::null() {
                 ctx.device.cmd_write_timestamp2(
                     cmd,
@@ -826,13 +894,17 @@ impl VoxelMeshPipeline {
             let overcast = self.last_weather_params[0]
                 .max(self.last_weather_params[1] * 0.85)
                 .clamp(0.0, 1.0);
-            let exposure = self.post_process.compute_exposure(
-                self.last_sun_y,
-                self.last_cam_depth,
-                self.last_cam_y,
-                overcast,
-                wireframe,
-            );
+            let exposure = if self.debug_cfg.auto_exposure_enabled {
+                self.post_process.compute_exposure(
+                    self.last_sun_y,
+                    self.last_cam_depth,
+                    self.last_cam_y,
+                    overcast,
+                    wireframe,
+                )
+            } else {
+                1.0
+            };
             let (uw_sub_t, uw_depth_m) = if !wireframe && self.last_cam_depth < -0.5 {
                 let encoded_depth = (-self.last_cam_depth - 1.0).max(0.0);
                 if self.last_cam_y <= 64.5 {
@@ -848,16 +920,23 @@ impl VoxelMeshPipeline {
                 (0.0, 0.0)
             };
             let underwater_params = [self.last_cam_depth, uw_depth_m, self.last_time, uw_sub_t];
+            let mut sun_screen_post = self.last_sun_screen;
+            if !self.debug_cfg.god_rays_enabled {
+                sun_screen_post[2] = 0.0;
+            }
             self.post_process.record_post_passes(
                 ctx,
                 cmd,
                 self.color_target.image,
+                scene_ext,
                 ext,
                 color_sub,
                 exposure,
                 wireframe,
+                self.debug_cfg.bloom_enabled,
+                self.debug_cfg.fsr_mode > 0,
                 underwater_params,
-                self.last_sun_screen,
+                sun_screen_post,
             );
 
             // Pass 3 (LDR `post_target` üzerinde, en son): Debug HUD + Nişangah + Menü (FXAA/Bloom'dan keskin korunur)
@@ -891,9 +970,21 @@ impl VoxelMeshPipeline {
                 })
                 .layer_count(1)
                 .color_attachments(std::slice::from_ref(&color_att_hud));
+            let hud_vp = vk::Viewport {
+                x: 0.0,
+                y: 0.0,
+                width: ext.width as f32,
+                height: ext.height as f32,
+                min_depth: 0.0,
+                max_depth: 1.0,
+            };
+            let hud_sc = vk::Rect2D {
+                offset: vk::Offset2D { x: 0, y: 0 },
+                extent: ext,
+            };
             ctx.device.cmd_begin_rendering(cmd, &hud_ri);
-            ctx.device.cmd_set_viewport(cmd, 0, &[viewport]);
-            ctx.device.cmd_set_scissor(cmd, 0, &[scissor]);
+            ctx.device.cmd_set_viewport(cmd, 0, &[hud_vp]);
+            ctx.device.cmd_set_scissor(cmd, 0, &[hud_sc]);
             ctx.device.cmd_bind_descriptor_sets(
                 cmd,
                 vk::PipelineBindPoint::GRAPHICS,
@@ -904,8 +995,15 @@ impl VoxelMeshPipeline {
             );
             ctx.device
                 .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.hud_pipeline);
+            let overlay_mode = if menu_open {
+                1.0
+            } else if self.debug_cfg.render_panel_open {
+                2.0
+            } else {
+                0.0
+            };
             let hud_push = MeshPushConstants {
-                origin_scale: [1.0, if menu_open { 1.0 } else { 0.0 }, 0.0, 0.0],
+                origin_scale: [1.0, overlay_mode, 0.0, 0.0],
                 cascade_pad: [0; 4],
             };
             ctx.device.cmd_push_constants(

@@ -22,10 +22,6 @@ layout(std430, set = 0, binding = 1) readonly buffer HudOverlay {
     uint hud_data[];
 };
 
-layout(std430, set = 0, binding = 4) readonly buffer PlanetAtlasBuf {
-    vec4 atlas_data[]; // 512 x 256: x=elevation_m, y=uplift, z=temperature, w=moisture
-};
-
 layout(push_constant) uniform OverlayPush {
     vec4 mode_pad; // x: 0.0 = sky pass, 1.0 = hud+crosshair pass
     uvec4 cascade_pad;
@@ -174,9 +170,10 @@ float shared_soft_ridged2(vec2 p, int octaves) {
 
 void main() {
         vec2 ndc = v_uv * 2.0 - 1.0;
-        // Kamera-merkezli (RTE) inv_view_proj: 2.600 km yörüngede bile 0 kayan nokta titremesi!
+        // Kamera-merkezli (RTE) inv_view_proj (ayna kamerasında p_near sanal kamera ofsetini çıkarır)
+        vec4 p_near = scene.inv_view_proj * vec4(ndc, 0.0, 1.0);
         vec4 p_mid = scene.inv_view_proj * vec4(ndc, 0.5, 1.0);
-        vec3 rd = normalize(p_mid.xyz / p_mid.w);
+        vec3 rd = normalize(p_mid.xyz / p_mid.w - p_near.xyz / p_near.w);
         vec3 sun_dir = normalize(scene.sun_dir_intensity.xyz);
         vec3 moon_dir = -sun_dir;
         float time = scene.cam_pos_time.w;

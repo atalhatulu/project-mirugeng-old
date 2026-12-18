@@ -11,6 +11,8 @@ pub(super) struct ActiveVoice {
     gain_r: f32,
     bus: AudioBus,
     age: u64,
+    lp_state: f32,
+    lp_alpha: f32,
 }
 
 pub(super) struct AmbienceState {
@@ -24,10 +26,16 @@ pub(super) struct AmbienceState {
     rng: u64,
     wind_lp1: f32,
     wind_lp2: f32,
+    wind_lfo1: f32,
+    wind_lfo2: f32,
     rain_lp: f32,
     rain_hp: f32,
     uw_lp: f32,
     uw_phase: f32,
+    uw_phase2: f32,
+    uw_bubble_env: f32,
+    uw_bubble_phase: f32,
+    uw_bubble_freq: f32,
     drop_env: f32,
     drop_phase: f32,
     drop_freq: f32,
@@ -46,10 +54,16 @@ impl AmbienceState {
             rng: 0x5EED_A0D1_0F01_1234,
             wind_lp1: 0.0,
             wind_lp2: 0.0,
+            wind_lfo1: 0.0,
+            wind_lfo2: 1.1,
             rain_lp: 0.0,
             rain_hp: 0.0,
             uw_lp: 0.0,
             uw_phase: 0.0,
+            uw_phase2: 0.7,
+            uw_bubble_env: 0.0,
+            uw_bubble_phase: 0.0,
+            uw_bubble_freq: 180.0,
             drop_env: 0.0,
             drop_phase: 0.0,
             drop_freq: 900.0,
@@ -75,15 +89,25 @@ impl AmbienceState {
         let w1 = self.next_white();
         let w2 = self.next_white();
 
-        // Rüzgar: 2-kutuplu alçak geçiren filtre, rüzgar ve irtifa arttıkça açılır
+        // Rüzgar: 2-kutuplu alçak geçiren filtre + birbirine tam bölünmeyen 0.11 Hz & 0.27 Hz LFO ile doğal esinti
+        self.wind_lfo1 = (self.wind_lfo1 + 0.11 * inv_sr * TAU) % TAU;
+        self.wind_lfo2 = (self.wind_lfo2 + 0.27 * inv_sr * TAU) % TAU;
+        let swell_l = 0.5 + 0.32 * self.wind_lfo1.sin() + 0.18 * self.wind_lfo2.sin();
+        let swell_r = 0.5 + 0.32 * (self.wind_lfo1 + 0.55).sin() + 0.18 * (self.wind_lfo2 - 0.42).sin();
+        let swell_avg = 0.5 * (swell_l + swell_r);
         let alt_boost = ((self.altitude_target - 85.0) / 140.0).clamp(0.0, 1.0);
-        let wind_cut = (140.0 + self.wind_cur * 360.0 + alt_boost * 240.0) * inv_sr * TAU;
+        let wind_cut = (120.0 + self.wind_cur * (260.0 + 180.0 * swell_avg) + alt_boost * 240.0)
+            * inv_sr
+            * TAU;
         let wc = wind_cut.clamp(0.005, 0.35);
         self.wind_lp1 += (w1 - self.wind_lp1) * wc;
         self.wind_lp2 += (self.wind_lp1 - self.wind_lp2) * (wc * 0.75);
-        let wind_gain = (0.04 + self.wind_cur * 0.16 + alt_boost * 0.08) * (1.0 - self.underwater_cur * 0.85);
-        let wind_l = self.wind_lp2 * wind_gain;
-        let wind_r = (self.wind_lp2 * 0.82 + self.wind_lp1 * 0.18) * wind_gain;
+        let base_wind_gain =
+            (0.035 + self.wind_cur * 0.16 + alt_boost * 0.08) * (1.0 - self.underwater_cur * 0.85);
+        let wind_l = self.wind_lp2 * base_wind_gain * (0.72 + 0.56 * swell_l);
+        let wind_r = (self.wind_lp2 * 0.82 + self.wind_lp1 * 0.18)
+            * base_wind_gain
+            * (0.72 + 0.56 * swell_r);
 
         // Yağmur: yüksek bantlı damla hışırtısı + seyrek damla tınısı
         let rain_raw = w2 - self.rain_hp;
@@ -107,11 +131,31 @@ impl AmbienceState {
         let rain_l = (self.rain_lp * rain_gain) + drop_s;
         let rain_r = (self.rain_lp * rain_gain * 0.92) + drop_s * 0.8;
 
-        // Su altı: boğuk derin su uğultusu
+        // Su altı: modüle olan iki yakın alt-frekans + seyrek düşük frekanslı akıntı kabarcığı
         let uw_s = if self.underwater_cur > 0.005 {
             self.uw_lp += (w1 - self.uw_lp) * (160.0 * inv_sr * TAU).clamp(0.004, 0.12);
-            self.uw_phase = (self.uw_phase + 58.0 * inv_sr * TAU) % TAU;
-            let hum = self.uw_phase.sin() * 0.025 + self.uw_lp * 0.22;
+            let f1 = 54.0 + self.wind_lfo1.sin() * 3.5;
+            let f2 = 61.5 + self.wind_lfo2.cos() * 2.5;
+            self.uw_phase = (self.uw_phase + f1 * inv_sr * TAU) % TAU;
+            self.uw_phase2 = (self.uw_phase2 + f2 * inv_sr * TAU) % TAU;
+            if self.uw_bubble_env < 0.001 {
+                let roll = self.next_white() * 0.5 + 0.5;
+                if roll < 1.8 * inv_sr {
+                    self.uw_bubble_env = 0.045;
+                    self.uw_bubble_freq = 135.0 + (self.next_white() * 0.5 + 0.5) * 140.0;
+                    self.uw_bubble_phase = 0.0;
+                }
+            }
+            let mut uw_bub = 0.0;
+            if self.uw_bubble_env > 0.0004 {
+                self.uw_bubble_freq += 180.0 * inv_sr;
+                self.uw_bubble_phase = (self.uw_bubble_phase + self.uw_bubble_freq * inv_sr * TAU) % TAU;
+                uw_bub = self.uw_bubble_phase.sin() * self.uw_bubble_env;
+                self.uw_bubble_env *= 1.0 - (18.0 * inv_sr).min(0.15);
+            }
+            let hum = (self.uw_phase.sin() * 0.016 + self.uw_phase2.sin() * 0.014)
+                + self.uw_lp * 0.22
+                + uw_bub;
             hum * self.underwater_cur
         } else {
             0.0
@@ -182,6 +226,12 @@ impl MixerState {
         let gain_l = gain * ((1.0 - p) * 0.5).sqrt();
         let gain_r = gain * ((1.0 + p) * 0.5).sqrt();
 
+        let lp_alpha = if matches!(bus, AudioBus::Ui) {
+            1.0
+        } else {
+            0.45 + self.next_rand01() * 0.55
+        };
+
         self.voice_counter = self.voice_counter.wrapping_add(1);
         let voice = ActiveVoice {
             samples,
@@ -191,6 +241,8 @@ impl MixerState {
             gain_r,
             bus,
             age: self.voice_counter,
+            lp_state: 0.0,
+            lp_alpha,
         };
         if self.voices.len() < MAX_VOICES {
             self.voices.push(voice);
@@ -244,12 +296,14 @@ impl MixerState {
                 let s0 = v.samples[idx];
                 let s1 = v.samples.get(idx + 1).copied().unwrap_or(0.0);
                 let sample = s0 + (s1 - s0) * frac;
+                v.lp_state += (sample - v.lp_state) * v.lp_alpha;
+                let filtered = v.lp_state;
                 let bus_g = match v.bus {
                     AudioBus::Sfx => sfx_g,
                     AudioBus::Ui => ui_g,
                 };
-                sum_l += sample * v.gain_l * bus_g;
-                sum_r += sample * v.gain_r * bus_g;
+                sum_l += filtered * v.gain_l * bus_g;
+                sum_r += filtered * v.gain_r * bus_g;
                 v.pos += v.rate;
                 vi += 1;
             }

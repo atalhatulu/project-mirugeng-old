@@ -13,8 +13,10 @@ void main() {
     }
 
     vec3 cam_pos = scene.cam_pos_time.xyz;
+    const float SEA_LEVEL = 64.0;
     vec3 v_world_pos = v_rel_pos + cam_pos;
     float horiz_d = length(v_rel_pos.xz);
+#if !defined(ALLOW_DISCARD) || ALLOW_DISCARD == 1
     // Dalgalı Bayer 4x4 LOD Cross-Fade: kamera ilerledikçe küpler pat diye değil, tamamlayıcı dalga halinde yumuşakça dönüşür
     if (v_fade_raw != 0u) {
         float t_fade = float(v_fade_raw & 0xFFFFu) / 65535.0;
@@ -34,6 +36,7 @@ void main() {
             }
         }
     }
+#endif
     float time = scene.cam_pos_time.w;
     vec3 to_frag = v_rel_pos;
     float dist = length(to_frag);
@@ -48,10 +51,19 @@ void main() {
 #else
     bool is_water = (v_flags & 1u) != 0u;
 #endif
-    bool is_underside = (!gl_FrontFacing && !is_water);
+    bool in_mirror_cam = (scene.screen_hud_params.z < -0.5);
+    bool is_underside = (!gl_FrontFacing && !is_water && !in_mirror_cam);
     if (is_underside) {
         n = -n;
     }
+#if !defined(ALLOW_DISCARD) || ALLOW_DISCARD == 1
+    if (in_mirror_cam) {
+        vec3 mp_n = scene.mirror_plane.xyz;
+        if (dot(mp_n, mp_n) >= 0.25 && dot(v_rel_pos, normalize(mp_n)) < scene.mirror_plane.w - 0.04) {
+            discard;
+        }
+    }
+#endif
 
     int dbg_view = int(round(scene.planet_seed_params.z));
     if (dbg_view >= 11 && dbg_view <= 14) {
@@ -76,6 +88,14 @@ void main() {
         return;
     }
     bool is_emissive = (v_flags & 2u) != 0u;
+#if !defined(ALLOW_DISCARD) || ALLOW_DISCARD == 1
+    if (in_mirror_cam && is_emissive) {
+        uint mat_chk = (v_flags >> 8u) & 0xFFu;
+        if (mat_chk == 8u) {
+            discard;
+        }
+    }
+#endif
     bool is_foliage = (v_flags & 4u) != 0u;
     bool is_smooth = (v_flags & 8u) != 0u;
     bool is_dynamic_body = (v_flags & (1u << 19u)) != 0u;
@@ -120,8 +140,8 @@ void main() {
     bool is_ice_mat = (mat_id == 32u);
     bool is_sand_mat = (mat_id == 5u);
     bool is_black_sand = (mat_id == 17u || mat_id == 18u);
-    bool is_wood_mat = (mat_id == 6u || mat_id == 19u);
-    bool is_leaf_mat = is_foliage || (mat_id == 7u || mat_id == 12u || mat_id == 13u || mat_id == 14u || mat_id == 20u || mat_id == 21u || mat_id == 23u || mat_id == 30u || mat_id == 33u);
+    bool is_wood_mat = (mat_id == 6u || mat_id == 19u || mat_id == 35u);
+    bool is_leaf_mat = is_foliage || (mat_id == 7u || mat_id == 12u || mat_id == 13u || mat_id == 14u || mat_id == 20u || mat_id == 21u || mat_id == 23u || mat_id == 30u || mat_id == 33u || mat_id == 36u);
     bool is_rock_mat = (mat_id == 3u || mat_id == 4u || mat_id == 22u || mat_id == 29u);
     float steep_cliff = 1.0 - smoothstep(0.18, 0.55, abs(n.y));
 
@@ -152,13 +172,13 @@ void main() {
 
     if (!is_water && !is_emissive) {
         if (is_black_sand) {
-            float sea_wet = smoothstep(67.2, 64.1, v_world_pos.y);
+            float sea_wet = smoothstep(SEA_LEVEL + 3.2, SEA_LEVEL + 0.1, v_world_pos.y);
             float wetness = (mat_id == 18u) ? max(sea_wet, 0.72) : sea_wet;
             tex_col *= (0.94 + 0.12 * v_rnd);
             tex_col *= mix(1.0, 0.72, wetness);
             wet_spec = wetness * 0.58;
         } else if (is_sand_mat) {
-            float wetness = is_dynamic_body ? 0.0 : smoothstep(66.5, 64.1, v_world_pos.y);
+            float wetness = is_dynamic_body ? 0.0 : smoothstep(SEA_LEVEL + 2.5, SEA_LEVEL + 0.1, v_world_pos.y);
             // Rüzgarlı çöl kumulu dalgaları + 12.5 cm kum tanesi kırılımı + dalga türevinden normal bükme
             float ripple_phase = tex_w.x * 0.55 + tex_w.z * 0.35 + n_macro * 4.0;
             float ripple = sin(ripple_phase) * 0.5 + 0.5;
@@ -264,17 +284,28 @@ void main() {
             rock_bump_h = (grain_med * 0.14 + grain_fine * 0.16) * cliff_relief;
             mat_spec = 0.22 * detail_near;
             mat_rough = 0.62;
+        } else if (is_wood_mat) {
+            ivec3 vc = ivec3(floor(v_tex_pos - raw_n * 0.25));
+            vec3 bark_cell = vec3(float(vc.x), floor(float(vc.y) * 0.35), float(vc.z));
+            float h_grain = fract(sin(dot(bark_cell, vec3(127.1, 311.7, 74.7))) * 43758.5453) * 2.0 - 1.0;
+            float bark_val = 1.0 + h_grain * 0.20;
+            vec3 bark_hue = mix(vec3(0.90, 0.92, 0.98), vec3(1.10, 0.96, 0.84), h_grain * 0.5 + 0.5);
+            tex_col = clamp(tex_col * bark_val * bark_hue, 0.01, 1.0);
+        } else if (is_leaf_mat) {
+            ivec3 vc = ivec3(floor(v_tex_pos - raw_n * 0.25));
+            float h_val = fract(sin(dot(vec3(vc), vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 2.0 - 1.0;
+            float h_hue = fract(sin(dot(vec3(vc), vec3(93.989, 67.345, 41.231))) * 43758.5453);
+            vec3 leaf_shift = mix(vec3(0.88, 0.96, 1.04), vec3(1.12, 1.03, 0.84), h_hue);
+            tex_col = clamp(tex_col * (1.0 + h_val * 0.18) * leaf_shift, 0.01, 1.0);
         } else {
             tex_col *= (0.94 + 0.12 * v_rnd);
-            if (!is_wood_mat && !is_leaf_mat) {
-                mat_spec = 0.18 * detail_near;
-                mat_rough = 0.65;
-            }
+            mat_spec = 0.18 * detail_near;
+            mat_rough = 0.65;
         }
         if (!is_snow_mat && !is_ice_mat && !is_dynamic_body) {
-            // Dalgalı doğal ıslak kıyı kuşağı (64.0..65.15 m): su çizgisinde koyulaşmış ve parlak ıslak kaya/kum
+            // Dalgalı doğal ıslak kıyı kuşağı (SEA_LEVEL..SEA_LEVEL+1.15 m): su çizgisinde koyulaşmış ve parlak ıslak kaya/kum
             float wet_wave = (noise2(v_world_pos.xz * 0.55) - 0.5) * 0.32;
-            float shore_wet = smoothstep(65.15 + wet_wave, 64.04, v_world_pos.y);
+            float shore_wet = smoothstep(SEA_LEVEL + 1.15 + wet_wave, SEA_LEVEL + 0.04, v_world_pos.y);
             float wet_darken = is_sand_mat ? 0.54 : (is_rock_mat ? 0.60 : 0.68);
             tex_col *= mix(1.0, wet_darken, shore_wet);
             wet_spec = max(wet_spec, shore_wet * (is_sand_mat ? 0.68 : (is_rock_mat ? 0.60 : 0.42)));
@@ -283,8 +314,8 @@ void main() {
 
     // Dinamik hava durumu: kar örtüsü ve yağmur ıslaklığı (su altı ve yüksek göl tabanı hariç)
     bool cam_in_water_pre = (scene.planet_seed_params.w < -0.5);
-    bool in_high_lake_bed = cam_in_water_pre && (cam_pos.y > 64.5) && (v_world_pos.y < cam_pos.y + 8.0);
-    if (!is_water && !is_emissive && v_world_pos.y > 64.12 && !in_high_lake_bed) {
+    bool in_high_lake_bed = cam_in_water_pre && (cam_pos.y > SEA_LEVEL + 0.5) && (v_world_pos.y < cam_pos.y + 8.0);
+    if (!is_water && !is_emissive && v_world_pos.y > SEA_LEVEL + 0.12 && !in_high_lake_bed) {
         float open_sky = smoothstep(0.42, 0.72, v_ao);
         float dyn_snow = scene.weather_params.w;
         float snow_mask = 0.0;
@@ -554,54 +585,66 @@ void main() {
 
     bool cam_in_water = (scene.planet_seed_params.w < -0.5);
     float sub_t = cam_in_water
-        ? ((cam_pos.y <= 64.5) ? smoothstep(64.25, 63.35, cam_pos.y) : 1.0)
+        ? ((cam_pos.y <= SEA_LEVEL + 0.5) ? smoothstep(SEA_LEVEL + 0.25, SEA_LEVEL - 0.65, cam_pos.y) : 1.0)
         : 0.0;
 
     float out_alpha = 1.0;
-    if (is_emissive) {
-        // Sıcak (CAMPFIRE_EMBER=24) vs soğuk buz çekirdeği (ICE_CORE=31) vs kristal (CRYSTAL=8) ayrımı!
-        // HDR lineer parlaklık: 1.6..3.8 arası -> post_process.frag Bloom (>1.05) tetikler!
-        bool is_warm_ember = (mat_id == 24u) || (mat_id != 8u && mat_id != 31u && v_color.r > v_color.b * 1.35);
+    if (mat_id == 34u) {
+        // Kozmik / Prizmatik Kırılma Camı: bloğun arkasındaki gerçek sahneyi (scene_color_tex) kromatik olarak kırar
+        float fres_p = pow(1.0 - max(dot(n, view_dir), 0.0), 2.0);
+        vec3 cell_p = floor(v_world_pos * 16.0);
+        float h_p = fract(sin(dot(cell_p, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+        vec3 bg_prism = vec3(0.10, 0.25, 0.55);
+#if defined(WATER_PASS) && WATER_PASS == 1
+        vec2 scr_uv = clamp(gl_FragCoord.xy / max(vec2(textureSize(depth_tex, 0)), vec2(1.0)), vec2(0.002), vec2(0.998));
+        vec2 jit = vec2(h_p - 0.5, fract(h_p * 7.3) - 0.5) * 0.008;
+        vec2 refract_off = n.xy * 0.032 + vec2(n.z, -n.x) * 0.018 + jit;
+        vec3 bg_r = texture(scene_color_tex, clamp(scr_uv + refract_off * 1.45, vec2(0.002), vec2(0.998))).rgb;
+        vec3 bg_g = texture(scene_color_tex, clamp(scr_uv + refract_off * 1.00, vec2(0.002), vec2(0.998))).rgb;
+        vec3 bg_b = texture(scene_color_tex, clamp(scr_uv + refract_off * 0.55, vec2(0.002), vec2(0.998))).rgb;
+        bg_prism = vec3(bg_r.r, bg_g.g, bg_b.b);
+#endif
+        float lum_p = dot(bg_prism, vec3(0.299, 0.587, 0.114));
+        vec3 deep_indigo = vec3(0.025, 0.012, 0.24);
+        vec3 cyan_ice    = vec3(0.24, 0.86, 1.05);
+        vec3 prism_col = mix(deep_indigo, cyan_ice, smoothstep(0.08, 0.36, lum_p));
+        prism_col += vec3(1.15, 0.45, 0.18) * clamp(bg_prism.r - bg_prism.b, 0.0, 1.0) * 1.8;
+        prism_col = mix(prism_col, vec3(2.2, 2.35, 2.6), smoothstep(0.45, 0.82, lum_p) + fres_p * 0.40);
+        lit = prism_col;
+        out_alpha = 1.0;
+    } else if (is_emissive) {
+        // Sıcak Lumen Işık Küresi (CAMPFIRE_EMBER=24) vs soğuk buz çekirdeği (ICE_CORE=31) vs ayna/kristal (CRYSTAL=8)
+        bool is_warm_light = (mat_id == 24u) || (mat_id != 8u && mat_id != 31u && v_color.r > v_color.b * 1.35);
         bool is_cold_ice = (mat_id == 31u);
-        float pulse_t = is_warm_ember
-            ? (0.90 + 0.22 * sin(time * 7.5 + v_world_pos.x * 3.1 + v_world_pos.z * 2.7)
-               + 0.10 * sin(time * 17.3 + v_world_pos.y * 5.2))
-            : (0.92 + 0.14 * sin(time * 2.2 + v_world_pos.x * 1.4 + v_world_pos.y * 1.9 + v_world_pos.z * 1.1));
-        float fres_e = pow(1.0 - max(dot(n, view_dir), 0.0), 2.2);
-        // Tüm yüzlerde (yan/dik dahil) 3B faset & çatlak yapısı (dikey şeritlenme yok!)
-        vec3 em_p = v_tex_pos * (is_warm_ember ? 3.2 : 4.2);
-        float n3_e = (dist < 95.0)
-            ? vnoise3(em_p + (is_warm_ember ? vec3(0.0, time * 0.12, 0.0) : vec3(0.0)))
-            : noise2((abs(raw_n.y) > 0.5 ? v_tex_pos.xz : (abs(raw_n.x) > 0.5 ? v_tex_pos.zy : v_tex_pos.xy)) * 3.6);
-        float facet_e = is_warm_ember
-            ? smoothstep(0.42, 0.84, n3_e)
-            : (0.72 + 0.52 * abs(n3_e * 2.0 - 1.0));
-        // Koyu bazalt/kömür kabuk arasından sızan kızıl-turuncu kor (patlayan neon sarı bloom yok!)
-        vec3 core_tint = is_warm_ember
-            ? mix(vec3(0.06, 0.04, 0.04), vec3(0.96, 0.24, 0.03), facet_e)
-            : (is_cold_ice ? mix(albedo, vec3(0.76, 0.95, 1.0), 0.45) : mix(albedo, vec3(1.0, 0.86, 0.52), 0.35));
-        float em_gain = is_warm_ember
-            ? (0.45 + 1.15 * facet_e + 0.28 * fres_e)
-            : (1.15 + 0.55 * fres_e);
-        lit = mix(albedo, core_tint, is_warm_ember ? 0.92 : (facet_e * 0.65)) * em_gain * pulse_t;
-        if (!is_warm_ember && dist < 95.0) {
-            // Kristal / buz çekirdeği için keskin 3B faset parıltısı
-            vec3 fn_e = normalize(n + vec3(n3_e - 0.5, (facet_e - 0.85) * 0.6, 0.5 - n3_e) * 0.28);
-            float crys_sp = ggx_spec(fn_e, view_dir, light_dir, 0.10, 0.06) * active_int;
-            lit += light_col * crys_sp * 0.45;
+        float fres_e = pow(1.0 - max(dot(n, view_dir), 0.0), 2.0);
+        if (is_warm_light) {
+            float face_shade = 0.92 + 0.08 * (n.y * 0.5 + 0.5);
+            vec3 core_col = mix(vec3(1.0, 0.96, 0.86), vec3(1.0, 0.72, 0.32), fres_e * 0.85);
+            lit = core_col * (2.85 + 0.85 * (1.0 - fres_e)) * face_shade;
+        } else if (is_cold_ice) {
+            vec3 refl_dir = normalize(reflect(-view_dir, n));
+            vec3 fallback_r = sky_gradient(refl_dir, light_dir) * mix(0.08, 1.0, gi_sky_vis) + gi_bounce * 0.65;
+            float pulse_t = 0.95 + 0.05 * sin(time * 2.0 + v_world_pos.x * 1.1 + v_world_pos.z * 1.1);
+            lit = mix(vec3(0.55, 0.86, 1.0), fallback_r, 0.45) * (0.85 + 0.35 * fres_e) * pulse_t;
+        } else {
+#ifdef SKIP_REFLECTION
+            lit = v_color;
+#else
+            #include "mirror_ssr.glsl"
+#endif
         }
     } else if (is_water) {
         #include "water_surface.glsl"
     } else {
-        bool in_sea_under = (v_world_pos.y < 64.0)
+        bool in_sea_under = (v_world_pos.y < SEA_LEVEL)
             && (cam_in_water || (scene.planet_seed_params.w < 0.5 && !is_underside));
         bool in_lake_under = cam_in_water
-            && (cam_pos.y > 64.5)
+            && (cam_pos.y > SEA_LEVEL + 0.5)
             && (v_world_pos.y <= cam_pos.y + 10.0)
             && !is_underside;
         if (in_sea_under || in_lake_under) {
             // Su altındaki araziye canlı kromatik Voronoi kostik ağı + berrak Beer-Lambert renk soğurması
-            float water_ref_y = (cam_pos.y > 64.5 && cam_in_water) ? (cam_pos.y + 1.5) : 64.0;
+            float water_ref_y = (cam_pos.y > SEA_LEVEL + 0.5 && cam_in_water) ? (cam_pos.y + 1.5) : SEA_LEVEL;
             float depth_under = max(water_ref_y - v_world_pos.y, 0.15);
             float lake_fade = in_lake_under ? smoothstep(cam_pos.y + 10.0, cam_pos.y + 2.0, v_world_pos.y) : 1.0;
             float d_frac = clamp(depth_under / 40.0, 0.0, 1.0);
@@ -663,7 +706,7 @@ void main() {
         float fog_dist = max(dist - fog_start, 0.0);
 
         const float H_FALLOFF = 0.0042;
-        float cam_h = max(cam_pos.y - 64.0, 0.0);
+        float cam_h = max(cam_pos.y - SEA_LEVEL, 0.0);
         float dy = v_world_pos.y - cam_pos.y;
         float b_dy = H_FALLOFF * dy;
         float height_integral = (abs(b_dy) > 0.001)
@@ -700,7 +743,7 @@ void main() {
             float mist_wisp = 0.62
                 + 0.44 * noise2(v_world_pos.xz * 0.0075 + mist_drift)
                 + 0.28 * noise2(v_world_pos.xz * 0.022 - mist_drift * 1.5);
-            float ground_haze_sigma = 0.00042 * user_fog_scale * mist_boost * mist_wisp * exp(-max(cam_pos.y - 64.0, 0.0) * 0.0038);
+            float ground_haze_sigma = 0.00042 * user_fog_scale * mist_boost * mist_wisp * exp(-max(cam_pos.y - SEA_LEVEL, 0.0) * 0.0038);
             valley_mist_opt = (dist - 45.0)
                 * ground_haze_sigma
                 * exp(-MIST_H_FALLOFF * cam_h) * clamp(mist_integral, 0.0, 1.85);
@@ -720,55 +763,30 @@ void main() {
     vec3 fog_col = vec3(0.0);
     float eff_fog_t = clamp(fog_t * (1.0 - sub_t), 0.0, 1.0);
     if (eff_fog_t > 0.0005) {
-        // sky_hud.frag ile uyumlu Rayleigh + Mie atmosfer gökyüzü ve güneş in-scattering
+        // common_atmo.glsl ortak Rayleigh + Mie gökyüzü (kod tekrarı kaldırıldı)
         vec3 rd_sky = -view_dir;
         float atmo_vis = 1.0;
         vec3 fog_lin = clamp(scene.fog_color_density.xyz, 0.0, 1.0);
         float sdot_sky_raw = dot(rd_sky, sun_dir);
-        float sdot_sky = max(sdot_sky_raw, 0.0);
-        float up_sky = clamp(rd_sky.y, 0.0, 1.0);
-
         const vec3 tau_R = vec3(0.055, 0.130, 0.310);
         const float tau_M = 0.042;
         const float g_mie = 0.76;
-        float air_view = 1.0 / (up_sky + 0.068);
         float air_sun = 1.0 / (max(sun_dir.y, 0.0) + 0.068);
         vec3 sun_trans = exp(-(tau_R + vec3(tau_M)) * air_sun);
-        vec3 view_trans = exp(-(tau_R + vec3(tau_M)) * air_view);
-        float ray_phase = 0.75 * (1.0 + sdot_sky_raw * sdot_sky_raw);
         float hg_mie = (1.0 - g_mie * g_mie) / (4.0 * 3.14159265 * pow(max(1.0 + g_mie * g_mie - 2.0 * g_mie * sdot_sky_raw, 0.01), 1.5));
-
-        vec3 golden_hor_sky = mix(vec3(1.00, 0.50, 0.22), vec3(0.62, 0.36, 0.52), smoothstep(0.35, -0.45, sdot_sky_raw));
-        vec3 sky_hor = mix(fog_lin * atmo_vis, mix(fog_lin * atmo_vis, golden_hor_sky * atmo_vis, 0.62), sunset_t * atmo_vis);
-        vec3 sky_zen = mix(
-            vec3(0.0018, 0.0038, 0.011),
-            mix(vec3(0.13, 0.33, 0.74), vec3(0.14, 0.22, 0.54), sunset_t),
-            day_t * atmo_vis
-        );
-        vec3 sky_exact = mix(sky_hor, sky_zen, pow(up_sky, 0.50));
-        vec3 ray_sky = vec3(0.18, 0.42, 0.88) * (1.0 - view_trans) * ray_phase * (0.45 + 0.55 * sun_trans) * atmo_vis;
-        sky_exact = mix(sky_exact, max(sky_exact, ray_sky), day_t * 0.50);
-        float hor_band_sky = pow(1.0 - up_sky, 5.0) * atmo_vis;
-        vec3 mie_band_sky = mix(vec3(0.45, 0.68, 0.96), vec3(1.0, 0.56, 0.26), sunset_t);
-        sky_exact += mie_band_sky * hor_band_sky * (0.14 + 0.38 * pow(sdot_sky, 2.2)) * day_t;
-        if (rd_sky.y < 0.0) {
-            vec3 ground_fog = mix(vec3(0.0018, 0.0035, 0.009), vec3(0.24, 0.28, 0.36), day_t);
-            sky_exact = mix(sky_exact, ground_fog, smoothstep(0.0, -0.35, rd_sky.y));
-        }
         float precip_overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
-        if (precip_overcast > 0.01) {
-            vec3 storm_sky = mix(vec3(0.022, 0.028, 0.042), vec3(0.26, 0.29, 0.34), day_t);
-            sky_exact = mix(sky_exact, storm_sky, precip_overcast * 0.68);
-        }
-        if (scene.wind_params.w > 0.001) {
-            sky_exact += vec3(0.55, 0.72, 1.0) * scene.wind_params.w * 0.75;
-        }
-        float sky_sun_vis = smoothstep(-0.08, 0.04, sun_dir.y) * smoothstep(-0.02, 0.02, rd_sky.y);
-        if (sky_sun_vis > 0.001) {
-            float halo_att = mix(1.0, 0.20, precip_overcast);
-            vec3 sun_halo = mix(vec3(1.0, 0.76, 0.46), vec3(1.0, 0.46, 0.20), sunset_t);
-            sky_exact += sun_halo * (pow(sdot_sky, 5.5) * 0.42 + clamp(hg_mie * 0.14, 0.0, 1.1)) * 0.50 * sky_sun_vis * halo_att;
-        }
+        float twilight_fog = smoothstep(-0.22, -0.02, sun_dir.y) * (1.0 - smoothstep(-0.01, 0.12, sun_dir.y));
+        vec3 sky_exact = compute_rayleigh_mie_sky(
+            rd_sky,
+            sun_dir,
+            fog_lin,
+            day_t,
+            sunset_t,
+            twilight_fog,
+            atmo_vis,
+            precip_overcast,
+            scene.wind_params.w
+        );
 
         float sun_lit_gate = clamp(shadow * smoothstep(-0.02, 0.28, ndotl), 0.0, 1.0);
         float air_scatter_gate = mix(0.42, 1.0, sun_lit_gate);
@@ -854,7 +872,7 @@ void main() {
 
 #if WATER_PASS == 1
     // Açık denizde L3 kare sınırına gelmeden önce sky_hud.frag sonsuz okyanus formülüne %100 pürüzsüz erime -> 0 kare kenar!
-    if (is_water && !cam_in_water && cam_pos.y > 64.02 && v_world_pos.y < 64.6) {
+    if (is_water && !cam_in_water && cam_pos.y > SEA_LEVEL + 0.02 && v_world_pos.y < SEA_LEVEL + 0.6) {
         vec3 rd_sea = -view_dir;
         if (rd_sea.y < -0.0004) {
             float seam_dist_t = smoothstep(380.0, 620.0, horiz_d);
@@ -870,7 +888,7 @@ void main() {
             }
             float sea_seam_t = seam_dist_t * open_sea_m * smoothstep(64.6, 64.2, v_world_pos.y);
             if (sea_seam_t > 0.001) {
-                float t_sea = (64.0 - cam_pos.y) / rd_sea.y;
+                float t_sea = (SEA_LEVEL - cam_pos.y) / rd_sea.y;
                 vec2 hit_xz = cam_pos.xz + rd_sea.xz * t_sea;
                 float sea_df = 1.0 / (1.0 + t_sea * 0.0014);
                 vec2 w_dr = vec2(0.84, 0.54) * (time * 0.85);
@@ -1047,34 +1065,92 @@ void main() {
             }
             col = mix(col, hm_col * (0.42 + 0.58 * v_ao), hm_fade * (is_dynamic_body ? 0.86 : 0.76));
 
-            // Dinamik fiziksel bloklarda (özellikle elde tutulan blokta) gerçek 3B Ağırlık Merkezi (CoM) eksenleri & hedef halkası!
+            // Dinamik fiziksel bloklarda (özellikle elde tutulan blokta) renkli 3B Ağırlık Merkezi (CoM) eksenleri & hedef halkası!
             if (is_dynamic_body) {
                 vec3 ac = abs(v_com_rel);
-                // CoM düzlem çizgileri: hangi tarafta kütle toplandığını anında gösterir
-                float plane_x = 1.0 - smoothstep(0.012, 0.028, ac.x);
-                float plane_y = 1.0 - smoothstep(0.012, 0.028, ac.y);
-                float plane_z = 1.0 - smoothstep(0.012, 0.028, ac.z);
-                float axis_line = max(max(plane_x, plane_y), plane_z);
-                // CoM eksenlerinin yüzeyi deldiği noktalarda parlak beyaz-altın hedef noktası
+                float plane_x = 1.0 - smoothstep(0.014, 0.032, ac.x);
+                float plane_y = 1.0 - smoothstep(0.014, 0.032, ac.y);
+                float plane_z = 1.0 - smoothstep(0.014, 0.032, ac.z);
+                vec3 axis_rgb = vec3(1.0, 0.24, 0.22) * plane_x
+                              + vec3(0.24, 0.96, 0.42) * plane_y
+                              + vec3(0.20, 0.78, 1.0) * plane_z;
+                float axis_a = clamp(max(max(plane_x, plane_y), plane_z), 0.0, 1.0);
+                // CoM eksenlerinin yüzeyi deldiği noktalarda parlak altın-turuncu hedef çekirdeği + dış halka
                 float pin_xy = length(v_com_rel.xy);
                 float pin_xz = length(v_com_rel.xz);
                 float pin_yz = length(v_com_rel.yz);
                 float min_pin = min(min(pin_xy, pin_xz), pin_yz);
-                float com_dot = 1.0 - smoothstep(0.032, 0.068, min_pin);
-                float com_ring = (1.0 - smoothstep(0.075, 0.105, min_pin)) * smoothstep(0.052, 0.072, min_pin);
-                float com_strength = is_held_body ? 1.0 : 0.55;
-                col = mix(col, vec3(1.0, 0.96, 0.82), clamp(axis_line * 0.42 + (com_dot + com_ring) * 0.92, 0.0, 0.95) * com_strength);
+                float com_dot = 1.0 - smoothstep(0.038, 0.075, min_pin);
+                float com_ring = (1.0 - smoothstep(0.088, 0.125, min_pin)) * smoothstep(0.062, 0.082, min_pin);
+                float com_strength = is_held_body ? 1.0 : 0.75;
+                col = mix(col, axis_rgb, axis_a * 0.52 * com_strength);
+                vec3 core_col = mix(vec3(1.0, 0.56, 0.08), vec3(1.0, 0.96, 0.72), com_ring);
+                col = mix(col, core_col, clamp(com_dot + com_ring * 0.92, 0.0, 0.98) * com_strength);
+            }
+
+            // Tutulan bloğun gerçek temas/aşınma bandını sabit (yanıp sönmeyen), AO-uyumlu ve voksel-ızgaralı vurgula
+            if (scene.brush_sphere.w < -0.05 && (is_held_body || !is_dynamic_body)) {
+                float raw_w = -scene.brush_sphere.w;
+                bool is_touching = (raw_w < 50.0);
+                float fallback_r = is_touching ? raw_w : (raw_w - 100.0);
+                vec2 he_xz = (scene.point_light_meta.y > 0.02 && scene.point_light_meta.w > 0.02)
+                    ? scene.point_light_meta.yw
+                    : vec2(fallback_r);
+                float band_y = (scene.point_light_meta.z > 0.02) ? scene.point_light_meta.z : 0.18;
+
+                vec3 sample_rel = v_rel_pos;
+                if (!is_held_body) {
+                    vec3 cell_idx = floor(v_tex_pos - raw_n * 0.25);
+                    sample_rel = v_rel_pos + ((cell_idx + 0.5) - v_tex_pos) * v_voxel_m;
+                }
+                vec3 d = sample_rel - scene.brush_sphere.xyz;
+
+                vec2 q_xz = abs(d.xz) - he_xz;
+                float sdf_xz = length(max(q_xz, 0.0)) + min(max(q_xz.x, q_xz.y), 0.0);
+
+                vec3 fv_w = fract(v_tex_pos);
+                vec3 ed_w = min(fv_w, 1.0 - fv_w);
+                float min_e_w = (abs(raw_n.y) > 0.5)
+                    ? min(ed_w.x, ed_w.z)
+                    : ((abs(raw_n.x) > 0.5) ? min(ed_w.y, ed_w.z) : min(ed_w.x, ed_w.y));
+                float vox_grid = 1.0 - smoothstep(0.03, 0.11, min_e_w);
+
+                float mask = 0.0;
+                float edge_rim = 0.0;
+                if (is_held_body) {
+                    float vert_band = smoothstep(-0.10, -0.02, d.y) * (1.0 - smoothstep(band_y * 0.65, band_y + 0.04, d.y));
+                    float non_top = 1.0 - smoothstep(0.35, 0.72, n.y);
+                    float foot_in = 1.0 - smoothstep(-0.02, 0.04, sdf_xz);
+                    mask = vert_band * non_top * (is_touching ? foot_in : (1.0 - smoothstep(0.08, 0.22, length(d))));
+                    edge_rim = smoothstep(band_y * 0.45, band_y, d.y) * (1.0 - smoothstep(band_y, band_y + 0.04, d.y));
+                } else if (is_touching) {
+                    float up_face = smoothstep(0.30, 0.65, n.y);
+                    float plane_band = 1.0 - smoothstep(0.10, 0.22, abs(d.y));
+                    float foot_in = 1.0 - smoothstep(-0.02, 0.03, sdf_xz);
+                    edge_rim = (1.0 - smoothstep(0.0, 0.065, abs(sdf_xz))) * step(sdf_xz, 0.03);
+                    mask = up_face * plane_band * foot_in;
+                }
+
+                if (mask > 0.01) {
+                    float shade = (0.42 + 0.58 * v_ao) * (0.78 + 0.22 * clamp(n.y, -0.3, 1.0));
+                    vec3 wear_tint = is_touching ? vec3(0.76, 0.14, 0.08) : vec3(0.72, 0.34, 0.10);
+                    vec3 rim_tint  = is_touching ? vec3(0.92, 0.28, 0.14) : vec3(0.84, 0.46, 0.16);
+                    float fill_a = is_touching ? (is_held_body ? 0.52 : 0.36) : 0.28;
+                    float strength = clamp(fill_a + vox_grid * 0.14 + edge_rim * 0.32, 0.0, 0.80) * mask;
+                    vec3 target_c = mix(wear_tint, rim_tint, clamp(edge_rim * 0.75 + vox_grid * 0.30, 0.0, 1.0)) * shade;
+                    col = mix(col, target_c, strength);
+                }
             }
         }
     }
 
-    // Tutulan (10.0) veya bakılan (20.0) fiziksel bloğun yalnızca dış silüetini post_process'te çizmek için alpha işareti
-    // (Yüksek değerler sayesinde contact shadow alpha çarpımı eşik değerini asla bozmaz -> 0 titreme!)
+    // Tutulan (10.0) veya bakılan (30.0) fiziksel bloğun yalnızca dış silüetini post_process'te çizmek için alpha işareti
+    // (GTAO/bulut/huzme/su/hava geçişleri RGB-only yazdığı için bu değer post_process'e %100 bozulmadan ulaşır.)
     if (!is_water) {
         if (is_held_body) {
             out_alpha = 10.0;
         } else if (is_hovered_body) {
-            out_alpha = 20.0;
+            out_alpha = 30.0;
         }
     }
 

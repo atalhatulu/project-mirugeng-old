@@ -108,6 +108,7 @@ impl DebrisSystem {
     }
 
     /// Kırılan ağaç için gövde (odun) ve alt taç (çam yaprağı) boyunca 6.25 cm dökülen parçacıklar üretir.
+    #[allow(dead_code)]
     pub fn spawn_tree_debris(&mut self, base: Vec3, scale: f32) {
         let s = scale.clamp(0.6, 2.2);
         // Gövde odun kıymıkları

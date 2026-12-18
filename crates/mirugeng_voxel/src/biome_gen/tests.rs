@@ -89,3 +89,32 @@
             assert!(has_prop, "{biome:?} en az bir dekorasyon objesi secebilmeli");
         }
     }
+
+    #[test]
+    fn test_stamp_biome_prop_outside_chunk_writes_nothing() {
+        let mut chunk = PaddedChunk::new_empty();
+        // Prop tamamen chunk (0..4m) dışında (-20m konumunda)
+        stamp_biome_prop(
+            &mut chunk,
+            BiomeProp::WatchtowerRuin,
+            -20.0,
+            1.0,
+            -20.0,
+            0.0,
+            0.0,
+            0.0,
+            0.125,
+            0.0,
+        );
+        let mut solid = 0usize;
+        for z in 0..PADDED_SIZE {
+            for y in 0..PADDED_SIZE {
+                for x in 0..PADDED_SIZE {
+                    if chunk.get(x, y, z) != material::AIR {
+                        solid += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(solid, 0, "Chunk disindaki prop kenar voksellerine yazmamali");
+    }

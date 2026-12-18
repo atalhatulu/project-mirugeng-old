@@ -500,31 +500,47 @@ void main() {
     vec2 dv = v_uv - vec2(0.5);
     float vig = 1.0 - dot(dv, dv) * pc.texel_fxaa.w;
 
-    // Tutulan (alpha~10.0) veya bakılan (alpha~20.0) fiziksel bloğun yalnızca DIŞ SİLÜET konturu (iç ızgaralar yok!)
-    float a_center = texture(src_tex, base_uv).a;
+    // Tutulan (alpha=10.0) veya bakılan (alpha=30.0) fiziksel bloğun yalnızca DIŞ SİLÜET konturu (iç karıncalanma 0!)
+    // LINEAR örnekleyici yerine doğrudan tam piksel `texelFetch` kullanılır:
+    // böylece hem FSR/su-altı altında iç yüzey sızıntısı olmaz hem de 30.0 değeri ara değerle 10.0 sanılmaz.
+    ivec2 sil_sz = textureSize(src_tex, 0);
+    ivec2 sil_max_p = sil_sz - ivec2(1);
+    ivec2 sil_p = clamp(ivec2(floor(base_uv * vec2(sil_sz))), ivec2(0), sil_max_p);
+    float a_center = texelFetch(src_tex, sil_p, 0).a;
     float sil_alpha = 0.0;
-    vec3 sil_col = vec3(0.84, 0.97, 1.0);
-    if (a_center < 4.0) {
-        float a1 = texture(src_tex, base_uv + vec2( ts.x * 1.5,  0.0)).a;
-        float a2 = texture(src_tex, base_uv + vec2(-ts.x * 1.5,  0.0)).a;
-        float a3 = texture(src_tex, base_uv + vec2( 0.0,  ts.y * 1.5)).a;
-        float a4 = texture(src_tex, base_uv + vec2( 0.0, -ts.y * 1.5)).a;
-        float a5 = texture(src_tex, base_uv + vec2( ts.x * 1.1,  ts.y * 1.1)).a;
-        float a6 = texture(src_tex, base_uv + vec2(-ts.x * 1.1,  ts.y * 1.1)).a;
-        float a7 = texture(src_tex, base_uv + vec2( ts.x * 1.1, -ts.y * 1.1)).a;
-        float a8 = texture(src_tex, base_uv + vec2(-ts.x * 1.1, -ts.y * 1.1)).a;
-        float max_a = max(max(max(a1, a2), max(a3, a4)), max(max(a5, a6), max(a7, a8)));
-        if (max_a > 4.0) {
-            if (max_a < 15.0) {
-                // Tutulan blok: sakin, ince, yumuşak yanıp sönen camgöbeği-beyaz dış silüet
-                float pulse = 0.58 + 0.42 * (0.5 + 0.5 * sin(pc.underwater.z * 1.8));
-                sil_col = vec3(0.84, 0.97, 1.0);
-                sil_alpha = 0.62 * pulse;
-            } else {
-                // İmleçle bakılan blok: sabit ve sakin ince sıcak-beyaz dış silüet
-                sil_col = vec3(0.96, 0.95, 0.84);
-                sil_alpha = 0.52;
+    vec3 sil_col = vec3(0.86, 0.98, 1.0);
+    if (a_center < 5.0) {
+        const ivec2 SIL_OFFS[12] = ivec2[12](
+            ivec2( 1,  0), ivec2(-1,  0), ivec2( 0,  1), ivec2( 0, -1),
+            ivec2( 1,  1), ivec2(-1,  1), ivec2( 1, -1), ivec2(-1, -1),
+            ivec2( 2,  0), ivec2(-2,  0), ivec2( 0,  2), ivec2( 0, -2)
+        );
+        const float SIL_W[12] = float[12](
+            1.00, 1.00, 1.00, 1.00,
+            0.78, 0.78, 0.78, 0.78,
+            0.40, 0.40, 0.40, 0.40
+        );
+        float w_held = 0.0;
+        float w_hov = 0.0;
+        for (int i = 0; i < 12; ++i) {
+            float an = texelFetch(src_tex, clamp(sil_p + SIL_OFFS[i], ivec2(0), sil_max_p), 0).a;
+            if (an > 5.0) {
+                if (an < 20.0) {
+                    w_held = max(w_held, SIL_W[i]);
+                } else {
+                    w_hov = max(w_hov, SIL_W[i]);
+                }
             }
+        }
+        if (w_held > 0.001) {
+            // Tutulan blok: belirgin, ince, yumuşak yanıp sönen dış silüet
+            float pulse = 0.55 + 0.45 * (0.5 + 0.5 * sin(pc.underwater.z * 2.6));
+            sil_col = vec3(0.86, 0.98, 1.0);
+            sil_alpha = 0.85 * w_held * pulse;
+        } else if (w_hov > 0.001) {
+            // İmleçle bakılan blok: sabit ince sıcak-beyaz dış silüet
+            sil_col = vec3(0.98, 0.96, 0.86);
+            sil_alpha = 0.68 * w_hov;
         }
     }
 
@@ -536,6 +552,25 @@ void main() {
         if (uw_vig_mix > 0.001) c_out = mix(c_out, uw_vig_col, uw_vig_mix);
         if (sil_alpha > 0.001) c_out = mix(c_out, sil_col, sil_alpha);
         out_color = vec4(c_out, 1.0);
+        return;
+    }
+
+    // FSR RCAS (Robust Contrast-Adaptive Sharpening) + FXAA
+    if (pc.texel_fxaa.z > 1.5) {
+        vec3 n_c = (uw_sub > 0.001) ? sample_ldr_uw(base_uv + vec2(0.0, -ts.y), bloom_val, exposure, uw_tint, uw_add, uw_sub) : sample_ldr(base_uv + vec2(0.0, -ts.y), bloom_and_rays, exposure);
+        vec3 s_c = (uw_sub > 0.001) ? sample_ldr_uw(base_uv + vec2(0.0,  ts.y), bloom_val, exposure, uw_tint, uw_add, uw_sub) : sample_ldr(base_uv + vec2(0.0,  ts.y), bloom_and_rays, exposure);
+        vec3 w_c = (uw_sub > 0.001) ? sample_ldr_uw(base_uv + vec2(-ts.x, 0.0), bloom_val, exposure, uw_tint, uw_add, uw_sub) : sample_ldr(base_uv + vec2(-ts.x, 0.0), bloom_and_rays, exposure);
+        vec3 e_c = (uw_sub > 0.001) ? sample_ldr_uw(base_uv + vec2( ts.x, 0.0), bloom_val, exposure, uw_tint, uw_add, uw_sub) : sample_ldr(base_uv + vec2( ts.x, 0.0), bloom_and_rays, exposure);
+        vec3 m_c = (uw_sub > 0.001) ? sample_ldr_uw(base_uv, bloom_val, exposure, uw_tint, uw_add, uw_sub) : sample_ldr(base_uv, bloom_and_rays, exposure);
+        vec3 mn = min(m_c, min(min(n_c, s_c), min(w_c, e_c)));
+        vec3 mx = max(m_c, max(max(n_c, s_c), max(w_c, e_c)));
+        vec3 amp = clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0);
+        float w_rcas = -0.18 * dot(amp, vec3(0.3333));
+        vec3 rcas = clamp((m_c + (n_c + s_c + w_c + e_c) * w_rcas) / (1.0 + 4.0 * w_rcas), 0.0, 1.0);
+        vec3 c_rcas = rcas * vig;
+        if (uw_vig_mix > 0.001) c_rcas = mix(c_rcas, uw_vig_col, uw_vig_mix);
+        if (sil_alpha > 0.001) c_rcas = mix(c_rcas, sil_col, sil_alpha);
+        out_color = vec4(c_rcas, 1.0);
         return;
     }
 

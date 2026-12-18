@@ -766,6 +766,146 @@ pub fn bake_space_colonization_atlas() -> SpaceTreeAtlas {
     }
 }
 
+/// Statik bir GPU-instanced ağacı gerçek zamanlı fizik/yıkım için `DetachedCluster` mikro-voksel gövdesine çevirir.
+/// Gövde ve dallar `6.25 cm` tam çözünürlükte dolu, yaprak kümeleri ise `6.25 cm` kalın kabuk olarak rasterize edilir.
+pub(crate) fn voxelize_tree_cluster(
+    variant_idx: usize,
+    world_pos: Vec3,
+    scale: f32,
+    yaw: f32,
+) -> Option<mirugeng_voxel::editable_world::DetachedCluster> {
+    let skel = grow_space_colonization_tree(variant_idx);
+    let sc = scale.clamp(0.5, 1.8);
+    let step_m = mirugeng_voxel::MICRO_VOXEL_M; // 0.0625 m (statik LOD0 ile birebir aynı!)
+    let r_cells = ((skel.max_r * sc) / step_m).ceil() as i32 + 2;
+    let y_min_c = ((-0.40 * sc) / step_m).floor() as i32;
+    let y_max_c = ((skel.max_y * sc) / step_m).ceil() as i32 + 2;
+
+    let (wood_mat, leaf_mat) = match skel.archetype {
+        TreeArchetype::Oak => (mirugeng_voxel::material::WOOD, mirugeng_voxel::material::LEAVES),
+        TreeArchetype::Pine => (
+            mirugeng_voxel::material::PINE_WOOD,
+            mirugeng_voxel::material::PINE_LEAVES,
+        ),
+        TreeArchetype::Birch => (
+            mirugeng_voxel::material::BIRCH_WOOD,
+            mirugeng_voxel::material::BIRCH_LEAVES,
+        ),
+        TreeArchetype::Willow => (mirugeng_voxel::material::WOOD, mirugeng_voxel::material::LEAVES),
+    };
+    let (sy, cy) = yaw.sin_cos();
+    let rot_inv = |p: Vec3| -> Vec3 {
+        Vec3::new(p.x * cy + p.z * sy, p.y, -p.x * sy + p.z * cy) / sc
+    };
+    let rot_fwd = |p: Vec3| -> Vec3 {
+        Vec3::new(p.x * cy - p.z * sy, p.y, p.x * sy + p.z * cy) * sc
+    };
+
+    let mut vox_map: std::collections::HashMap<(i32, i32, i32), u8> =
+        std::collections::HashMap::with_capacity(28_000);
+
+    // 1. Gövde ve ana dallar (tam dolu 6.25 cm kapsül taraması)
+    for nd in &skel.nodes {
+        let Some(p_idx) = nd.parent else {
+            continue;
+        };
+        let a = rot_fwd(skel.nodes[p_idx].pos);
+        let b = rot_fwd(nd.pos);
+        let ra = skel.nodes[p_idx].radius * sc;
+        let rb = nd.radius * sc;
+        let r_max = ra.max(rb) + step_m * 0.8;
+        let min_p = a.min(b) - Vec3::splat(r_max);
+        let max_p = a.max(b) + Vec3::splat(r_max);
+        let x0 = (min_p.x / step_m).floor() as i32;
+        let x1 = (max_p.x / step_m).ceil() as i32;
+        let y0 = ((min_p.y / step_m).floor() as i32).max(y_min_c);
+        let y1 = ((max_p.y / step_m).ceil() as i32).min(y_max_c);
+        let z0 = (min_p.z / step_m).floor() as i32;
+        let z1 = (max_p.z / step_m).ceil() as i32;
+        let ab = b - a;
+        let ab_len2 = ab.length_squared().max(1e-6);
+        for iy in y0..=y1 {
+            for iz in z0..=z1 {
+                for ix in x0..=x1 {
+                    if ix.abs() > r_cells || iz.abs() > r_cells {
+                        continue;
+                    }
+                    let p = Vec3::new(ix as f32, iy as f32, iz as f32) * step_m;
+                    let t = ((p - a).dot(ab) / ab_len2).clamp(0.0, 1.0);
+                    let r = ra + (rb - ra) * t;
+                    let q = a + ab * t;
+                    if (p - q).length_squared() <= r * r {
+                        vox_map.insert((ix, iy, iz), wood_mat);
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Yaprak kümeleri (6.25 cm tam çözünürlük, basamaklı organik kırılım — top elipsoit yerine doğal taç!)
+    for (ci, cl) in skel.clusters.iter().enumerate() {
+        let c_loc = rot_fwd(cl.center);
+        let r_m = cl.rad * sc * 1.18;
+        let min_p = c_loc - r_m;
+        let max_p = c_loc + r_m;
+        let x0 = (min_p.x / step_m).floor() as i32;
+        let x1 = (max_p.x / step_m).ceil() as i32;
+        let y0 = ((min_p.y / step_m).floor() as i32).max(y_min_c);
+        let y1 = ((max_p.y / step_m).ceil() as i32).min(y_max_c);
+        let z0 = (min_p.z / step_m).floor() as i32;
+        let z1 = (max_p.z / step_m).ceil() as i32;
+        let inv_r = Vec3::new(
+            1.0 / cl.rad.x.max(0.2),
+            1.0 / cl.rad.y.max(0.2),
+            1.0 / cl.rad.z.max(0.2),
+        );
+        for iy in y0..=y1 {
+            for iz in z0..=z1 {
+                for ix in x0..=x1 {
+                    if ix.abs() > r_cells || iz.abs() > r_cells {
+                        continue;
+                    }
+                    let p_world_rel = Vec3::new(ix as f32, iy as f32, iz as f32) * step_m;
+                    let p_unrot = rot_inv(p_world_rel);
+                    let dvec = (p_unrot - cl.center) * inv_r;
+                    let dy_s = dvec.y.abs();
+                    let d2 = dvec.x * dvec.x + dvec.z * dvec.z + dy_s * dy_s * dy_s;
+                    if d2 > 1.32 {
+                        continue;
+                    }
+                    let qx = (p_unrot.x * 5.333).floor() * 0.1875;
+                    let qy = (p_unrot.y * 5.333).floor() * 0.1875;
+                    let qz = (p_unrot.z * 5.333).floor() * 0.1875;
+                    let ph = ci as f32 * 1.73;
+                    let w1 = (qx * 2.3 + qy * 1.6 + ph).sin()
+                        * (qz * 2.3 - qy * 1.5 - ph).cos();
+                    let organic = w1 * 0.28;
+                    let underside_carve = if dvec.y < -0.25 { 0.16 } else { 0.0 };
+                    if d2 <= 0.88 + organic - underside_carve {
+                        vox_map.entry((ix, iy, iz)).or_insert(leaf_mat);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut voxels: Vec<([u16; 3], u8)> = Vec::with_capacity(vox_map.len());
+    for ((ix, iy, iz), mat) in vox_map {
+        let lx = (ix + r_cells).max(0) as u16;
+        let ly = (iy - y_min_c).max(0) as u16;
+        let lz = (iz + r_cells).max(0) as u16;
+        voxels.push(([lx, ly, lz], mat));
+    }
+
+    let origin_guess = world_pos
+        + Vec3::new(
+            -(r_cells as f32) * step_m,
+            (y_min_c as f32) * step_m,
+            -(r_cells as f32) * step_m,
+        );
+    crate::flora_physics::build_cluster_from_voxels(origin_guess, voxels, wood_mat)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

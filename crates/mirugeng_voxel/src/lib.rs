@@ -1,16 +1,13 @@
-//! Mirugeng 12.5 cm Hibrit Mikro-Voksel & 3B Gezegen Motoru Çekirdeği.
+//! Mirugeng 12.5 cm Hibrit Mikro-Voksel Motoru Çekirdeği.
 //!
 //! - Tek standart voksel ölçeği: `MICRO_VOXEL_M = 0.125` (12.5 cm).
 //! - 10 kademeli LOD piramidi: `LOD 0..1` Binary Greedy Meshing, `LOD 2..9` pürüzsüz arazi ağı.
-//! - 3B Birim-Küre 4 aşamalı tektonik & iklim simülatörü (`planet_sim`).
-//! - Biyom-uyumlu deterministik bitki örtüsü / orman dağıtıcısı (`flora_gen`).
+//! - Biyom-uyumlu deterministik bitki örtüsü / orman dağıtıcısı (`biome_gen`).
 
 pub mod biome_gen;
 pub mod chunk_streamer;
 pub mod editable_world;
 pub mod greedy_mesher;
-pub mod hydrology;
-pub mod planet_sim;
 pub mod procedural_trees;
 pub mod terrain_gen;
 pub mod terrain_noise;
@@ -25,11 +22,6 @@ pub use greedy_mesher::{
     sample_landscape_height_m, sample_planet_climate, seed_planet_offset, GreedyChunkMesh,
     PaddedChunk, VoxelVertex,
     GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M, MICRO_VOXEL_M,
-};
-pub use planet_sim::{
-    atlas_uv_to_world_xz, get_or_build_atlas, get_or_build_planet_atlas, world_xz_to_atlas_uv,
-    PlanetAtlas, PlanetSample, TectonicPlate, ATLAS_H, ATLAS_W, PLANET_EQUATOR_Z_M,
-    PLANET_HALF_CIRC_M, PLANET_QUARTER_CIRC_M, PLANET_RADIUS_M,
 };
 
 pub use terrain_noise::{
@@ -92,6 +84,9 @@ pub mod material {
     pub const ICE_CORE: u8 = 31;
     pub const PACKED_ICE: u8 = 32;
     pub const CHERRY_LEAVES: u8 = 33;
+    pub const PRISM: u8 = 34;
+    pub const PINE_WOOD: u8 = 35;
+    pub const PINE_LEAVES: u8 = 36;
 
     /// Her voksel malzemesinin fiziksel özellikleri (kütle, sertlik, darbe dayanımı).
     #[derive(Debug, Clone, Copy, PartialEq)]
@@ -127,12 +122,17 @@ pub mod material {
                 hardness: 8.0,
                 toughness: 0.75, // Sert ama kırılgan
             },
+            PRISM => MaterialProps {
+                density_kg_m3: 2500.0,
+                hardness: 8.2,
+                toughness: 1.1,
+            },
             ICE_CORE | PACKED_ICE => MaterialProps {
                 density_kg_m3: 920.0,
                 hardness: 3.2,
                 toughness: 0.60, // Çarpınca kolay parçalanır
             },
-            WOOD | BIRCH_WOOD => MaterialProps {
+            WOOD | BIRCH_WOOD | PINE_WOOD => MaterialProps {
                 density_kg_m3: 680.0,
                 hardness: 3.4,
                 toughness: 2.1, // Lifli ve esnek, zor kırılır
@@ -164,7 +164,7 @@ pub mod material {
                 hardness: 0.9,
                 toughness: 0.40,
             },
-            LEAVES | BIRCH_LEAVES | AUTUMN_LEAVES | CHERRY_LEAVES | RED_FLOWER
+            LEAVES | BIRCH_LEAVES | AUTUMN_LEAVES | CHERRY_LEAVES | PINE_LEAVES | RED_FLOWER
             | YELLOW_FLOWER | PURPLE_FLOWER | REED_LILY | MUSHROOM_CAP | CACTUS => MaterialProps {
                 density_kg_m3: 320.0,
                 hardness: 0.8,
@@ -181,6 +181,19 @@ pub mod material {
                 toughness: 0.85,
             },
         }
+    }
+
+    /// Odun/gövde malzemesi mi?
+    pub const fn is_wood(mat: u8) -> bool {
+        matches!(mat, WOOD | BIRCH_WOOD | PINE_WOOD)
+    }
+
+    /// Yaprak/taç malzemesi mi?
+    pub const fn is_leaves(mat: u8) -> bool {
+        matches!(
+            mat,
+            LEAVES | BIRCH_LEAVES | AUTUMN_LEAVES | CHERRY_LEAVES | PINE_LEAVES
+        )
     }
 
     /// Taneli / yumuşak malzeme mi? (Yüksek hızda çarpınca düz dilimler yerine akışkan kum/moloz yığını gibi dağılır.)
@@ -213,9 +226,11 @@ pub mod material {
             WET_GRAVEL => "CAKIL",
             SNOW => "KAR",
             ICE_CORE | PACKED_ICE => "BUZ",
-            WOOD | BIRCH_WOOD => "ODUN",
-            LEAVES | BIRCH_LEAVES | AUTUMN_LEAVES | CHERRY_LEAVES => "YAPRAK",
-            CRYSTAL => "KRISTAL",
+            WOOD | BIRCH_WOOD | PINE_WOOD => "ODUN",
+            LEAVES | BIRCH_LEAVES | AUTUMN_LEAVES | CHERRY_LEAVES | PINE_LEAVES => "YAPRAK",
+            CRYSTAL => "AYNA",
+            PRISM => "PRIZMA",
+            CAMPFIRE_EMBER => "ISIK",
             WATER => "SU",
             _ => "BLOK",
         }
@@ -257,6 +272,9 @@ pub mod material {
             ICE_CORE => "ICE_CORE",
             PACKED_ICE => "PACKED_ICE",
             CHERRY_LEAVES => "CHERRY_LEAVES",
+            PRISM => "PRISM",
+            PINE_WOOD => "PINE_WOOD",
+            PINE_LEAVES => "PINE_LEAVES",
             _ => "UNKNOWN",
         }
     }

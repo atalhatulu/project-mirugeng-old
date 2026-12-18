@@ -7,29 +7,32 @@
         assert_eq!(SPECIES_PROP_BASE, 45);
         assert_eq!(PROP_SPECIES_COUNT, 14);
         assert_eq!(SPECIES_OBJ_BASE, 59);
-        assert_eq!(SPECIES_CREATURE_BASE, 65);
-        assert_eq!(SPECIES_VM_BASE, 72);
-        assert_eq!(FLORA_SPECIES_COUNT, 82);
+        assert_eq!(SPECIES_CREATURE_BASE, 59);
+        assert_eq!(SPECIES_VM_BASE, 61);
+        assert_eq!(FLORA_SPECIES_COUNT, 62);
     }
 
     #[test]
-    fn test_flora_atlas_loads_starter_vox_models() {
+    fn test_flora_atlas_builds_active_species() {
         let (_verts, _idxs, ranges) = build_flora_mesh_atlas();
         for sp in [
-            SPECIES_OBJ_LAMP,
-            SPECIES_RABBIT,
-            SPECIES_FOX,
-            SPECIES_VM_AXE,
-            SPECIES_VM_PICKAXE,
-            SPECIES_VM_LOG,
-            SPECIES_VM_RAW_MEAT,
-            SPECIES_VM_COOKED_MEAT,
-            SPECIES_VM_IRON_ORE,
-            SPECIES_VM_IRON_INGOT,
+            SPECIES_GRASS,
+            SPECIES_FLOWER,
+            SPECIES_BUSH,
+            SPECIES_PINE,
+            SPECIES_OAK,
+            SPECIES_BOULDER,
+            SPECIES_DISTANT_TREE,
+            SPECIES_DISTANT_PINE,
+            SPECIES_PROP_CACTUS_BASE,
+            SPECIES_PROP_ROCK_BASE,
+            SPECIES_PROP_MUSHROOM_BASE,
+            SPECIES_PROP_LOG_BASE,
+            SPECIES_PARTICLE_CUBE,
         ] {
             assert!(
                 ranges[sp].index_count > 0,
-                "tur {sp} icin gecerli .vox mesh uretilmeli"
+                "tur {sp} icin gecerli mesh uretilmeli"
             );
         }
     }

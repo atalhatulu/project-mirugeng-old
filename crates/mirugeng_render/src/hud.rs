@@ -243,7 +243,7 @@ impl DebugHudCanvas {
 
     pub fn fill_rect(&mut self, x: usize, y: usize, w: usize, h: usize, val: u8) {
         let x1 = (x + w).min(HUD_WIDTH);
-        let y1 = (y + h).min(HUD_HEIGHT);
+        let y1 = (y + h).min(HUD_TOTAL_HEIGHT);
         for py in y..y1 {
             for px in x..x1 {
                 self.pixels[py * HUD_WIDTH + px] = val;
@@ -295,7 +295,7 @@ impl DebugHudCanvas {
         }
     }
 
-    /// Tıklanabilir menü butonu çizer (sol vurgu şeridi, üst ışık, sol etiket + sağ değer).
+    /// Tıklanabilir menü butonu çizer (Minimalist Translucent Glass: 1px keyline çerçeve).
     pub fn draw_button(
         &mut self,
         x: usize,
@@ -309,19 +309,13 @@ impl DebugHudCanvas {
     ) {
         let bg = if hovered { HUD_BTN_HOVER } else { HUD_BTN };
         self.fill_rect(x, y, w, h, bg);
-        // Üst parlama + alt gölge ile derinlik
-        self.fill_rect(x + 1, y, w.saturating_sub(2), 1, if hovered { HUD_CYAN } else { HUD_BTN_HOVER });
-        self.fill_rect(x + 1, y + h.saturating_sub(1), w.saturating_sub(2), 1, HUD_SHADOW);
-        self.draw_rect_border(x, y, w, h, 1, if hovered { HUD_BORDER } else { HUD_SHADOW });
-        if hovered {
-            self.fill_rect(x + 1, y + 2, 4, h.saturating_sub(4), HUD_GOLD);
-        }
+        self.draw_rect_border(x, y, w, h, 1, if hovered { HUD_CYAN } else { HUD_BORDER });
 
         let text_y = y + h.saturating_sub(14) / 2;
         if let Some((val_str, val_col)) = value {
-            self.draw_text_at(x + 16, text_y, label, label_color, 2);
+            self.draw_text_at(x + 14, text_y, label, label_color, 2);
             let val_w = val_str.chars().count() * 12;
-            let val_x = (x + w).saturating_sub(val_w + 16);
+            let val_x = (x + w).saturating_sub(val_w + 14);
             self.draw_text_at(val_x, text_y, val_str, val_col, 2);
         } else {
             let lbl_w = label.chars().count() * 12;
@@ -330,29 +324,28 @@ impl DebugHudCanvas {
         }
     }
 
-    /// Ortak menü paneli çerçevesi, başlık şeridi ve köşe süsleri çizer.
+    /// Ortak menü paneli çerçevesi (Minimalist Translucent Glass: 1px keyline + 4 köşede 1px '+' tick).
     pub fn draw_panel_frame(&mut self, title: &str, subtitle: Option<&str>) {
         self.clear();
         self.fill_rect(0, 0, HUD_WIDTH, HUD_HEIGHT, HUD_BG);
-        self.fill_rect(0, 0, HUD_WIDTH, 56, HUD_HEADER);
-        self.draw_rect_border(0, 0, HUD_WIDTH, HUD_HEIGHT, 2, HUD_BORDER);
-        self.fill_rect(16, 55, HUD_WIDTH - 32, 2, HUD_BORDER);
+        self.draw_rect_border(0, 0, HUD_WIDTH, HUD_HEIGHT, 1, HUD_BORDER);
 
-        // Köşe vurguları (4 köşe)
-        self.fill_rect(4, 4, 10, 2, HUD_CYAN);
-        self.fill_rect(4, 4, 2, 10, HUD_CYAN);
-        self.fill_rect(HUD_WIDTH - 14, 4, 10, 2, HUD_CYAN);
-        self.fill_rect(HUD_WIDTH - 6, 4, 2, 10, HUD_CYAN);
-        self.fill_rect(4, HUD_HEIGHT - 6, 10, 2, HUD_CYAN);
-        self.fill_rect(4, HUD_HEIGHT - 14, 2, 10, HUD_CYAN);
-        self.fill_rect(HUD_WIDTH - 14, HUD_HEIGHT - 6, 10, 2, HUD_CYAN);
-        self.fill_rect(HUD_WIDTH - 6, HUD_HEIGHT - 14, 2, 10, HUD_CYAN);
+        // 4 köşeye 1px '+' crosshair tick
+        for &(cx, cy) in &[
+            (10usize, 10usize),
+            (HUD_WIDTH - 11, 10),
+            (10, HUD_HEIGHT - 11),
+            (HUD_WIDTH - 11, HUD_HEIGHT - 11),
+        ] {
+            self.fill_rect(cx - 3, cy, 7, 1, HUD_BORDER);
+            self.fill_rect(cx, cy - 3, 1, 7, HUD_BORDER);
+        }
 
         let title_x = HUD_WIDTH.saturating_sub(title.chars().count() * 12) / 2;
-        self.draw_text_at(title_x, 14, title, HUD_GOLD, 2);
+        self.draw_text_at(title_x, 14, title, HUD_WHITE, 2);
         if let Some(sub) = subtitle {
             let sub_x = HUD_WIDTH.saturating_sub(sub.chars().count() * 6) / 2;
-            self.draw_text_at(sub_x, 38, sub, HUD_MUTED, 1);
+            self.draw_text_at(sub_x, 36, sub, HUD_MUTED, 1);
         }
     }
 }

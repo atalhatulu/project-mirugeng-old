@@ -56,7 +56,8 @@
     #[test]
     fn test_check_tree_severed_detects_diagonal_and_horizontal_cuts() {
         let mut world = EditableMicroWorld::new_from_chunks(42, HashMap::new());
-        let base = Vec3::new(4.0, 2.0, 4.0);
+        let surf = crate::sample_landscape_height_m(4.0, 4.0, 42);
+        let base = Vec3::new(4.0, surf + 0.5, 4.0);
         let (coords, _, _) = world.stamp_tree_voxels(base.as_dvec3(), 0.2, 1.0, 0, None);
         assert!(coords.len() > 200);
         // Kesik yokken ağaç bağlı olmalı

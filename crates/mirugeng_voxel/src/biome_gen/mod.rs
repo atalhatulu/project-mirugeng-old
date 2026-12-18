@@ -23,15 +23,44 @@ pub enum BiomeId {
     Volcanic,
 }
 
+/// `WorldGenConfig::biome_idx` sabitlerini anlamlı modlara eşler.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WorldBiomeMode {
+    AllBiomes,
+    Forest,
+    TaigaSnow,
+    DesertSavanna,
+    Jungle,
+}
+
+impl WorldBiomeMode {
+    #[inline]
+    const fn from_idx(idx: u8) -> Self {
+        match idx {
+            1 => Self::Forest,
+            2 => Self::TaigaSnow,
+            3 => Self::DesertSavanna,
+            4 => Self::Jungle,
+            _ => Self::AllBiomes,
+        }
+    }
+}
+
 /// İklim parametrelerinden (`abs_lat`, `temp`, `moisture`) tek merkezli biyom seçimi.
 #[inline]
 pub fn classify_biome(abs_lat: f32, temp: f32, moisture: f32) -> BiomeId {
-    match crate::terrain_noise::active_world_gen_config().biome_idx {
-        1 => return BiomeId::TemperateForest,
-        2 => return BiomeId::Taiga,
-        3 => return if moisture < 0.30 { BiomeId::Desert } else { BiomeId::Savanna },
-        4 => return BiomeId::Jungle,
-        _ => {}
+    match WorldBiomeMode::from_idx(crate::terrain_noise::active_world_gen_config().biome_idx) {
+        WorldBiomeMode::Forest => return BiomeId::TemperateForest,
+        WorldBiomeMode::TaigaSnow => return BiomeId::Taiga,
+        WorldBiomeMode::DesertSavanna => {
+            return if moisture < 0.30 {
+                BiomeId::Desert
+            } else {
+                BiomeId::Savanna
+            }
+        }
+        WorldBiomeMode::Jungle => return BiomeId::Jungle,
+        WorldBiomeMode::AllBiomes => {}
     }
     if abs_lat > 0.955 || temp < 0.16 {
         BiomeId::Tundra
@@ -146,20 +175,27 @@ pub fn stamp_temperate_feature(
                 }
                 let mat = match feature {
                     ForestFeature::FallenLog => {
-                        let log_r = (0.34f32).max(voxel_m * 0.58);
+                        let curve_p = perp - (along * 0.85).sin() * 0.14;
+                        let log_r = (0.34f32).max(voxel_m * 0.58)
+                            * (1.0 + (along * 1.9).cos() * 0.10);
                         if dy < 0.0 {
-                            if along.abs() <= 2.3 && perp.abs() <= log_r * 0.95 {
+                            if along.abs() <= 2.35 && curve_p.abs() <= log_r * 0.95 {
                                 material::DIRT
                             } else {
                                 material::AIR
                             }
-                        } else if along.abs() <= 2.3
-                            && (perp * perp + (dy - log_r * 0.7).powi(2)) <= log_r * log_r
-                        {
-                            if dy > log_r * 1.15 && (along * 3.1).sin() > 0.25 {
-                                material::MOSS_STONE
+                        } else if along.abs() <= 2.35 {
+                            let core_d2 = curve_p * curve_p + (dy - log_r * 0.7).powi(2);
+                            let hollow_end =
+                                along.abs() > 1.85 && core_d2 <= (log_r * 0.44).powi(2);
+                            if !hollow_end && core_d2 <= log_r * log_r {
+                                if dy > log_r * 1.10 && (along * 3.1 + curve_p * 2.2).sin() > 0.20 {
+                                    material::MOSS_STONE
+                                } else {
+                                    material::WOOD
+                                }
                             } else {
-                                material::WOOD
+                                material::AIR
                             }
                         } else {
                             material::AIR
@@ -168,16 +204,26 @@ pub fn stamp_temperate_feature(
                     ForestFeature::MossyBoulder => {
                         let br = (tree_h * 0.65).max(0.75);
                         if dy < 0.0 {
-                            if (dx * dx + dz * dz) <= br * br * 0.85 {
+                            let d_main = dx * dx + dz * dz <= br * br * 0.88;
+                            let d_lobe = (dx - br * 0.52).powi(2) + (dz + br * 0.34).powi(2)
+                                <= br * br * 0.36;
+                            if d_main || d_lobe {
                                 material::STONE
                             } else {
                                 material::AIR
                             }
                         } else {
-                            let d2 = (dx * dx + dz * dz) / (br * br)
+                            let d1 = (dx * dx + dz * dz) / (br * br)
                                 + (dy - br * 0.35).powi(2) / (br * br * 0.55);
-                            if d2 <= 1.0 {
-                                if dy > br * 0.55 {
+                            let d2 = ((dx - br * 0.52).powi(2) + (dz + br * 0.34).powi(2))
+                                / (br * br * 0.42)
+                                + (dy - br * 0.22).powi(2) / (br * br * 0.32);
+                            let d3 = ((dx + br * 0.44).powi(2) + (dz - br * 0.40).powi(2))
+                                / (br * br * 0.34)
+                                + (dy - br * 0.16).powi(2) / (br * br * 0.26);
+                            if d1 <= 1.0 || d2 <= 1.0 || d3 <= 1.0 {
+                                let moss_n = (wx * 2.7).sin() * (wz * 2.9).cos();
+                                if dy > br * 0.52 || (dy > br * 0.28 && moss_n > 0.32) {
                                     material::MOSS_STONE
                                 } else {
                                     material::STONE
@@ -193,19 +239,7 @@ pub fn stamp_temperate_feature(
                     | ForestFeature::WeepingWillow => material::AIR,
                 };
 
-                if mat != material::AIR && lx < PADDED_SIZE && ly < PADDED_SIZE && lz < PADDED_SIZE {
-                    let cur = chunk.get(lx, ly, lz);
-                    if matches!(
-                        cur,
-                        material::AIR
-                            | material::LEAVES
-                            | material::BIRCH_LEAVES
-                            | material::AUTUMN_LEAVES
-                            | material::CHERRY_LEAVES
-                    ) {
-                        chunk.set(lx, ly, lz, mat);
-                    }
-                }
+                try_set_prop_voxel(chunk, lx, ly, lz, mat);
             }
         }
     }
@@ -314,6 +348,8 @@ pub fn pick_biome_prop(biome: BiomeId, h_prop: f32) -> Option<BiomeProp> {
                 Some(BiomeProp::WatchtowerRuin)
             } else if h_prop < 0.66 {
                 Some(BiomeProp::AncientStoneArch)
+            } else if h_prop < 0.74 {
+                Some(BiomeProp::PlainsBoulder)
             } else {
                 None
             }
@@ -327,6 +363,8 @@ pub fn pick_biome_prop(biome: BiomeId, h_prop: f32) -> Option<BiomeProp> {
                 Some(BiomeProp::GiantGlowingMushroom)
             } else if h_prop < 0.68 {
                 Some(BiomeProp::RuinsPillar)
+            } else if h_prop < 0.76 {
+                Some(BiomeProp::AncientStoneArch)
             } else {
                 None
             }
@@ -340,6 +378,8 @@ pub fn pick_biome_prop(biome: BiomeId, h_prop: f32) -> Option<BiomeProp> {
                 Some(BiomeProp::AncientStoneArch)
             } else if h_prop < 0.68 {
                 Some(BiomeProp::RuinsPillar)
+            } else if h_prop < 0.76 {
+                Some(BiomeProp::WatchtowerRuin)
             } else {
                 None
             }
@@ -401,10 +441,30 @@ pub fn pick_biome_prop(biome: BiomeId, h_prop: f32) -> Option<BiomeProp> {
                 Some(BiomeProp::Campfire)
             } else if h_prop < 0.66 {
                 Some(BiomeProp::RuinsPillar)
+            } else if h_prop < 0.74 {
+                Some(BiomeProp::AncientStoneArch)
             } else {
                 None
             }
         }
+    }
+}
+
+#[inline]
+fn try_set_prop_voxel(chunk: &mut PaddedChunk, lx: usize, ly: usize, lz: usize, mat: u8) {
+    if mat == material::AIR {
+        return;
+    }
+    let cur = chunk.get(lx, ly, lz);
+    if matches!(
+        cur,
+        material::AIR
+            | material::LEAVES
+            | material::BIRCH_LEAVES
+            | material::AUTUMN_LEAVES
+            | material::CHERRY_LEAVES
+    ) {
+        chunk.set(lx, ly, lz, mat);
     }
 }
 
@@ -424,18 +484,22 @@ pub fn stamp_biome_prop(
 ) {
     let max_r = prop.max_radius_m();
     let max_h = prop.max_height_m();
-    let lx0 = (((tx - max_r - base_x) / voxel_m).floor() as i32 + 1)
-        .clamp(0, PADDED_SIZE as i32 - 1) as usize;
-    let lx1 = (((tx + max_r - base_x) / voxel_m).ceil() as i32 + 1)
-        .clamp(0, PADDED_SIZE as i32 - 1) as usize;
-    let lz0 = (((tz - max_r - base_z) / voxel_m).floor() as i32 + 1)
-        .clamp(0, PADDED_SIZE as i32 - 1) as usize;
-    let lz1 = (((tz + max_r - base_z) / voxel_m).ceil() as i32 + 1)
-        .clamp(0, PADDED_SIZE as i32 - 1) as usize;
-    let ly0 = (((ty - 1.25 - base_y) / voxel_m).floor() as i32 + 1)
-        .clamp(0, PADDED_SIZE as i32 - 1) as usize;
-    let ly1 = (((ty + max_h - base_y) / voxel_m).ceil() as i32 + 1)
-        .clamp(0, PADDED_SIZE as i32 - 1) as usize;
+    let pmax = PADDED_SIZE as i32 - 1;
+    let raw_x0 = ((tx - max_r - base_x) / voxel_m).floor() as i32 + 1;
+    let raw_x1 = ((tx + max_r - base_x) / voxel_m).ceil() as i32 + 1;
+    let raw_z0 = ((tz - max_r - base_z) / voxel_m).floor() as i32 + 1;
+    let raw_z1 = ((tz + max_r - base_z) / voxel_m).ceil() as i32 + 1;
+    let raw_y0 = ((ty - 1.75 - base_y) / voxel_m).floor() as i32 + 1;
+    let raw_y1 = ((ty + max_h - base_y) / voxel_m).ceil() as i32 + 1;
+    if raw_x1 < 0 || raw_x0 > pmax || raw_z1 < 0 || raw_z0 > pmax || raw_y1 < 0 || raw_y0 > pmax {
+        return;
+    }
+    let lx0 = raw_x0.clamp(0, pmax) as usize;
+    let lx1 = raw_x1.clamp(0, pmax) as usize;
+    let lz0 = raw_z0.clamp(0, pmax) as usize;
+    let lz1 = raw_z1.clamp(0, pmax) as usize;
+    let ly0 = raw_y0.clamp(0, pmax) as usize;
+    let ly1 = raw_y1.clamp(0, pmax) as usize;
 
     let (cy, sy) = (yaw.cos(), yaw.sin());
 
@@ -452,11 +516,11 @@ pub fn stamp_biome_prop(
             for ly in ly0..=ly1 {
                 let wy = base_y + (ly as f32 - 0.5) * voxel_m;
                 let dy = wy - ty;
-                if dy < -1.20 {
+                if dy < -1.70 {
                     continue;
                 }
 
-                // Eğimli arazide yokuş aşağı kenarların havada kalmasını önleyen zemin temeli (`-1.20 <= dy < 0.0`)
+                // Eğimli arazide yokuş aşağı kenarların havada kalmasını önleyen zemin temeli (`-1.70 <= dy < 0.0`)
                 if dy < 0.0 {
                     let fnd = match prop {
                         BiomeProp::MushroomCluster => {
@@ -505,19 +569,7 @@ pub fn stamp_biome_prop(
                             if r_xz <= 0.96 { material::STONE } else { material::AIR }
                         }
                     };
-                    if fnd != material::AIR && lx < PADDED_SIZE && ly < PADDED_SIZE && lz < PADDED_SIZE {
-                        let cur = chunk.get(lx, ly, lz);
-                        if matches!(
-                            cur,
-                            material::AIR
-                                | material::LEAVES
-                                | material::BIRCH_LEAVES
-                                | material::AUTUMN_LEAVES
-                                | material::CHERRY_LEAVES
-                        ) {
-                            chunk.set(lx, ly, lz, fnd);
-                        }
-                    }
+                    try_set_prop_voxel(chunk, lx, ly, lz, fnd);
                     continue;
                 }
 
@@ -566,8 +618,10 @@ pub fn stamp_biome_prop(
                         let shaft_h = 2.6 + (rx * 0.45 + rz * 0.35);
                         let shaft_ok = dy > 0.42 && dy <= shaft_h && rx.abs() <= 0.42 && rz.abs() <= 0.42;
                         if base_ok || shaft_ok {
-                            let moss = ((wx * 2.1).sin() * (wy * 1.9).cos() * (wz * 2.3).sin()) > 0.22;
-                            if moss {
+                            let blend = (wx * 2.1).sin() * (wy * 1.9).cos() * (wz * 2.3).sin();
+                            if dy <= 0.16 && blend < -0.35 {
+                                material::DIRT
+                            } else if blend > 0.15 {
                                 material::MOSS_STONE
                             } else {
                                 material::STONE
@@ -577,7 +631,7 @@ pub fn stamp_biome_prop(
                         }
                     }
                     BiomeProp::DesertCairn => {
-                        // Daralan 4 katlı çöl taş anıtı
+                        // Daralan 4 katlı çöl taş anıtı (yumuşak kum/kumtaşı/taş geçişi)
                         let tier_r = if dy < 0.55 {
                             0.62
                         } else if dy < 1.15 {
@@ -590,8 +644,11 @@ pub fn stamp_biome_prop(
                             0.0
                         };
                         if tier_r > 0.0 && rx.abs() <= tier_r && rz.abs() <= tier_r {
-                            if dy > 1.75 {
+                            let sand_n = (wx * 2.7 + dy * 1.9).sin() * (wz * 2.4).cos();
+                            if dy > 1.75 || (dy > 1.05 && sand_n > 0.35) {
                                 material::SAND
+                            } else if dy < 0.55 && sand_n < -0.20 {
+                                material::RED_SANDSTONE
                             } else {
                                 material::STONE
                             }
@@ -808,10 +865,13 @@ pub fn stamp_biome_prop(
                         let side_r = ((rx + 0.65).powi(2) + (rz - 0.42).powi(2)).sqrt();
                         let in_side = dy <= side_h && side_r <= 0.56 * (1.0 - dy / side_h).clamp(0.0, 1.0) + 0.10;
                         if in_main || in_side {
+                            let ash_n = (wx * 2.4 + wy * 1.7).sin() * (wz * 2.2).cos();
                             if dy <= 0.55 && r_xz <= 0.36 {
                                 material::CAMPFIRE_EMBER
-                            } else if dy < 0.42 && r_xz > 0.72 {
+                            } else if (dy < 0.48 && r_xz > 0.66) || (dy < 0.90 && ash_n > 0.52) {
                                 material::VOLCANIC_SAND
+                            } else if dy > 1.65 && ash_n < -0.68 {
+                                material::CRYSTAL
                             } else {
                                 material::BASALT
                             }
@@ -823,8 +883,11 @@ pub fn stamp_biome_prop(
                         let b1 = (rx * rx + rz * rz) / 0.95 + (dy - 0.25).powi(2) / 0.65;
                         let b2 = ((rx - 0.55).powi(2) + (rz + 0.42).powi(2)) / 0.45
                             + (dy - 0.15).powi(2) / 0.35;
-                        if b1 <= 1.0 || b2 <= 1.0 {
-                            if dy > 0.62 {
+                        let b3 = ((rx + 0.48).powi(2) + (rz - 0.36).powi(2)) / 0.34
+                            + (dy - 0.10).powi(2) / 0.26;
+                        if b1 <= 1.0 || b2 <= 1.0 || b3 <= 1.0 {
+                            let moss_n = (wx * 2.3).sin() * (wz * 2.6).cos();
+                            if dy > 0.58 || (dy > 0.24 && moss_n > 0.36) {
                                 material::MOSS_STONE
                             } else {
                                 material::STONE
@@ -835,19 +898,7 @@ pub fn stamp_biome_prop(
                     }
                 };
 
-                if mat != material::AIR && lx < PADDED_SIZE && ly < PADDED_SIZE && lz < PADDED_SIZE {
-                    let cur = chunk.get(lx, ly, lz);
-                    if matches!(
-                        cur,
-                        material::AIR
-                            | material::LEAVES
-                            | material::BIRCH_LEAVES
-                            | material::AUTUMN_LEAVES
-                            | material::CHERRY_LEAVES
-                    ) {
-                        chunk.set(lx, ly, lz, mat);
-                    }
-                }
+                try_set_prop_voxel(chunk, lx, ly, lz, mat);
             }
         }
     }

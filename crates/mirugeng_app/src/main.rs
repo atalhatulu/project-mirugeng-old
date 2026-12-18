@@ -11,7 +11,11 @@ mod app_ui;
 mod app_world;
 mod audio;
 mod build_mode;
+mod catalog;
+mod flora_physics;
+mod gi_sync;
 mod physics;
+mod render_panel;
 mod island_trees;
 mod player;
 mod space_trees;
@@ -60,7 +64,25 @@ pub(crate) struct MirugengApp {
     pub(crate) seed: u64,
     pub(crate) world: EditableMicroWorld,
     pub(crate) streamer: InfiniteChunkStreamer,
-    pub(crate) covered_parents: HashSet<ChunkKey>,
+    pub(crate) covered_parents: std::sync::Arc<HashSet<ChunkKey>>,
+    /// Kazı/sürtme sırasında anlık FPS drop yememek için ertelenen üst LOD (1..4) remesh kuyruğu.
+    pub(crate) pending_coarse_lod0: HashSet<(i32, i32, i32)>,
+    pub(crate) pending_coarse_tasks: Vec<(u8, i32, i32, i32)>,
+    pub(crate) pending_cluster_extracts:
+        std::collections::HashMap<u64, (mirugeng_voxel::editable_world::PendingClusterExtract, f32)>,
+    pub(crate) next_cluster_job_id: u64,
+    pub(crate) pending_gpu_chunk_uploads: std::collections::VecDeque<(
+        ChunkKey,
+        [f32; 3],
+        f32,
+        mirugeng_voxel::GreedyChunkMesh,
+    )>,
+    pub(crate) coarse_remesh_timer: f32,
+    pub(crate) gi_emissive_cd: f32,
+    pub(crate) rt_pending_dirty: bool,
+    pub(crate) gi_nearby_trees: Vec<(Vec3, f32)>,
+    pub(crate) gi_trees_eye: Option<Vec3>,
+    pub(crate) gi_trees_count: usize,
     pub(crate) stream_loaded: usize,
     pub(crate) stream_pending: usize,
     pub(crate) stream_vis_loaded: usize,
@@ -74,7 +96,6 @@ pub(crate) struct MirugengApp {
     pub(crate) hud_canvas: DebugHudCanvas,
     pub(crate) sys_mon: crate::app_ui::SystemMonitor,
     pub(crate) show_hud: bool,
-    pub(crate) profiler_open: bool,
     pub(crate) wireframe: bool,
     pub(crate) debug_lod_colors: bool,
     pub(crate) random_face_colors: bool,
@@ -128,6 +149,8 @@ pub(crate) struct MirugengApp {
     pub(crate) fps_timer: Instant,
     pub(crate) fps_frames: u32,
     pub(crate) current_fps: f32,
+    pub(crate) fps_history: [f32; 96],
+    pub(crate) fps_hist_idx: usize,
     pub(crate) current_frame_ms: f32,
     pub(crate) hud_timer: Instant,
     pub(crate) total_frames: u64,
@@ -144,11 +167,30 @@ pub(crate) struct MirugengApp {
     pub(crate) build: build_mode::BuildState,
     pub(crate) build_preview_extents: Option<Vec3>,
     pub(crate) build_snapped: bool,
+    pub(crate) build_over_limit: bool,
+    pub(crate) hotbar: catalog::HotbarState,
     pub(crate) gi_occ_buf: Vec<u8>,
     pub(crate) gi_last_origin: Option<Vec3>,
     pub(crate) gi_dirty: bool,
+    pub(crate) gi_sync_cd: f32,
     pub(crate) gi_last_sun_y: f32,
     pub(crate) gi_last_lod0_gen: u64,
+    /// `0 = KAPALI, 1 = DUSUK, 2 = ORTA, 3 = YUKSEK`
+    pub(crate) gi_quality: u8,
+    /// Emissive ışık kürelerinden çıkarılan yönlü nokta ışık önbelleği: `(world_pos, radius_m, intensity, occ_6dir)`
+    pub(crate) cached_emissive_lights: Vec<(Vec3, f32, f32, [f32; 6])>,
+    /// En son bakılan / yakındaki aktif planar ayna yüzeyi: `(plane_world_pos, plane_normal)`
+    pub(crate) last_mirror_plane: Option<(glam::DVec3, Vec3)>,
+    pub(crate) rt_grid_buf: Vec<u32>,
+    pub(crate) rt_pool_buf: Vec<u32>,
+    pub(crate) rt_last_origin: Option<Vec3>,
+    pub(crate) fsr_mode: u8,
+    pub(crate) bloom_enabled: bool,
+    pub(crate) god_rays_enabled: bool,
+    pub(crate) auto_exposure_enabled: bool,
+    pub(crate) mirror_bounces: u32,
+    pub(crate) path_tracing: bool,
+    pub(crate) render_panel: render_panel::RenderPanelState,
 }
 
 pub(crate) const CARVE_BOX_SIZES_M: [f32; 10] = [0.0625, 0.125, 0.25, 0.50, 1.00, 1.50, 2.00, 3.00, 4.00, 5.00];
@@ -251,7 +293,18 @@ impl MirugengApp {
             seed,
             world,
             streamer,
-            covered_parents: HashSet::new(),
+            covered_parents: std::sync::Arc::new(HashSet::new()),
+            pending_coarse_lod0: HashSet::new(),
+            pending_coarse_tasks: Vec::new(),
+            pending_cluster_extracts: std::collections::HashMap::new(),
+            next_cluster_job_id: 1,
+            pending_gpu_chunk_uploads: std::collections::VecDeque::new(),
+            coarse_remesh_timer: 0.0,
+            gi_emissive_cd: 0.0,
+            rt_pending_dirty: false,
+            gi_nearby_trees: Vec::new(),
+            gi_trees_eye: None,
+            gi_trees_count: usize::MAX,
             stream_loaded: built.initial_keys.len(),
             stream_pending: 0,
             stream_vis_loaded: built.initial_keys.len(),
@@ -265,7 +318,6 @@ impl MirugengApp {
             hud_canvas: DebugHudCanvas::new(),
             sys_mon: crate::app_ui::SystemMonitor::new(),
             show_hud: true,
-            profiler_open: false,
             wireframe,
             debug_lod_colors: false,
             random_face_colors,
@@ -291,7 +343,7 @@ impl MirugengApp {
             forest_mist_mult: 1.0,
             chunk_drain_per_frame: 12,
             forward_shift_ratio: 0.0, // Simetrik kamera merkezi: saga sola donuste 0 chunk evict / 0 FPS dususu!
-            fps_cap: 60, // Varsayilan 60 FPS kilidi (F6 ile 60 / 120 / MAX degistirilebilir)
+            fps_cap: 0, // Varsayilan sinirsiz MAX FPS (F6 ile 60 / 120 / MAX degistirilebilir)
             frozen_cull_vp: None,
             last_vp: Mat4::IDENTITY,
             menu_open: false,
@@ -323,6 +375,8 @@ impl MirugengApp {
             fps_timer: now,
             fps_frames: 0,
             current_fps: 0.0,
+            fps_history: [60.0; 96],
+            fps_hist_idx: 0,
             current_frame_ms: 0.0,
             hud_timer: now,
             total_frames: 0,
@@ -339,11 +393,27 @@ impl MirugengApp {
             build: build_mode::BuildState::default(),
             build_preview_extents: None,
             build_snapped: false,
+            build_over_limit: false,
+            hotbar: catalog::HotbarState::default(),
             gi_occ_buf: vec![0u8; mirugeng_render::GI_VOXEL_COUNT],
             gi_last_origin: None,
             gi_dirty: true,
+            gi_sync_cd: 0.0,
             gi_last_sun_y: -99.0,
             gi_last_lod0_gen: 0,
+            gi_quality: 2, // Varsayılan: ORTA (4.5m kayma, 10 adım)
+            cached_emissive_lights: Vec::new(),
+            last_mirror_plane: None,
+            rt_grid_buf: vec![0u32; mirugeng_voxel::editable_world::RT_GRID_COUNT],
+            rt_pool_buf: Vec::with_capacity(65536),
+            rt_last_origin: None,
+            fsr_mode: 0,
+            bloom_enabled: true,
+            god_rays_enabled: true,
+            auto_exposure_enabled: true,
+            mirror_bounces: 4,
+            path_tracing: false,
+            render_panel: render_panel::RenderPanelState::default(),
         }
     }
 

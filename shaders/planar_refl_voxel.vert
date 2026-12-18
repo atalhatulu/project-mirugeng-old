@@ -16,6 +16,15 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 brush_sphere;
     vec4 weather_params;
     vec4 wind_params;
+    vec4 point_light_meta;
+    vec4 point_lights_pos_rad[32];
+    vec4 point_lights_col_int[32];
+    vec4 point_lights_occ_a[32];
+    vec4 point_lights_occ_b[32];
+    vec4 cloud_params;
+    vec4 gi_origin_cell;
+    vec4 mirror_plane;
+    vec4 rt_origin_cell;
 } scene;
 
 struct GpuChunkMeta {
@@ -82,6 +91,17 @@ void main() {
         float lz = float((in_packed0 >> 12u) & 0x3Fu);
         uint face_n_id = min((in_packed0 >> 18u) & 0x7u, 5u);
         uint ao_q = (in_packed0 >> 21u) & 0x3u;
+        uint mat_id = (in_packed0 >> 23u) & 0xFFu;
+        if (mat_id == 8u) {
+            // AYNA (CRYSTAL=8) kendi kendini yansıma kamerasına çizmesin (çapraz X izi 0!)
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            v_world_pos = vec3(0.0);
+            v_rel_pos = vec3(0.0);
+            v_normal = vec3(0.0, 1.0, 0.0);
+            v_color = vec3(0.0);
+            v_ao = -2.0;
+            return;
+        }
         rel_pos = origin_scale.xyz + vec3(lx, ly, lz) * origin_scale.w;
         normal = NORMALS[face_n_id];
         ao = 0.42 + (float(ao_q) / 3.0) * 0.58;
@@ -99,14 +119,24 @@ void main() {
         float((in_color_rgba >> 16u) & 0xFFu)
     ) / 255.0;
 
+    uint v_flags = (in_color_rgba >> 24u) & 0xFFu;
+    bool is_em = (v_flags & 2u) != 0u;
     v_rel_pos = rel_pos;
     v_world_pos = rel_pos + scene.cam_pos_time.xyz;
     v_normal = normal;
     v_color = color;
-    v_ao = ao;
+    v_ao = is_em ? -1.0 : ao;
 
-    // Su yüzeyi (Y = 64.0 m) düzlemine göre RTE dikey ayna yansıması
-    float water_rel_y = 64.0 - scene.cam_pos_time.y;
-    vec3 mirrored_rel = vec3(rel_pos.x, 2.0 * water_rel_y - rel_pos.y, rel_pos.z);
+    // Genel 3B ayna düzlemi (mirror_plane.xyz != 0) veya varsayılan su yüzeyi (Y = 64.0 m)
+    vec3 mp_n = scene.mirror_plane.xyz;
+    float mp_d = scene.mirror_plane.w;
+    if (dot(mp_n, mp_n) < 0.25) {
+        mp_n = vec3(0.0, 1.0, 0.0);
+        mp_d = 64.0 - scene.cam_pos_time.y;
+    } else {
+        mp_n = normalize(mp_n);
+    }
+    float signed_d = dot(rel_pos, mp_n) - mp_d;
+    vec3 mirrored_rel = rel_pos - 2.0 * signed_d * mp_n;
     gl_Position = scene.view_proj * vec4(mirrored_rel, 1.0);
 }

@@ -1,10 +1,7 @@
     use super::*;
-    use std::sync::Mutex;
-
-    static TEST_CFG_LOCK: Mutex<()> = Mutex::new(());
 
     fn with_cfg<F: FnOnce()>(cfg: WorldGenConfig, f: F) {
-        let _guard = TEST_CFG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = super::TEST_CFG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let prev = active_world_gen_config();
         set_active_world_gen_config(cfg);
         f();
@@ -28,7 +25,7 @@
             for ix in -35..=35 {
                 let wx = ix as f32 * 12_000.0;
                 let wz = iz as f32 * 12_000.0;
-                let s = sample_planet_atlas_fast(wx, wz, seed);
+                let s = sample_macro_terrain(wx, wz, seed);
                 if s.moisture <= 0.25 || s.base_elev_m > 250.0 {
                     continue;
                 }

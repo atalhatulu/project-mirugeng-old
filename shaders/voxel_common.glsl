@@ -32,6 +32,8 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 point_lights_occ_b[32];   // x: -Y blocker dist, y: -Z blocker dist
     vec4 cloud_params;             // x: mode, y: min_y, z: max_y, w: coverage
     vec4 gi_origin_cell;           // xyz: 3B GI hacmi başlangıcı (m), w: hücre boyutu (m)
+    vec4 mirror_plane;             // xyz: aktif ayna normali (0 ise su), w: kamera-göreli düzlem d
+    vec4 rt_origin_cell;           // xyz: 6.25cm RT Brickmap başlangıcı (m), w: voksel boyutu (0.0625)
 } scene;
 
 layout(set = 0, binding = 2) uniform sampler2DArrayShadow shadow_map;
@@ -40,8 +42,16 @@ layout(set = 0, binding = 3) uniform sampler2D depth_tex;
 layout(set = 0, binding = 7) uniform sampler2D scene_color_tex;
 layout(set = 0, binding = 8) uniform sampler2D planar_refl_tex;
 #endif
-layout(set = 0, binding = 6) uniform sampler2DArray block_textures;
 layout(set = 0, binding = 9) uniform sampler3D gi_volume_tex;
+#if WATER_PASS == 1
+layout(std430, set = 0, binding = 10) readonly buffer RtBrickGrid {
+    uint rt_grid[];
+};
+layout(std430, set = 0, binding = 11) readonly buffer RtBrickPool {
+    uint rt_pool[];
+};
+layout(set = 0, binding = 12) uniform samplerCube env_cube_tex;
+#endif
 
 layout(push_constant) uniform ChunkPush {
     vec4 origin_scale;
@@ -319,40 +329,5 @@ float compute_csm_shadow(vec3 world_pos, vec3 normal, vec3 light_dir, float ndot
         s = mix(s1, 1.0, far_fade);
     }
     return mix(1.0, s, horizon_fade);
-}
-
-int block_tex_layer(uint mat_id, vec3 n) {
-    bool top = n.y > 0.5;
-    bool bot = n.y < -0.5;
-    if (mat_id == 1u || mat_id == 11u) {
-        return top ? 0 : (bot ? 2 : 1);
-    }
-    if (mat_id == 2u) return 2;
-    if (mat_id == 3u) return 3;
-    if (mat_id == 4u) return 4;
-    if (mat_id == 5u) return 5;
-    if (mat_id == 6u) return (top || bot) ? 7 : 6;
-    if (mat_id == 7u) return 8;
-    if (mat_id == 8u) return 9;
-    if (mat_id == 10u) return 10;
-    if (mat_id == 16u) return top ? 30 : (bot ? 2 : 1);
-    if (mat_id == 17u) return 11;
-    if (mat_id == 18u) return 12;
-    if (mat_id == 19u) return (top || bot) ? 7 : 13;
-    if (mat_id == 20u) return 14;
-    if (mat_id == 21u) return 15;
-    if (mat_id == 22u) return 16;
-    if (mat_id == 23u) return 17;
-    if (mat_id == 24u) return 18;
-    if (mat_id == 25u) return top ? 19 : (bot ? 2 : 20);
-    if (mat_id == 26u) return top ? 21 : (bot ? 2 : 22);
-    if (mat_id == 27u) return 23;
-    if (mat_id == 28u) return top ? 24 : (bot ? 2 : 25);
-    if (mat_id == 29u) return 26;
-    if (mat_id == 30u) return (top || bot) ? 28 : 27;
-    if (mat_id == 31u || mat_id == 32u) return 29;
-    if (mat_id == 33u) return 14;
-    if (mat_id >= 12u && mat_id <= 15u) return 31;
-    return 3;
 }
 
