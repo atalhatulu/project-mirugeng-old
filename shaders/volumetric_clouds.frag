@@ -628,7 +628,9 @@ void main() {
             god_rays = (uw_accum / 56.0) * uw_phase * sun_vis * day_boost * sub_t;
             god_rays = clamp(god_rays, vec3(0.0), vec3(0.34));
         }
-    } else if (is_day && mode >= 3) {
+    } else if (is_day && mode >= 2) {
+        // Gokyuzu isik huzmeleri: ULTRA bulut seviyesinde aktif (eskiden mode>=3 bekliyordu,
+        // host hic 3 gondermiyordu -> 27 satirlik blok hic kosmuyordu).
         // Yalnızca gündüz ve çok dar yumuşak üstel koni (gece ay etrafında dairesel halka/şerit oluşmaz!)
         float shaft_end = min(t_scene, 2400.0);
         float sun_cone = pow(max(cos_th, 0.0), 4.5);
