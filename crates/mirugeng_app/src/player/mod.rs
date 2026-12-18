@@ -608,10 +608,17 @@ impl PlayerController {
         self.prev_vel_y = self.vel_y;
         self.vel_y = (self.vel_y + GRAVITY * dt).max(-30.0);
 
-        let substeps = ((dt * 60.0).ceil() as u32).clamp(1, 4);
+        // FIX(B3): Hiza bagli alt-adim — tek adimda en fazla ~0.25 m yol alinir;
+        // dt spike'larinda sabit clamp(1,4) ince kazili tunellerden tünelleme yaptiriyordu.
+        let max_move = horiz.length().max(self.vel_y.abs()) * dt;
+        let substeps = ((max_move / 0.25).ceil() as u32).clamp(1, 16);
         let sub_dt = dt / substeps as f32;
         let h = self.current_height();
 
+        // FIX: Ayni karede zeminle temas eden oyuncu, sonraki alt-adimda bosluk kontrolu
+        // yuzunden zeminde olmasina ragmen `grounded` false'a dusmesin (dt spike'larda
+        // landing_dip/zemin durumlari kayboluyordu — eski kodda da mevcut latent bug).
+        let mut landed_this_frame = false;
         for _ in 0..substeps {
             self.try_move_axis(&is_solid, horiz.x * sub_dt, 0.0);
             self.try_move_axis(&is_solid, 0.0, horiz.z * sub_dt);
@@ -623,10 +630,13 @@ impl PlayerController {
             );
             if !Self::collides(&is_solid, next_y, h) {
                 self.feet_pos = next_y;
-                self.grounded = false;
+                if !landed_this_frame {
+                    self.grounded = false;
+                }
             } else {
                 if self.vel_y < 0.0 {
                     self.grounded = true;
+                    landed_this_frame = true;
                 }
                 self.vel_y = 0.0;
             }
@@ -731,7 +741,10 @@ impl PlayerController {
         self.glide_vel = self.glide_vel.lerp(aligned, (dt * 3.2).min(1.0));
         self.glide_vel *= (-dt * 0.14).exp();
 
-        let substeps = ((dt * 60.0).ceil() as u32).clamp(1, 4);
+        // FIX(B3): Glide 96 m/s'ye cikabiliyor — alt-adim sayisi hiza baglanmali,
+        // aksi halde tek adimda metrelerce sicrayip duvardan geciyor.
+        let max_move = self.glide_vel.length() * dt;
+        let substeps = ((max_move / 0.25).ceil() as u32).clamp(1, 64);
         let sub_dt = dt / substeps as f32;
         let h = PLAYER_HEIGHT;
         for _ in 0..substeps {

@@ -7,9 +7,53 @@ use super::collision::aabb_hits_solid;
 use crate::physics::{DebrisSystem, GRAVITY_MPS2};
 
 impl DebrisSystem {
+    /// Kare-suresi dalgalanmalarindan bagimsiz, deterministik fizik adimi (Teardown tarzi).
+    pub(crate) const PHYS_STEP_S: f32 = 1.0 / 60.0;
+
     /// Düşen/fırlatılan, uyuyan ve Gravity Gun ile tutulan katı voksel kütlelerini 3B fizikle günceller.
+    ///
+    /// FIX(sabit-adim): girdi `dt` yalnizca birikime girer; simulasyon her zaman sabit
+    /// `PHYS_STEP_S` adimlariyla kosar. Degisken adim buyuk dt spike'larinda tunelleme,
+    /// titre sim ve enerji kacagina yol aciyordu. Bir karede en fazla 8 adim islenir
+    /// (spiral-of-death korumasi); kalan birikim sonraki kareye tasinir.
     #[allow(clippy::type_complexity)]
     pub fn update_falling_bodies<F, M>(
+        &mut self,
+        dt: f32,
+        eye: Vec3,
+        forward: Vec3,
+        is_solid_at: F,
+        sample_mat_at: M,
+    ) -> (Vec<MovedSubChunk>, Vec<ClusterImpact>, Vec<ScrapeEvent>)
+    where
+        F: Fn(DVec3) -> bool,
+        M: Fn(DVec3) -> u8,
+    {
+        if self.falling_bodies.is_empty() {
+            self.step_accum = 0.0;
+            return (Vec::new(), Vec::new(), Vec::new());
+        }
+        let mut acc = (self.step_accum + dt.max(0.0)).min(8.0 * Self::PHYS_STEP_S);
+        let mut moved = Vec::new();
+        let mut impacts = Vec::new();
+        let mut scrapes = Vec::new();
+        while acc >= Self::PHYS_STEP_S {
+            let (m, im, sc) =
+                self.step_falling_bodies(Self::PHYS_STEP_S, eye, forward, &is_solid_at, &sample_mat_at);
+            moved.extend(m);
+            impacts.extend(im);
+            scrapes.extend(sc);
+            acc -= Self::PHYS_STEP_S;
+            if acc < Self::PHYS_STEP_S {
+                break;
+            }
+        }
+        self.step_accum = acc;
+        (moved, impacts, scrapes)
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn step_falling_bodies<F, M>(
         &mut self,
         dt: f32,
         eye: Vec3,
@@ -30,6 +74,19 @@ impl DebrisSystem {
         let step_dt = dt.clamp(0.001, 0.05);
         let mut i = 0;
         while i < self.falling_bodies.len() {
+            // FIX(B5/NaN): non-finite duruma dusen govde silinir; NaN transform GPU'ya ve
+            // butun carpisma hesaplarina kalici olarak yayilmasin.
+            {
+                let b = &self.falling_bodies[i];
+                if !b.origin.is_finite()
+                    || !b.vel.is_finite()
+                    || !b.rot.is_finite()
+                    || !b.ang_vel.is_finite()
+                {
+                    self.falling_bodies.swap_remove(i);
+                    continue;
+                }
+            }
             if self.falling_bodies[i].held {
                 let mut scrape_debris: Vec<([f32; 3], u8)> = Vec::new();
                 let mut scrape_center = Vec3::ZERO;
@@ -105,6 +162,41 @@ impl DebrisSystem {
                                     best_origin = cand;
                                     break;
                                 }
+                            }
+                        }
+                    }
+                    // FIX(B4): hicbir aday guvenli degilse (sikisik magara/duvara yapisik) tutus
+                    // mesafesini kademeli kisalt; bloku dünya geometrisine gomulu birakma.
+                    let mut cand_ok = |cand: Vec3, b: &FallingClusterBody| -> bool {
+                        if b.voxels.is_empty() {
+                            !aabb_hits_solid(cand + woff, wsize, &is_solid_ext)
+                        } else {
+                            !b.any_bottom_voxel_penetrating(cand, &is_solid_ext)
+                                && !is_solid_ext((cand + b.com_local).as_dvec3())
+                        }
+                    };
+                    if !cand_ok(best_origin, b) {
+                        for pull in [0.65, 0.4] {
+                            let cand = eye + forward * (min_d * pull) - b.size_m * 0.5;
+                            let mut lifted = cand;
+                            let mut hit = if b.voxels.is_empty() {
+                                aabb_hits_solid(lifted + woff, wsize, &is_solid_ext)
+                            } else {
+                                b.any_bottom_voxel_penetrating(lifted, &is_solid_ext)
+                            };
+                            let mut lift = 0;
+                            while lift < 32 && hit {
+                                lifted.y += 0.0625;
+                                lift += 2;
+                                hit = if b.voxels.is_empty() {
+                                    aabb_hits_solid(lifted + woff, wsize, &is_solid_ext)
+                                } else {
+                                    b.any_bottom_voxel_penetrating(lifted, &is_solid_ext)
+                                };
+                            }
+                            if cand_ok(lifted, b) {
+                                best_origin = lifted;
+                                break;
                             }
                         }
                     }
@@ -403,6 +495,9 @@ impl DebrisSystem {
             };
 
             if hit_bot || hit_front || body_age_over {
+                // FIX(B1): Carpma karesinde alt-adimlarla kat edilen guvenli yol islenir;
+                // aksi halde her temas/sisme karesinde ~yol adimi kadar hareket kaybolurdu.
+                self.falling_bodies[i].origin = next_origin;
                 let speed = self.falling_bodies[i].vel.length();
                 let impact_vel = self.falling_bodies[i].vel;
                 let _avg_toughness = self.falling_bodies[i].avg_toughness;
@@ -738,14 +833,15 @@ impl DebrisSystem {
                 i += 1;
             }
         }
-        Self::resolve_body_pair_collisions(&mut self.falling_bodies, &mut moved);
+        Self::resolve_body_pair_collisions(&mut self.falling_bodies, &mut moved, &is_solid_at);
         (moved, impacts, scrapes)
     }
 
     /// Hareketli fiziksel blokların birbiriyle ve uyuyan bloklarla kütle oranlı AABB çarpışması (0 heap tahsisi).
-    fn resolve_body_pair_collisions(
+    fn resolve_body_pair_collisions<F: Fn(DVec3) -> bool>(
         bodies: &mut [FallingClusterBody],
         moved: &mut Vec<MovedSubChunk>,
+        is_solid_at: &F,
     ) {
         let n = bodies.len();
         if n < 2 {
@@ -800,6 +896,14 @@ impl DebrisSystem {
 
                 ba.origin -= n_col * (pen * (inv_ma / inv_sum));
                 bb.origin += n_col * (pen * (inv_mb / inv_sum));
+                // FIX(B2): Pozisyon duzeltmesi govdeyi dunya geometrisine gomabilir;
+                // taban sigmaya girdiyse yumasakca geri cikar (gorunmez gomulme birikimini keser).
+                if !ba.voxels.is_empty() {
+                    ba.lift_out_of_solid(is_solid_at);
+                }
+                if !bb.voxels.is_empty() {
+                    bb.lift_out_of_solid(is_solid_at);
+                }
 
                 let vn = (bb.vel - ba.vel).dot(n_col);
                 let mut changed = pen > 1e-4;
@@ -1160,5 +1264,147 @@ mod tests {
             sys.falling_bodies[0].voxels.len(),
             init_len
         );
+    }
+
+    #[test]
+    fn test_nan_body_is_dropped_without_poisoning_sim() {
+        // FIX(B5/NaN) regresyon: NaN duruma dusen govde sessizce silinmeli, sim bozulmali.
+        let mut voxels = Vec::new();
+        for x in 0u16..4 {
+            for y in 0u16..4 {
+                for z in 0u16..4 {
+                    voxels.push(([x, y, z], material::STONE));
+                }
+            }
+        }
+        let mut sys = DebrisSystem::new(7);
+        let mut b = make_sim_body(101, voxels.clone(), Vec3::new(0.0, 2.0, 0.0), [4, 4, 4], false);
+        b.origin = Vec3::new(f32::NAN, 2.0, 0.0);
+        sys.falling_bodies.push(b);
+        let mut ok = make_sim_body(102, voxels, Vec3::new(10.0, 2.0, 0.0), [4, 4, 4], false);
+        ok.vel = Vec3::new(0.0, -0.1, 0.0);
+        sys.falling_bodies.push(ok);
+
+        sys.update_falling_bodies(
+            1.0 / 60.0,
+            Vec3::ZERO,
+            Vec3::Z,
+            |p| p.y <= 0.0,
+            |_| material::AIR,
+        );
+        assert_eq!(
+            sys.falling_bodies.len(),
+            1,
+            "NaN govde silinmeli, saglam govde kalmali"
+        );
+        assert!(sys.falling_bodies[0].origin.is_finite());
+    }
+
+    #[test]
+    fn test_impact_frame_applies_safe_traversed_path() {
+        // FIX(B1) regresyon: alt-adimlarin kat ettigi son guvenli yol carpma karesinde
+        // origin'e yazilmali; yoksa her temas karesinde ~0.06 m hareket kaybolur.
+        let mut voxels = Vec::new();
+        for x in 0u16..4 {
+            for y in 0u16..4 {
+                for z in 0u16..4 {
+                    voxels.push(([x, y, z], material::STONE));
+                }
+            }
+        }
+        let mut sys = DebrisSystem::new(11);
+        let mut b = make_sim_body(201, voxels, Vec3::new(0.0, 0.30, 0.0), [4, 4, 4], false);
+        b.vel = Vec3::new(0.0, -12.0, 0.0);
+        sys.falling_bodies.push(b);
+
+        sys.update_falling_bodies(
+            1.0 / 60.0,
+            Vec3::ZERO,
+            Vec3::Z,
+            |p| p.y <= 0.0,
+            |p| if p.y <= 0.0 { material::STONE } else { material::AIR },
+        );
+        // Hiz -12 m/s @60Hz -> 0.2 m yol; zemine kalan 0.30 m'nin buyuk kismi kat edilmeli.
+        assert!(
+            sys.falling_bodies[0].origin.y < 0.18,
+            "Carpma karesinde guvenli yol origin'e yazilmadi (y={})",
+            sys.falling_bodies[0].origin.y
+        );
+    }
+
+    #[test]
+    fn test_fixed_timestep_accumulator_advances_deterministic_steps() {
+        // FIX(sabit-adim) regresyon: degisken dt yalnizca birikir; sim 1/60 adimlariyla ilerler.
+        let mut voxels = Vec::new();
+        for x in 0u16..4 {
+            for y in 0u16..4 {
+                for z in 0u16..4 {
+                    voxels.push(([x, y, z], material::STONE));
+                }
+            }
+        }
+        let mut sys = DebrisSystem::new(21);
+        let b = make_sim_body(301, voxels, Vec3::new(0.0, 200.0, 0.0), [4, 4, 4], false);
+        sys.falling_bodies.push(b);
+
+        for _ in 0..10 {
+            sys.update_falling_bodies(
+                1.0 / 30.0, // dt spike'lari dahil sabit adima parcalanmali
+                Vec3::ZERO,
+                Vec3::Z,
+                |_| false,
+                |_| material::AIR,
+            );
+        }
+        let expected = 10.0 / 30.0; // ~20 sabit adim
+        assert!(
+            (sys.falling_bodies[0].age - expected).abs() < 1e-3,
+            "Birikimli sabit adim yaasi {} beklenen ~{}",
+            sys.falling_bodies[0].age,
+            expected
+        );
+    }
+
+    #[test]
+    fn test_pair_position_correction_does_not_bury_body_in_world() {
+        // FIX(B2) regresyon: cisim-cifti pozisyon duzeltmesi bloku zemine gomerse
+        // Lift_out_of_solid geri cikarmali; gomulu uyuma birikmemeli.
+        let mut voxels = Vec::new();
+        for x in 0u16..4 {
+            for y in 0u16..4 {
+                for z in 0u16..4 {
+                    voxels.push(([x, y, z], material::STONE));
+                }
+            }
+        }
+        let mut sys = DebrisSystem::new(31);
+        // Alt bloklar 0.05 m boslukla havada; ustteki A bloklari 0.2 m asagi bastiriyor
+        // (AABB cozumu A'yi asagi iter -> zemin sondasi 0.07 m altindaki tas zemine girer).
+        for i in 0..3 {
+            let mut a = make_sim_body(400 + i, voxels.clone(), Vec3::new(1.0, 0.15, 0.0), [4, 4, 4], false);
+            a.vel = Vec3::new(0.0, -6.0, 0.0);
+            sys.falling_bodies.push(a);
+            let b = make_sim_body(450 + i, voxels.clone(), Vec3::new(1.0, 0.30, 0.0), [4, 4, 4], false);
+            sys.falling_bodies.push(b);
+        }
+        // zemin: y<=0.07'de tas -> duzgun A duzeltmesi tabani 0.07 alti sigmaya sokar
+        for _ in 0..6 {
+            sys.update_falling_bodies(
+                1.0 / 60.0,
+                Vec3::ZERO,
+                Vec3::Z,
+                |p| p.y <= 0.07,
+                |p| if p.y <= 0.07 { material::STONE } else { material::AIR },
+            );
+        }
+        let solid = |p: DVec3| p.y <= 0.07;
+        for fb in &sys.falling_bodies {
+            assert!(
+                !fb.any_bottom_voxel_penetrating(fb.origin, &solid),
+                "Cisim-cifti duzeltmesi sonrasi govde zemine gomulu kaliyor (id={}, y={})",
+                fb.id,
+                fb.origin.y
+            );
+        }
     }
 }

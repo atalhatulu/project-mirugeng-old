@@ -15,6 +15,8 @@ pub struct DebrisSystem {
     next_sub_id: i32,
     rng: u64,
     dirty_gpu: bool,
+    /// Sabit 1/60 s fizik adımı için biriken kare süresi.
+    step_accum: f32,
 }
 
 impl DebrisSystem {
@@ -26,6 +28,7 @@ impl DebrisSystem {
             next_sub_id: 1,
             rng: seed ^ 0xD3B1_5A91_7C33_4421,
             dirty_gpu: false,
+            step_accum: 0.0,
         }
     }
 }

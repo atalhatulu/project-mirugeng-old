@@ -616,7 +616,7 @@ impl FallingClusterBody {
 
     /// Devrilme/oturma sırasında bloğun tabanı katı zemine gömüldüyse yumuşakça yukarı çıkarır.
     /// İnce adım (`0.02 m`) ile tabanı havaya sıçratmadan tam yüzeye oturtur.
-    fn lift_out_of_solid<F: Fn(DVec3) -> bool>(&mut self, is_solid_at: &F) {
+    pub(super) fn lift_out_of_solid<F: Fn(DVec3) -> bool>(&mut self, is_solid_at: &F) {
         let mut lifted = false;
         for _ in 0..48 {
             if !self.any_bottom_voxel_penetrating(self.origin, is_solid_at) {
