@@ -70,6 +70,22 @@ fn mesh_bytes(mesh: &GreedyChunkMesh) -> usize {
         + (mesh.indices.len() + mesh.water_indices.len()) * std::mem::size_of::<u32>()
 }
 
+/// Bekleyen LOD 0 sayısı arttıkça kare başına sonuç toplama bütçesini katlar.
+/// Doğuş/ışınlanma sonrası binlerce 2 m LOD 0 küpi beklerken sabit bütçe saniyelerce
+/// kaba yüzey demekti; kuyruk boşalınca boost kendiliğinden 1'e iner.
+#[inline]
+pub(super) fn drain_boost(l0_pending: usize) -> u8 {
+    if l0_pending > 2048 {
+        6
+    } else if l0_pending > 512 {
+        3
+    } else if l0_pending > 128 {
+        2
+    } else {
+        1
+    }
+}
+
 impl InfiniteChunkStreamer {
     pub fn new(seed: u64, initial_loaded: impl IntoIterator<Item = ChunkKey>) -> Self {
         let loaded: HashSet<ChunkKey> = initial_loaded.into_iter().collect();
@@ -82,8 +98,8 @@ impl InfiniteChunkStreamer {
         ));
         let (res_tx, res_rx) = mpsc::channel::<StreamedChunkResult>();
         let worker_count = thread::available_parallelism()
-            .map(|n| (n.get() / 2).clamp(2, 6))
-            .unwrap_or(2);
+            .map(|n| (n.get().saturating_sub(2)).clamp(3, 8))
+            .unwrap_or(3);
 
         let mut workers = Vec::with_capacity(worker_count);
         for _ in 0..worker_count {
@@ -534,6 +550,13 @@ impl InfiniteChunkStreamer {
         let turned = fwd_xz.dot(self.last_fwd_xz) < 0.90;
         let mut added = Vec::with_capacity(max_drain_per_frame);
         const MAX_DRAIN_BYTES_PER_FRAME: usize = 2 * 1024 * 1024;
+        // Akış hızı adaptif boost: LOD 0 küpleri 2 m boyutunda; doğuş/ışınlanma çevresinde
+        // binlerce LOD 0 beklerken sabit 12/kare bütçe ~10 s kaba yüzey demekti. Kuyruk
+        // doluyken bütçe geçici olarak katlanır (kuyruk boşalınca kendiliğinden iner).
+        let l0_pending = self.pending.iter().filter(|k| k.0 == 0).count();
+        let boost = drain_boost(l0_pending);
+        let eff_drain = max_drain_per_frame.saturating_mul(boost as usize);
+        let eff_drain_bytes = MAX_DRAIN_BYTES_PER_FRAME.saturating_mul(boost as usize).min(32 * 1024 * 1024);
         let mut drained_non_empty = 0usize;
         let mut drained_bytes = 0usize;
 
@@ -902,8 +925,8 @@ impl InfiniteChunkStreamer {
                     ((k.1 - c).abs() + (k.3 - centers[k.0 as usize].2).abs(), k.0)
                 });
                 for k in cache_hits {
-                    if drained_non_empty >= max_drain_per_frame
-                        || (drained_non_empty > 0 && drained_bytes >= MAX_DRAIN_BYTES_PER_FRAME)
+                    if drained_non_empty >= eff_drain
+                        || (drained_non_empty > 0 && drained_bytes >= eff_drain_bytes)
                     {
                         break;
                     }
@@ -994,9 +1017,9 @@ impl InfiniteChunkStreamer {
 
         // 3. Arka planda hazır olan chunk'ları topla (boş/menzil dışı eski sonuçlar bütçeyi yemez; 2 MiB/kare tavanı!)
         let mut total_popped = 0usize;
-        while drained_non_empty < max_drain_per_frame
-            && (drained_non_empty == 0 || drained_bytes < MAX_DRAIN_BYTES_PER_FRAME)
-            && total_popped < max_drain_per_frame * 8
+        while drained_non_empty < eff_drain
+            && (drained_non_empty == 0 || drained_bytes < eff_drain_bytes)
+            && total_popped < eff_drain * 8
         {
             match self.res_rx.try_recv() {
                 Ok(res) => {
@@ -1214,6 +1237,23 @@ impl InfiniteChunkStreamer {
             unseen_pending_count,
         ) = self.cached_vis_counts;
 
+        if std::env::var_os("MIRU_STREAM_STATS").is_some() && (self.update_tick % 30) == 0 {
+            let qlen = {
+                let (lock, _) = &*self.job_queue;
+                lock.lock().jobs.len()
+            };
+            eprintln!(
+                "[stream] t={} pend={} l0pend={} loaded={} queued={} drained={} ({} KiB) boost={}x",
+                self.update_tick,
+                self.pending.len(),
+                l0_pending,
+                self.loaded.len(),
+                qlen,
+                drained_non_empty,
+                drained_bytes / 1024,
+                boost
+            );
+        }
         StreamTick {
             added,
             evicted,

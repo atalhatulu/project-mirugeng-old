@@ -532,3 +532,12 @@ use super::*;
             "Eksik LOD 0 torunu varken LOD 3 gizlenmemeli"
         );
     }
+
+#[test]
+fn test_drain_boost_scales_with_lod0_backlog() {
+    assert_eq!(drain_boost(0), 1);
+    assert_eq!(drain_boost(128), 1);
+    assert_eq!(drain_boost(129), 2);
+    assert_eq!(drain_boost(2048), 3);
+    assert_eq!(drain_boost(2049), 6);
+}
