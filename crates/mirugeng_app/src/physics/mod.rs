@@ -10,6 +10,7 @@ const GRAVITY_MPS2: f32 = -14.8;
 
 pub struct DebrisSystem {
     cubes: Vec<particles::DebrisCube>,
+    drops: Vec<particles::ItemDrop>,
     falling_bodies: Vec<FallingClusterBody>,
     next_body_id: i32,
     next_sub_id: i32,
@@ -23,6 +24,7 @@ impl DebrisSystem {
     pub fn new(seed: u64) -> Self {
         Self {
             cubes: Vec::with_capacity(256),
+            drops: Vec::with_capacity(64),
             falling_bodies: Vec::new(),
             next_body_id: 1,
             next_sub_id: 1,

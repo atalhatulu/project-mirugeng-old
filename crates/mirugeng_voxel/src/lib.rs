@@ -87,6 +87,21 @@ pub mod material {
     pub const PRISM: u8 = 34;
     pub const PINE_WOOD: u8 = 35;
     pub const PINE_LEAVES: u8 = 36;
+    // Statik uzay-kolonizasyon ağaç atlasıyla birebir aynı renkler için ağaç özel malzemeleri
+    pub const TREE_OAK_LEAF_A: u8 = 37;
+    pub const TREE_OAK_LEAF_B: u8 = 38;
+    pub const TREE_PINE_LEAF_A: u8 = 39;
+    pub const TREE_PINE_LEAF_B: u8 = 40;
+    pub const TREE_BIRCH_LEAF_A: u8 = 41;
+    pub const TREE_BIRCH_LEAF_B: u8 = 42;
+    pub const TREE_WILLOW_LEAF_A: u8 = 43;
+    pub const TREE_WILLOW_LEAF_B: u8 = 44;
+    pub const TREE_WILLOW_WOOD: u8 = 45;
+    // Gövdeden ayrıldığında tamamen dökülen ince dal malzemeleri (renkleri kendi odunlarıyla aynı)
+    pub const TREE_OAK_BRANCH: u8 = 46;
+    pub const TREE_PINE_BRANCH: u8 = 47;
+    pub const TREE_BIRCH_BRANCH: u8 = 48;
+    pub const TREE_WILLOW_BRANCH: u8 = 49;
 
     /// Her voksel malzemesinin fiziksel özellikleri (kütle, sertlik, darbe dayanımı).
     #[derive(Debug, Clone, Copy, PartialEq)]
@@ -132,7 +147,8 @@ pub mod material {
                 hardness: 3.2,
                 toughness: 0.60, // Çarpınca kolay parçalanır
             },
-            WOOD | BIRCH_WOOD | PINE_WOOD => MaterialProps {
+            WOOD | BIRCH_WOOD | PINE_WOOD | TREE_WILLOW_WOOD | TREE_OAK_BRANCH
+            | TREE_PINE_BRANCH | TREE_BIRCH_BRANCH | TREE_WILLOW_BRANCH => MaterialProps {
                 density_kg_m3: 680.0,
                 hardness: 3.4,
                 toughness: 2.1, // Lifli ve esnek, zor kırılır
@@ -164,8 +180,10 @@ pub mod material {
                 hardness: 0.9,
                 toughness: 0.40,
             },
-            LEAVES | BIRCH_LEAVES | AUTUMN_LEAVES | CHERRY_LEAVES | PINE_LEAVES | RED_FLOWER
-            | YELLOW_FLOWER | PURPLE_FLOWER | REED_LILY | MUSHROOM_CAP | CACTUS => MaterialProps {
+            LEAVES | BIRCH_LEAVES | AUTUMN_LEAVES | CHERRY_LEAVES | PINE_LEAVES
+            | TREE_OAK_LEAF_A | TREE_OAK_LEAF_B | TREE_PINE_LEAF_A | TREE_PINE_LEAF_B
+            | TREE_BIRCH_LEAF_A | TREE_BIRCH_LEAF_B | TREE_WILLOW_LEAF_A | TREE_WILLOW_LEAF_B
+            | RED_FLOWER | YELLOW_FLOWER | PURPLE_FLOWER | REED_LILY | MUSHROOM_CAP | CACTUS => MaterialProps {
                 density_kg_m3: 320.0,
                 hardness: 0.8,
                 toughness: 0.45,
@@ -185,7 +203,40 @@ pub mod material {
 
     /// Odun/gövde malzemesi mi?
     pub const fn is_wood(mat: u8) -> bool {
-        matches!(mat, WOOD | BIRCH_WOOD | PINE_WOOD)
+        matches!(
+            mat,
+            WOOD | BIRCH_WOOD | PINE_WOOD | TREE_WILLOW_WOOD
+                | TREE_OAK_BRANCH | TREE_PINE_BRANCH | TREE_BIRCH_BRANCH | TREE_WILLOW_BRANCH
+        )
+    }
+
+    /// İnce dal malzemesi mi? (Devrilirken gövdeden dökülüp parçalanır)
+    pub const fn is_tree_branch(mat: u8) -> bool {
+        matches!(
+            mat,
+            TREE_OAK_BRANCH | TREE_PINE_BRANCH | TREE_BIRCH_BRANCH | TREE_WILLOW_BRANCH
+        )
+    }
+
+    /// Ağaç gövdesi/dal/yaprağına ait özel ağaç malzemesi mi?
+    pub const fn is_tree_part(mat: u8) -> bool {
+        matches!(
+            mat,
+            WOOD | BIRCH_WOOD | PINE_WOOD | TREE_WILLOW_WOOD
+                | TREE_OAK_BRANCH | TREE_PINE_BRANCH | TREE_BIRCH_BRANCH | TREE_WILLOW_BRANCH
+                | TREE_OAK_LEAF_A | TREE_OAK_LEAF_B | TREE_PINE_LEAF_A | TREE_PINE_LEAF_B
+                | TREE_BIRCH_LEAF_A | TREE_BIRCH_LEAF_B | TREE_WILLOW_LEAF_A | TREE_WILLOW_LEAF_B
+        )
+    }
+
+    /// Ağaçta gövdeden kopup dökülebilen dal/yaprak malzemesi mi?
+    pub const fn is_tree_sheddable(mat: u8) -> bool {
+        is_tree_branch(mat)
+            || matches!(
+                mat,
+                TREE_OAK_LEAF_A | TREE_OAK_LEAF_B | TREE_PINE_LEAF_A | TREE_PINE_LEAF_B
+                    | TREE_BIRCH_LEAF_A | TREE_BIRCH_LEAF_B | TREE_WILLOW_LEAF_A | TREE_WILLOW_LEAF_B
+            )
     }
 
     /// Yaprak/taç malzemesi mi?
@@ -193,6 +244,8 @@ pub mod material {
         matches!(
             mat,
             LEAVES | BIRCH_LEAVES | AUTUMN_LEAVES | CHERRY_LEAVES | PINE_LEAVES
+                | TREE_OAK_LEAF_A | TREE_OAK_LEAF_B | TREE_PINE_LEAF_A | TREE_PINE_LEAF_B
+                | TREE_BIRCH_LEAF_A | TREE_BIRCH_LEAF_B | TREE_WILLOW_LEAF_A | TREE_WILLOW_LEAF_B
         )
     }
 

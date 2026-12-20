@@ -1,6 +1,47 @@
     use super::*;
 
     #[test]
+    fn test_rt_brickmap_flora_proxies_compact_and_dead_snag_bare() {
+        let world = EditableMicroWorld::new_from_chunks(7, HashMap::new());
+        let origin = Vec3::new(0.0, 0.0, 0.0);
+        let leaf_homog = 0x8000_0000u32 | material::LEAVES as u32;
+        let wood_homog = 0x8000_0000u32 | material::WOOD as u32;
+
+        let mut grid = vec![0u32; RT_GRID_COUNT];
+        let mut pool = Vec::new();
+        let proxies = [
+            RtFloraProxy {
+                pos: Vec3::new(16.0, 4.0, 16.0),
+                scale: 1.0,
+                yaw: 0.0,
+                kind: RT_PROXY_TREE_BASE,
+            },
+            RtFloraProxy {
+                pos: Vec3::new(10.0, 4.0, 10.0),
+                scale: 1.0,
+                yaw: 0.0,
+                kind: RT_PROXY_GRASS,
+            },
+        ];
+        world.stamp_flora_proxies_into_brickmap(origin, &proxies, &mut grid, &mut pool);
+        assert!(grid.iter().filter(|&&g| g == leaf_homog).count() > 20);
+        assert!(grid.iter().filter(|&&g| g == wood_homog).count() > 0);
+        assert!(!pool.is_empty() && pool.len() <= RT_MAX_BRICKS * RT_BRICK_U32_LEN);
+
+        let mut dead_grid = vec![0u32; RT_GRID_COUNT];
+        let mut dead_pool = Vec::new();
+        let dead = [RtFloraProxy {
+            pos: Vec3::new(24.0, 4.0, 24.0),
+            scale: 1.0,
+            yaw: 0.0,
+            kind: RT_PROXY_TREE_BASE + 7,
+        }];
+        world.stamp_flora_proxies_into_brickmap(origin, &dead, &mut dead_grid, &mut dead_pool);
+        assert_eq!(dead_grid.iter().filter(|&&g| g == leaf_homog).count(), 0);
+        assert!(dead_grid.iter().filter(|&&g| g == wood_homog).count() > 0);
+    }
+
+    #[test]
     fn test_world_chunk_insert_and_evict() {
         use crate::greedy_mesher::generate_landscape_chunk;
         let mut map = HashMap::new();
@@ -341,3 +382,102 @@
         assert!(res_stone.carved_voxels > 0);
         assert_eq!(world2.get_voxel(16, 10, 13), material::WATER);
     }
+
+
+#[test]
+fn test_large_hollow_box_build_and_undo_complete_across_chunks() {
+    let seed = 12345u64;
+    let mut world = EditableMicroWorld::new(seed);
+    let base_y = crate::sample_landscape_height_m(8.0, 8.0, seed) as f64 + 2.0;
+    let min = DVec3::new(0.0, base_y, 0.0);
+    let max = DVec3::new(8.0, base_y + 4.0, 8.0);
+    let (res, undo) = world.place_hollow_box_extents_f64(min, max, material::STONE);
+    assert!(res.carved_voxels > 100_000, "buyuk ODA kabugu eksiksiz yazilmali");
+    assert_eq!(res.carved_voxels, undo.len(), "geri alma kaydi kirpilmamali");
+    let inv = 1.0 / MICRO_VOXEL_M as f64;
+    let x0 = (min.x * inv).floor() as i32;
+    let x1 = ((max.x * inv).ceil() as i32 - 1).max(x0);
+    let y0 = (min.y * inv).floor() as i32;
+    let y1 = ((max.y * inv).ceil() as i32 - 1).max(y0);
+    let z0 = (min.z * inv).floor() as i32;
+    let z1 = ((max.z * inv).ceil() as i32 - 1).max(z0);
+    let w = ((0.25 / MICRO_VOXEL_M).round() as i32).max(2);
+    let mut missing = 0usize;
+    for z in z0..=z1 {
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let shell = x < x0 + w
+                    || x > x1 - w
+                    || y < y0 + w
+                    || y > y1 - w
+                    || z < z0 + w
+                    || z > z1 - w;
+                if shell && world.get_voxel(x, y, z) != material::STONE {
+                    missing += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(missing, 0, "buyuk ODA kutu kabugunda eksik voksel kalmamali");
+    for (k, _, mesh) in &res.dirty_chunks {
+        assert!(!mesh.is_empty(), "kirli chunk {k:?} bos mesh uretmemeli");
+    }
+    let ur = world.apply_undo_edits(&undo);
+    assert_eq!(ur.carved_voxels, res.carved_voxels);
+    let mut remain = 0usize;
+    for z in z0..=z1 {
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let shell = x < x0 + w
+                    || x > x1 - w
+                    || y < y0 + w
+                    || y > y1 - w
+                    || z < z0 + w
+                    || z > z1 - w;
+                if shell && world.get_voxel(x, y, z) == material::STONE {
+                    remain += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(remain, 0, "geri alma sonrasi kabuk tamamen temizlenmeli");
+    // Sekil farkindalikli limit: 10x5x10 ODA kutusu (hacim >2M) kabuk <2M oldugu icin reddedilmemeli.
+    let min_big = DVec3::new(0.0, base_y + 20.0, 0.0);
+    let max_big = DVec3::new(10.0, base_y + 25.0, 10.0);
+    assert!(EditableMicroWorld::estimate_box_voxels(min_big, max_big) > EditableMicroWorld::MAX_BUILD_VOXELS);
+    assert!(EditableMicroWorld::estimate_hollow_box_voxels(min_big, max_big) <= EditableMicroWorld::MAX_BUILD_VOXELS);
+}
+
+
+#[test]
+fn test_build_excludes_player_aabb_and_redo_restores() {
+    let seed = 12345u64;
+    let mut world = EditableMicroWorld::new(seed);
+    let base_y = crate::sample_landscape_height_m(8.0, 8.0, seed) as f64 + 20.0;
+    let bmin = DVec3::new(0.0, base_y, 0.0);
+    let bmax = DVec3::new(2.0, base_y + 2.0, 2.0);
+    // Ortadaki 0.5m'lik bölgeyi oyuncu kapsülü gibi hariç tut.
+    let ex_min = DVec3::new(0.75, base_y + 0.25, 0.75);
+    let ex_max = DVec3::new(1.25, base_y + 1.75, 1.25);
+    let (res, undo) = world.place_box_extents_f64_ex(
+        bmin,
+        bmax,
+        material::STONE,
+        Some((ex_min, ex_max)),
+    );
+    assert!(res.carved_voxels > 0);
+    assert_eq!(res.carved_voxels, undo.len());
+    // Hariç bölgenin ortası boş kalmalı, dışı dolu olmalı.
+    let center = (ex_min + ex_max) * 0.5;
+    let cv = EditableMicroWorld::world_to_voxel_f64(center);
+    assert_ne!(world.get_voxel(cv[0], cv[1], cv[2]), material::STONE);
+    let outside = EditableMicroWorld::world_to_voxel_f64(DVec3::new(0.25, base_y + 0.25, 0.25));
+    assert_eq!(world.get_voxel(outside[0], outside[1], outside[2]), material::STONE);
+    // Undo + redo döngüsü.
+    let _ = world.apply_undo_edits(&undo);
+    assert_ne!(world.get_voxel(outside[0], outside[1], outside[2]), material::STONE);
+    let (redo_res, redo_undo) = world.apply_redo_build_edits(&undo, material::STONE);
+    assert_eq!(redo_res.carved_voxels, res.carved_voxels);
+    assert_eq!(world.get_voxel(outside[0], outside[1], outside[2]), material::STONE);
+    assert_eq!(redo_undo.len(), undo.len());
+}

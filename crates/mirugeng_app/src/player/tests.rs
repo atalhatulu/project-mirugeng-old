@@ -165,3 +165,178 @@
             sea_p.feet_pos.x
         );
     }
+
+    #[test]
+    fn test_step_up_climbs_micro_voxel_and_blocks_tall_wall() {
+        // Zemin y<70; 12.5 cm basamak x>=1.0; 1 m yuksek duvar x>=2.5
+        let solid = |pos: Vec3| {
+            pos.y < 70.0
+                || (pos.x >= 1.0 && pos.x < 2.5 && pos.z.abs() < 1.0 && pos.y < 70.125)
+                || (pos.x >= 2.5 && pos.x < 2.7 && pos.z.abs() < 1.0 && pos.y < 71.0)
+        };
+        let mut p = PlayerController::new(Vec3::new(0.0, 71.0, 0.0), Vec3::new(10.0, 71.0, 0.0));
+        let mut keys = HashSet::new();
+        for _ in 0..60 {
+            p.update_with_queries(1.0 / 60.0, &keys, solid, |_| false);
+        }
+        assert!(p.grounded);
+        let ground_feet = p.feet_pos.y;
+
+        keys.insert(KeyCode::KeyW);
+        for _ in 0..150 {
+            p.update_with_queries(1.0 / 60.0, &keys, solid, |_| false);
+        }
+        assert!(
+            p.feet_pos.x > 1.0,
+            "12.5cm basamaga cikilabilmeli, x={}",
+            p.feet_pos.x
+        );
+        assert!(
+            p.feet_pos.y > ground_feet + 0.10,
+            "Basamak sonrasi yukselme beklenirdi: {ground_feet} -> {}",
+            p.feet_pos.y
+        );
+        assert!(
+            (p.feet_pos.x as f32) < 2.5 - PLAYER_HALF_WIDTH + 0.02,
+            "Yuksek duvardan gecilememeli, x={}",
+            p.feet_pos.x
+        );
+        assert!(
+            p.feet_pos.y < ground_feet + 0.25,
+            "Duvara tirmanmamali, y={}",
+            p.feet_pos.y
+        );
+    }
+
+    #[test]
+    fn test_standing_blocked_under_low_ceiling_while_crouched() {
+        let solid = |pos: Vec3| {
+            pos.y < 70.0
+                || (pos.y > 71.45
+                    && pos.y < 73.0
+                    && pos.x.abs() < 1.5
+                    && pos.z.abs() < 1.5)
+        };
+        let mut p = PlayerController::new(Vec3::new(0.0, 69.95, 0.0), Vec3::new(10.0, 69.95, 0.0));
+        p.grounded = true;
+        let mut keys = HashSet::new();
+        keys.insert(KeyCode::ControlLeft);
+        for _ in 0..10 {
+            p.update_with_queries(1.0 / 60.0, &keys, solid, |_| false);
+        }
+        assert!(p.crouching);
+
+        // Altunda tavan varken birakinca ayaga kalkmamali
+        keys.clear();
+        for _ in 0..30 {
+            p.update_with_queries(1.0 / 60.0, &keys, solid, |_| false);
+        }
+        assert!(p.crouching, "Alcak tavanda comelmeli kalinmali");
+
+        // Tavanin disina cikinca ayaga kalkabilmeli
+        p.feet_pos.x = 5.0;
+        for _ in 0..10 {
+            p.update_with_queries(1.0 / 60.0, &keys, solid, |_| false);
+        }
+        assert!(!p.crouching, "Tavandan uzaklasinca ayaga kalkmali");
+    }
+
+    #[test]
+    fn test_jump_head_bump_ceiling_stops_upward_motion() {
+        let solid = |pos: Vec3| {
+            pos.y < 70.0
+                || (pos.y > 72.2
+                    && pos.y < 73.0
+                    && pos.x.abs() < 2.0
+                    && pos.z.abs() < 2.0)
+        };
+        let mut p = PlayerController::new(Vec3::new(0.0, 69.95, 0.0), Vec3::new(10.0, 69.95, 0.0));
+        let mut keys = HashSet::new();
+        for _ in 0..60 {
+            p.update_with_queries(1.0 / 60.0, &keys, solid, |_| false);
+        }
+        assert!(p.grounded);
+        let ground_feet = p.feet_pos.y;
+
+        keys.insert(KeyCode::Space);
+        let mut max_feet_y = ground_feet;
+        for _ in 0..45 {
+            p.update_with_queries(1.0 / 60.0, &keys, solid, |_| false);
+            max_feet_y = max_feet_y.max(p.feet_pos.y);
+            assert!(
+                (p.feet_pos.y as f32) + (PLAYER_HEIGHT - 0.05) < 72.2 + 0.02,
+                "Tavan delimlenmemeli, feet_y={}",
+                p.feet_pos.y
+            );
+        }
+        assert!(
+            max_feet_y > ground_feet + 0.2,
+            "Ziplama baslamali: {ground_feet} -> {max_feet_y}"
+        );
+        assert!(
+            (max_feet_y as f32) < 72.2 - (PLAYER_HEIGHT - 0.05) + 0.02,
+            "Kafa tavana carpmali, max_feet_y={max_feet_y}"
+        );
+        assert!(p.vel_y <= 0.01, "Tavana carptiktan sonra hiz yukari olmamali");
+    }
+
+    #[test]
+    fn test_large_dt_walk_does_not_tunnel_through_thin_wall() {
+        let wall_x = 2.0f32;
+        let solid = |pos: Vec3| {
+            pos.y < 70.0
+                || (pos.x >= wall_x
+                    && pos.x < wall_x + 0.125
+                    && pos.z.abs() < 2.0
+                    && pos.y < 75.0)
+        };
+        let mut p = PlayerController::new(Vec3::new(0.5, 71.0, 0.0), Vec3::new(10.0, 71.0, 0.0));
+        let mut keys = HashSet::new();
+        for _ in 0..60 {
+            p.update_with_queries(1.0 / 60.0, &keys, solid, |_| false);
+        }
+        assert!(p.grounded);
+
+        keys.insert(KeyCode::KeyW);
+        for _ in 0..30 {
+            p.update_with_queries(0.2, &keys, solid, |_| false);
+        }
+        assert!(
+            (p.feet_pos.x as f32) + PLAYER_HALF_WIDTH < wall_x + 0.02,
+            "Ince duvardan tunellenmemeli, x={}",
+            p.feet_pos.x
+        );
+        assert!(
+            p.feet_pos.x > 1.0,
+            "Oyuncu duvara kadar ilerlemeli, x={}",
+            p.feet_pos.x
+        );
+    }
+
+    #[test]
+    fn test_step_down_micro_voxel_keeps_player_grounded() {
+        // x<0'da zemin 70 m, x>=0'da 12.5 cm daha asagi (69.875 m)
+        let solid = |pos: Vec3| {
+            let floor_y = if pos.x < 0.0 { 70.0 } else { 69.875 };
+            pos.y < floor_y
+        };
+        let mut p = PlayerController::new(Vec3::new(-0.5, 71.0, 0.0), Vec3::new(10.0, 71.0, 0.0));
+        let mut keys = HashSet::new();
+        for _ in 0..60 {
+            p.update_with_queries(1.0 / 60.0, &keys, solid, |_| false);
+        }
+        assert!(p.grounded);
+        let upper_feet = p.feet_pos.y;
+
+        keys.insert(KeyCode::KeyW);
+        for i in 0..45 {
+            p.update_with_queries(1.0 / 60.0, &keys, solid, |_| false);
+            assert!(p.grounded, "Mikro basamak iniste grounded kaybolmamali (frame {i})");
+        }
+        assert!(p.feet_pos.x > 0.4, "Oyuncu alt zemine gecmeli, x={}", p.feet_pos.x);
+        let drop = upper_feet - p.feet_pos.y;
+        assert!(
+            (0.09..0.17).contains(&drop),
+            "12.5cm basamak inmeli, dustu={drop}"
+        );
+    }

@@ -57,6 +57,12 @@ pub struct InfiniteChunkStreamer {
     true_covered_parents: HashSet<ChunkKey>,
     cached_hidden: Arc<HashSet<ChunkKey>>,
     col_bounds: HashMap<(u8, i32, i32), (i32, i32)>,
+    /// Oyuncunun kazdığı/inşa ettiği LOD 0 chunk anahtarları (arazi yüzey bandı dışında kalan
+    /// havadaki yapıların da akışa ve LOD kapsamına dahil edilmesi için).
+    edited_lod0: HashSet<(i32, i32, i32)>,
+    /// Bu düzenlemelerden türetilen, her LOD için düzenleme içeren chunk sütunlarının dikey aralığı.
+    edited_col_bounds: HashMap<(u8, i32, i32), (i32, i32)>,
+    edited_dirty: bool,
     hidden_dirty: bool,
     update_tick: u32,
     cached_vis_counts: (usize, usize, usize, usize),
@@ -194,6 +200,9 @@ impl InfiniteChunkStreamer {
             true_covered_parents,
             cached_hidden: Arc::new(HashSet::new()),
             col_bounds: HashMap::with_capacity(2048),
+            edited_lod0: HashSet::new(),
+            edited_col_bounds: HashMap::new(),
+            edited_dirty: false,
             hidden_dirty: true,
             update_tick: 0,
             cached_vis_counts: (0, 0, 0, 0),
@@ -201,6 +210,70 @@ impl InfiniteChunkStreamer {
             res_rx,
             workers,
         }
+    }
+
+    /// Dünyada düzenlenmiş (kazı/inşa/geri al) LOD 0 chunk'larını akış motoruna bildirir.
+    /// Böylece arazi yüzey bandının üstünde kalan hava chunk'larındaki yapılar da doğru LOD'da
+    /// yüklenir, yeniden örülür ve oyuncu uzaklaşınca normal biçimde boşaltılır.
+    fn record_edited_lod0(&mut self, keys: &[(i32, i32, i32)], mark_loaded: bool) -> bool {
+        let mut changed = false;
+        for &(cx, cy, cz) in keys {
+            if mark_loaded {
+                let key = (0u8, cx, cy, cz);
+                if self.loaded.insert(key) {
+                    changed = true;
+                    self.hidden_dirty = true;
+                }
+            }
+            if !self.edited_lod0.insert((cx, cy, cz)) {
+                continue;
+            }
+            changed = true;
+            for lod in 0..LOD_COUNT {
+                let ratio = 1i32 << lod;
+                let pcx = cx.div_euclid(ratio);
+                let pcy = cy.div_euclid(ratio);
+                let pcz = cz.div_euclid(ratio);
+                let lk = (lod as u8, pcx, pcz);
+                let e = self
+                    .edited_col_bounds
+                    .entry(lk)
+                    .or_insert((pcy, pcy));
+                e.0 = e.0.min(pcy);
+                e.1 = e.1.max(pcy);
+                // Anında mevcut sütun sınırlarına da yansıt: bir sonraki akış güncellemesindeki
+                // boşaltma (evict) kontrolü henüz enqueue_box çalışmadan düzenlenmiş havadaki
+                // chunk'ları yanlışlıkla menzil dışı saymasın.
+                let c = self.col_bounds.entry(lk).or_insert((e.0, e.1));
+                c.0 = c.0.min(e.0);
+                c.1 = c.1.max(e.1);
+            }
+        }
+        if changed {
+            self.edited_dirty = true;
+        }
+        changed
+    }
+
+    /// Dünyada düzenlenmiş (kazı/inşa/geri al) LOD 0 chunk'larını akış motoruna bildirir.
+    /// Böylece arazi yüzey bandının üstünde kalan hava chunk'larındaki yapılar da doğru LOD'da
+    /// yüklenir, yeniden örülür ve oyuncu uzaklaşınca normal biçimde boşaltılır.
+    pub fn register_edited_lod0_chunks(&mut self, keys: &[(i32, i32, i32)]) {
+        let _ = self.record_edited_lod0(keys, false);
+    }
+
+    /// Anında düzenlenen (inşa/kazı/undo) LOD 0 chunk'larını hem kaydeder hem `loaded` işaretler;
+    /// böylece GPU yükleme kapısı (`streamer.is_loaded`) onları atlamaz ve ilk kareden görünürler.
+    /// Sonraki akış güncellemeleri menzil dışına çıkınca normal biçimde boşaltır.
+    pub fn mark_edited_lod0_loaded(&mut self, keys: &[(i32, i32, i32)]) {
+        let _ = self.record_edited_lod0(keys, true);
+    }
+
+    /// Kayıt yükleme / yeni dünya sonrası düzenleme kayıtlarını sıfırlar.
+    pub fn clear_edited_lod0_chunks(&mut self) {
+        self.edited_lod0.clear();
+        self.edited_col_bounds.clear();
+        self.edited_dirty = true;
     }
 
     pub fn set_lod_quality(&mut self, quality: u8) {
@@ -505,6 +578,44 @@ impl InfiniteChunkStreamer {
         } else {
             self.max_active_lod
         };
+        // Bir LOD chunk'ı, daha ince bir aktif LOD kutusunun tamamen içindeyse o bölge zaten
+        // doğrudan ince LOD tarafından hedefleniyordur; ara kademe (LOD 3->2->1->0 zinciri) olarak
+        // yüklenmesi gereksizdir. Yalnızca sınır/mühür chunk'ları ebeveyn olarak kalır.
+        let is_covered_by_finer_active = |key: ChunkKey| -> bool {
+            let (lod, cx, cy, cz) = key;
+            if lod == 0 || lod > eff_max_active_lod {
+                return false;
+            }
+            let f_start = min_active_lod as usize;
+            for f in f_start..(lod as usize) {
+                if f > eff_max_active_lod as usize {
+                    continue;
+                }
+                let d = lod as i32 - f as i32;
+                let scale = 1i32 << d;
+                let c_x0 = cx * scale;
+                let c_x1 = c_x0 + scale - 1;
+                let c_y0 = cy * scale;
+                let c_y1 = c_y0 + scale - 1;
+                let c_z0 = cz * scale;
+                let c_z1 = c_z0 + scale - 1;
+                let (fx0, fx1) =
+                    lod_aligned_xz_range_r(f, centers[f].0, radii_cur[f]);
+                let (fz0, fz1) =
+                    lod_aligned_xz_range_r(f, centers[f].2, radii_cur[f]);
+                let (fy0, fy1) = lod_cy_range(f, centers[f].1);
+                if c_x0 >= fx0
+                    && c_x1 <= fx1
+                    && c_y0 >= fy0
+                    && c_y1 <= fy1
+                    && c_z0 >= fz0
+                    && c_z1 <= fz1
+                {
+                    return true;
+                }
+            }
+            false
+        };
         let in_keep_range =
             |col_bounds_map: &HashMap<(u8, i32, i32), (i32, i32)>, key: ChunkKey| -> bool {
                 let (lod, cx, cy, cz) = key;
@@ -540,13 +651,15 @@ impl InfiniteChunkStreamer {
         let ridge_moved = self.initialized
             && ((player_pos - self.last_ridge_pos).length_squared() > 16.0 * 16.0
                 || (player_pos.y - self.last_ridge_pos.y).abs() > 4.0);
+        let edited_dirty = self.edited_dirty;
         let centers_changed = quality_changed
             || underground_changed
             || deep_changed
             || min_lod_changed
             || ridge_moved
             || centers != self.last_centers
-            || zoom_changed;
+            || zoom_changed
+            || edited_dirty;
         let turned = fwd_xz.dot(self.last_fwd_xz) < 0.90;
         let mut added = Vec::with_capacity(max_drain_per_frame);
         const MAX_DRAIN_BYTES_PER_FRAME: usize = 2 * 1024 * 1024;
@@ -593,7 +706,9 @@ impl InfiniteChunkStreamer {
                 }
 
                 let col_bounds_ro = &self.col_bounds;
-                self.pending.retain(|&k| in_keep_range(col_bounds_ro, k));
+                self.pending.retain(|&k| {
+                    in_keep_range(col_bounds_ro, k) && !is_covered_by_finer_active(k)
+                });
 
                 // 2. Yeni işleri ve LOD 0..9 sütun yükseklik sınırlarını mutex dışında hesapla.
                 // Önce tüm sütun sınırları (col_bounds) doldurulur ki make_stream_job içinde all_lod0_children_loaded doğru çalışsın!
@@ -604,6 +719,7 @@ impl InfiniteChunkStreamer {
                 }
                 let loaded = &self.loaded;
                 let pending = &mut self.pending;
+                let edited_col_bounds = &self.edited_col_bounds;
                 let mut enqueue_box = |lod: usize, center: (i32, i32, i32), q_use: u8, clear_lod: bool| {
                     let (ccx, ccy, ccz) = center;
                     let r_use = if q_use == quality {
@@ -622,8 +738,11 @@ impl InfiniteChunkStreamer {
                                 || (bx >= x_min && bx <= x_max && bz >= z_min && bz <= z_max)
                         });
                     }
-                    let full_recompute =
-                        quality_changed || underground_changed || deep_changed || min_lod_changed;
+                    let full_recompute = quality_changed
+                        || underground_changed
+                        || deep_changed
+                        || min_lod_changed
+                        || edited_dirty;
 
                     for cz in z_min..=z_max {
                         let wz0 = cz as f32 * span;
@@ -634,13 +753,15 @@ impl InfiniteChunkStreamer {
                                 if let Some(&(bmin, bmax)) = col_bounds.get(&(lod as u8, cx, cz)) {
                                     if (bmin..=bmax).all(|cy| {
                                         let k = (lod as u8, cx, cy, cz);
-                                        loaded.contains(&k) || pending.contains(&k)
+                                        loaded.contains(&k)
+                                            || pending.contains(&k)
+                                            || (lod > 0 && clear_lod && is_covered_by_finer_active(k))
                                     }) {
                                         continue;
                                     }
                                 }
                             }
-                            let (col_cy_min, col_cy_max, col_surf_min_h, col_surf_max_h) = {
+                            let (mut col_cy_min, mut col_cy_max, col_surf_min_h, col_surf_max_h) = {
                                 let (col_min_h, col_max_h) = if lod < 2 {
                                     let mut mn = f32::MAX;
                                     let mut mx = LANDSCAPE_WATER_Y_M;
@@ -745,6 +866,12 @@ impl InfiniteChunkStreamer {
                                     (bot, top, col_min_h, col_max_h)
                                 }
                             };
+                            // Arazi yüzey bandının üstünde/altında kalan inşa edilmiş/oyulmuş
+                            // chunk'ları da bu sütunun aktif dikey aralığına dahil et.
+                            if let Some(&(e_min, e_max)) = edited_col_bounds.get(&(lod as u8, cx, cz)) {
+                                col_cy_min = col_cy_min.min(e_min);
+                                col_cy_max = col_cy_max.max(e_max);
+                            }
                             if clear_lod && !player_underground && (1..=4).contains(&lod) {
                                 let p_span = span * 2.0;
                                 let px0 = cx.div_euclid(2) as f32 * p_span;
@@ -773,7 +900,8 @@ impl InfiniteChunkStreamer {
 
                             for cy in col_cy_min..=col_cy_max {
                                 let key = (lod as u8, cx, cy, cz);
-                                if !loaded.contains(&key)
+                                if !(lod > 0 && clear_lod && is_covered_by_finer_active(key))
+                                    && !loaded.contains(&key)
                                     && !pending.contains(&key)
                                 {
                                     pending.insert(key);
@@ -801,6 +929,7 @@ impl InfiniteChunkStreamer {
                         || min_lod_changed
                         || (ridge_moved && (1..=4).contains(&lod))
                         || centers[lod] != self.last_centers[lod]
+                        || edited_dirty
                     {
                         enqueue_box(lod, centers[lod], quality, true);
                     }
@@ -861,6 +990,7 @@ impl InfiniteChunkStreamer {
                 self.last_centers = centers;
                 self.last_ridge_pos = player_pos;
                 self.last_zoom_centers = zoom_centers;
+                self.edited_dirty = false;
             }
 
             let r0_use = self.lod_radii[0];
@@ -1025,7 +1155,10 @@ impl InfiniteChunkStreamer {
                 Ok(res) => {
                     total_popped += 1;
                     let was_pending = self.pending.remove(&res.key);
-                    if was_pending && in_keep_range(&self.col_bounds, res.key) {
+                    if was_pending
+                        && in_keep_range(&self.col_bounds, res.key)
+                        && !is_covered_by_finer_active(res.key)
+                    {
                         if self.loaded.insert(res.key) {
                             self.hidden_dirty = true;
                             {
@@ -1127,6 +1260,7 @@ impl InfiniteChunkStreamer {
 
         let need_full_recompute = self.hidden_dirty
             && (force_hidden_recompute
+                || edited_dirty
                 || self.pending.is_empty()
                 || (self.update_tick & 7) == 0);
 

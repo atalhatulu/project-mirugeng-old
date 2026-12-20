@@ -8,7 +8,11 @@ mod cluster_physics;
 mod gi_grid;
 
 pub use brickmap::{
-    RT_BRICK_DIM, RT_BRICK_U32_LEN, RT_GRID_COUNT, RT_GRID_XZ, RT_GRID_Y, RT_MAX_BRICKS,
+    RtFloraProxy, RT_BRICK_DIM, RT_BRICK_U32_LEN, RT_GRID_COUNT, RT_GRID_XZ, RT_GRID_Y,
+    RT_MAX_BRICKS, RT_PROXY_BUSH, RT_PROXY_CACTUS_BASE, RT_PROXY_FLOWER, RT_PROXY_GRASS,
+    RT_PROXY_GRASS_SHORT, RT_PROXY_GRASS_TALL, RT_PROXY_LOG_BASE, RT_PROXY_MUSHROOM_BASE,
+    RT_PROXY_PEBBLE, RT_PROXY_REED, RT_PROXY_ROCK_BASE, RT_PROXY_RUIN_ALTAR,
+    RT_PROXY_RUIN_MONUMENT, RT_PROXY_TREE_BASE,
 };
 
 #[cfg(test)]
@@ -906,6 +910,54 @@ impl EditableMicroWorld {
             }
         }
         halo_patched
+    }
+
+    /// Kayıtlı toplam düzenlenmiş (delta içeren) chunk sayısı (tanı HUD'u için).
+    pub fn delta_chunk_count(&self) -> usize {
+        self.voxel_deltas.values().filter(|d| !d.is_empty()).count()
+    }
+
+    /// Şu anda bellekte yüklü ve düzenleme deltası olan LOD 0 chunk anahtarları.
+    pub fn loaded_delta_lod0_keys(&self) -> Vec<ChunkKey> {
+        self.chunks
+            .keys()
+            .filter(|k| self.voxel_deltas.get(k).is_some_and(|d| !d.is_empty()))
+            .map(|&(cx, cy, cz)| (0u8, cx, cy, cz))
+            .collect()
+    }
+
+    /// Bu LOD 0 chunk'ında uygulanacak kayıtlı voksel deltası var mı?
+    pub fn has_voxel_deltas(&self, key: (i32, i32, i32)) -> bool {
+        self.voxel_deltas
+            .get(&key)
+            .is_some_and(|d| !d.is_empty())
+    }
+
+    /// Akış motoru ham arazi ağı boş (tamamen hava) olduğu için `padded_lod0` gönderemediğinde,
+    /// düzenlenmiş havadaki chunk'ı prosedürel tabandan üretip deltaları uygular ve yeniden örer.
+    pub fn ensure_streamed_lod0_from_deltas(
+        &mut self,
+        key: (i32, i32, i32),
+    ) -> Option<([f32; 3], GreedyChunkMesh)> {
+        if !self.has_voxel_deltas(key) {
+            return None;
+        }
+        if !self.chunks.contains_key(&key) {
+            let padded = crate::greedy_mesher::generate_landscape_chunk_ex(
+                key.0,
+                key.1,
+                key.2,
+                MICRO_VOXEL_M,
+                self.seed,
+                false,
+                true,
+                false,
+            );
+            if !self.insert_streamed_lod0(key, padded) {
+                return None;
+            }
+        }
+        self.remesh_lod0(key)
     }
 
     pub fn evict_lod0(&mut self, key: (i32, i32, i32)) {

@@ -258,7 +258,7 @@ pub(crate) fn material_color_rgba(mat: u8, world_y_m: f32, normal_id: u32) -> [u
         }
         material::BASALT => [82, 82, 84, 0],    // serin koyu arduvaz/dağ kayası
         material::SAND => [162, 150, 122, 0],   // doğal mat çakıl-kum kıyısı
-        material::WOOD => [74, 50, 34, 0],      // koyu Alp ladini kabuğu
+        material::WOOD => [66, 56, 48, 0],      // koyu Alp ladini kabuğu (statik ağaç atlasıyla aynı)
         material::LEAVES => [54, 68, 44, 4],    // yumuşak zeytin-çam orman yaprağı (bit2 = foliage)
         material::CRYSTAL => [255, 194, 72, 2], // bit1 = emissive
         material::WATER => [26, 134, 138, 1],   // bit0 = water (derin buzul zümrüt-turkuaz)
@@ -278,7 +278,7 @@ pub(crate) fn material_color_rgba(mat: u8, world_y_m: f32, normal_id: u32) -> [u
         }
         material::VOLCANIC_SAND => [34, 38, 44, 0], // siyah volkanik kum
         material::WET_GRAVEL => [72, 74, 76, 0],    // ıslak kıyı/nehir çakılı
-        material::BIRCH_WOOD => [206, 200, 188, 0], // sıcak krem-beyaz huş gövdesi
+        material::BIRCH_WOOD => [64, 58, 54, 0], // soğuk Kuzey/Buzul ladini gövdesi (statik ağaçla aynı)
         material::BIRCH_LEAVES => [92, 104, 60, 4], // yumuşak sıcak huş yaprağı
         material::AUTUMN_LEAVES => [172, 98, 32, 4], // sıcak sonbahar kehribar yaprağı
         material::CHERRY_LEAVES => [238, 152, 184, 4], // kiraz çiçeği pembe yaprağı (bit2 = foliage)
@@ -318,8 +318,21 @@ pub(crate) fn material_color_rgba(mat: u8, world_y_m: f32, normal_id: u32) -> [u
         material::ICE_CORE => [130, 214, 255, 2],    // soğuk mavi parlayan buz çekirdeği (emissive)
         material::PACKED_ICE => [176, 218, 244, 0],  // kutup deniz buzu / buzul kütlesi
         material::PRISM => [120, 175, 255, 1],       // kozmik/prizmatik kırılma camı
-        material::PINE_WOOD => [54, 46, 40, 0],      // koyu kuzey çamı/ladin kabuğu
-        material::PINE_LEAVES => [38, 56, 48, 4],    // derin kuzey çam/ladin yaprağı
+        material::PINE_WOOD => [74, 62, 52, 0],      // koyu kuzey çamı/ladin kabuğu (statik ağaçla aynı)
+        material::PINE_LEAVES => [52, 72, 60, 4],    // derin kuzey çam/ladin yaprağı
+        material::TREE_OAK_LEAF_A => [40, 58, 50, 4],
+        material::TREE_OAK_LEAF_B => [54, 74, 62, 4],
+        material::TREE_PINE_LEAF_A => [46, 66, 54, 4],
+        material::TREE_PINE_LEAF_B => [62, 82, 68, 4],
+        material::TREE_BIRCH_LEAF_A => [44, 62, 66, 4],
+        material::TREE_BIRCH_LEAF_B => [62, 82, 86, 4],
+        material::TREE_WILLOW_LEAF_A => [36, 52, 46, 4],
+        material::TREE_WILLOW_LEAF_B => [50, 68, 58, 4],
+        material::TREE_WILLOW_WOOD => [58, 50, 44, 0],
+        material::TREE_OAK_BRANCH => [66, 56, 48, 0],
+        material::TREE_PINE_BRANCH => [74, 62, 52, 0],
+        material::TREE_BIRCH_BRANCH => [64, 58, 54, 0],
+        material::TREE_WILLOW_BRANCH => [58, 50, 44, 0],
         _ => [180, 180, 180, 0],
     }
 }

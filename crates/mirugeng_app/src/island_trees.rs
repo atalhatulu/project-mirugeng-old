@@ -216,8 +216,8 @@ pub fn generate_island_trees(
             placed_grid.entry((sx, sz)).or_default().push((wx, wz, my_r));
 
             let kind_base = SPECIES_TREE_BASE + variant_idx * TREE_LOD_COUNT;
-            // Gövde ağı kendi içinde -1.10 m kök ankrajı taşıdığı için ağacı yamaçta derine gömmeye gerek yok!
-            let base_y = h - 0.12;
+            // Gövde ağı yüzeyden başlar; yamaçta ufak oturma payı için sadece 6 cm gömülür.
+            let base_y = h - 0.06;
             let inst = FloraInstance {
                 pos_scale: [wx, base_y, wz, scale],
                 rot_color: [yaw, tint_r, tint_g, tint_b],

@@ -1,10 +1,127 @@
 use std::sync::Arc;
 use glam::{DVec3, Quat, Vec3};
+use mirugeng_voxel::editable_world::normalize_cluster_voxels;
 use mirugeng_voxel::{material, MICRO_VOXEL_M};
 
-use super::body::{ClusterImpact, FallingClusterBody, MovedSubChunk, ScrapeEvent};
+use super::body::{
+    compute_voxel_material_stats, ClusterImpact, FallingClusterBody, MovedSubChunk, ScrapeEvent,
+};
 use super::collision::aabb_hits_solid;
 use crate::physics::{DebrisSystem, GRAVITY_MPS2};
+
+/// Malzeme sertliği, darbe dayanımı ve kütle basıncına göre sürtünme cevabı:
+/// `(zemin_oyma_derinligi_voxel, govde_yontma_butcesi_voxel, sert_kaya_oyabilir)`.
+fn scrape_material_response(
+    body_hardness: f32,
+    body_toughness: f32,
+    mass_kg: f32,
+    ground_hardness: f32,
+) -> (i32, usize, bool) {
+    let bh = body_hardness.max(0.4);
+    let gh = ground_hardness.max(0.4);
+    let ratio = bh / gh;
+    // Ağır kütle daha yüksek temas basıncı uygular; hafif parçalar zemini pek çizmez.
+    let pressure = (0.65 + (mass_kg.max(1.0) / 140.0).powf(0.24)).clamp(0.75, 1.85);
+    let toughness = body_toughness.max(0.25);
+    // Aynı/yakın sertlikte karşılıklı aşınma: sertlik farkı olmasa da sürtünen yüzeyler
+    // basınç / darbe dayanımına göre birbirinden ince parçalar kaybeder.
+    let mutual_wear = (pressure / toughness.powf(0.85)).round() as usize;
+    if ratio >= 0.85 {
+        let power = ((ratio - 0.80) * pressure).max(0.0);
+        let depth = (1.0 + power * 0.90).round().clamp(1.0, 4.0) as i32;
+        // Zemine çok yakın sertlikte gövde kendi temas kenarlarını yavaşça kaybeder.
+        let self_wear = if ratio < 1.08 {
+            let edge_wear = (((1.08 - ratio) * 4.0 * pressure) / toughness.powf(0.85))
+                .floor() as usize;
+            mutual_wear.max(edge_wear)
+        } else {
+            0
+        };
+        (depth, self_wear.min(4), ratio >= 0.98)
+    } else {
+        // Yumuşak gövde sert zeminde: zemin aşınmaz, gövdenin temas eden yüzü yenir.
+        let adv = gh / bh - 1.0;
+        let wear = (adv * 5.0 * pressure / toughness.powf(0.85)).round() as usize;
+        (0, wear.clamp(1, 8), false)
+    }
+}
+
+/// Yere çarpan devrilmiş ağaç gövdesini uzun eksen (yerel Y) boyunca ~1.8 m'lik
+/// kütük parçalarına ayırır. Her parça aynı dönüşü korur, aynı enlemde kalır ve
+/// toplam odun ödülünü parçalar arasında paylaştırır.
+fn build_fallen_tree_log_segments(
+    b: &FallingClusterBody,
+) -> Vec<(Vec3, Vec3, Vec<([u16; 3], u8)>, Quat, Vec3, u8, u16)> {
+    let wood: Vec<([u16; 3], u8)> = b
+        .voxels
+        .iter()
+        .copied()
+        .filter(|&(_, m)| !material::is_leaves(m) && !material::is_tree_sheddable(m))
+        .collect();
+    if wood.len() < 48 {
+        return Vec::new();
+    }
+    let min_y = wood.iter().map(|&(p, _)| p[1]).min().unwrap_or(0);
+    let max_y = wood.iter().map(|&(p, _)| p[1]).max().unwrap_or(0);
+    let span_y = max_y.saturating_sub(min_y) as f32 + 1.0;
+    let trunk_len_m = span_y * MICRO_VOXEL_M;
+    // Görseldeki gibi gövde boyunca belirli ölçülerde kütük parçaları (3..8 adet).
+    let n_seg = ((trunk_len_m / 1.8).round() as usize).clamp(3, 8);
+    let band = span_y / n_seg as f32;
+    let mut buckets: Vec<Vec<([u16; 3], u8)>> = vec![Vec::new(); n_seg];
+    for &(cell, mat) in &wood {
+        let rel = cell[1].saturating_sub(min_y) as f32;
+        let idx = ((rel / band).floor() as usize).min(n_seg - 1);
+        buckets[idx].push((cell, mat));
+    }
+    buckets.retain(|bucket| !bucket.is_empty());
+    if buckets.len() < 2 {
+        return Vec::new();
+    }
+    let world_pivot = b.origin + b.com_local;
+    let axis_world = (b.rot * Vec3::Y).normalize_or_zero();
+    let frac_gen = b.fracture_gen.saturating_add(1);
+    let mut raw: Vec<(Vec3, Vec3, Vec<([u16; 3], u8)>, Quat, Vec3, u8)> =
+        Vec::with_capacity(buckets.len());
+    let bucket_count = buckets.len();
+    for (bi, mut seg) in buckets.into_iter().enumerate() {
+        if seg.len() < 24 {
+            continue;
+        }
+        let fallback = seg.first().map(|v| v.1).unwrap_or(b.dominant_material);
+        let (shift_local, s_size) = normalize_cluster_voxels(Vec3::ZERO, &mut seg);
+        let (_, _, _, _, new_com) = compute_voxel_material_stats(&seg, fallback);
+        let s_orig = world_pivot + b.rot * (shift_local - b.com_local + new_com) - new_com;
+        let seg_com_world = s_orig + new_com;
+        let _ = seg_com_world;
+        let sep = if bucket_count > 1 {
+            ((bi as f32) / (bucket_count - 1) as f32 - 0.5) * 0.18
+        } else {
+            0.0
+        };
+        // Parçalar aynı hizada düz yatsın: yatay spin/tumble verme, hafif ayrılma + aşağı hız.
+        let seg_vel = Vec3::new(
+            axis_world.x * sep,
+            (b.vel.y * 0.15).clamp(-1.2, 0.0),
+            axis_world.z * sep,
+        );
+        raw.push((s_orig, s_size, seg, b.rot, seg_vel, frac_gen));
+    }
+    if raw.len() < 2 {
+        return Vec::new();
+    }
+    let count = raw.len() as u32;
+    let total_drops = (b.break_drop_items as u32).max(count);
+    let base = total_drops / count;
+    let rem = total_drops % count;
+    raw.into_iter()
+        .enumerate()
+        .map(|(i, (o, sz, vox, rot, vel, fgen))| {
+            let drop = base + if (i as u32) < rem { 1 } else { 0 };
+            (o, sz, vox, rot, vel, fgen, drop as u16)
+        })
+        .collect()
+}
 
 impl DebrisSystem {
     /// Kare-suresi dalgalanmalarindan bagimsiz, deterministik fizik adimi (Teardown tarzi).
@@ -89,8 +206,9 @@ impl DebrisSystem {
             }
             if self.falling_bodies[i].held {
                 let mut scrape_debris: Vec<([f32; 3], u8)> = Vec::new();
+                let mut scrape_dust: Vec<(Vec3, u8, Vec3)> = Vec::new();
                 let mut scrape_center = Vec3::ZERO;
-                let (moved_subs, maybe_scrape) = {
+                let (moved_subs, maybe_scrape, scrape_dust) = {
                     let (left, right) = self.falling_bodies.split_at_mut(i);
                     let (b, right_rest) = right.split_first_mut().unwrap();
                     let is_solid_ext = |p: DVec3| -> bool {
@@ -105,6 +223,30 @@ impl DebrisSystem {
                         })
                     };
                     let old_origin = b.origin;
+                    let old_com = b.world_com();
+                    let was_unearth = b.held_unearth_s > 0.0;
+                    if was_unearth {
+                        b.held_unearth_s = 0.0;
+                    }
+                    let body_pen = |origin: Vec3, body: &FallingClusterBody| -> bool {
+                        body.any_bottom_voxel_penetrating(origin, &is_solid_ext)
+                            || body.any_voxel_penetrating(origin, &is_solid_ext)
+                    };
+                    let path_blocked = |to_com: Vec3| -> bool {
+                        let seg = to_com - old_com;
+                        let len = seg.length();
+                        if len < 1e-3 {
+                            return false;
+                        }
+                        let n = (len / 0.125).ceil() as usize;
+                        for k in 1..n {
+                            let p = old_com + seg * (k as f32 / n as f32);
+                            if is_solid_ext(p.as_dvec3()) {
+                                return true;
+                            }
+                        }
+                        false
+                    };
                     b.scrape_cd = (b.scrape_cd - step_dt).max(0.0);
                     b.side_scrape_cd = (b.side_scrape_cd - step_dt).max(0.0);
                     // Fiziksel çarpışmalı taşıma (dev kütlelerde de ince kaldırma adımıyla temas penceresini korur)
@@ -112,90 +254,86 @@ impl DebrisSystem {
                     let wsize = wmax0 - wmin0;
                     let woff = wmin0 - b.origin;
                     let is_huge_tree = b.voxels.len() > 8_000;
-                    let min_d = (wsize.x.max(wsize.z) * 0.35 + 1.2).clamp(1.4, 4.8);
-                    let mut best_origin = eye + forward * min_d - b.size_m * 0.5;
+                    // Ağırlık merkezini nişan çizgisine oturt; gövde yarıçapı kadar ek mesafe bırak ki
+                    // büyük bloklar oyuncunun içine girmesin.
+                    let forward_half = (forward.x.abs() * wsize.x
+                        + forward.y.abs() * wsize.y
+                        + forward.z.abs() * wsize.z)
+                        * 0.5;
+                    let min_d = (forward_half + 0.65).clamp(1.6, 5.0);
+                    let mut best_origin = eye + forward * min_d - b.com_local;
                     let n_steps = if is_huge_tree { 2 } else { 4 };
-                    let max_lift = if is_huge_tree { 48 } else { 64 };
+                    // Kaldırma sınırı gövde boyuna ölçeklenir: dev kütleler zemine/engele
+                    // gömülü kalmasın; yüksek duvarlarda ise path_blocked zaten engeller.
+                    let max_lift_m = if was_unearth {
+                        6.0
+                    } else if is_huge_tree {
+                        1.5
+                    } else {
+                        (wsize.y.max(0.5) + 1.25).clamp(0.75, 5.0)
+                    };
+                    let cand_ok = |cand: Vec3, body: &FallingClusterBody| -> bool {
+                        if body.voxels.is_empty() {
+                            !aabb_hits_solid(cand + woff, wsize, &is_solid_ext)
+                        } else {
+                            !body_pen(cand, body)
+                                && !is_solid_ext((cand + body.com_local).as_dvec3())
+                        }
+                    };
+                    // Yukarı doğru ikili arama: 0.0625 m'lik onlarca kare kontrolü yerine
+                    // log2 adımda ilk temiz yüksekliği bulur (büyük gövdelerde hızlı ve güvenli).
+                    let lift_clear = |base: Vec3,
+                                      max_lift: f32,
+                                      body: &FallingClusterBody|
+                     -> Option<Vec3> {
+                        if cand_ok(base, body) {
+                            return Some(base);
+                        }
+                        let top = base.y + max_lift;
+                        if !cand_ok(Vec3::new(base.x, top, base.z), body) {
+                            return None;
+                        }
+                        let mut lo = base.y;
+                        let mut hi = top;
+                        for _ in 0..9 {
+                            let mid = (lo + hi) * 0.5;
+                            if cand_ok(Vec3::new(base.x, mid, base.z), body) {
+                                hi = mid;
+                            } else {
+                                lo = mid;
+                            }
+                        }
+                        let mut clear = Vec3::new(base.x, hi, base.z);
+                        if cand_ok(Vec3::new(base.x, clear.y - 0.03125, base.z), body) {
+                            clear.y -= 0.03125;
+                        }
+                        Some(clear)
+                    };
                     for step in 0..n_steps {
                         let frac = 1.0 - (step as f32 / n_steps as f32) * 0.60;
-                        let d = (b.hold_dist * frac).max(min_d);
-                        let mut cand = eye + forward * d - b.size_m * 0.5;
-                        let mut lift = 0;
-                        if b.voxels.is_empty() {
-                            let mut hitting = aabb_hits_solid(cand + woff, wsize, &is_solid_ext);
-                            while lift < max_lift && hitting {
-                                cand.y += 0.0625;
-                                lift += 2;
-                                hitting = aabb_hits_solid(cand + woff, wsize, &is_solid_ext);
-                            }
-                            if !hitting {
-                                if lift >= 2
-                                    && !aabb_hits_solid(
-                                        cand + woff - Vec3::new(0.0, 0.03125, 0.0),
-                                        wsize,
-                                        &is_solid_ext,
-                                    )
-                                {
-                                    cand.y -= 0.03125;
-                                }
-                                best_origin = cand;
-                                break;
-                            }
+                        // Yeni koparılan kütle önce güvenli en yakın tutma mesafesine (`min_d`)
+                        // çekilir; böylece hedef zemine/duvara gömülüp oyukta sıkışmaz.
+                        let d = if was_unearth {
+                            min_d
                         } else {
-                            let mut pen = b.any_bottom_voxel_penetrating(cand, &is_solid_ext);
-                            while lift < max_lift && pen {
-                                cand.y += 0.0625;
-                                lift += 2;
-                                pen = b.any_bottom_voxel_penetrating(cand, &is_solid_ext);
-                            }
-                            if !pen {
-                                if lift >= 2
-                                    && !b.any_bottom_voxel_penetrating(
-                                        cand - Vec3::new(0.0, 0.03125, 0.0),
-                                        &is_solid_ext,
-                                    )
-                                {
-                                    cand.y -= 0.03125;
-                                }
-                                let center_solid = is_solid_ext((cand + b.com_local).as_dvec3());
-                                if !center_solid {
-                                    best_origin = cand;
-                                    break;
-                                }
-                            }
+                            (b.hold_dist * frac).max(min_d)
+                        };
+                        let cand = eye + forward * d - b.com_local;
+                        if !was_unearth && !b.voxels.is_empty() && path_blocked(cand + b.com_local) {
+                            continue;
+                        }
+                        if let Some(clear) = lift_clear(cand, max_lift_m, b) {
+                            best_origin = clear;
+                            break;
                         }
                     }
                     // FIX(B4): hicbir aday guvenli degilse (sikisik magara/duvara yapisik) tutus
                     // mesafesini kademeli kisalt; bloku dünya geometrisine gomulu birakma.
-                    let mut cand_ok = |cand: Vec3, b: &FallingClusterBody| -> bool {
-                        if b.voxels.is_empty() {
-                            !aabb_hits_solid(cand + woff, wsize, &is_solid_ext)
-                        } else {
-                            !b.any_bottom_voxel_penetrating(cand, &is_solid_ext)
-                                && !is_solid_ext((cand + b.com_local).as_dvec3())
-                        }
-                    };
                     if !cand_ok(best_origin, b) {
                         for pull in [0.65, 0.4] {
-                            let cand = eye + forward * (min_d * pull) - b.size_m * 0.5;
-                            let mut lifted = cand;
-                            let mut hit = if b.voxels.is_empty() {
-                                aabb_hits_solid(lifted + woff, wsize, &is_solid_ext)
-                            } else {
-                                b.any_bottom_voxel_penetrating(lifted, &is_solid_ext)
-                            };
-                            let mut lift = 0;
-                            while lift < 32 && hit {
-                                lifted.y += 0.0625;
-                                lift += 2;
-                                hit = if b.voxels.is_empty() {
-                                    aabb_hits_solid(lifted + woff, wsize, &is_solid_ext)
-                                } else {
-                                    b.any_bottom_voxel_penetrating(lifted, &is_solid_ext)
-                                };
-                            }
-                            if cand_ok(lifted, b) {
-                                best_origin = lifted;
+                            let cand = eye + forward * (min_d * pull) - b.com_local;
+                            if let Some(clear) = lift_clear(cand, max_lift_m, b) {
+                                best_origin = clear;
                                 break;
                             }
                         }
@@ -208,32 +346,53 @@ impl DebrisSystem {
                     } else {
                         alpha
                     };
-                    let target_p = best_origin;
-                    b.origin.x += (target_p.x - b.origin.x) * alpha;
-                    b.origin.z += (target_p.z - b.origin.z) * alpha;
-                    b.origin.y += (target_p.y - b.origin.y) * alpha_y;
-                    let mut guard = 0;
-                    if b.voxels.is_empty() {
-                        while guard < 32 && aabb_hits_solid(b.origin + woff, wsize, &is_solid_ext) {
-                            b.origin.y += 0.03125;
-                            guard += 1;
+                    if was_unearth {
+                        // Yeni koparılan küre/kütle kendi oyuğuna sıkışmasın: ilk fizik adımında
+                        // güvenli tutma noktasına doğrudan çıkar.
+                        if cand_ok(best_origin, b) {
+                            b.origin = best_origin;
+                        } else {
+                            b.origin = old_origin;
+                            b.held_unearth_s = Self::PHYS_STEP_S;
                         }
                     } else {
-                        let guard_max = if is_huge_tree { 32 } else { 48 };
-                        while guard < guard_max && b.any_bottom_voxel_penetrating(b.origin, &is_solid_ext) {
-                            b.origin.y += 0.025;
-                            guard += 1;
+                        // Ağır kütleler nişangahın hafif altına sarkar; zemine daha çok sürtünür.
+                        let weight_sag = (b.mass_kg / 1100.0).clamp(0.0, 0.30);
+                        let target_p = Vec3::new(
+                            best_origin.x,
+                            best_origin.y - weight_sag,
+                            best_origin.z,
+                        );
+                        b.origin.x += (target_p.x - b.origin.x) * alpha;
+                        b.origin.z += (target_p.z - b.origin.z) * alpha;
+                        b.origin.y += (target_p.y - b.origin.y) * alpha_y;
+                        if !cand_ok(b.origin, b) {
+                            if let Some(clear) = lift_clear(b.origin, max_lift_m, b) {
+                                b.origin = clear;
+                            } else {
+                                // Temiz konum bulunamadiysa onceki guvenli konuma don.
+                                b.origin = old_origin;
+                                if let Some(rescued) = lift_clear(old_origin, max_lift_m, b) {
+                                    b.origin = rescued;
+                                }
+                            }
                         }
                     }
                     let delta = b.origin - old_origin;
-                    b.vel = delta / step_dt;
+                    b.vel = if was_unearth { Vec3::ZERO } else { delta / step_dt };
                     // Elde taşırken kullanıcının döndürdüğü açıyı koru; sadece eski açısal hızı sönümle
                     b.ang_vel *= (-step_dt * 12.0).exp();
 
-                    let horiz_move = (delta.x * delta.x + delta.z * delta.z).sqrt();
-                    let touching_ground =
-                        b.bottom_supported_at(b.origin - Vec3::Y * 0.03, &is_solid_ext);
-                    let (wmin_cur, wmax_cur) = b.world_aabb();
+                    let horiz_move = if was_unearth {
+                        0.0
+                    } else {
+                        (delta.x * delta.x + delta.z * delta.z).sqrt()
+                    };
+                    let touching_ground = !was_unearth
+                        && b.bottom_supported_at(b.origin - Vec3::Y * 0.03, &is_solid_ext);
+                    let (mut wmin_cur, mut wmax_cur) = b.world_aabb();
+                    let mut remesh_body = false;
+                    let mut old_keys = Vec::new();
                     if touching_ground {
                         let half_ext_xz = glam::Vec2::new(
                             ((wmax_cur.x - wmin_cur.x) * 0.45).max(0.1),
@@ -253,6 +412,7 @@ impl DebrisSystem {
 
                     let mut side_dir_xz: Option<Vec3> = None;
                     let mut side_erode_vox = 0;
+                    let mut side_can_erode_stone = false;
                     if horiz_move > 0.005 && b.side_scrape_cd <= 0.0 {
                         let dir_xz = Vec3::new(delta.x, 0.0, delta.z).normalize_or_zero();
                         if dir_xz.length_squared() > 0.5 {
@@ -263,76 +423,121 @@ impl DebrisSystem {
                                 + 0.06;
                             let probe = center + dir_xz * reach;
                             if is_solid_at(probe.as_dvec3()) {
-                                side_dir_xz = Some(dir_xz);
-                                side_erode_vox = 1;
-                                b.side_scrape_cd = 0.18;
+                                let mut side_mat = sample_mat_at((probe + dir_xz * 0.05).as_dvec3());
+                                if side_mat == material::AIR {
+                                    side_mat = sample_mat_at(probe.as_dvec3());
+                                }
+                                let side_hard = if side_mat == material::AIR {
+                                    1.2
+                                } else {
+                                    material::props(side_mat).hardness.max(0.4)
+                                };
+                                let body_side_h = b.contact_hardness_along(dir_xz).max(0.4);
+                                let (side_depth, side_wear, can_hard_side) =
+                                    scrape_material_response(
+                                        body_side_h,
+                                        b.avg_toughness,
+                                        b.mass_kg,
+                                        side_hard,
+                                    );
+                                if side_depth > 0 || side_wear > 0 {
+                                    b.side_scrape_cd = 0.18;
+                                    scrape_center = probe;
+                                    let dust_mat = if side_mat == material::AIR {
+                                        b.dominant_material
+                                    } else {
+                                        side_mat
+                                    };
+                                    scrape_dust.push((probe, dust_mat, b.vel));
+                                    if side_wear > 0 {
+                                        let keys: Vec<_> =
+                                            b.sub_chunks.iter().map(|&(k, _, _)| k).collect();
+                                        if b.wear_face_along(dir_xz, side_wear, &mut scrape_debris)
+                                            > 0
+                                        {
+                                            old_keys = keys;
+                                            remesh_body = true;
+                                            let (nmin, nmax) = b.world_aabb();
+                                            wmin_cur = nmin;
+                                            wmax_cur = nmax;
+                                        }
+                                    }
+                                    if side_depth > 0 {
+                                        side_dir_xz = Some(dir_xz);
+                                        side_erode_vox = side_depth;
+                                        side_can_erode_stone = can_hard_side;
+                                    }
+                                }
                             }
                         }
                     }
 
                     let mut ground_erode_vox = 0;
                     let mut can_erode_stone = false;
-                    let mut remesh_body = false;
-                    let mut old_keys = Vec::new();
                     if touching_ground && b.scrape_dist >= 0.35 && b.scrape_cd <= 0.0 {
                         b.scrape_dist = 0.0;
                         b.scrape_cd = 0.14;
-                        let gnd_pt = DVec3::new(
-                            ((wmin_cur.x + wmax_cur.x) * 0.5) as f64,
-                            (wmin_cur.y - 0.06) as f64,
-                            ((wmin_cur.z + wmax_cur.z) * 0.5) as f64,
-                        );
-                        let gnd_mat = sample_mat_at(gnd_pt);
-                        let gnd_hard = if gnd_mat == material::AIR {
-                            1.2
+                        // Ayak izinin 5 noktasından zemin malzemesini örnekle (tek nokta yerine
+                        // karışık çim/toprak/taş zeminleri doğru temsil etsin).
+                        let sample_y = (wmin_cur.y - 0.06) as f64;
+                        let gx0 = wmin_cur.x;
+                        let gx1 = wmax_cur.x;
+                        let gz0 = wmin_cur.z;
+                        let gz1 = wmax_cur.z;
+                        let mut gnd_mat = material::AIR;
+                        let mut hard_sum = 0.0f32;
+                        let mut hard_max = 0.0f32;
+                        let mut hard_cnt = 0usize;
+                        for (fx, fz) in [
+                            (0.5f32, 0.5f32),
+                            (0.2, 0.2),
+                            (0.8, 0.2),
+                            (0.2, 0.8),
+                            (0.8, 0.8),
+                        ] {
+                            let px = gx0 + (gx1 - gx0) * fx;
+                            let pz = gz0 + (gz1 - gz0) * fz;
+                            let m = sample_mat_at(DVec3::new(px as f64, sample_y, pz as f64));
+                            if m != material::AIR {
+                                if gnd_mat == material::AIR {
+                                    gnd_mat = m;
+                                }
+                                let h = material::props(m).hardness.max(0.4);
+                                hard_sum += h;
+                                hard_max = hard_max.max(h);
+                                hard_cnt += 1;
+                            }
+                        }
+                        let gnd_hard = if hard_cnt > 0 {
+                            let avg = hard_sum / hard_cnt as f32;
+                            hard_max * 0.60 + avg * 0.40
                         } else {
-                            material::props(gnd_mat).hardness.max(0.4)
+                            1.2
                         };
                         let body_contact_h = b.contact_hardness_bottom().max(0.4);
-                        can_erode_stone = body_contact_h >= gnd_hard * 1.1;
-                        ground_erode_vox = if body_contact_h >= gnd_hard * 0.85 {
-                            if body_contact_h >= gnd_hard * 1.3 { 2 } else { 1 }
-                        } else {
-                            0
-                        };
-
-                        if body_contact_h < gnd_hard * 0.85 && b.voxels.len() > 24 {
-                            let local_down = (b.rot.inverse() * Vec3::NEG_Y).normalize_or_zero();
-                            let mut max_down_proj = f32::NEG_INFINITY;
-                            for &([lx, ly, lz], _) in &b.voxels {
-                                let pr = Vec3::new(lx as f32, ly as f32, lz as f32).dot(local_down);
-                                if pr > max_down_proj {
-                                    max_down_proj = pr;
+                        let (depth, body_wear, can_hard) = scrape_material_response(
+                            body_contact_h,
+                            b.avg_toughness,
+                            b.mass_kg,
+                            gnd_hard,
+                        );
+                        ground_erode_vox = depth;
+                        can_erode_stone = can_hard;
+                        let ground_contact = Vec3::new(
+                            (wmin_cur.x + wmax_cur.x) * 0.5,
+                            wmin_cur.y,
+                            (wmin_cur.z + wmax_cur.z) * 0.5,
+                        );
+                        if depth > 0 || body_wear > 0 {
+                            scrape_dust.push((ground_contact, gnd_mat, b.vel));
+                        }
+                        if body_wear > 0 {
+                            let keys: Vec<_> =
+                                b.sub_chunks.iter().map(|&(k, _, _)| k).collect();
+                            if b.wear_face_along(Vec3::NEG_Y, body_wear, &mut scrape_debris) > 0 {
+                                if old_keys.is_empty() {
+                                    old_keys = keys;
                                 }
-                            }
-                            let orig = b.origin;
-                            let com = b.com_local;
-                            let rot = b.rot;
-                            let mut removed = 0usize;
-                            let mut keep_cnt = b.voxels.len();
-                            b.voxels.retain(|&([lx, ly, lz], mat)| {
-                                if removed >= 10 || keep_cnt <= 24 {
-                                    return true;
-                                }
-                                let pr = Vec3::new(lx as f32, ly as f32, lz as f32).dot(local_down);
-                                if pr >= max_down_proj - 1.1 && ((lx + lz) & 1) == 0 {
-                                    let lp = Vec3::new(
-                                        (lx as f32 + 0.5) * MICRO_VOXEL_M,
-                                        (ly as f32 + 0.5) * MICRO_VOXEL_M,
-                                        (lz as f32 + 0.5) * MICRO_VOXEL_M,
-                                    );
-                                    let wp = orig + com + rot * (lp - com);
-                                    scrape_debris.push((wp.to_array(), mat));
-                                    removed += 1;
-                                    keep_cnt -= 1;
-                                    false
-                                } else {
-                                    true
-                                }
-                            });
-                            if removed > 0 {
-                                old_keys = b.sub_chunks.iter().map(|&(k, _, _)| k).collect();
-                                b.normalize_and_rebuild_occupancy();
                                 remesh_body = true;
                             }
                         }
@@ -354,6 +559,7 @@ impl DebrisSystem {
                                 ground_erode_size: wmax_cur - wmin_cur,
                                 side_dir_xz,
                                 side_erode_vox,
+                                side_can_erode_stone,
                                 can_erode_stone,
                                 remesh_body,
                                 dominant_material: b.dominant_material,
@@ -364,13 +570,16 @@ impl DebrisSystem {
 
                     let mut subs = Vec::with_capacity(b.sub_chunks.len());
                     b.emit_moved_sub_chunks(&mut subs);
-                    (subs, maybe_scrape)
+                    (subs, maybe_scrape, scrape_dust)
                 };
                 let body_empty = self.falling_bodies[i].voxels.is_empty();
                 let remesh_ev = maybe_scrape.as_ref().is_some_and(|ev| ev.remesh_body);
                 moved.extend(moved_subs);
                 if !scrape_debris.is_empty() {
                     self.spawn_carve_debris(&scrape_debris, scrape_center);
+                }
+                for (dust_pos, dust_mat, dust_vel) in scrape_dust {
+                    self.spawn_scrape_dust(dust_pos, dust_mat, dust_vel, 2);
                 }
                 if let Some(ev) = maybe_scrape {
                     scrapes.push(ev);
@@ -384,10 +593,15 @@ impl DebrisSystem {
             }
 
             if self.falling_bodies[i].resting {
+                if self.falling_bodies[i].anchored {
+                    // Dikili ağaç/köklü kütle: yalnızca hasar sonucu kök bağlantısı kopunca serbest bırakılır.
+                    i += 1;
+                    continue;
+                }
                 // Altındaki zemin veya alttaki blok sonradan kaldırıldıysa otomatik uyanıp tekrar düşsün!
                 let (left, right) = self.falling_bodies.split_at_mut(i);
                 let (b, right_rest) = right.split_first_mut().unwrap();
-                let b_origin_y = b.origin.y;
+                let b_min_y = b.world_aabb().0.y;
                 let is_solid_ext = |p: DVec3| -> bool {
                     if is_solid_at(p) {
                         return true;
@@ -396,7 +610,7 @@ impl DebrisSystem {
                         o.resting
                             && !o.held
                             && o.crumble_stage == 0
-                            && o.world_aabb().1.y <= b_origin_y + 0.14
+                            && o.world_aabb().1.y <= b_min_y + 0.14
                             && o.contains_world_point(p.x, p.y, p.z)
                     })
                 };
@@ -408,6 +622,7 @@ impl DebrisSystem {
                     match b.support_footprint_at(b.origin, &is_solid_ext) {
                         None => {
                             b.resting = false;
+                            b.ground_contact_prev = false;
                             b.vel = Vec3::new(0.0, -0.35, 0.0);
                             b.age = 0.0;
                         }
@@ -416,9 +631,13 @@ impl DebrisSystem {
                             let dx = w_com.x - w_com.x.clamp(min_xz.x, max_xz.x);
                             let dz = w_com.z - w_com.z.clamp(min_xz.y, max_xz.y);
                             let up_y = (b.rot * Vec3::Y).y;
-                            let allow_tip = b.size_m.y <= 4.0 || up_y > 0.25;
-                            if allow_tip && (dx * dx + dz * dz).sqrt() > b.stability_margin() {
+                            let allow_tip = !b.is_tall_elongated() || b.is_felled_tree || up_y > 0.25;
+                            // Uyuyan cisim yalnızca gerçekten destek alanından tamamen taşarsa uyansın;
+                            // küçük temas örnekleme/kenar farkları onu sonsuza dek uyandırıp titretmesin.
+                            let wake_margin = (b.stability_margin() + 0.25).max(0.30);
+                            if allow_tip && (dx * dx + dz * dz).sqrt() > wake_margin {
                                 b.resting = false;
+                                b.ground_contact_prev = false;
                                 b.vel = Vec3::ZERO;
                                 b.age = 0.0;
                             }
@@ -432,7 +651,7 @@ impl DebrisSystem {
             let (hit_bot, hit_front, next_origin, body_age_over) = {
                 let (left, right) = self.falling_bodies.split_at_mut(i);
                 let (b, right_rest) = right.split_first_mut().unwrap();
-                let b_origin_y = b.origin.y;
+                let b_min_y = b.world_aabb().0.y;
                 let is_solid_ext = |p: DVec3| -> bool {
                     if is_solid_at(p) {
                         return true;
@@ -441,7 +660,7 @@ impl DebrisSystem {
                         o.resting
                             && !o.held
                             && o.crumble_stage == 0
-                            && o.world_aabb().1.y <= b_origin_y + 0.14
+                            && o.world_aabb().1.y <= b_min_y + 0.14
                             && o.contains_world_point(p.x, p.y, p.z)
                     })
                 };
@@ -497,9 +716,19 @@ impl DebrisSystem {
             if hit_bot || hit_front || body_age_over {
                 // FIX(B1): Carpma karesinde alt-adimlarla kat edilen guvenli yol islenir;
                 // aksi halde her temas/sisme karesinde ~yol adimi kadar hareket kaybolurdu.
+                let was_contact_prev = self.falling_bodies[i].ground_contact_prev;
+                let is_first_contact = (hit_bot || hit_front) && !was_contact_prev;
+                self.falling_bodies[i].ground_contact_prev = hit_bot || hit_front;
                 self.falling_bodies[i].origin = next_origin;
                 let speed = self.falling_bodies[i].vel.length();
                 let impact_vel = self.falling_bodies[i].vel;
+                // Darbe/aşınma enerjisi normal yöndeki gerçek çarpma hızından gelir; yatay
+                // kayma her karede krater açmasın (o ayrı sürekli sürtünme aşınmasıyla işlenir).
+                let impact_speed = if hit_bot && !hit_front {
+                    impact_vel.y.abs()
+                } else {
+                    speed
+                };
                 let _avg_toughness = self.falling_bodies[i].avg_toughness;
                 let _avg_hardness = self.falling_bodies[i].avg_hardness;
                 let _dom_material = self.falling_bodies[i].dominant_material;
@@ -507,11 +736,12 @@ impl DebrisSystem {
                 let body_contact_h = self.falling_bodies[i].contact_hardness_bottom().max(0.4);
                 let mass_kg = self.falling_bodies[i].mass_kg.max(1.0);
                 // Çarpılan zemin/blok malzemesini örnekle (kar/kum/toprak/taş ayrımı!)
+                let (bwmin, bwmax) = self.falling_bodies[i].world_aabb();
                 let probe_pt = if hit_bot {
                     DVec3::new(
-                        (self.falling_bodies[i].origin.x + self.falling_bodies[i].size_m.x * 0.5) as f64,
-                        (self.falling_bodies[i].origin.y - 0.08) as f64,
-                        (self.falling_bodies[i].origin.z + self.falling_bodies[i].size_m.z * 0.5) as f64,
+                        ((bwmin.x + bwmax.x) * 0.5) as f64,
+                        (bwmin.y - 0.08) as f64,
+                        ((bwmin.z + bwmax.z) * 0.5) as f64,
                     )
                 } else {
                     let dir = impact_vel.normalize_or_zero();
@@ -527,41 +757,46 @@ impl DebrisSystem {
                 } else {
                     material::props(impact_gnd_mat).hardness.max(0.4)
                 };
-                let ke_joules = 0.5 * mass_kg * speed * speed;
-                let impact_e = ke_joules + mass_kg * 1.5;
-                let hardness_ratio = (body_contact_h / gnd_hard).clamp(0.25, 3.0);
-                let can_erode_stone =
-                    speed >= 7.5 && ke_joules >= 12_000.0 && hardness_ratio >= 0.85;
+                // Darbe aşınması kütle-bağımsız sabit joule eşiği yerine malzeme cevabı +
+                // çarpma hızına göre ölçeklenir; normal boyutlu bloklar da fırlatılınca/düşünce iz bırakır.
+                let (base_depth, base_wear, base_can_hard) = scrape_material_response(
+                    body_contact_h,
+                    self.falling_bodies[i].avg_toughness,
+                    mass_kg,
+                    gnd_hard,
+                );
+                let impact_scale = if impact_speed > 1.2 {
+                    let norm = (impact_speed / 10.0).clamp(0.0, 1.0);
+                    let rise = ((impact_speed - 1.2) / 3.0).clamp(0.25, 1.0);
+                    (0.35 + 0.65 * norm) * rise
+                } else {
+                    0.0
+                };
+                let mut can_erode_stone = base_can_hard && impact_speed >= 2.0;
                 let mut erode_depth_vox = 0i32;
                 let mut self_chip_layers: u16 = 0;
-                if hardness_ratio >= 1.3 {
-                    // Sert -> Yumuşak: zemin derin oyulur, blok kendine zarar vermez
-                    if (gnd_hard < 2.5 && speed >= 1.2 && impact_e >= 2_500.0) || can_erode_stone {
-                        erode_depth_vox = (((impact_e / 900.0).powf(0.30) * hardness_ratio).round()
-                            as i32)
-                            .clamp(1, 10);
-                    }
-                } else if hardness_ratio < 0.85 {
-                    // Yumuşak -> Sert: zemin oyulmaz, bloğun temas eden alt katmanı ezilir
-                    if speed >= 6.5 {
-                        self_chip_layers = if speed >= 11.0 { 2 } else { 1 };
-                    }
-                } else {
-                    // Sert -> Sert (0.85..1.3): yüksek enerjide sığ çatlak + alt kenarda hafif kırılma
-                    if gnd_hard >= 2.5 {
-                        if can_erode_stone {
-                            erode_depth_vox = ((ke_joules / 6_000.0).round() as i32).clamp(1, 3);
-                        }
-                        if speed >= 8.5 {
-                            self_chip_layers = 1;
-                        }
-                    } else if speed >= 1.2 && impact_e >= 2_500.0 {
-                        erode_depth_vox = (((impact_e / 900.0).powf(0.30) * hardness_ratio).round()
-                            as i32)
-                            .clamp(1, 10);
-                    }
+                if base_depth > 0 && impact_speed >= 1.2 && impact_scale > 0.0 {
+                    let scaled = ((base_depth as f32) * impact_scale).round() as i32;
+                    erode_depth_vox = scaled
+                        .max(if impact_speed >= 2.0 { 1 } else { 0 })
+                        .clamp(0, 6);
+                }
+                if base_wear > 0 && impact_speed >= 1.5 && impact_scale > 0.0 {
+                    let layers = ((base_wear as f32) / 3.0 * impact_scale).ceil() as u16;
+                    self_chip_layers = layers.clamp(1, 3);
                 }
                 let mut chipped_world: Vec<([f32; 3], u8)> = Vec::new();
+                let mut shed_world: Vec<([f32; 3], u8, Vec3)> = Vec::new();
+                let mut tree_segments: Vec<(
+                    Vec3,
+                    Vec3,
+                    Vec<([u16; 3], u8)>,
+                    Quat,
+                    Vec3,
+                    u8,
+                    u16,
+                )> = Vec::new();
+                let mut remove_tree_parent = false;
                     let (
                         body_id,
                         old_keys,
@@ -576,7 +811,7 @@ impl DebrisSystem {
                     ) = {
                         let (left, right) = self.falling_bodies.split_at_mut(i);
                         let (b, right_rest) = right.split_first_mut().unwrap();
-                        let b_origin_y = b.origin.y;
+                        let b_min_y = b.world_aabb().0.y;
                         let is_solid_ext = |p: DVec3| -> bool {
                             if is_solid_at(p) {
                                 return true;
@@ -585,86 +820,125 @@ impl DebrisSystem {
                                 o.resting
                                     && !o.held
                                     && o.crumble_stage == 0
-                                    && o.world_aabb().1.y <= b_origin_y + 0.14
+                                    && o.world_aabb().1.y <= b_min_y + 0.14
                                     && o.contains_world_point(p.x, p.y, p.z)
                             })
                         };
                         let mut remesh = false;
-                        // Devrilen veya fırlatılan ağaçta çarpma hızı >= 4.0 m/s ise yere çarpan dış dal/yaprak uçlarını kır!
-                        let has_leaves = b.voxels.iter().step_by((b.voxels.len() / 128).max(1)).any(|&(_, m)| material::is_leaves(m));
-                        let has_wood = material::is_wood(b.dominant_material)
-                            || b.voxels.iter().step_by((b.voxels.len() / 128).max(1)).any(|&(_, m)| material::is_wood(m));
-                        if has_leaves && has_wood && speed >= 3.2 && b.voxels.len() >= 120 {
-                            let local_down = (b.rot.inverse() * Vec3::NEG_Y).normalize_or_zero();
-                            let mut max_down_proj = f32::NEG_INFINITY;
-                            for &([lx, ly, lz], _) in &b.voxels {
-                                let pr = (lx as f32) * local_down.x
-                                    + (ly as f32) * local_down.y
-                                    + (lz as f32) * local_down.z;
-                                if pr > max_down_proj {
-                                    max_down_proj = pr;
+                        // Ağaç gövdesi bütün halde çarpar; çarpma anında dallar/yapraklar
+                        // gövdeden kopup gövdenin hızını miras alarak düşer (animasyonlu dökülme).
+                        let step = (b.voxels.len() / 512).max(1);
+                        let is_tree_body = material::is_tree_part(b.dominant_material)
+                            || b.voxels.iter().step_by(step).any(|&(_, m)| material::is_tree_part(m));
+                        let has_tree_parts = b.voxels.iter().step_by(step).any(|&(_, m)| {
+                            material::is_leaves(m) || material::is_tree_sheddable(m)
+                        });
+                        // Destekli pivot eğilmesi sırasında (ağaç dikilirken/yeni devrilirken)
+                        // taç dökme/parçalama yapma; yalnızca ağacın ÜST GÖVDESİ gerçekten
+                        // zemine değdiğinde tetikle. Kök teması tek başına yetmez (ağaç hâlâ
+                        // havada eğiliyor olabilir).
+                        let up_y = (b.rot * Vec3::Y).y.abs();
+                        let tree_ground_impact = if is_tree_body && b.is_felled_tree {
+                            let mut upper_contact = false;
+                            // Tüm gövde voxellerini taramak yerine ~1024 yüzey örneğini kullan;
+                            // üst üçte birlik (taç dahil) bölgenin en alçak noktası zemine değdi mi?
+                            if up_y < 0.75 && !b.hull_samples.is_empty() {
+                                let mut min_y = u16::MAX;
+                                let mut max_y = 0u16;
+                                for c in &b.hull_samples {
+                                    min_y = min_y.min(c[1]);
+                                    max_y = max_y.max(c[1]);
+                                }
+                                if max_y > min_y {
+                                    let cutoff = min_y + ((max_y - min_y) * 2) / 3;
+                                    let world_pivot = b.origin + b.com_local;
+                                    let com = b.com_local;
+                                    let rot = b.rot;
+                                    let mut min_wy = f32::INFINITY;
+                                    let mut min_wp = Vec3::ZERO;
+                                    for c in &b.hull_samples {
+                                        if c[1] < cutoff {
+                                            continue;
+                                        }
+                                        let lp = Vec3::new(
+                                            (c[0] as f32 + 0.5) * MICRO_VOXEL_M,
+                                            (c[1] as f32 + 0.5) * MICRO_VOXEL_M,
+                                            (c[2] as f32 + 0.5) * MICRO_VOXEL_M,
+                                        );
+                                        let wp = world_pivot + rot * (lp - com);
+                                        if wp.y < min_wy {
+                                            min_wy = wp.y;
+                                            min_wp = wp;
+                                        }
+                                    }
+                                    if min_wy.is_finite() {
+                                        let probe = DVec3::new(
+                                            min_wp.x as f64,
+                                            (min_wp.y - MICRO_VOXEL_M * 0.9) as f64,
+                                            min_wp.z as f64,
+                                        );
+                                        upper_contact = is_solid_ext(probe);
+                                    }
                                 }
                             }
-                            let leaf_band = (speed * 1.35).clamp(4.5, 14.0);
-                            let twig_band = (speed * 0.45).clamp(2.0, 4.5);
+                            upper_contact
+                        } else {
+                            is_tree_body
+                                && ((is_first_contact && impact_speed >= 2.0)
+                                    || (hit_bot
+                                        && up_y < 0.28
+                                        && (speed > 0.8 || b.ang_vel.length() > 0.5)))
+                        };
+                        if is_tree_body && has_tree_parts && tree_ground_impact {
                             let orig = b.origin;
                             let com = b.com_local;
                             let rot = b.rot;
-                            let salt = (orig.x * 19.0 + orig.z * 31.0) as i64 as u64;
+                            let world_com = orig + com;
+                            let body_vel = b.vel;
+                            let body_ang = b.ang_vel;
                             let before_len = b.voxels.len();
+                            let sample_stride = (before_len / 640).max(1);
                             let mut kept = Vec::with_capacity(before_len);
-                            for &([lx, ly, lz], mat) in &b.voxels {
-                                let pr = (lx as f32) * local_down.x
-                                    + (ly as f32) * local_down.y
-                                    + (lz as f32) * local_down.z;
-                                let dist_from_ground = max_down_proj - pr;
-                                let h = ((lx as u64).wrapping_mul(73856093)
-                                    ^ (ly as u64).wrapping_mul(19349663)
-                                    ^ (lz as u64).wrapping_mul(83492791)
-                                    ^ salt)
-                                    % 100;
-                                let drop_leaf =
-                                    dist_from_ground <= leaf_band && material::is_leaves(mat) && h < 72;
-                                let drop_twig = if dist_from_ground <= twig_band
-                                    && material::is_wood(mat)
-                                    && h < 36
-                                {
-                                    let mut nb = 0u8;
-                                    for (dx, dy, dz) in
-                                        [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
-                                    {
-                                        if b.occupancy.contains(
-                                            lx as i32 + dx,
-                                            ly as i32 + dy,
-                                            lz as i32 + dz,
-                                        ) {
-                                            nb += 1;
-                                        }
-                                    }
-                                    nb <= 2
-                                } else {
-                                    false
-                                };
-                                if (drop_leaf || drop_twig) && kept.len() + 64 < before_len {
-                                    if chipped_world.len() < 48 {
+                            for (vi, &([lx, ly, lz], mat)) in b.voxels.iter().enumerate() {
+                                if material::is_leaves(mat) || material::is_tree_sheddable(mat) {
+                                    if vi % sample_stride == 0 {
                                         let lp = Vec3::new(
                                             (lx as f32 + 0.5) * MICRO_VOXEL_M,
                                             (ly as f32 + 0.5) * MICRO_VOXEL_M,
                                             (lz as f32 + 0.5) * MICRO_VOXEL_M,
                                         );
-                                        let wp = orig + com + rot * (lp - com);
-                                        chipped_world.push((wp.to_array(), mat));
+                                        let wp = world_com + rot * (lp - com);
+                                        let inherited =
+                                            body_vel + body_ang.cross(wp - world_com);
+                                        shed_world.push((wp.to_array(), mat, inherited));
                                     }
                                 } else {
                                     kept.push(([lx, ly, lz], mat));
                                 }
                             }
-                            if kept.len() < before_len && kept.len() >= 32 {
+                            if kept.len() < before_len && !kept.is_empty() {
                                 b.voxels = kept;
                                 b.normalize_and_rebuild_occupancy();
                                 remesh = true;
                             }
-                        } else if self_chip_layers > 0 && b.voxels.len() > 24 {
+                        }
+                        // Devrilmiş ağaç yere değince bütün gövde belirli ölçülerde kütük
+                        // parçalarına ayrılır; ebeveyn fizik gövdesi kaldırılır.
+                        if tree_ground_impact
+                            && is_tree_body
+                            && b.is_felled_tree
+                            && b.fracture_gen == 0
+                            && !has_tree_parts
+                            && b.voxels.len() >= 64
+                        {
+                            let segs = build_fallen_tree_log_segments(b);
+                            if segs.len() >= 2 {
+                                tree_segments = segs;
+                                remove_tree_parent = true;
+                                remesh = true;
+                            }
+                        }
+                        if !is_tree_body && self_chip_layers > 0 && b.voxels.len() > 24 {
                             // Dönmüş blokta gerçekten yere bakan alt katmanı local_down projeksiyonuyla bul
                             let local_down = b.rot.inverse() * Vec3::NEG_Y;
                             let mut max_down_proj = f32::NEG_INFINITY;
@@ -763,6 +1037,27 @@ impl DebrisSystem {
                                     b.ang_vel = (b.ang_vel
                                         + b.world_inv_inertia_mul(r.cross(surface_n * j)) * 0.35)
                                     .clamp_length_max(5.0);
+                                    // Coulomb teğetsel sürtünme impulsu: temas noktasındaki kayma
+                                    // hem yatay hızı azaltır hem de gövdeye yuvarlanma spin kazandırır.
+                                    let v_contact = b.vel + b.ang_vel.cross(r);
+                                    let v_n_now = v_contact.dot(surface_n);
+                                    let v_t = v_contact - surface_n * v_n_now;
+                                    let vt_len = v_t.length();
+                                    if vt_len > 1e-3 && j > 0.0 {
+                                        let t_dir = v_t / vt_len;
+                                        let rxt = r.cross(t_dir);
+                                        let ang_t = b.world_inv_inertia_mul(rxt).dot(rxt);
+                                        let j_stop = vt_len / (inv_mass + ang_t).max(1e-5);
+                                        let mu = friction.clamp(0.05, 1.2);
+                                        let j_t = j_stop.min(mu * j);
+                                        if j_t > 1e-4 {
+                                            let impulse = -t_dir * j_t;
+                                            b.vel += impulse * inv_mass;
+                                            b.ang_vel = (b.ang_vel
+                                                + b.world_inv_inertia_mul(r.cross(impulse)))
+                                            .clamp_length_max(6.0);
+                                        }
+                                    }
                                     b.sleep_timer = 0.0;
                                 }
                             } else if hit_front {
@@ -776,6 +1071,46 @@ impl DebrisSystem {
                                 .clamp_length_max(1.6);
                             }
                         }
+                        // Yerde yuvarlanan/kayan gövde: her karede krater açmak yerine
+                        // belirli mesafede malzeme-sertlik/toughness temelli sürekli aşınma üret.
+                        let mut sliding_abrade = false;
+                        if !hit_bot {
+                            b.scrape_dist = 0.0;
+                        } else if !b.held && b.voxels.len() > 24 {
+                            let lin_spd = glam::Vec2::new(b.vel.x, b.vel.z).length();
+                            let spin_contact_spd =
+                                b.ang_vel.length() * (b.size_m.length() * 0.35).max(0.10);
+                            let contact_motion = lin_spd.max(spin_contact_spd);
+                            if contact_motion > 0.25 {
+                                b.scrape_dist += contact_motion * step_dt;
+                                if b.scrape_dist >= 0.40 {
+                                    b.scrape_dist = 0.0;
+                                    let (depth, body_wear, can_hard) =
+                                        scrape_material_response(
+                                            b.contact_hardness_bottom().max(0.4),
+                                            b.avg_toughness,
+                                            b.mass_kg,
+                                            gnd_hard,
+                                        );
+                                    if depth > 0 || body_wear > 0 {
+                                        erode_depth_vox = erode_depth_vox.max(depth);
+                                        can_erode_stone |= can_hard;
+                                        sliding_abrade = depth > 0 || body_wear > 0;
+                                        if body_wear > 0
+                                            && b.wear_face_along(
+                                                Vec3::NEG_Y,
+                                                body_wear,
+                                                &mut chipped_world,
+                                            ) > 0
+                                        {
+                                            remesh = true;
+                                        }
+                                    }
+                                }
+                            } else {
+                                b.scrape_dist = 0.0;
+                            }
+                        }
                         // GERÇEK Ağırlık Merkezi (CoM) destek alanı kontrolü ve malzemeye duyarlı sürtünme/devrilme:
                         let still_tipping =
                             b.step_support_tipping_with_friction(step_dt, &is_solid_ext, friction);
@@ -785,17 +1120,21 @@ impl DebrisSystem {
                             Vec::new()
                         };
                         b.emit_moved_sub_chunks(&mut moved);
-                        // Sonsuz kazma koruması: krater içine otururken (`speed < 1.2`) tekrar kazma yapma
+                        // Sürekli sürtünme aşınması ve gerçek darbe aşınması devrilme sırasında da işler;
+                        // yalnızca düşük hızlı temas (dinlenme) krater açmaz.
+                        let _ = still_tipping;
                         let emit_impact = remesh
-                            || (!still_tipping
-                                && (speed >= 1.8 || (b.age < 0.25 && speed >= 1.2))
-                                && erode_depth_vox > 0);
+                            || (sliding_abrade && erode_depth_vox > 0)
+                            || (impact_speed >= 1.5 && erode_depth_vox > 0);
                         let footprint_occ = (emit_impact && erode_depth_vox > 0)
                             .then(|| Arc::clone(&b.occupancy));
                         (b.id, old_keys, b.origin, b.size_m, b.com_local, b.rot.to_array(), footprint_occ, b.dominant_material, remesh, emit_impact)
                     };
                     if !chipped_world.is_empty() {
                         self.spawn_carve_debris(&chipped_world, land_origin + size_m * 0.5);
+                    }
+                    if !shed_world.is_empty() {
+                        self.spawn_tree_shed_debris(&shed_world);
                     }
                     if emit_impact {
                         impacts.push(ClusterImpact {
@@ -816,13 +1155,26 @@ impl DebrisSystem {
                             shatter_all: false,
                             remesh_body,
                             dominant_material: dom_mat,
-                            shatter_shards: Vec::new(),
+                            shatter_shards: tree_segments,
                             granular_pile: None,
                         });
+                    }
+                    if remove_tree_parent {
+                        if i < self.falling_bodies.len() && self.falling_bodies[i].id == body_id {
+                            self.falling_bodies.remove(i);
+                        } else if let Some(pos) = self
+                            .falling_bodies
+                            .iter()
+                            .position(|x| x.id == body_id)
+                        {
+                            self.falling_bodies.remove(pos);
+                        }
+                        continue;
                     }
                     i += 1;
             } else {
                 let b = &mut self.falling_bodies[i];
+                b.ground_contact_prev = false;
                 b.origin = next_origin;
                 // Havada düşerken / fırlatıldığında açısal hızıyla ağırlık merkezi etrafında döner
                 if b.ang_vel.length_squared() > 1e-4 {
@@ -837,7 +1189,66 @@ impl DebrisSystem {
         (moved, impacts, scrapes)
     }
 
-    /// Hareketli fiziksel blokların birbiriyle ve uyuyan bloklarla kütle oranlı AABB çarpışması (0 heap tahsisi).
+    /// İki dönmüş voksel gövdesinin gerçekten çakışıp çakışmadığını (AABB yerine voxel dolulukları)
+    /// test eder. Yalnızca birbirine yakınken çağrılır; böylece birbirine değmeyen eğik
+    /// kütüklerin geniş AABB'leri yüzünden dışa fırlaması engellenir.
+    fn bodies_voxels_overlap(a: &FallingClusterBody, b: &FallingClusterBody) -> bool {
+        if a.voxels.is_empty() || b.voxels.is_empty() {
+            return false;
+        }
+        let (sampler, other) = if a.hull_samples.len() <= b.hull_samples.len() {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        if sampler.hull_samples.is_empty() || other.voxels.is_empty() {
+            return false;
+        }
+        let eps = (MICRO_VOXEL_M * 0.02) as f32;
+        let half = (MICRO_VOXEL_M * 0.5) as f32;
+        let inv_vox = 1.0 / MICRO_VOXEL_M as f32;
+        let other_pivot = other.origin + other.com_local;
+        let other_inv_rot = other.rot.inverse();
+        let (omin, omax) = (
+            Vec3::new(eps, eps, eps),
+            other.size_m - Vec3::splat(eps),
+        );
+        let sampler_pivot = sampler.origin + sampler.com_local;
+        for &[lx, ly, lz] in &sampler.hull_samples {
+            let local_c = Vec3::new(
+                (lx as f32 + 0.5) * MICRO_VOXEL_M as f32,
+                (ly as f32 + 0.5) * MICRO_VOXEL_M as f32,
+                (lz as f32 + 0.5) * MICRO_VOXEL_M as f32,
+            );
+            let base_w = sampler_pivot + sampler.rot * (local_c - sampler.com_local);
+            for sx in [-half, half] {
+                for sy in [-half, half] {
+                    for sz in [-half, half] {
+                        let wp = base_w + sampler.rot * Vec3::new(sx, sy, sz);
+                        let lp = other_inv_rot * (wp - other_pivot) + other.com_local;
+                        if lp.x <= omin.x
+                            || lp.y <= omin.y
+                            || lp.z <= omin.z
+                            || lp.x >= omax.x
+                            || lp.y >= omax.y
+                            || lp.z >= omax.z
+                        {
+                            continue;
+                        }
+                        let ix = (lp.x * inv_vox).floor() as i32;
+                        let iy = (lp.y * inv_vox).floor() as i32;
+                        let iz = (lp.z * inv_vox).floor() as i32;
+                        if other.occupancy.contains(ix, iy, iz) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Hareketli fiziksel blokların birbiriyle ve uyuyan bloklarla kütle oranlı (voksel dar-fazlı) çarpışması.
     fn resolve_body_pair_collisions<F: Fn(DVec3) -> bool>(
         bodies: &mut [FallingClusterBody],
         moved: &mut Vec<MovedSubChunk>,
@@ -890,52 +1301,106 @@ impl DebrisSystem {
                     (oz, Vec3::new(0.0, 0.0, s))
                 };
 
-                let inv_ma = 1.0 / ba.mass_kg.max(1.0);
-                let inv_mb = 1.0 / bb.mass_kg.max(1.0);
-                let inv_sum = inv_ma + inv_mb;
+                // Geniş AABB örtüşmesi çakışma demek değildir: gerçek voxel dar-fazı yoksa dokunma.
+                if !Self::bodies_voxels_overlap(ba, bb) {
+                    continue;
+                }
 
-                ba.origin -= n_col * (pen * (inv_ma / inv_sum));
-                bb.origin += n_col * (pen * (inv_mb / inv_sum));
+                // Sadece gerçek bir çarpma hızı uyuyan gövdeyi uyandırır; yavaş temas/oturma
+                // uyuyan gövdeyi dürtmez (aksi halde iki kütük birbirine değince sonsuz uyanma döngüsü olur).
+                let vn = (bb.vel - ba.vel).dot(n_col);
+                const PAIR_WAKE_SPEED: f32 = 0.8;
+                if vn < -PAIR_WAKE_SPEED {
+                    if ba.resting && !ba.anchored && !ba.held {
+                        ba.resting = false;
+                        ba.ground_contact_prev = false;
+                        ba.age = 0.0;
+                        ba.sleep_timer = 0.0;
+                    }
+                    if bb.resting && !bb.anchored && !bb.held {
+                        bb.resting = false;
+                        bb.ground_contact_prev = false;
+                        bb.age = 0.0;
+                        bb.sleep_timer = 0.0;
+                    }
+                }
+                // Uyuyan (veya kenetli) gövde bu temas için hareketsiz destek gibi davranır.
+                let a_free = !ba.resting;
+                let b_free = !bb.resting;
+                if !a_free && !b_free {
+                    continue;
+                }
+                let inv_ma = if a_free { 1.0 / ba.mass_kg.max(1.0) } else { 0.0 };
+                let inv_mb = if b_free { 1.0 / bb.mass_kg.max(1.0) } else { 0.0 };
+                let inv_sum = inv_ma + inv_mb;
+                if inv_sum <= 0.0 {
+                    continue;
+                }
+
+                // Voxeller arasındaki gerçek iç içe geçme derinliğini bul (AABB örtüsü kadar
+                // abartıp kütükleri fırlatmamak için): ayrılma miktarını ikili aramayla daralt.
+                let orig_a = ba.origin;
+                let orig_b = bb.origin;
+                let frac_a = inv_ma / inv_sum;
+                let frac_b = inv_mb / inv_sum;
+                let mut lo = 0.0f32;
+                let mut hi = pen.max(0.002) + 0.001;
+                for _ in 0..7 {
+                    let mid = (lo + hi) * 0.5;
+                    ba.origin = orig_a - n_col * (mid * frac_a);
+                    bb.origin = orig_b + n_col * (mid * frac_b);
+                    if Self::bodies_voxels_overlap(ba, bb) {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                let pen = hi;
+                ba.origin = orig_a - n_col * (pen * frac_a);
+                bb.origin = orig_b + n_col * (pen * frac_b);
                 // FIX(B2): Pozisyon duzeltmesi govdeyi dunya geometrisine gomabilir;
                 // taban sigmaya girdiyse yumasakca geri cikar (gorunmez gomulme birikimini keser).
-                if !ba.voxels.is_empty() {
+                if a_free && !ba.voxels.is_empty() {
                     ba.lift_out_of_solid(is_solid_at);
                 }
-                if !bb.voxels.is_empty() {
+                if b_free && !bb.voxels.is_empty() {
                     bb.lift_out_of_solid(is_solid_at);
                 }
 
-                let vn = (bb.vel - ba.vel).dot(n_col);
                 let mut changed = pen > 1e-4;
                 if vn < 0.0 {
-                    let j = -(1.0 + 0.22) * vn / inv_sum;
+                    // Oturan gövdeyle temasta esneklik yok: sıfır sıçrama, temiz yatış.
+                    let restitution = if a_free && b_free { 0.10 } else { 0.0 };
+                    let j = -(1.0 + restitution) * vn / inv_sum;
                     let impulse = n_col * j;
-                    ba.vel -= impulse * inv_ma;
-                    bb.vel += impulse * inv_mb;
-                    if j > 0.6 {
-                        if ba.resting {
-                            ba.resting = false;
-                            ba.age = 0.0;
-                            ba.sleep_timer = 0.0;
-                        }
-                        if bb.resting {
-                            bb.resting = false;
-                            bb.age = 0.0;
-                            bb.sleep_timer = 0.0;
-                        }
+                    if a_free {
+                        ba.vel -= impulse * inv_ma;
+                    }
+                    if b_free {
+                        bb.vel += impulse * inv_mb;
                     }
                     let contact_pt = (a_min.max(b_min) + a_max.min(b_max)) * 0.5;
-                    let com_a = ba.world_com();
-                    let com_b = bb.world_com();
-                    ba.ang_vel = (ba.ang_vel + (contact_pt - com_a).cross(-impulse) * (inv_ma * 0.35))
+                    if a_free {
+                        let com_a = ba.world_com();
+                        ba.ang_vel = (ba.ang_vel
+                            + (contact_pt - com_a).cross(-impulse) * (inv_ma * 0.35))
                         .clamp_length_max(3.5);
-                    bb.ang_vel = (bb.ang_vel + (contact_pt - com_b).cross(impulse) * (inv_mb * 0.35))
+                    }
+                    if b_free {
+                        let com_b = bb.world_com();
+                        bb.ang_vel = (bb.ang_vel
+                            + (contact_pt - com_b).cross(impulse) * (inv_mb * 0.35))
                         .clamp_length_max(3.5);
+                    }
                     changed = true;
                 }
                 if changed {
-                    ba.emit_moved_sub_chunks(moved);
-                    bb.emit_moved_sub_chunks(moved);
+                    if a_free {
+                        ba.emit_moved_sub_chunks(moved);
+                    }
+                    if b_free {
+                        bb.emit_moved_sub_chunks(moved);
+                    }
                 }
             }
         }
@@ -974,7 +1439,12 @@ mod tests {
             size_m,
             vel: Vec3::ZERO,
             held,
+            held_unearth_s: 0.0,
             resting: false,
+            anchored: false,
+            is_felled_tree: false,
+            break_drop_items: 0,
+            ground_contact_prev: false,
             hold_dist: 2.2,
             voxel_count: voxels.len(),
             dominant_material: dom,
@@ -1407,4 +1877,1033 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn test_held_body_centers_com_on_aim_and_keeps_player_clearance() {
+        // Tek voksel ama 8x8x8 kutu boyutlu asimetrik govde: CoM (0.03125) != size/2 (0.25).
+        let voxels = vec![([0u16, 0, 0], material::STONE)];
+        let mut sys = DebrisSystem::new(77);
+        let mut b = make_sim_body(801, voxels, Vec3::new(0.0, 9.0, 1.5), [8, 8, 8], true);
+        b.hold_dist = 3.0;
+        sys.falling_bodies.push(b);
+
+        let eye = Vec3::new(0.0, 10.0, 0.0);
+        let fwd = Vec3::Z;
+        for _ in 0..120 {
+            sys.update_falling_bodies(1.0 / 60.0, eye, fwd, |_| false, |_| material::AIR);
+        }
+        let com = sys.falling_bodies[0].world_com();
+        let target = eye + fwd * 3.0;
+        assert!(
+            (com - target).length() < 0.05,
+            "Tutulan govdenin agirlik merkezi nisangah hedefinde olmali: com={com:?}, target={target:?}"
+        );
+    }
+
+    #[test]
+    fn test_held_body_pulls_closer_instead_of_climbing_tall_wall() {
+        let mut voxels = Vec::new();
+        for x in 0u16..4 {
+            for y in 0u16..4 {
+                for z in 0u16..4 {
+                    voxels.push(([x, y, z], material::STONE));
+                }
+            }
+        }
+        let mut sys = DebrisSystem::new(88);
+        let mut b = make_sim_body(802, voxels, Vec3::new(0.0, 1.675, 1.8), [4, 4, 4], true);
+        b.hold_dist = 5.0;
+        sys.falling_bodies.push(b);
+
+        let eye = Vec3::new(0.0, 1.8, 0.0);
+        let fwd = Vec3::Z;
+        let wall_z = 3.0f32;
+        let solid = |p: DVec3| -> bool {
+            p.y <= 0.0
+                || (p.x.abs() < 2.0 && p.z >= wall_z as f64 && p.z < (wall_z + 0.2) as f64 && p.y < 3.2)
+        };
+        for _ in 0..120 {
+            sys.update_falling_bodies(
+                1.0 / 60.0,
+                eye,
+                fwd,
+                |p| solid(p),
+                |p| if solid(p) { material::STONE } else { material::AIR },
+            );
+        }
+        let com = sys.falling_bodies[0].world_com();
+        assert!(
+            com.z + 0.125 < wall_z + 0.02,
+            "Yuksek duvarin uzerinden tirmanmamali, duvar onunde kalmali: com={com:?}"
+        );
+        assert!(
+            com.z > 1.9,
+            "Engelde blok oyuncuya dogru cekilmeli: com={com:?}"
+        );
+    }
+
+    #[test]
+    fn test_held_scrape_emits_dust_particles() {
+        let mut voxels = Vec::new();
+        for x in 0u16..4 {
+            for y in 0u16..4 {
+                for z in 0u16..4 {
+                    voxels.push(([x, y, z], material::DIRT));
+                }
+            }
+        }
+        let mut sys = DebrisSystem::new(101);
+        let mut held_body =
+            make_sim_body(803, voxels, Vec3::new(0.0, 10.0, 2.5), [4, 4, 4], true);
+        held_body.hold_dist = 2.5;
+        sys.falling_bodies.push(held_body);
+        for step in 0..12 {
+            let yaw = step as f32 * 0.14;
+            let fwd = Vec3::new(yaw.sin(), -0.18, yaw.cos()).normalize();
+            sys.update_falling_bodies(
+                1.0 / 60.0,
+                Vec3::new(0.0, 10.6, 0.0),
+                fwd,
+                |p| p.y <= 10.0,
+                |p| if p.y <= 10.0 { material::STONE } else { material::AIR },
+            );
+        }
+        assert!(
+            !sys.cubes.is_empty(),
+            "Tas uzerinde surtulen blok toz/kiyik parcaciklari uretmeli"
+        );
+    }
+
+
+    #[test]
+    fn test_dropped_block_settles_flush_on_ground_and_raised_platform() {
+        for floor_y in [0.0f32, 0.0625, 0.125] {
+            let mut voxels = Vec::new();
+            for x in 0u16..4 {
+                for y in 0u16..4 {
+                    for z in 0u16..4 {
+                        voxels.push(([x, y, z], material::STONE));
+                    }
+                }
+            }
+            let mut sys = DebrisSystem::new(91);
+            let mut b = make_sim_body(
+                901,
+                voxels,
+                Vec3::new(0.0, floor_y + 1.0, 0.0),
+                [4, 4, 4],
+                false,
+            );
+            b.vel = Vec3::new(0.0, -8.0, 0.0);
+            sys.falling_bodies.push(b);
+            let solid = |p: DVec3| p.y <= floor_y as f64;
+            for _ in 0..240 {
+                sys.update_falling_bodies(
+                    1.0 / 60.0,
+                    Vec3::ZERO,
+                    Vec3::Z,
+                    |p| solid(p),
+                    |p| if solid(p) { material::STONE } else { material::AIR },
+                );
+                if sys.falling_bodies[0].resting {
+                    break;
+                }
+            }
+            let body = &sys.falling_bodies[0];
+            assert!(body.resting, "Blok zemine oturmus olmali (floor={floor_y})");
+            let gap = (body.origin.y - floor_y).abs();
+            assert!(
+                gap < 0.005,
+                "Blok zemine tam oturmali, havada kalmamali: origin.y={}, floor={floor_y}, gap={gap}",
+                body.origin.y
+            );
+        }
+    }
+
+
+    #[test]
+    fn test_newly_extracted_sphere_escapes_tight_cavity_to_hold_point() {
+        let mut voxels = Vec::new();
+        for x in 0u16..8 {
+            for y in 0u16..8 {
+                for z in 0u16..8 {
+                    voxels.push(([x, y, z], material::STONE));
+                }
+            }
+        }
+        let center = Vec3::new(0.0, -0.1, 1.3);
+        let origin = center - Vec3::splat(0.25);
+        let mut sys = DebrisSystem::new(314);
+        let mut b = make_sim_body(9901, voxels, origin, [8, 8, 8], true);
+        b.hold_dist = 1.7;
+        b.held_unearth_s = 0.35;
+        sys.falling_bodies.push(b);
+
+        // Zemin y<=0 dışında her yer katı; gövde tam oturduğu küre oyuğun içinde başlıyor.
+        let cavity_r = 0.48f32;
+        let solid = |p: DVec3| -> bool {
+            if p.y > 0.0 {
+                return false;
+            }
+            let c = DVec3::new(center.x as f64, center.y as f64, center.z as f64);
+            (p - c).length() > cavity_r as f64
+        };
+        let eye = Vec3::new(0.0, 1.75, 0.0);
+        let fwd = Vec3::new(0.0, -0.9, 0.436).normalize();
+        for _ in 0..20 {
+            sys.update_falling_bodies(
+                1.0 / 60.0,
+                eye,
+                fwd,
+                |p| solid(p),
+                |p| if solid(p) { material::STONE } else { material::AIR },
+            );
+        }
+        let body = &sys.falling_bodies[0];
+        let com = body.world_com();
+        assert!(body.held, "Koparilan kure elde tutulmaya devam etmeli");
+        assert!(
+            !solid(DVec3::new(com.x as f64, com.y as f64, com.z as f64)),
+            "Kure oyuktan cikip bos havada tutulmali, com={com:?}"
+        );
+        assert!(
+            (com - center).length() > 0.6,
+            "Kure eski oyuk merkezinde sikisip kalmamali: com={com:?}, center={center:?}"
+        );
+    }
+
+
+    #[test]
+    fn test_scrape_material_response_is_hardness_toughness_and_mass_aware() {
+        // Sert taş, yumuşak toprağı derin oyar; kendisi aşınmaz ve sert kayayı oyabilir.
+        let (depth, wear, can_hard) = scrape_material_response(7.2, 1.9, 325.0, 2.0);
+        assert!(depth >= 3, "Tas topragi belirgin oymali: depth={depth}");
+        assert_eq!(wear, 0, "Tas toprakta kendini asindirmamali");
+        assert!(can_hard, "Tas, kaya seviyesindeki zemini oyabilmeli");
+
+        // Hafif ayni malzeme daha sig iz birakir.
+        let (light_depth, _, _) = scrape_material_response(5.5, 1.35, 2.0, 2.0);
+        let (heavy_depth, _, _) = scrape_material_response(5.5, 1.35, 600.0, 2.0);
+        assert!(
+            heavy_depth > light_depth,
+            "Agir kütle daha derin asindirmali: hafif={light_depth}, agir={heavy_depth}"
+        );
+
+        // Yumusak govde sert zeminde: zemin oyulmaz, govde asinir; tok ahsap kardan az yipranir.
+        let (snow_ground, snow_wear, snow_can) =
+            scrape_material_response(0.9, 0.40, 20.0, 7.2);
+        assert_eq!(snow_ground, 0, "Kar tasi oymamali");
+        assert!(!snow_can);
+        assert!(snow_wear >= 5, "Kar tas uzerinde hizla asinmali: {snow_wear}");
+        let (wood_ground, wood_wear, _) =
+            scrape_material_response(3.4, 2.1, 85.0, 7.2);
+        assert_eq!(wood_ground, 0, "Ahsap tasi oymamali");
+        assert!(wood_wear >= 1 && wood_wear < snow_wear, "Tok ahsap kardan az asinmali: wood={wood_wear}, snow={snow_wear}");
+
+        // Tas, bazalta surtunurken kendisi hafifce asinir; bazalt tasi ezmez.
+        let (stone_vs_basalt, basalt_wear, basalt_can) =
+            scrape_material_response(7.2, 1.9, 325.0, 8.5);
+        assert_eq!(stone_vs_basalt, 0);
+        assert!(!basalt_can);
+        assert!(basalt_wear <= 2, "Tas bazalta karsi sadece hafif asinmali: {basalt_wear}");
+    }
+
+    fn run_held_side_scrape(body_mat: u8, wall_mat: u8) -> (usize, usize, bool, bool) {
+        let mut voxels = Vec::new();
+        for x in 0u16..4 {
+            for y in 0u16..4 {
+                for z in 0u16..4 {
+                    voxels.push(([x, y, z], body_mat));
+                }
+            }
+        }
+        // 4x4x4 = 0.25 m küp; merkezi (0, 5, 0) olacak şekilde origin.
+        let origin = Vec3::new(-0.125, 5.0 - 0.125, -0.125);
+        let mut sys = DebrisSystem::new(404);
+        let mut b = make_sim_body(9910 + body_mat as i32, voxels, origin, [4, 4, 4], true);
+        b.hold_dist = 1.6;
+        sys.falling_bodies.push(b);
+        let wall_z = 0.45f32;
+        let is_solid = |p: DVec3| -> bool { p.z >= wall_z as f64 && p.y > -10.0 && p.y < 10.0 };
+        let sample_mat = |p: DVec3| -> u8 {
+            if is_solid(p) { wall_mat } else { material::AIR }
+        };
+        let eye = Vec3::new(0.0, 5.0, 3.0);
+        let fwd = Vec3::NEG_Z;
+        let mut side_events = 0usize;
+        let mut max_side_depth = 0usize;
+        let mut any_side_can_hard = false;
+        let mut any_remesh = false;
+        let before = sys.falling_bodies[0].voxels.len();
+        for _ in 0..90 {
+            let (_, _, scrapes) = sys.update_falling_bodies(
+                1.0 / 60.0,
+                eye,
+                fwd,
+                |p| is_solid(p),
+                |p| sample_mat(p),
+            );
+            for sc in scrapes {
+                if sc.side_dir_xz.is_some() {
+                    side_events += 1;
+                    max_side_depth = max_side_depth.max(sc.side_erode_vox as usize);
+                    any_side_can_hard |= sc.side_can_erode_stone;
+                }
+                if sc.remesh_body {
+                    any_remesh = true;
+                }
+            }
+        }
+        let lost = before.saturating_sub(sys.falling_bodies[0].voxels.len());
+        (side_events, lost, any_side_can_hard, any_remesh)
+    }
+
+    #[test]
+    fn test_side_scrape_hard_body_erodes_soft_wall_without_self_wear() {
+        let (events, lost, _can_hard, remesh) =
+            run_held_side_scrape(material::STONE, material::DIRT);
+        assert!(events > 0, "Tas blok toprak duvara surtununce duvar oyulmali");
+        assert!(lost == 0, "Tas blok yumusak duvarda kendini kaybetmemeli: lost={lost}");
+        assert!(!remesh, "Tas blok yumusak duvarda remesh olmamali");
+        let (h_events, h_lost, h_can, h_remesh) =
+            run_held_side_scrape(material::BASALT, material::STONE);
+        assert!(h_events > 0 && h_can, "Bazalt tas duvari oyabilmeli");
+        assert!(!h_remesh && h_lost == 0, "Bazalt tas duvarda asinmamali");
+    }
+
+    #[test]
+    fn test_side_scrape_soft_body_on_hard_wall_wears_body_not_wall() {
+        let (events, lost, can_hard, remesh) =
+            run_held_side_scrape(material::DIRT, material::STONE);
+        assert_eq!(events, 0, "Toprak blok tas duvari oymamali");
+        assert!(!can_hard);
+        assert!(remesh && lost > 0, "Sert duvarda asinan govde yontulmali: lost={lost}");
+        let (_, wood_lost, _, wood_remesh) =
+            run_held_side_scrape(material::WOOD, material::STONE);
+        assert!(wood_remesh, "Ahsap tas duvarda hafifce asinmali");
+        assert!(wood_lost > 0);
+    }
+
+
+    #[test]
+    fn test_same_material_rubs_wear_both_ground_and_held_body() {
+        // Taş–taş: zemin 1 katman aşınır, taş blok da ince voksel kaybeder.
+        let (stone_depth, stone_wear, stone_can) =
+            scrape_material_response(7.2, 1.9, 325.0, 7.2);
+        assert_eq!(stone_depth, 1, "Tas tastaki asinma sig olmali");
+        assert!(stone_can, "Tas ayni sertlikteki tasi da asindirabilmeli");
+        assert!(stone_wear >= 1, "Tas blok tas zeminde de ince asinmali: {stone_wear}");
+
+        // Toprak–toprak: yumusak oldugu icin blok daha belirgin kaybeder.
+        let (dirt_depth, dirt_wear, _) = scrape_material_response(2.0, 0.75, 22.0, 2.0);
+        assert_eq!(dirt_depth, 1, "Toprak zeminde de 1 katman asinma olmali");
+        assert!(dirt_wear >= 1, "Toprak blok toprakta asinmali: {dirt_wear}");
+
+        // Tok ahsap ayni malzemede toprak/kardan daha zor yipranir.
+        let (wood_depth, wood_wear, _) = scrape_material_response(3.4, 2.1, 85.0, 3.4);
+        let (snow_depth, snow_wear, _) = scrape_material_response(0.9, 0.40, 7.0, 0.9);
+        assert_eq!(wood_depth, 1);
+        assert_eq!(snow_depth, 1);
+        assert!(wood_wear <= 1, "Tok ahsap ayni malzemede cok yavas asinmali: {wood_wear}");
+        assert!(snow_wear > wood_wear, "Kar ahsaptan hizli asinmali: kar={snow_wear}, ahsap={wood_wear}");
+    }
+
+    #[test]
+    fn test_same_material_side_scrape_wears_both_stone_wall_and_stone_body() {
+        let (events, lost, can_hard, remesh) =
+            run_held_side_scrape(material::STONE, material::STONE);
+        assert!(events > 0, "Tas blok tas duvara surtununce duvar oyulmali");
+        assert!(can_hard, "Tas blok tas duvari asindirabilmeli");
+        assert!(remesh && lost > 0, "Tas blok da ayni malzemede ince asinmali: lost={lost}");
+    }
+
+
+    #[test]
+    fn test_large_body_collision_samples_stay_dense_and_held_body_clears_ground() {
+        let n = 36u16;
+        let mut voxels = Vec::with_capacity((n * n * n) as usize);
+        for x in 0..n {
+            for y in 0..n {
+                for z in 0..n {
+                    voxels.push(([x, y, z], material::STONE));
+                }
+            }
+        }
+        let size_m = Vec3::splat(n as f32 * MICRO_VOXEL_M);
+        let mut sys = DebrisSystem::new(707);
+        // 2.25 m'lik dev blok; göz zemine yakın ve ileri baktığında hedefin alt yarısı zemine girer.
+        let origin = Vec3::new(-size_m.x * 0.5, 0.25 - size_m.y * 0.5, 1.775 - size_m.z * 0.5);
+        let mut b = make_sim_body(9920, voxels, origin, [n, n, n], true);
+        b.hold_dist = 1.775;
+        assert!(
+            b.hull_samples.len() >= 600,
+            "Buyuk govdede carpisma ornekleri seyrek kalmamali: {}",
+            b.hull_samples.len()
+        );
+        sys.falling_bodies.push(b);
+
+        let eye = Vec3::new(0.0, 0.25, 0.0);
+        let fwd = Vec3::Z;
+        for _ in 0..60 {
+            sys.update_falling_bodies(
+                1.0 / 60.0,
+                eye,
+                fwd,
+                |p| p.y <= 0.0,
+                |p| if p.y <= 0.0 { material::STONE } else { material::AIR },
+            );
+        }
+        let body = &sys.falling_bodies[0];
+        let (wmin, _) = body.world_aabb();
+        assert!(
+            wmin.y >= -0.05,
+            "Dev tutulan govde zemine gomulmemeli, taban y={}",
+            wmin.y
+        );
+    }
+
+
+    #[test]
+    fn test_thrown_body_sliding_abrades_ground_periodically_not_every_frame() {
+        let mut voxels = Vec::new();
+        for x in 0u16..4 {
+            for y in 0u16..4 {
+                for z in 0u16..4 {
+                    voxels.push(([x, y, z], material::STONE));
+                }
+            }
+        }
+        let mut sys = DebrisSystem::new(808);
+        let mut b = make_sim_body(9950, voxels, Vec3::ZERO, [4, 4, 4], false);
+        b.vel = Vec3::new(5.0, 0.0, 0.0);
+        sys.falling_bodies.push(b);
+        let solid = |p: DVec3| p.y <= 0.0;
+        let mut eroded_events = 0usize;
+        for _ in 0..24 {
+            let (_, impacts, _) = sys.update_falling_bodies(
+                1.0 / 60.0,
+                Vec3::ZERO,
+                Vec3::Z,
+                |p| solid(p),
+                |p| if solid(p) { material::DIRT } else { material::AIR },
+            );
+            eroded_events += impacts.iter().filter(|im| im.erode_depth_vox > 0).count();
+        }
+        assert!(
+            eroded_events >= 1,
+            "Yerde kayan tas blok toprak zemini asindirmali"
+        );
+        assert!(
+            eroded_events <= 10,
+            "Surekli kayma her karede krater acmamali, mesafeye bagli olmali: {eroded_events}"
+        );
+    }
+
+
+    #[test]
+    fn test_large_non_elongated_block_does_not_stay_locked_while_unstable() {
+        let mut voxels = Vec::new();
+        for x in 0u16..16 {
+            for y in 0u16..4 {
+                for z in 0u16..4 {
+                    voxels.push(([x, y, z], material::STONE));
+                }
+            }
+        }
+        let mut sys = DebrisSystem::new(909);
+        let mut b = make_sim_body(9960, voxels, Vec3::ZERO, [16, 4, 4], false);
+        // Kısa ama büyük boyutlu kaya: eski "tall" kuralı yüzünden yan yatmış/eğik halde kilitleniyordu.
+        b.size_m = Vec3::splat(5.0);
+        b.rot = Quat::from_axis_angle(Vec3::X, std::f32::consts::FRAC_PI_2);
+        b.resting = false;
+        b.vel = Vec3::ZERO;
+        sys.falling_bodies.push(b);
+        let ledge_x = 0.10f64;
+        let solid = |p: DVec3| p.y <= 0.0 && p.x <= ledge_x || p.y <= -0.6;
+        for _ in 0..120 {
+            sys.update_falling_bodies(
+                1.0 / 60.0,
+                Vec3::ZERO,
+                Vec3::Z,
+                |p| solid(p),
+                |p| if solid(p) { material::STONE } else { material::AIR },
+            );
+        }
+        let b = &sys.falling_bodies[0];
+        let tilt = b.rot.angle_between(Quat::from_axis_angle(Vec3::X, std::f32::consts::FRAC_PI_2));
+        assert!(
+            !b.resting || tilt > 0.05 || b.origin.x > 0.1,
+            "Buyuk kalas/ kaya kenarda kilitlenmemeli, devrilmeli/ kaymali (resting={}, tilt={tilt}, origin={:?})",
+            b.resting,
+            b.origin
+        );
+    }
+
+
+    #[test]
+    fn test_dropped_stone_block_impact_erodes_soft_ground() {
+        let mut voxels = Vec::new();
+        for x in 0u16..8 {
+            for y in 0u16..8 {
+                for z in 0u16..8 {
+                    voxels.push(([x, y, z], material::STONE));
+                }
+            }
+        }
+        let mut sys = DebrisSystem::new(606);
+        let mut b = make_sim_body(9970, voxels, Vec3::new(0.0, 5.0, 0.0), [8, 8, 8], false);
+        b.vel = Vec3::new(0.0, -2.0, 0.0);
+        sys.falling_bodies.push(b);
+        let solid = |p: DVec3| p.y <= 0.0;
+        let mut eroded = 0usize;
+        let mut first_erode_frame: Option<usize> = None;
+        for frame in 0..120 {
+            let (_, impacts, _) = sys.update_falling_bodies(
+                1.0 / 60.0,
+                Vec3::ZERO,
+                Vec3::Z,
+                |p| solid(p),
+                |p| if solid(p) { material::GRASS } else { material::AIR },
+            );
+            let n = impacts.iter().filter(|im| im.erode_depth_vox > 0).count();
+            if n > 0 && first_erode_frame.is_none() {
+                first_erode_frame = Some(frame);
+            }
+            eroded += n;
+        }
+        assert!(eroded >= 1, "Yukaridan dusen tas blok cimen zeminini asindirmali");
+        assert!(
+            first_erode_frame.is_some_and(|f| f <= 50),
+            "Asinma ilk dusus carpismasinda gorulmeli, frame={first_erode_frame:?}"
+        );
+    }
+
+    #[test]
+    fn test_tilted_logs_with_overlapping_aabb_but_disjoint_voxels_do_not_fly_apart() {
+        let mut voxels = Vec::new();
+        for y in 0u16..24 {
+            for x in 0u16..3 {
+                for z in 0u16..3 {
+                    voxels.push(([x, y, z], material::WOOD));
+                }
+            }
+        }
+        let rot = Quat::from_rotation_y(std::f32::consts::FRAC_PI_4);
+        let mut a = make_sim_body(601, voxels.clone(), Vec3::new(0.0, 5.0, 0.0), [3, 24, 3], false);
+        let mut b = make_sim_body(602, voxels, Vec3::new(0.15, 5.0, 0.15), [3, 24, 3], false);
+        a.rot = rot;
+        b.rot = rot;
+        let mut sys = DebrisSystem::new(41);
+        sys.falling_bodies.push(a);
+        sys.falling_bodies.push(b);
+        for _ in 0..30 {
+            sys.update_falling_bodies(
+                1.0 / 60.0,
+                Vec3::new(0.0, 10.0, -10.0),
+                Vec3::Z,
+                // Havada: zemin teması yok, sadece düşüş + gövde-gövde dar-fazı test edilir.
+                |_p| false,
+                |_| material::GRASS,
+            );
+        }
+        let a = sys.falling_bodies.iter().find(|x| x.id == 601).unwrap();
+        let b = sys.falling_bodies.iter().find(|x| x.id == 602).unwrap();
+        assert!(
+            (a.origin.x).abs() < 1e-3 && (a.origin.z).abs() < 1e-3,
+            "Voxelleri değmeyen eğik kütük AABB yüzünden itilmemeli: a=({:.3},{:.3})",
+            a.origin.x,
+            a.origin.z
+        );
+        assert!(
+            (b.origin.x - 0.15).abs() < 1e-3 && (b.origin.z - 0.15).abs() < 1e-3,
+            "Voxelleri değmeyen eğik kütük fırlamamalı: b=({:.3},{:.3})",
+            b.origin.x,
+            b.origin.z
+        );
+        assert!(
+            a.vel.x.abs() < 1e-3 && a.vel.z.abs() < 1e-3 && b.vel.x.abs() < 1e-3 && b.vel.z.abs() < 1e-3,
+            "Yatay çarpışma impulsu üretilmemeli"
+        );
+    }
+
+    #[test]
+    fn test_real_trunk_cluster_tips_over_and_splits() {
+        for variant in 0..crate::space_trees::SPACE_TREE_VARIANTS {
+            let cl = crate::space_trees::voxelize_tree_trunk_cluster(
+                variant,
+                Vec3::ZERO,
+                1.0,
+                0.0,
+            )
+            .expect("trunk cluster");
+            let mut sys = DebrisSystem::new(70 + variant as u64);
+            sys.register_falling_body(
+                cl.origin,
+                cl.size_m,
+                Vec::new(),
+                cl.voxel_count,
+                cl.dominant_material,
+                cl.voxels,
+                Vec::new(),
+                false,
+                0.0,
+            );
+            let id = sys.last_body_id().unwrap();
+            sys.mark_felled_tree(id);
+            sys.apply_tree_tip_impulse(id, Vec3::new(1.0, 0.0, 0.0));
+            let mut max_tilt = 0.0f32;
+            let mut rest_after = None;
+            let mut split = false;
+            for frame in 0..600 {
+                let (_m, impacts, _s) = sys.update_falling_bodies(
+                    1.0 / 60.0,
+                    Vec3::new(0.0, 10.0, -10.0),
+                    Vec3::Z,
+                    |p| p.y <= 0.0,
+                    |_| material::GRASS,
+                );
+                if impacts.iter().any(|im| !im.shatter_shards.is_empty()) {
+                    split = true;
+                }
+                if let Some(b) = sys.falling_bodies.iter().find(|b| b.id == id) {
+                    let up_y = (b.rot * Vec3::Y).y.abs();
+                    let tilt = up_y.clamp(-1.0, 1.0).acos();
+                    max_tilt = max_tilt.max(tilt);
+                    if b.resting && rest_after.is_none() {
+                        rest_after = Some((frame, tilt));
+                    }
+                } else {
+                    break;
+                }
+            }
+            assert!(
+                max_tilt > 1.2,
+                "Gerçek ağaç gövdesi devrilmeli (varyant={variant}, max_tilt={max_tilt:.2}, rest={rest_after:?}, split={split})"
+            );
+            assert!(split, "Gerçek ağaç gövdesi yere çarpınca kütüklere ayrılmalı (varyant={variant})");
+        }
+    }
+
+    #[test]
+    fn test_detached_tree_trunk_tips_over_promptly() {
+        let mut voxels = Vec::new();
+        for y in 0u16..80 {
+            for x in 0u16..3 {
+                for z in 0u16..3 {
+                    voxels.push(([x, y, z], material::WOOD));
+                }
+            }
+        }
+        let mut sys = DebrisSystem::new(7);
+        let mut body = make_sim_body(5, voxels, Vec3::new(0.0, 0.0, 0.0), [3, 80, 3], false);
+        body.is_felled_tree = true;
+        body.break_drop_items = 4;
+        sys.falling_bodies.push(body);
+        sys.apply_tree_tip_impulse(5, Vec3::new(0.0, 0.0, -1.0));
+        let mut max_tilt = 0.0f32;
+        let mut last_up_y = 1.0f32;
+        let mut split_up_y: Option<f32> = None;
+        let mut segments: Vec<(Vec3, Vec3, Vec<([u16; 3], u8)>, Quat, Vec3, u8, u16)> = Vec::new();
+        for _ in 0..360 {
+            let had_parent = sys.falling_bodies.iter().any(|b| b.id == 5);
+            if let Some(b) = sys.falling_bodies.iter().find(|b| b.id == 5) {
+                last_up_y = (b.rot * Vec3::Y).y.abs();
+            }
+            let (_moved, impacts, _scrapes) = sys.update_falling_bodies(
+                1.0 / 60.0,
+                Vec3::new(0.0, 10.0, -10.0),
+                Vec3::Z,
+                |p| p.y <= 0.0,
+                |_| material::GRASS,
+            );
+            for im in impacts {
+                if !im.shatter_shards.is_empty() {
+                    segments.extend(im.shatter_shards);
+                }
+            }
+            if had_parent && !sys.falling_bodies.iter().any(|b| b.id == 5) {
+                split_up_y = Some(last_up_y);
+            }
+            if let Some(b) = sys.falling_bodies.iter().find(|b| b.id == 5) {
+                let up_y = (b.rot * Vec3::Y).y.abs();
+                let tilt = up_y.clamp(-1.0, 1.0).acos();
+                max_tilt = max_tilt.max(tilt);
+            }
+        }
+        assert!(
+            split_up_y.is_some_and(|u| u < 0.12),
+            "Agac havada/egikken parcalanmamali; bolunme aninda up_y={split_up_y:?}"
+        );
+        assert!(
+            max_tilt > 0.9,
+            "Devrilen ağaç gövdesi zamanla yatmalı (max_tilt={max_tilt:.2})"
+        );
+        assert!(
+            (3..=8).contains(&segments.len()),
+            "Yere değen ağaç gövdesi 3..=8 kütük parçasına ayrılmalı (adet={})",
+            segments.len()
+        );
+        let total_vox: usize = segments.iter().map(|s| s.2.len()).sum();
+        let total_drops: u16 = segments.iter().map(|s| s.6).sum();
+        assert!(
+            (600..=720).contains(&total_vox),
+            "Kütük parçaları gövde voxellerini korumalı (vox={total_vox})"
+        );
+        assert!(total_drops >= 4, "Kütük parçaları toplam ödülü korumalı (drop={total_drops})");
+    }
+
+
+    #[test]
+    fn test_whole_tree_falls_heavily_without_ballooning_and_sheds_crown_on_impact() {
+        let mut voxels = Vec::new();
+        // 3x80x3 kalın gövde
+        for y in 0u16..80 {
+            for x in 0u16..3 {
+                for z in 0u16..3 {
+                    voxels.push(([x, y, z], material::WOOD));
+                }
+            }
+        }
+        // Üstte dallar ve yapraklar (bütün halde devrilmeli, çarpınca dökülmeli)
+        for x in 3u16..11 {
+            voxels.push(([x, 60, 1], material::TREE_OAK_BRANCH));
+        }
+        for y in 55u16..70 {
+            for x in 3u16..12 {
+                for z in 0u16..5 {
+                    if !voxels.iter().any(|&(c, _)| c == [x, y, z]) {
+                        voxels.push(([x, y, z], material::TREE_OAK_LEAF_A));
+                    }
+                }
+            }
+        }
+        let initial_attached = voxels.len();
+        let mut sys = DebrisSystem::new(11);
+        let mut body = make_sim_body(9, voxels, Vec3::new(0.0, 0.0, 0.0), [12, 80, 5], false);
+        body.is_felled_tree = true;
+        body.break_drop_items = 6;
+        let initial_com_y = body.world_com().y;
+        sys.falling_bodies.push(body);
+        sys.apply_tree_tip_impulse(9, Vec3::new(0.0, 0.0, -1.0));
+        let mut max_tilt = 0.0f32;
+        let mut max_com_y = initial_com_y;
+        let mut early_crown_shed = false;
+        let mut segments: Vec<(Vec3, Vec3, Vec<([u16; 3], u8)>, Quat, Vec3, u8, u16)> = Vec::new();
+        for frame in 0..480 {
+            let (_moved, impacts, _scrapes) = sys.update_falling_bodies(
+                1.0 / 60.0,
+                Vec3::new(0.0, 10.0, -10.0),
+                Vec3::Z,
+                |p| p.y <= 0.0,
+                |_| material::GRASS,
+            );
+            for im in impacts {
+                if !im.shatter_shards.is_empty() {
+                    segments.extend(im.shatter_shards);
+                }
+            }
+            let Some(b) = sys.falling_bodies.iter().find(|b| b.id == 9) else {
+                break;
+            };
+            let up_y = (b.rot * Vec3::Y).y.abs();
+            max_tilt = max_tilt.max(up_y.clamp(-1.0, 1.0).acos());
+            max_com_y = max_com_y.max(b.world_com().y);
+            if frame < 15
+                && !b.voxels.iter().any(|&(_, m)| material::is_tree_sheddable(m))
+            {
+                early_crown_shed = true;
+            }
+        }
+        assert!(
+            max_tilt > 0.9,
+            "Ağaç bütün halde yana yatmalı (max_tilt={max_tilt:.2})"
+        );
+        assert!(
+            max_com_y <= initial_com_y + 0.35,
+            "Ağaç balon gibi yukarı kalkmamalı (com_y {:.2} -> {:.2})",
+            initial_com_y,
+            max_com_y
+        );
+        assert!(
+            !early_crown_shed,
+            "Ağaç daha devrilmeden taç/dallar dökülmemeli"
+        );
+        assert!(
+            (3..=8).contains(&segments.len()),
+            "Yere değen ağaç gövdesi 3..=8 kütük parçasına ayrılmalı (adet={})",
+            segments.len()
+        );
+        let seg_vox: usize = segments.iter().map(|s| s.2.len()).sum();
+        let total_drops: u16 = segments.iter().map(|s| s.6).sum();
+        assert!(
+            seg_vox >= 600 && seg_vox < initial_attached,
+            "Kütük parçaları gövde voxellerini korumalı (vox={seg_vox}/{initial_attached})"
+        );
+        assert!(
+            total_drops >= 6,
+            "Kütük parçalarının toplam ödülü korunmalı (drop={total_drops})"
+        );
+        assert!(
+            segments
+                .iter()
+                .all(|s| s.2.iter().all(|&(_, m)| !material::is_tree_sheddable(m))),
+            "Kütük parçalarında dal/yaprak kalmamalı"
+        );
+    }
+
+
+
+
+    #[test]
+    fn test_log_on_uneven_terrain_settles_and_stays_asleep() {
+        let mut voxels = Vec::new();
+        for y in 0u16..24 {
+            for x in 0u16..4 {
+                for z in 0u16..4 {
+                    voxels.push(([x, y, z], material::WOOD));
+                }
+            }
+        }
+        let mut body = make_sim_body(502, voxels, Vec3::new(0.0, 1.2, 0.0), [4, 24, 4], false);
+        body.sub_chunks.push(((0, -950_000, 2, 2), Vec3::ZERO, 2.0));
+        let mut sys = DebrisSystem::new(32);
+        sys.falling_bodies.push(body);
+        let ground = |p: DVec3| p.y <= (p.x * 0.45).sin() as f64 * 0.06;
+        for _ in 0..900 {
+            sys.update_falling_bodies(
+                1.0 / 60.0,
+                Vec3::new(0.0, 5.0, -5.0),
+                Vec3::Z,
+                |p| ground(p),
+                |_| material::GRASS,
+            );
+        }
+        let log = sys
+            .falling_bodies
+            .iter()
+            .find(|b| b.id == 502)
+            .expect("Kütük gövdesi kaybolmamalı");
+        assert!(log.resting, "Hafif engebeli zeminde kütük uyumalı");
+        let origin = log.origin;
+        let rot = log.rot;
+        let mut moved = 0usize;
+        for _ in 0..600 {
+            let (m, _, _) = sys.update_falling_bodies(
+                1.0 / 60.0,
+                Vec3::new(0.0, 5.0, -5.0),
+                Vec3::Z,
+                |p| ground(p),
+                |_| material::GRASS,
+            );
+            moved += m.len();
+        }
+        let log = sys
+            .falling_bodies
+            .iter()
+            .find(|b| b.id == 502)
+            .expect("Kütük gövdesi kaybolmamalı");
+        assert!(log.resting && moved == 0, "Engebeli zeminde de uyuyan kütük sabit kalmalı");
+        assert!(
+            (log.origin - origin).length() < 1e-4 && log.rot.angle_between(rot) < 1e-4,
+            "Uyuyan kütük engebeli zeminde de kımıldamamalı"
+        );
+    }
+
+    #[test]
+    fn test_two_touching_clusters_settle_without_perpetual_wake_loop() {
+        let mut vox = Vec::new();
+        for x in 0u16..6 {
+            for y in 0u16..6 {
+                for z in 0u16..6 {
+                    vox.push(([x, y, z], material::WOOD));
+                }
+            }
+        }
+        // Alt blok zeminde; üst blok hafif kayık ve 6 cm yukarıda: temas edip oturmalı.
+        let a = make_sim_body(701, vox.clone(), Vec3::new(0.0, 0.0, 0.0), [6, 6, 6], false);
+        let b = make_sim_body(
+            702,
+            vox,
+            Vec3::new(0.08, 0.375 + 0.06, 0.0),
+            [6, 6, 6],
+            false,
+        );
+        let mut sys = DebrisSystem::new(41);
+        sys.falling_bodies.push(a);
+        sys.falling_bodies.push(b);
+        let ground = |p: DVec3| p.y <= 0.0;
+        for _ in 0..720 {
+            sys.update_falling_bodies(
+                1.0 / 60.0,
+                Vec3::new(0.0, 5.0, -5.0),
+                Vec3::Z,
+                |p| ground(p),
+                |_| material::GRASS,
+            );
+        }
+        for id in [701, 702] {
+            let body = sys
+                .falling_bodies
+                .iter()
+                .find(|c| c.id == id)
+                .expect("Vucut kaybolmamali");
+            assert!(
+                body.resting,
+                "Temas eden kutu {id} 12 sn sonra uyumus olmali (resting=false)"
+            );
+        }
+        let rest: Vec<(Vec3, Quat)> = sys
+            .falling_bodies
+            .iter()
+            .map(|c| (c.origin, c.rot))
+            .collect();
+        let mut moved_total = 0usize;
+        for _ in 0..300 {
+            let (moved, _, _) = sys.update_falling_bodies(
+                1.0 / 60.0,
+                Vec3::new(0.0, 5.0, -5.0),
+                Vec3::Z,
+                |p| ground(p),
+                |_| material::GRASS,
+            );
+            moved_total += moved.len();
+        }
+        assert_eq!(
+            moved_total, 0,
+            "Oturmus iki temas eden kutu 5 sn boyunca birbirini uyandirip hareket etmemeli"
+        );
+        for (i, body) in sys.falling_bodies.iter().enumerate() {
+            assert!(
+                (body.origin - rest[i].0).length() < 1e-4
+                    && body.rot.angle_between(rest[i].1) < 1e-4,
+                "Uyuyan temasli kutu sabit kalmali"
+            );
+        }
+    }
+
+    #[test]
+    fn test_anchored_cluster_never_wakes_on_impact() {
+        let mut vox = Vec::new();
+        for x in 0u16..6 {
+            for y in 0u16..3 {
+                for z in 0u16..6 {
+                    vox.push(([x, y, z], material::WOOD));
+                }
+            }
+        }
+        let mut anchored =
+            make_sim_body(711, vox.clone(), Vec3::new(0.0, 0.0, 0.0), [6, 3, 6], false);
+        anchored.anchored = true;
+        anchored.resting = true;
+        let anchored_origin = anchored.origin;
+        let falling = make_sim_body(
+            712,
+            vox,
+            Vec3::new(0.0, 0.9, 0.0),
+            [6, 6, 6],
+            false,
+        );
+        let mut sys = DebrisSystem::new(42);
+        sys.falling_bodies.push(anchored);
+        sys.falling_bodies.push(falling);
+        let ground = |p: DVec3| p.y <= 0.0;
+        for _ in 0..600 {
+            sys.update_falling_bodies(
+                1.0 / 60.0,
+                Vec3::new(0.0, 5.0, -5.0),
+                Vec3::Z,
+                |p| ground(p),
+                |_| material::GRASS,
+            );
+        }
+        let a = sys
+            .falling_bodies
+            .iter()
+            .find(|c| c.id == 711)
+            .expect("Kenetli kok kutugu kaybolmamali");
+        assert!(a.resting && a.anchored, "Kenetli govde asla uyanmamali");
+        assert!(
+            (a.origin - anchored_origin).length() < 1e-5,
+            "Kenetli govde carpmayla yerinden oynamamali"
+        );
+        let b = sys
+            .falling_bodies
+            .iter()
+            .find(|c| c.id == 712)
+            .expect("Dusen govde kaybolmamali");
+        assert!(b.resting, "Ustune dusen govde kenetli govdede oturup uyumali");
+    }
+
+    #[test]
+    fn test_resting_log_freezes_and_stays_asleep_without_interaction() {
+        let mut voxels = Vec::new();
+        for y in 0u16..24 {
+            for x in 0u16..3 {
+                for z in 0u16..3 {
+                    voxels.push(([x, y, z], material::WOOD));
+                }
+            }
+        }
+        let mut body = make_sim_body(501, voxels, Vec3::new(0.0, 1.5, 0.0), [3, 24, 3], false);
+        body.sub_chunks.push(((0, -950_000, 1, 1), Vec3::ZERO, 2.0));
+        let mut sys = DebrisSystem::new(31);
+        sys.falling_bodies.push(body);
+        let ground = |p: DVec3| p.y <= 0.0;
+        // Düşüp oturması için 10 saniye simüle et.
+        for _ in 0..600 {
+            sys.update_falling_bodies(
+                1.0 / 60.0,
+                Vec3::new(0.0, 5.0, -5.0),
+                Vec3::Z,
+                |p| ground(p),
+                |_| material::GRASS,
+            );
+        }
+        let log = sys
+            .falling_bodies
+            .iter()
+            .find(|b| b.id == 501)
+            .expect("Kütük gövdesi kaybolmamalı");
+        assert!(log.resting, "Kütük zemine oturup uyumalı (resting=false kaldı)");
+        let rest_origin = log.origin;
+        let rest_rot = log.rot;
+        let mut moved_while_resting = 0usize;
+        let mut impacts_while_resting = 0usize;
+        for _ in 0..600 {
+            let (moved, impacts, _) = sys.update_falling_bodies(
+                1.0 / 60.0,
+                Vec3::new(0.0, 5.0, -5.0),
+                Vec3::Z,
+                |p| ground(p),
+                |_| material::GRASS,
+            );
+            moved_while_resting += moved.len();
+            impacts_while_resting += impacts.len();
+        }
+        let log = sys
+            .falling_bodies
+            .iter()
+            .find(|b| b.id == 501)
+            .expect("Kütük gövdesi kaybolmamalı");
+        assert!(
+            log.resting,
+            "Etkileşim olmadan kütük 10 saniye daha uyanık kalmamalı"
+        );
+        assert_eq!(
+            moved_while_resting, 0,
+            "Uyuyan kütük etkileşim olmadan GPU transformu üretmemeli"
+        );
+        assert_eq!(
+            impacts_while_resting, 0,
+            "Uyuyan kütük etkileşim olmadan çarpma/remesh üretmemeli"
+        );
+        assert!(
+            (log.origin - rest_origin).length() < 1e-4
+                && log.rot.angle_between(rest_rot) < 1e-4,
+            "Uyuyan kütük konumu ve dönüşü sabit kalmalı (origin={:?}->{:?})",
+            rest_origin,
+            log.origin
+        );
+    }
+
 }

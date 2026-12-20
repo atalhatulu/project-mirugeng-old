@@ -259,7 +259,7 @@ impl EditableMicroWorld {
         let mut carved_min = [i32::MAX; 3];
         let mut carved_max = [i32::MIN; 3];
         let mut hit_hard_rock = false;
-        let mut debris_samples: Vec<([f32; 3], u8)> = Vec::with_capacity(48);
+        let mut debris_samples: Vec<([f32; 3], u8)> = Vec::with_capacity(72);
 
         let is_hard_rock = |m: u8| {
             matches!(
@@ -370,7 +370,7 @@ impl EditableMicroWorld {
                                             material::AIR,
                                         ));
                                         // Orantılı rezervuar örnekleme: kırılan hacmin gerçek malzeme dağılımını birebir yansıtır
-                                        if debris_samples.len() < 48 {
+                                        if debris_samples.len() < 72 {
                                             debris_samples
                                                 .push(([wx as f32, wy as f32, wz as f32], m));
                                         } else {
@@ -378,7 +378,7 @@ impl EditableMicroWorld {
                                                 ^ (vy as u64).wrapping_mul(19349663)
                                                 ^ (vz as u64).wrapping_mul(83492791))
                                                 % (carved_voxels as u64 + 1);
-                                            if (h as usize) < 48 {
+                                            if (h as usize) < 72 {
                                                 debris_samples[h as usize] =
                                                     ([wx as f32, wy as f32, wz as f32], m);
                                             }
@@ -508,7 +508,7 @@ impl EditableMicroWorld {
         let mut carved_min = [i32::MAX; 3];
         let mut carved_max = [i32::MIN; 3];
         let mut hit_hard_rock = false;
-        let mut debris_samples: Vec<([f32; 3], u8)> = Vec::with_capacity(48);
+        let mut debris_samples: Vec<([f32; 3], u8)> = Vec::with_capacity(72);
 
         let is_hard_rock = |m: u8| {
             matches!(
@@ -595,7 +595,7 @@ impl EditableMicroWorld {
                                             material::AIR,
                                         ));
                                         // Orantılı rezervuar örnekleme: kırılan hacmin gerçek malzeme dağılımını birebir yansıtır
-                                        if debris_samples.len() < 48 {
+                                        if debris_samples.len() < 72 {
                                             debris_samples
                                                 .push(([wx as f32, wy as f32, wz as f32], m));
                                         } else {
@@ -603,7 +603,7 @@ impl EditableMicroWorld {
                                                 ^ (vy as u64).wrapping_mul(19349663)
                                                 ^ (vz as u64).wrapping_mul(83492791))
                                                 % (carved_voxels as u64 + 1);
-                                            if (h as usize) < 48 {
+                                            if (h as usize) < 72 {
                                                 debris_samples[h as usize] =
                                                     ([wx as f32, wy as f32, wz as f32], m);
                                             }

@@ -28,13 +28,73 @@ impl EditableMicroWorld {
         dx.saturating_mul(dy).saturating_mul(dz).min(usize::MAX as u128) as usize
     }
 
+    /// İçi boş kutu/dış kabuk tahmini (şekil farkındalıklı inşa limiti ve stok ön kontrolü için).
+    pub fn estimate_hollow_box_voxels(min_m: DVec3, max_m: DVec3) -> usize {
+        let inv = 1.0 / MICRO_VOXEL_M as f64;
+        let x0 = (min_m.x.min(max_m.x) * inv).floor() as i64;
+        let x1 = ((min_m.x.max(max_m.x) * inv).ceil() as i64 - 1).max(x0);
+        let y0 = ((min_m.y.min(max_m.y) * inv).floor() as i64).max(1);
+        let y1 = ((min_m.y.max(max_m.y) * inv).ceil() as i64 - 1).max(y0);
+        let z0 = (min_m.z.min(max_m.z) * inv).floor() as i64;
+        let z1 = ((min_m.z.max(max_m.z) * inv).ceil() as i64 - 1).max(z0);
+        let dx = (x1 - x0 + 1).max(0) as u128;
+        let dy = (y1 - y0 + 1).max(0) as u128;
+        let dz = (z1 - z0 + 1).max(0) as u128;
+        let w = ((0.25 / MICRO_VOXEL_M).round() as i64).max(2) as u128;
+        if dx.min(dy).min(dz) <= w * 2 {
+            return dx.saturating_mul(dy).saturating_mul(dz).min(usize::MAX as u128) as usize;
+        }
+        let outer = dx.saturating_mul(dy).saturating_mul(dz);
+        let inner = dx.saturating_sub(2 * w)
+            .saturating_mul(dy.saturating_sub(2 * w))
+            .saturating_mul(dz.saturating_sub(2 * w));
+        outer.saturating_sub(inner).min(usize::MAX as u128) as usize
+    }
+
+    pub fn estimate_ramp_voxels(min_m: DVec3, max_m: DVec3) -> usize {
+        Self::estimate_box_voxels(min_m, max_m).saturating_add(1) / 2
+    }
+
+    #[inline]
+    fn voxel_overlaps_exclusion(
+        vx: i32,
+        vy: i32,
+        vz: i32,
+        exclude: &Option<(DVec3, DVec3)>,
+    ) -> bool {
+        let Some((pmin, pmax)) = exclude else {
+            return false;
+        };
+        let vd = MICRO_VOXEL_M as f64;
+        let x0 = vx as f64 * vd;
+        let x1 = x0 + vd;
+        let y0 = vy as f64 * vd;
+        let y1 = y0 + vd;
+        let z0 = vz as f64 * vd;
+        let z1 = z0 + vd;
+        x1 > pmin.x && x0 < pmax.x && y1 > pmin.y && y0 < pmax.y && z1 > pmin.z && z0 < pmax.z
+    }
+
     pub fn place_box_extents_f64(
         &mut self,
         min_m: DVec3,
         max_m: DVec3,
         mat: u8,
     ) -> (CarveResult, Vec<(i32, i32, i32, u8)>) {
-        self.place_box_filtered_f64(min_m, max_m, mat, |_, _, _| true)
+        self.place_box_extents_f64_ex(min_m, max_m, mat, None)
+    }
+
+    pub fn place_box_extents_f64_ex(
+        &mut self,
+        min_m: DVec3,
+        max_m: DVec3,
+        mat: u8,
+        exclude: Option<(DVec3, DVec3)>,
+    ) -> (CarveResult, Vec<(i32, i32, i32, u8)>) {
+        if Self::estimate_box_voxels(min_m, max_m) > Self::MAX_BUILD_VOXELS {
+            return (self.finalize_build_result(0, mat, HashSet::new()), Vec::new());
+        }
+        self.place_box_filtered_f64(min_m, max_m, mat, exclude, |_, _, _| true)
     }
 
     /// İçi boş oda/çerçeve yerleştirir (duvar/tavan/taban kalınlığı ~0.25 m = 4 mikro-voksel).
@@ -44,6 +104,19 @@ impl EditableMicroWorld {
         max_m: DVec3,
         mat: u8,
     ) -> (CarveResult, Vec<(i32, i32, i32, u8)>) {
+        self.place_hollow_box_extents_f64_ex(min_m, max_m, mat, None)
+    }
+
+    pub fn place_hollow_box_extents_f64_ex(
+        &mut self,
+        min_m: DVec3,
+        max_m: DVec3,
+        mat: u8,
+        exclude: Option<(DVec3, DVec3)>,
+    ) -> (CarveResult, Vec<(i32, i32, i32, u8)>) {
+        if Self::estimate_hollow_box_voxels(min_m, max_m) > Self::MAX_BUILD_VOXELS {
+            return (self.finalize_build_result(0, mat, HashSet::new()), Vec::new());
+        }
         let inv = 1.0 / MICRO_VOXEL_M as f64;
         let x0 = (min_m.x.min(max_m.x) * inv).floor() as i32;
         let x1 = ((min_m.x.max(max_m.x) * inv).ceil() as i32 - 1).max(x0);
@@ -54,9 +127,9 @@ impl EditableMicroWorld {
         let w = ((0.25 / MICRO_VOXEL_M).round() as i32).max(2);
         let min_span = (x1 - x0 + 1).min(y1 - y0 + 1).min(z1 - z0 + 1);
         if min_span <= w * 2 {
-            return self.place_box_filtered_f64(min_m, max_m, mat, |_, _, _| true);
+            return self.place_box_filtered_f64(min_m, max_m, mat, exclude, |_, _, _| true);
         }
-        self.place_box_filtered_f64(min_m, max_m, mat, |vx, vy, vz| {
+        self.place_box_filtered_f64(min_m, max_m, mat, exclude, |vx, vy, vz| {
             vx < x0 + w
                 || vx > x1 - w
                 || vy < y0 + w
@@ -75,6 +148,21 @@ impl EditableMicroWorld {
         fwd_x: f64,
         fwd_z: f64,
     ) -> (CarveResult, Vec<(i32, i32, i32, u8)>) {
+        self.place_ramp_extents_f64_ex(min_m, max_m, mat, fwd_x, fwd_z, None)
+    }
+
+    pub fn place_ramp_extents_f64_ex(
+        &mut self,
+        min_m: DVec3,
+        max_m: DVec3,
+        mat: u8,
+        fwd_x: f64,
+        fwd_z: f64,
+        exclude: Option<(DVec3, DVec3)>,
+    ) -> (CarveResult, Vec<(i32, i32, i32, u8)>) {
+        if Self::estimate_ramp_voxels(min_m, max_m) > Self::MAX_BUILD_VOXELS {
+            return (self.finalize_build_result(0, mat, HashSet::new()), Vec::new());
+        }
         let inv = 1.0 / MICRO_VOXEL_M as f64;
         let x0 = (min_m.x.min(max_m.x) * inv).floor() as i32;
         let x1 = ((min_m.x.max(max_m.x) * inv).ceil() as i32 - 1).max(x0);
@@ -87,7 +175,7 @@ impl EditableMicroWorld {
         let use_x = span_x > span_z || ((span_x - span_z).abs() < 1.0 && fwd_x.abs() >= fwd_z.abs());
         let asc = if use_x { fwd_x >= 0.0 } else { fwd_z >= 0.0 };
         let dy = (y1 - y0) as f64;
-        self.place_box_filtered_f64(min_m, max_m, mat, |vx, vy, vz| {
+        self.place_box_filtered_f64(min_m, max_m, mat, exclude, |vx, vy, vz| {
             let t = if use_x {
                 let f = (vx - x0) as f64 / span_x;
                 if asc { f } else { 1.0 - f }
@@ -105,11 +193,9 @@ impl EditableMicroWorld {
         min_m: DVec3,
         max_m: DVec3,
         mat: u8,
+        exclude: Option<(DVec3, DVec3)>,
         pred: F,
     ) -> (CarveResult, Vec<(i32, i32, i32, u8)>) {
-        if Self::estimate_box_voxels(min_m, max_m) > Self::MAX_BUILD_VOXELS {
-            return (self.finalize_build_result(0, mat, HashSet::new()), Vec::new());
-        }
         let inv = 1.0 / MICRO_VOXEL_M as f64;
         let x0 = (min_m.x.min(max_m.x) * inv).floor() as i32;
         let x1 = ((min_m.x.max(max_m.x) * inv).ceil() as i32 - 1).max(x0);
@@ -117,7 +203,9 @@ impl EditableMicroWorld {
         let y1 = ((min_m.y.max(max_m.y) * inv).ceil() as i32 - 1).max(y0);
         let z0 = (min_m.z.min(max_m.z) * inv).floor() as i32;
         let z1 = ((min_m.z.max(max_m.z) * inv).ceil() as i32 - 1).max(z0);
-        let max_undo = 300_000usize;
+        // Büyük hacimli inşalarda geri alma kaydı kırpılmaz; aksi halde başarısız/geri alınan
+        // işlemlerde dünyada kısmi yapı kalır ve stok simetrisi bozulur.
+        let max_undo = Self::MAX_BUILD_VOXELS;
         let mut dirty_keys: HashSet<(i32, i32, i32)> = HashSet::new();
         let mut halo_updates: HashMap<(i32, i32, i32), Vec<(u8, u8, u8)>> = HashMap::new();
         let mut undo: Vec<(i32, i32, i32, u8)> = Vec::new();
@@ -166,6 +254,9 @@ impl EditableMicroWorld {
                                     let lz = (vz - base_z) as usize;
                                     for vx in vx_min..=vx_max {
                                         if !pred(vx, vy, vz) {
+                                            continue;
+                                        }
+                                        if Self::voxel_overlaps_exclusion(vx, vy, vz, &exclude) {
                                             continue;
                                         }
                                         let lx = (vx - base_x) as usize;
@@ -362,6 +453,45 @@ impl EditableMicroWorld {
             }
         }
         self.finalize_build_result(count, material::DIRT, dirty_keys)
+    }
+
+    /// Geri alınan bir inşa hamlesini yeniden uygular; yeni geri alma kaydını döndürür.
+    pub fn apply_redo_build_edits(
+        &mut self,
+        edits: &[(i32, i32, i32, u8)],
+        mat: u8,
+    ) -> (CarveResult, Vec<(i32, i32, i32, u8)>) {
+        let mut dirty_keys: HashSet<(i32, i32, i32)> = HashSet::new();
+        let mut undo: Vec<(i32, i32, i32, u8)> = Vec::new();
+        let mut count = 0usize;
+        let seed = self.seed;
+        for &(vx, vy, vz, _) in edits {
+            if vy <= 0 {
+                continue;
+            }
+            let (ckey, _) = Self::voxel_to_chunk_local(vx, vy, vz);
+            self.chunks.entry(ckey).or_insert_with(|| {
+                crate::greedy_mesher::generate_landscape_chunk_ex(
+                    ckey.0,
+                    ckey.1,
+                    ckey.2,
+                    MICRO_VOXEL_M,
+                    seed,
+                    false,
+                    true,
+                    false,
+                )
+            });
+            let prev = self.get_voxel(vx, vy, vz);
+            if prev == mat {
+                continue;
+            }
+            if self.set_voxel_and_padding(vx, vy, vz, mat, false, &mut dirty_keys) {
+                undo.push((vx, vy, vz, prev));
+                count += 1;
+            }
+        }
+        (self.finalize_build_result(count, mat, dirty_keys), undo)
     }
 
     /// `1` (Fizik) modunda elde tutulup döndürülen katı bloğu `F` tuşuyla dünyaya kalıcı yapı olarak kaynatır!

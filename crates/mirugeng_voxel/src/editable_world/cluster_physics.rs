@@ -443,17 +443,7 @@ impl EditableMicroWorld {
 
         // Ağaç gövdesi/yaprakları kendi özel kesim fiziğiyle (`tree_ops::check_tree_severed`) yönetilir;
         // arazi/kaya kopma BFS'i ağaç voksellerini yutmasın ve taş blokları yapraklara çapalayıp tutmasın.
-        let is_tree_mat = |m: u8| {
-            matches!(
-                m,
-                material::WOOD
-                    | material::BIRCH_WOOD
-                    | material::LEAVES
-                    | material::BIRCH_LEAVES
-                    | material::AUTUMN_LEAVES
-                    | material::CHERRY_LEAVES
-            )
-        };
+        let is_tree_mat = |m: u8| material::is_wood(m) || material::is_leaves(m);
         let is_solid_mat = |m: u8| m != material::AIR && m != material::WATER && !is_tree_mat(m);
         let sx0 = min_v[0] - 1;
         let sx1 = max_v[0] + 1;

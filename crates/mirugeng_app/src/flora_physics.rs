@@ -3,9 +3,9 @@
 
 use glam::{DVec3, Vec3};
 use mirugeng_render::flora::{
-    FloraInstance, SPECIES_PROP_BASE, SPECIES_PROP_CACTUS_BASE, SPECIES_PROP_LOG_BASE,
-    SPECIES_PROP_MUSHROOM_BASE, SPECIES_PROP_ROCK_BASE, SPECIES_TREE_BASE, TREE_KIND_COUNT,
-    TREE_LOD_COUNT,
+    FloraInstance, PROP_LOG_VARIANTS, PROP_ROCK_VARIANTS, SPECIES_PROP_BASE,
+    SPECIES_PROP_CACTUS_BASE, SPECIES_PROP_LOG_BASE, SPECIES_PROP_MUSHROOM_BASE,
+    SPECIES_PROP_ROCK_BASE, SPECIES_TREE_BASE, TREE_KIND_COUNT, TREE_LOD_COUNT,
 };
 use mirugeng_voxel::editable_world::{
     build_cluster_sub_meshes, normalize_cluster_voxels, DetachedCluster,
@@ -26,6 +26,210 @@ pub(crate) struct FloraRaycastHit {
     pub kind: FloraHitKind,
     pub inst_idx: usize,
     pub t: f64,
+}
+
+/// Dikili ağaç ve sağlam doğa propları için hafif, uzamsal ızgaralı statik çarpışma katmanı.
+/// GPU atlas örneklerini fiziksel gövdeye çevirmeden oyuncunun ağaç/kaya/kütük içinden
+/// geçmesini engeller; ağaç kesilince ilgili kayıt ızgaradan çıkarılır.
+#[derive(Clone, Copy, Debug)]
+enum StaticColliderShape {
+    VerticalCylinder { radius: f32, height: f32 },
+    HorizontalLog { half_len: f32, radius: f32, axis_x: f32, axis_z: f32 },
+}
+
+#[derive(Clone, Copy, Debug)]
+struct StaticFloraCollider {
+    shape: StaticColliderShape,
+    base_pos: [f32; 3],
+    y_off: f32,
+    alive: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct StaticFloraColliders {
+    cell_size_m: f32,
+    cells: std::collections::HashMap<(i32, i32), Vec<u32>>,
+    items: Vec<StaticFloraCollider>,
+}
+
+impl StaticFloraColliders {
+    pub(crate) fn new() -> Self {
+        Self {
+            cell_size_m: 8.0,
+            cells: std::collections::HashMap::new(),
+            items: Vec::new(),
+        }
+    }
+
+    fn push_collider(&mut self, c: StaticFloraCollider, max_radius: f32) {
+        let idx = self.items.len() as u32;
+        let cell = self.cell_size_m.max(1.0);
+        let x0 = ((c.base_pos[0] - max_radius) / cell).floor() as i32;
+        let x1 = ((c.base_pos[0] + max_radius) / cell).floor() as i32;
+        let z0 = ((c.base_pos[2] - max_radius) / cell).floor() as i32;
+        let z1 = ((c.base_pos[2] + max_radius) / cell).floor() as i32;
+        for gz in z0..=z1 {
+            for gx in x0..=x1 {
+                self.cells.entry((gx, gz)).or_default().push(idx);
+            }
+        }
+        self.items.push(c);
+    }
+
+    /// Statik flora listelerinden çarpışma ızgarasını baştan kurar.
+    pub(crate) fn rebuild(&mut self, lists: &[Vec<FloraInstance>]) {
+        self.cells.clear();
+        self.items.clear();
+        // 1) Ağaç gövdeleri (her varyasyonun yalnızca LOD0 listesi tüm ağaçları içerir)
+        for variants in 0..TREE_KIND_COUNT {
+            let slot = SPECIES_TREE_BASE + variants * TREE_LOD_COUNT;
+            let Some(list) = lists.get(slot) else {
+                continue;
+            };
+            for inst in list {
+                let (radius, height) =
+                    crate::space_trees::tree_collider_dims(variants, inst.pos_scale[3]);
+                self.push_collider(
+                    StaticFloraCollider {
+                        shape: StaticColliderShape::VerticalCylinder { radius, height },
+                        base_pos: [inst.pos_scale[0], inst.pos_scale[1], inst.pos_scale[2]],
+                        y_off: 0.0,
+                        alive: true,
+                    },
+                    radius,
+                );
+            }
+        }
+        // 2) Kayalar (dikey silindir yaklaşımı)
+        for vi in 0..PROP_ROCK_VARIANTS {
+            let slot = SPECIES_PROP_ROCK_BASE + vi;
+            let Some(list) = lists.get(slot) else {
+                continue;
+            };
+            for inst in list {
+                let sc = inst.pos_scale[3].clamp(0.45, 2.8);
+                let radius = 0.58 * sc;
+                let height = 1.12 * sc;
+                self.push_collider(
+                    StaticFloraCollider {
+                        shape: StaticColliderShape::VerticalCylinder { radius, height },
+                        base_pos: [inst.pos_scale[0], inst.pos_scale[1] - 0.125, inst.pos_scale[2]],
+                        y_off: 0.0,
+                        alive: true,
+                    },
+                    radius,
+                );
+            }
+        }
+        // 3) Devrik kütükler (yatay silindir)
+        for vi in 0..PROP_LOG_VARIANTS {
+            let slot = SPECIES_PROP_LOG_BASE + vi;
+            let Some(list) = lists.get(slot) else {
+                continue;
+            };
+            for inst in list {
+                let sc = inst.pos_scale[3].clamp(0.45, 2.8);
+                let yaw = inst.rot_color[0];
+                let (sy, cy) = yaw.sin_cos();
+                let half_len = 0.95 * sc;
+                let radius = 0.27 * sc + 0.04;
+                self.push_collider(
+                    StaticFloraCollider {
+                        shape: StaticColliderShape::HorizontalLog {
+                            half_len,
+                            radius,
+                            axis_x: cy,
+                            axis_z: sy,
+                        },
+                        base_pos: [inst.pos_scale[0], inst.pos_scale[1], inst.pos_scale[2]],
+                        y_off: 0.24 * sc,
+                        alive: true,
+                    },
+                    half_len + radius,
+                );
+            }
+        }
+    }
+
+    /// Belirtilen konumdaki statik çarpışmayı kaldırır (ağaç kesildi/koparıldı veya prop söküldü).
+    pub(crate) fn remove_at(&mut self, pos_scale: [f32; 4]) {
+        let cell = self.cell_size_m.max(1.0);
+        let gx = (pos_scale[0] / cell).floor() as i32;
+        let gz = (pos_scale[2] / cell).floor() as i32;
+        let Some(list) = self.cells.get(&(gx, gz)) else {
+            return;
+        };
+        for &idx in list {
+            let Some(item) = self.items.get_mut(idx as usize) else {
+                continue;
+            };
+            if !item.alive {
+                continue;
+            }
+            let dx = item.base_pos[0] - pos_scale[0];
+            let dz = item.base_pos[2] - pos_scale[2];
+            if dx * dx + dz * dz < 0.20 * 0.20 {
+                item.alive = false;
+                return;
+            }
+        }
+    }
+
+    /// Verilen dünya noktası statik ağaç gövdesi / kaya / kütük içinde mi?
+    pub(crate) fn is_solid_point(&self, p: DVec3) -> bool {
+        let cell = self.cell_size_m.max(1.0) as f64;
+        let gx = (p.x / cell).floor() as i32;
+        let gz = (p.z / cell).floor() as i32;
+        let Some(list) = self.cells.get(&(gx, gz)) else {
+            return false;
+        };
+        let pv = p.as_vec3();
+        let px = pv.x;
+        let py = pv.y;
+        let pz = pv.z;
+        for &idx in list {
+            let Some(item) = self.items.get(idx as usize) else {
+                continue;
+            };
+            if !item.alive {
+                continue;
+            }
+            let base_y = item.base_pos[1];
+            if py < base_y - 0.15 || py > base_y + 22.0 * 1.8 {
+                continue;
+            }
+            match item.shape {
+                StaticColliderShape::VerticalCylinder { radius, height } => {
+                    let dx = px - item.base_pos[0];
+                    let dz = pz - item.base_pos[2];
+                    if dx * dx + dz * dz <= radius * radius
+                        && py >= base_y - 0.15
+                        && py <= base_y + height
+                    {
+                        return true;
+                    }
+                }
+                StaticColliderShape::HorizontalLog {
+                    half_len,
+                    radius,
+                    axis_x,
+                    axis_z,
+                } => {
+                    let dx = px - item.base_pos[0];
+                    let dz = pz - item.base_pos[2];
+                    let dy = py - (base_y + item.y_off);
+                    let along = dx * axis_x + dz * axis_z;
+                    if along.abs() <= half_len {
+                        let perp = dx * axis_z - dz * axis_x;
+                        if perp * perp + dy * dy <= radius * radius {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
 }
 
 /// Ham yerel mikro-voksel listesinden (`([u16; 3], u8)`) çoklu alt-chunk destekli `DetachedCluster` üretir.
@@ -350,4 +554,57 @@ pub(crate) fn build_plant_cluster(sp: usize, world_pos: Vec3, scale: f32) -> Opt
     }
     let half_m = r as f32 * MICRO_VOXEL_M;
     build_cluster_from_voxels(world_pos - Vec3::new(half_m, 0.0, half_m), voxels, mat)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mirugeng_render::flora::FLORA_SPECIES_COUNT;
+
+    #[test]
+    fn test_raycast_flora_hits_nearby_tree_trunk() {
+        let mut lists: Vec<Vec<FloraInstance>> = vec![Vec::new(); FLORA_SPECIES_COUNT];
+        lists[SPECIES_TREE_BASE].push(FloraInstance {
+            pos_scale: [0.0, 0.0, -4.0, 1.0],
+            rot_color: [0.0, 1.0, 1.0, 1.0],
+        });
+        let eye = DVec3::new(0.0, 1.5, 0.0);
+        let fwd = DVec3::new(0.0, 0.0, -1.0);
+        let hit = raycast_flora(&lists, eye, fwd, 18.0).expect("agac govdesi isinla vurulmali");
+        assert!(matches!(hit.kind, FloraHitKind::Tree(0)));
+        assert!((hit.t - 4.0).abs() < 0.3, "t={}", hit.t);
+    }
+
+    #[test]
+    fn test_static_flora_colliders_block_tree_rock_and_log_then_remove() {
+        let mut lists: Vec<Vec<FloraInstance>> = vec![Vec::new(); FLORA_SPECIES_COUNT];
+        let tree_inst = FloraInstance {
+            pos_scale: [3.0, 10.0, -2.0, 1.0],
+            rot_color: [0.0, 1.0, 1.0, 1.0],
+        };
+        for lod in 0..TREE_LOD_COUNT {
+            lists[SPECIES_TREE_BASE + lod].push(tree_inst);
+        }
+        lists[SPECIES_PROP_ROCK_BASE].push(FloraInstance {
+            pos_scale: [-4.0, 10.0, 5.0, 1.0],
+            rot_color: [0.0, 1.0, 1.0, 1.0],
+        });
+        lists[SPECIES_PROP_LOG_BASE].push(FloraInstance {
+            pos_scale: [8.0, 10.0, 8.0, 1.0],
+            rot_color: [0.0, 1.0, 1.0, 1.0],
+        });
+        let mut colliders = StaticFloraColliders::new();
+        colliders.rebuild(&lists);
+        // Ağaç gövdesi içi dolu, dışı boş
+        assert!(colliders.is_solid_point(DVec3::new(3.0, 11.0, -2.0)));
+        assert!(!colliders.is_solid_point(DVec3::new(5.0, 11.0, -2.0)));
+        // Kaya ve kütük
+        assert!(colliders.is_solid_point(DVec3::new(-4.0, 10.5, 5.0)));
+        assert!(colliders.is_solid_point(DVec3::new(8.6, 10.25, 8.0)));
+        // Ağaç kesilince çarpışması kalkmalı
+        colliders.remove_at(tree_inst.pos_scale);
+        assert!(!colliders.is_solid_point(DVec3::new(3.0, 11.0, -2.0)));
+        assert!(colliders.is_solid_point(DVec3::new(-4.0, 10.5, 5.0)));
+    }
+
 }

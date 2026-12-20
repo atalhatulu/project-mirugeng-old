@@ -18,6 +18,42 @@ use mirugeng_render::flora::{FloraMeshRange, FloraVertex, TREE_ATLAS_SLOTS, TREE
 pub const SPACE_TREE_VARIANTS: usize = 10;
 const LOD_VOXEL_M: [f32; TREE_LOD_COUNT] = [0.0625, 0.1875, 0.625];
 
+/// Ağaç varyasyonunun ölçekli taç başlangıç yüksekliği (m); alt gövde kesim hedefidir.
+pub(crate) fn tree_crown_start_y(variant_idx: usize, scale: f32) -> f32 {
+    let sc = scale.clamp(0.5, 1.8);
+    let crown_y0 = match variant_idx {
+        0 => 3.0f32,
+        1 => 3.4,
+        2 => 2.8,
+        3 => 3.6,
+        4 => 4.0,
+        5 => 3.1,
+        6 => 3.2,
+        7 => 3.2,
+        8 => 4.2,
+        _ => 3.6,
+    };
+    (crown_y0 + 0.8) * sc
+}
+
+/// Ağaç varyasyonunun ölçekli gövde çarpışma silindiri: `(yarıçap_m, yükseklik_m)`.
+pub(crate) fn tree_collider_dims(variant_idx: usize, scale: f32) -> (f32, f32) {
+    let sc = scale.clamp(0.5, 1.8);
+    let (tree_h, trunk_base_r) = match variant_idx {
+        0 => (15.8f32, 0.28f32),
+        1 => (18.0, 0.31),
+        2 => (14.2, 0.25),
+        3 => (16.6, 0.29),
+        4 => (18.8, 0.33),
+        5 => (15.0, 0.26),
+        6 => (16.4, 0.27),
+        7 => (10.6, 0.27),
+        8 => (20.4, 0.36),
+        _ => (12.8, 0.42),
+    };
+    ((trunk_base_r * 1.30) * sc, tree_h * sc)
+}
+
 const VOX_AIR: u8 = 0;
 const VOX_OAK_WOOD: u8 = 1;
 const VOX_OAK_LEAF_A: u8 = 2;
@@ -58,6 +94,8 @@ struct LeafCluster {
 struct SpaceTreeSkeleton {
     archetype: TreeArchetype,
     nodes: Vec<BranchNode>,
+    /// İlk bu kadar düğüm merkezi kalın gövdeye aittir; kalanlar ince dallardır.
+    trunk_node_count: usize,
     clusters: Vec<LeafCluster>,
     max_r: f32,
     max_y: f32,
@@ -152,7 +190,7 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
     let mut nodes: Vec<BranchNode> = Vec::with_capacity(260);
     let mut clusters: Vec<LeafCluster> = Vec::with_capacity(180);
 
-    // 1. Hafif organik eğimli merkezi ladin gövdesi (-1.10 m kök ankrajı -> tree_h)
+    // 1. Hafif organik eğimli merkezi ladin gövdesi (yüzey kökü 0 -> tree_h; derin gömülü kök yok!)
     let lean_ang = rng_range(&mut rng, 0.0, std::f32::consts::TAU);
     let lean_amp = if is_dead_snag {
         rng_range(&mut rng, 0.065, 0.125)
@@ -160,8 +198,8 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
         rng_range(&mut rng, 0.014, 0.038)
     };
     let trunk_step = 0.65f32;
-    let trunk_steps = ((tree_h + 1.10) / trunk_step).ceil() as usize;
-    let mut cur_pos = Vec3::new(0.0, -1.10, 0.0);
+    let trunk_steps = (tree_h / trunk_step).ceil() as usize;
+    let mut cur_pos = Vec3::new(0.0, 0.0, 0.0);
     nodes.push(BranchNode {
         pos: cur_pos,
         parent: None,
@@ -180,8 +218,8 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
         let parent = nodes.len() - 1;
         let mut r = trunk_base_r * (1.0 - tf * 0.84).max(0.14);
         if cur_pos.y < 1.5 {
-            let flare = (1.0 - ((cur_pos.y + 1.10) / 2.60).clamp(0.0, 1.0)).powi(2);
-            r *= 1.0 + flare * 0.28;
+            let flare = (1.0 - (cur_pos.y / 1.50).clamp(0.0, 1.0)).powi(2);
+            r *= 1.0 + flare * 0.26;
         }
         nodes.push(BranchNode {
             pos: cur_pos,
@@ -191,6 +229,8 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
         });
         trunk_indices.push(nodes.len() - 1);
     }
+
+    let trunk_node_count = nodes.len();
 
     // 2. Kuru/yıldırım çarpmış ölü ağaçlar için çıplak kırık dallar, canlı ladinler için dal çelenkleri
     if is_dead_snag {
@@ -363,6 +403,7 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
     SpaceTreeSkeleton {
         archetype,
         nodes,
+        trunk_node_count,
         clusters,
         max_r: max_r + 0.4,
         max_y: max_y + 0.4,
@@ -404,7 +445,7 @@ pub fn bake_space_colonization_atlas() -> SpaceTreeAtlas {
 
                         for (li, &vox_m) in LOD_VOXEL_M.iter().enumerate() {
                             let r_cells = (skel.max_r / vox_m).ceil() as i32 + 1;
-                            let y_min_c = (-1.15 / vox_m).floor() as i32;
+                            let y_min_c = 0i32; // gövde yüzeyden başlar; yer altına gömülü kök üretilmez
                             let y_max_c = (skel.max_y / vox_m).ceil() as i32 + 1;
                             let nx = (r_cells * 2 + 1) as usize;
                             let ny = (y_max_c - y_min_c + 1) as usize;
@@ -774,24 +815,135 @@ pub(crate) fn voxelize_tree_cluster(
     scale: f32,
     yaw: f32,
 ) -> Option<mirugeng_voxel::editable_world::DetachedCluster> {
+    let (vox_map, r_cells, y_min_c, wood_mat) =
+        build_tree_voxel_map(variant_idx, scale, yaw, true)?;
+    tree_vox_map_to_cluster(world_pos, vox_map, r_cells, y_min_c, wood_mat)
+}
+
+/// Devrilen ağaç için yalnızca katı gövdeyi voxeller (yapraklar/dallar düşüş başında yok olur).
+#[allow(dead_code)]
+pub(crate) fn voxelize_tree_trunk_cluster(
+    variant_idx: usize,
+    world_pos: Vec3,
+    scale: f32,
+    yaw: f32,
+) -> Option<mirugeng_voxel::editable_world::DetachedCluster> {
+    let (vox_map, r_cells, y_min_c, wood_mat) =
+        build_tree_voxel_map(variant_idx, scale, yaw, false)?;
+    tree_vox_map_to_cluster(world_pos, vox_map, r_cells, y_min_c, wood_mat)
+}
+
+/// Kesilen ağacın gövdesini tabandaki kök kütüğü (`stump_cells` voksel yüksekliği) ve
+/// ondan ayrılan üst gövde olarak ikiye böler. Kütük ağacın doğal tabanıyla aynı voxellerden oluşur.
+pub(crate) fn voxelize_tree_trunk_with_stump(
+    variant_idx: usize,
+    world_pos: Vec3,
+    scale: f32,
+    yaw: f32,
+    stump_cells: u16,
+) -> Option<(
+    Option<mirugeng_voxel::editable_world::DetachedCluster>,
+    mirugeng_voxel::editable_world::DetachedCluster,
+)> {
+    let (vox_map, r_cells, y_min_c, wood_mat) =
+        build_tree_voxel_map(variant_idx, scale, yaw, false)?;
+    let step_m = mirugeng_voxel::MICRO_VOXEL_M;
+    let mut stump_voxels: Vec<([u16; 3], u8)> = Vec::new();
+    let mut upper_voxels: Vec<([u16; 3], u8)> = Vec::with_capacity(vox_map.len());
+    for ((ix, iy, iz), mat) in vox_map {
+        let lx = (ix + r_cells).max(0) as u16;
+        let ly = (iy - y_min_c).max(0) as u16;
+        let lz = (iz + r_cells).max(0) as u16;
+        if ly < stump_cells {
+            stump_voxels.push(([lx, ly, lz], mat));
+        } else {
+            upper_voxels.push(([lx, ly, lz], mat));
+        }
+    }
+    if upper_voxels.is_empty() {
+        return None;
+    }
+    let origin_guess = world_pos
+        + Vec3::new(
+            -(r_cells as f32) * step_m,
+            (y_min_c as f32) * step_m,
+            -(r_cells as f32) * step_m,
+        );
+    let upper = crate::flora_physics::build_cluster_from_voxels(
+        origin_guess,
+        upper_voxels,
+        wood_mat,
+    )?;
+    let stump = if stump_voxels.is_empty() {
+        None
+    } else {
+        crate::flora_physics::build_cluster_from_voxels(origin_guess, stump_voxels, wood_mat)
+    };
+    Some((stump, upper))
+}
+
+fn tree_vox_map_to_cluster(
+    world_pos: Vec3,
+    vox_map: std::collections::HashMap<(i32, i32, i32), u8>,
+    r_cells: i32,
+    y_min_c: i32,
+    wood_mat: u8,
+) -> Option<mirugeng_voxel::editable_world::DetachedCluster> {
+    let step_m = mirugeng_voxel::MICRO_VOXEL_M;
+    let mut voxels: Vec<([u16; 3], u8)> = Vec::with_capacity(vox_map.len());
+    for ((ix, iy, iz), mat) in vox_map {
+        let lx = (ix + r_cells).max(0) as u16;
+        let ly = (iy - y_min_c).max(0) as u16;
+        let lz = (iz + r_cells).max(0) as u16;
+        voxels.push(([lx, ly, lz], mat));
+    }
+    let origin_guess = world_pos
+        + Vec3::new(
+            -(r_cells as f32) * step_m,
+            (y_min_c as f32) * step_m,
+            -(r_cells as f32) * step_m,
+        );
+    crate::flora_physics::build_cluster_from_voxels(origin_guess, voxels, wood_mat)
+}
+
+fn build_tree_voxel_map(
+    variant_idx: usize,
+    scale: f32,
+    yaw: f32,
+    include_crown: bool,
+) -> Option<(std::collections::HashMap<(i32, i32, i32), u8>, i32, i32, u8)> {
     let skel = grow_space_colonization_tree(variant_idx);
     let sc = scale.clamp(0.5, 1.8);
     let step_m = mirugeng_voxel::MICRO_VOXEL_M; // 0.0625 m (statik LOD0 ile birebir aynı!)
     let r_cells = ((skel.max_r * sc) / step_m).ceil() as i32 + 2;
-    let y_min_c = ((-0.40 * sc) / step_m).floor() as i32;
+    let y_min_c = 0i32; // yer altına gömülü kök parçaları yok; taban doğrudan zemin hizasında
     let y_max_c = ((skel.max_y * sc) / step_m).ceil() as i32 + 2;
 
-    let (wood_mat, leaf_mat) = match skel.archetype {
-        TreeArchetype::Oak => (mirugeng_voxel::material::WOOD, mirugeng_voxel::material::LEAVES),
+    let (wood_mat, branch_mat, leaf_a, leaf_b) = match skel.archetype {
+        TreeArchetype::Oak => (
+            mirugeng_voxel::material::WOOD,
+            mirugeng_voxel::material::TREE_OAK_BRANCH,
+            mirugeng_voxel::material::TREE_OAK_LEAF_A,
+            mirugeng_voxel::material::TREE_OAK_LEAF_B,
+        ),
         TreeArchetype::Pine => (
             mirugeng_voxel::material::PINE_WOOD,
-            mirugeng_voxel::material::PINE_LEAVES,
+            mirugeng_voxel::material::TREE_PINE_BRANCH,
+            mirugeng_voxel::material::TREE_PINE_LEAF_A,
+            mirugeng_voxel::material::TREE_PINE_LEAF_B,
         ),
         TreeArchetype::Birch => (
             mirugeng_voxel::material::BIRCH_WOOD,
-            mirugeng_voxel::material::BIRCH_LEAVES,
+            mirugeng_voxel::material::TREE_BIRCH_BRANCH,
+            mirugeng_voxel::material::TREE_BIRCH_LEAF_A,
+            mirugeng_voxel::material::TREE_BIRCH_LEAF_B,
         ),
-        TreeArchetype::Willow => (mirugeng_voxel::material::WOOD, mirugeng_voxel::material::LEAVES),
+        TreeArchetype::Willow => (
+            mirugeng_voxel::material::TREE_WILLOW_WOOD,
+            mirugeng_voxel::material::TREE_WILLOW_BRANCH,
+            mirugeng_voxel::material::TREE_WILLOW_LEAF_A,
+            mirugeng_voxel::material::TREE_WILLOW_LEAF_B,
+        ),
     };
     let (sy, cy) = yaw.sin_cos();
     let rot_inv = |p: Vec3| -> Vec3 {
@@ -805,14 +957,20 @@ pub(crate) fn voxelize_tree_cluster(
         std::collections::HashMap::with_capacity(28_000);
 
     // 1. Gövde ve ana dallar (tam dolu 6.25 cm kapsül taraması)
-    for nd in &skel.nodes {
+    for (ni, nd) in skel.nodes.iter().enumerate() {
         let Some(p_idx) = nd.parent else {
             continue;
         };
+        let is_trunk_node = ni < skel.trunk_node_count;
+        if !include_crown && !is_trunk_node {
+            continue;
+        }
+        let node_mat = if is_trunk_node { wood_mat } else { branch_mat };
         let a = rot_fwd(skel.nodes[p_idx].pos);
         let b = rot_fwd(nd.pos);
-        let ra = skel.nodes[p_idx].radius * sc;
-        let rb = nd.radius * sc;
+        let min_r = (step_m * 0.80).max(0.045);
+        let ra = (skel.nodes[p_idx].radius * sc).max(min_r);
+        let rb = (nd.radius * sc).max(min_r);
         let r_max = ra.max(rb) + step_m * 0.8;
         let min_p = a.min(b) - Vec3::splat(r_max);
         let max_p = a.max(b) + Vec3::splat(r_max);
@@ -830,12 +988,15 @@ pub(crate) fn voxelize_tree_cluster(
                     if ix.abs() > r_cells || iz.abs() > r_cells {
                         continue;
                     }
-                    let p = Vec3::new(ix as f32, iy as f32, iz as f32) * step_m;
+                    let p = Vec3::new(ix as f32 + 0.5, iy as f32 + 0.5, iz as f32 + 0.5) * step_m;
                     let t = ((p - a).dot(ab) / ab_len2).clamp(0.0, 1.0);
                     let r = ra + (rb - ra) * t;
                     let q = a + ab * t;
                     if (p - q).length_squared() <= r * r {
-                        vox_map.insert((ix, iy, iz), wood_mat);
+                        // Öncelik sırası: gövde (wood) > dal (branch) > yaprak.
+                        // Dallar gövdeyle kesiştiği hücrelerde gövde malzemesini EZMEZ; aksi halde
+                        // taç dökülünce gövde halka halka oyulur ve ağaç kopuk parçalara ayrılır.
+                        vox_map.entry((ix, iy, iz)).or_insert(node_mat);
                     }
                 }
             }
@@ -843,6 +1004,7 @@ pub(crate) fn voxelize_tree_cluster(
     }
 
     // 2. Yaprak kümeleri (6.25 cm tam çözünürlük, basamaklı organik kırılım — top elipsoit yerine doğal taç!)
+    if include_crown {
     for (ci, cl) in skel.clusters.iter().enumerate() {
         let c_loc = rot_fwd(cl.center);
         let r_m = cl.rad * sc * 1.18;
@@ -865,7 +1027,7 @@ pub(crate) fn voxelize_tree_cluster(
                     if ix.abs() > r_cells || iz.abs() > r_cells {
                         continue;
                     }
-                    let p_world_rel = Vec3::new(ix as f32, iy as f32, iz as f32) * step_m;
+                    let p_world_rel = Vec3::new(ix as f32 + 0.5, iy as f32 + 0.5, iz as f32 + 0.5) * step_m;
                     let p_unrot = rot_inv(p_world_rel);
                     let dvec = (p_unrot - cl.center) * inv_r;
                     let dy_s = dvec.y.abs();
@@ -882,33 +1044,45 @@ pub(crate) fn voxelize_tree_cluster(
                     let organic = w1 * 0.28;
                     let underside_carve = if dvec.y < -0.25 { 0.16 } else { 0.0 };
                     if d2 <= 0.88 + organic - underside_carve {
-                        vox_map.entry((ix, iy, iz)).or_insert(leaf_mat);
+                        let mat = if cl.alt_tone { leaf_b } else { leaf_a };
+                        vox_map.entry((ix, iy, iz)).or_insert(mat);
                     }
                 }
             }
         }
     }
-
-    let mut voxels: Vec<([u16; 3], u8)> = Vec::with_capacity(vox_map.len());
-    for ((ix, iy, iz), mat) in vox_map {
-        let lx = (ix + r_cells).max(0) as u16;
-        let ly = (iy - y_min_c).max(0) as u16;
-        let lz = (iz + r_cells).max(0) as u16;
-        voxels.push(([lx, ly, lz], mat));
     }
 
-    let origin_guess = world_pos
-        + Vec3::new(
-            -(r_cells as f32) * step_m,
-            (y_min_c as f32) * step_m,
-            -(r_cells as f32) * step_m,
-        );
-    crate::flora_physics::build_cluster_from_voxels(origin_guess, voxels, wood_mat)
+    Some((vox_map, r_cells, y_min_c, wood_mat))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_tree_stump_split_separates_bottom_layers() {
+        let full = voxelize_tree_trunk_cluster(0, Vec3::ZERO, 1.0, 0.0)
+            .expect("tam govde voxellenmeli");
+        let (stump, upper) = voxelize_tree_trunk_with_stump(0, Vec3::ZERO, 1.0, 0.0, 8)
+            .expect("govde + kutuk ayrilmali");
+        let stump = stump.expect("kok kutugu olmali");
+        assert_eq!(
+            stump.voxels.len() + upper.voxels.len(),
+            full.voxels.len(),
+            "kutuk + ust govde toplami tam govde voxel sayisina esit olmali"
+        );
+        assert!(
+            (stump.size_m[1] - 0.5).abs() < 1e-3,
+            "kutuk yuksekligi 8 voksel = 0.5 m olmali: {}",
+            stump.size_m[1]
+        );
+        assert!(
+            upper.origin[1] >= 0.5 - 1e-3,
+            "ust govde kutuk seviyesinden baslamali: {}",
+            upper.origin[1]
+        );
+    }
 
     #[test]
     fn test_bake_space_colonization_atlas_all_30_slots_valid() {
@@ -921,4 +1095,84 @@ mod tests {
             assert!((r.index_offset as usize + r.index_count as usize) <= atlas.indices.len());
         }
     }
+
+    #[test]
+    fn test_voxelized_tree_trunk_only_cluster_has_no_crown_voxels() {
+        for variant in 0..SPACE_TREE_VARIANTS {
+            let cl = voxelize_tree_trunk_cluster(variant, Vec3::ZERO, 1.0, 0.0)
+                .expect("govde voxellenmeli");
+            assert!(!cl.voxels.is_empty());
+            assert!(
+                cl.voxels.iter().all(|&(_, m)| {
+                    !mirugeng_voxel::material::is_leaves(m)
+                        && !mirugeng_voxel::material::is_tree_sheddable(m)
+                }),
+                "Devrilen govde kumesinde yaprak/dal olmamali (varyant={variant})"
+            );
+        }
+    }
+
+    #[test]
+    fn test_voxelized_tree_trunk_is_single_connected_piece_after_crown_shed() {
+        use std::collections::HashSet;
+        fn count_components(voxels: &[([u16; 3], u8)]) -> usize {
+            let mut remaining: HashSet<(u16, u16, u16)> =
+                voxels.iter().map(|&(c, _)| (c[0], c[1], c[2])).collect();
+            let mut comps = 0usize;
+            while let Some(&start) = remaining.iter().next() {
+                comps += 1;
+                remaining.remove(&start);
+                let mut stack = vec![start];
+                while let Some((x, y, z)) = stack.pop() {
+                    let neighbors = [
+                        (x.wrapping_add(1), y, z),
+                        (x.wrapping_sub(1), y, z),
+                        (x, y.wrapping_add(1), z),
+                        (x, y.wrapping_sub(1), z),
+                        (x, y, z.wrapping_add(1)),
+                        (x, y, z.wrapping_sub(1)),
+                    ];
+                    for nb in neighbors {
+                        if remaining.remove(&nb) {
+                            stack.push(nb);
+                        }
+                    }
+                }
+            }
+            comps
+        }
+
+        let cases: Vec<(usize, f32)> = (0..SPACE_TREE_VARIANTS)
+            .map(|v| (v, 1.0f32))
+            .chain([(0usize, 0.55f32), (4, 0.55), (8, 0.55), (0, 1.35), (4, 1.35), (8, 1.35)])
+            .collect();
+        for (variant, scale) in cases {
+            let cl = voxelize_tree_cluster(variant, Vec3::ZERO, scale, 0.0)
+                .expect("agac voxelize edilmeli");
+            let trunk: Vec<([u16; 3], u8)> = cl
+                .voxels
+                .iter()
+                .copied()
+                .filter(|&(_, m)| {
+                    !mirugeng_voxel::material::is_leaves(m)
+                        && !mirugeng_voxel::material::is_tree_sheddable(m)
+                })
+                .collect();
+            assert!(!trunk.is_empty(), "govde voxeli olmali: varyant={variant} olcek={scale}");
+            let comps = count_components(&trunk);
+            assert_eq!(
+                comps, 1,
+                "Tac dokuldugunde agac govdesi tek bagli parca kalmali (varyant={variant}, olcek={scale}, parca={comps})"
+            );
+            let min_y = trunk.iter().map(|&(p, _)| p[1]).min().unwrap();
+            let max_y = trunk.iter().map(|&(p, _)| p[1]).max().unwrap();
+            let unique_y: HashSet<u16> = trunk.iter().map(|&(p, _)| p[1]).collect();
+            assert_eq!(
+                unique_y.len() as u16,
+                max_y - min_y + 1,
+                "Govde y katmanlari kesintisiz olmali (varyant={variant}, olcek={scale})"
+            );
+        }
+    }
+
 }

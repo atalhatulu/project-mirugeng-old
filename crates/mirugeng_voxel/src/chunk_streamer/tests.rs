@@ -288,13 +288,46 @@ use super::*;
             }
         }
 
+        // Yeni optimizasyon: daha ince aktif LOD kutusunun tamamen icinde kalan ara LOD
+        // ebeveynleri (LOD 3->2->1->0 zinciri) artik kuyruga alinmaz / yuklenmez.
+        let covered_by_finer = |k: ChunkKey| -> bool {
+            let (lod, cx, cy, cz) = k;
+            if lod == 0 {
+                return false;
+            }
+            for f in (streamer.last_min_lod as usize)..(lod as usize) {
+                let d = lod as i32 - f as i32;
+                let scale = 1i32 << d;
+                let (fx0, fx1) = lod_aligned_xz_range_r(
+                    f,
+                    streamer.last_centers[f].0,
+                    streamer.lod_radii[f],
+                );
+                let (fz0, fz1) = lod_aligned_xz_range_r(
+                    f,
+                    streamer.last_centers[f].2,
+                    streamer.lod_radii[f],
+                );
+                let (fy0, fy1) = lod_cy_range(f, streamer.last_centers[f].1);
+                if cx * scale >= fx0
+                    && cx * scale + scale - 1 <= fx1
+                    && cy * scale >= fy0
+                    && cy * scale + scale - 1 <= fy1
+                    && cz * scale >= fz0
+                    && cz * scale + scale - 1 <= fz1
+                {
+                    return true;
+                }
+            }
+            false
+        };
         assert!(
             streamer
                 .loaded
                 .iter()
-                .filter(|k| k.0 == 3)
-                .any(|k| hidden.contains(k)),
-            "Alt LOD 2 cocuklari yuklu olan LOD 3 ebeveyn chunk'i gizlenmeli"
+                .chain(streamer.pending.iter())
+                .all(|&k| !covered_by_finer(k)),
+            "Daha ince aktif LOD kutusunun icindeki ara LOD ebeveyni kuyruga/yuke alinmamali"
         );
         assert!(
             streamer
@@ -540,4 +573,20 @@ fn test_drain_boost_scales_with_lod0_backlog() {
     assert_eq!(drain_boost(129), 2);
     assert_eq!(drain_boost(2048), 3);
     assert_eq!(drain_boost(2049), 6);
+}
+
+#[test]
+fn test_mark_edited_lod0_loaded_extends_bounds_above_terrain() {
+    let mut s = InfiniteChunkStreamer::new(42, Vec::new());
+    // 500 m yukarida (arazi yuzey bandinin cok ustunde) bir LOD 0 chunk'i duzenlendi.
+    let edited = (3i32, 40i32, 5i32);
+    s.mark_edited_lod0_loaded(&[edited]);
+    assert!(s.loaded.contains(&(0u8, 3, 40, 5)));
+    assert!(s.edited_lod0.contains(&edited));
+    let (lo, hi) = *s.edited_col_bounds.get(&(0u8, 3, 5)).unwrap();
+    assert!(lo <= 40 && hi >= 40);
+    let (clo, chi) = *s.col_bounds.get(&(0u8, 3, 5)).unwrap();
+    assert!(clo <= 40 && chi >= 40, "evict oncesi col_bounds da genislemeli");
+    // Kaba LOD eslemesi: 16x16x16 LOD0 chunk'i bir LOD4 chunk'ina duser.
+    assert!(s.edited_col_bounds.contains_key(&(4u8, 0, 0)));
 }
