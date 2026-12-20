@@ -11,6 +11,8 @@ layout(location = 7) flat in float v_flash;
 layout(location = 8) in vec3 v_tex_pos;
 layout(location = 9) flat in uint v_chunk_hash;
 layout(location = 10) in vec3 v_com_rel;
+layout(location = 11) flat in vec3 v_local_axis_x;
+layout(location = 12) flat in vec3 v_local_axis_z;
 
 layout(std140, set = 0, binding = 0) uniform SceneUBO {
     mat4 view_proj;
@@ -34,6 +36,7 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 gi_origin_cell;           // xyz: 3B GI hacmi başlangıcı (m), w: hücre boyutu (m)
     vec4 mirror_plane;             // xyz: aktif ayna normali (0 ise su), w: kamera-göreli düzlem d
     vec4 rt_origin_cell;           // xyz: 6.25cm RT Brickmap başlangıcı (m), w: voksel boyutu (0.0625)
+    vec4 foliage_params;       // x: yumusak bitki modu (0=keskin A, 1=yumusak B), y: wrap diffuse, z: thin-foliage SSS, w: desaturasyon
 } scene;
 
 layout(set = 0, binding = 2) uniform sampler2DArrayShadow shadow_map;

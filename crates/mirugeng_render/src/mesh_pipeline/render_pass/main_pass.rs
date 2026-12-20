@@ -603,13 +603,17 @@ impl VoxelMeshPipeline {
                 let fade_raw = fade_raw_for(dch.key);
                 let meta_idx = chunk_metas.len() as u32;
                 let is_phys = if dch.key.1 <= -900_000 {
+                    let mut f = 1u32;
                     if self.held_chunk_keys.contains(&dch.key) {
-                        3u32
-                    } else if self.hovered_chunk_keys.contains(&dch.key) {
-                        5u32
-                    } else {
-                        1u32
+                        f |= 2u32;
                     }
+                    if self.hovered_chunk_keys.contains(&dch.key) {
+                        f |= 4u32;
+                    }
+                    if self.active_chunk_keys.contains(&dch.key) {
+                        f |= 8u32;
+                    }
+                    f
                 } else {
                     0u32
                 };
@@ -640,9 +644,10 @@ impl VoxelMeshPipeline {
                 } else {
                     ([0.0, 0.0, 0.0, 1.0], [0.0; 3])
                 };
+                let edited_bit = if self.edited_chunk_keys.contains(&dch.key) { 16u32 } else { 0u32 };
                 chunk_metas.push(GpuChunkMeta {
                     origin_scale: [ro[0], ro[1], ro[2], dch.voxel_m],
-                    flags: [fade_raw, flash_u32, is_phys, chunk_hash],
+                    flags: [fade_raw, flash_u32, is_phys | edited_bit, chunk_hash],
                     aabb_min: [cmin[0], cmin[1], cmin[2], f32::from_bits(tex_shift_bits)],
                     aabb_max: [cmax[0], cmax[1], cmax[2], 0.0],
                     rot_quat: rq,

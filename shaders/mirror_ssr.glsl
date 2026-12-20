@@ -1,6 +1,6 @@
 // Gerçek 2-Seviyeli 3D DDA Voxel Ray Tracing (6.25 cm tam çözünürlük, max 4 ayna sekmesi!)
 // Gözden çıkan ışın aynadan seker, ayna kutu içinde bile sonsuz yansıma koridoru oluşturur;
-// 32×16×32 m brickmap dışına çıkarsa planar_refl_tex / gökyüzü ile tamamlar.
+// 32×32×32 m brickmap dışına çıkarsa planar_refl_tex / gökyüzü ile tamamlar.
 {
     if (!gl_FrontFacing) {
         discard;
@@ -35,7 +35,7 @@
         for (int bounce = 0; bounce < max_bounces; ++bounce) {
             vec3 local_ro = (ro_w - grid_org) / brick_m;
             ivec3 bc = ivec3(floor(local_ro));
-            if (bc.x < 0 || bc.x >= 64 || bc.y < 0 || bc.y >= 32 || bc.z < 0 || bc.z >= 64) {
+            if (bc.x < 0 || bc.x >= 64 || bc.y < 0 || bc.y >= 64 || bc.z < 0 || bc.z >= 64) {
                 break;
             }
 
@@ -55,12 +55,12 @@
             float hit_t_b = 0.0;
             int last_axis_b = 0;
 
-            // Kaba 0.50 m Tuğla Izgarası DDA (64 adım = 32 m tam menzil)
-            for (int bi = 0; bi < 68; ++bi) {
-                if (bc.x < 0 || bc.x >= 64 || bc.y < 0 || bc.y >= 32 || bc.z < 0 || bc.z >= 64) {
+            // Kaba 0.50 m Tuğla Izgarası DDA (64x64x64 tuğla = 32x32x32 m)
+            for (int bi = 0; bi < 100; ++bi) {
+                if (bc.x < 0 || bc.x >= 64 || bc.y < 0 || bc.y >= 64 || bc.z < 0 || bc.z >= 64) {
                     break;
                 }
-                uint gval = rt_grid[(bc.z * 32 + bc.y) * 64 + bc.x];
+                uint gval = rt_grid[(bc.z * 64 + bc.y) * 64 + bc.x];
                 if (gval != 0u) {
                     if ((gval & 0x80000000u) != 0u) {
                         uint gm = gval & 0xFFu;

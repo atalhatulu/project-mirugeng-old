@@ -79,7 +79,7 @@ vec3 apply_stylized_grade(vec3 srgb) {
     // Çok hafif filmik S-eğrisi (kaldırılmış gölgeleri ezmeden derinlik korur)
     vec3 cc = clamp(c, 0.0, 1.0);
     vec3 s_curve = cc * cc * (3.0 - 2.0 * cc);
-    float s_amt = mix(0.02, 0.09, day_t);
+    float s_amt = mix(0.018, 0.065, day_t);
     return clamp(mix(cc, s_curve, s_amt), 0.0, 1.0);
 }
 
@@ -538,10 +538,34 @@ void main() {
             sil_col = vec3(0.86, 0.98, 1.0);
             sil_alpha = 0.85 * w_held * pulse;
         } else if (w_hov > 0.001) {
-            // İmleçle bakılan blok: sabit ince sıcak-beyaz dış silüet
-            sil_col = vec3(0.98, 0.96, 0.86);
-            sil_alpha = 0.68 * w_hov;
+            // İmleçle bakılan blok: sabit debug çizgisi yerine yumuşak yanıp sönen sıcak kehribar silüet
+            float hov_pulse = 0.25 + 0.75 * pow(max(0.0, cos(pc.underwater.z * 3.6)), 6.0);
+            sil_col = vec3(1.0, 0.86, 0.52);
+            sil_alpha = 0.80 * w_hov * hov_pulse;
         }
+    }
+
+    // Yumuşak voksel modu (KeyJ): hafif yumuşak odak + FXAA/RCAS keskinleştirmesini atla.
+    // Voxel köşeleri ve silüet kenarları referans görseldeki gibi yumuşakça erir.
+    if (pc.params.w > 0.5) {
+        vec2 sr = ts * 1.25;
+        vec3 acc = (uw_sub > 0.001)
+            ? sample_ldr_uw(base_uv, bloom_val, exposure, uw_tint, uw_add, uw_sub) * 0.28
+            : sample_ldr(base_uv, bloom_and_rays, exposure) * 0.28;
+        for (int i = 0; i < 8; ++i) {
+            float ang = float(i) * 0.78539816 + 0.39269908;
+            float rad = (i & 1) == 0 ? 1.0 : 1.45;
+            vec2 off = vec2(cos(ang), sin(ang)) * sr * rad;
+            vec2 uvs = clamp(base_uv + off, vec2(0.001), vec2(0.999));
+            acc += ((uw_sub > 0.001)
+                ? sample_ldr_uw(uvs, bloom_val, exposure, uw_tint, uw_add, uw_sub)
+                : sample_ldr(uvs, bloom_and_rays, exposure)) * 0.09;
+        }
+        vec3 c_soft = acc * vig;
+        if (uw_vig_mix > 0.001) c_soft = mix(c_soft, uw_vig_col, uw_vig_mix);
+        if (sil_alpha > 0.001) c_soft = mix(c_soft, sil_col, sil_alpha);
+        out_color = vec4(c_soft, 1.0);
+        return;
     }
 
     if (pc.texel_fxaa.z < 0.5) {
@@ -554,6 +578,7 @@ void main() {
         out_color = vec4(c_out, 1.0);
         return;
     }
+
 
     // FSR RCAS (Robust Contrast-Adaptive Sharpening) + FXAA
     if (pc.texel_fxaa.z > 1.5) {

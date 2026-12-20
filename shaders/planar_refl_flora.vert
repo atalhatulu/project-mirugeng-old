@@ -29,6 +29,7 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 gi_origin_cell;
     vec4 mirror_plane;
     vec4 rt_origin_cell;
+    vec4 foliage_params;       // x: yumusak bitki modu (0=keskin A, 1=yumusak B), y: wrap diffuse, z: thin-foliage SSS, w: desaturasyon
 } scene;
 
 layout(push_constant) uniform FloraPush {

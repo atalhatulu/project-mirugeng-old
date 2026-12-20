@@ -74,6 +74,22 @@ impl VoxelMeshPipeline {
         }
     }
 
+    /// Şu an hareket eden/uyanık (aktif) fizik gövdelerinin alt-chunk anahtarlarını günceller.
+    pub fn set_active_dynamic_chunks(&mut self, keys: &[(u8, i32, i32, i32)]) {
+        self.active_chunk_keys.clear();
+        for &k in keys {
+            self.active_chunk_keys.insert(k);
+        }
+    }
+
+    /// Tanı katmanında (F10) çerçevesi farklı çizilecek düzenlenmiş (inşa/kazı/kayıt) chunk anahtarları.
+    pub fn set_edited_chunk_keys(&mut self, keys: &[(u8, i32, i32, i32)]) {
+        self.edited_chunk_keys.clear();
+        for &k in keys {
+            self.edited_chunk_keys.insert(k);
+        }
+    }
+
     /// Dinamik fiziksel bloğun aşınma sonrası sabit doku koordinat kaymasını günceller (texture swimming önleme).
     pub fn set_dynamic_chunk_tex_shift(&mut self, key: (u8, i32, i32, i32), shift_vox: [u16; 3]) {
         if shift_vox == [0, 0, 0] {
@@ -611,6 +627,7 @@ impl VoxelMeshPipeline {
             self.prev_covered_parents.remove(key);
             self.held_chunk_keys.remove(key);
             self.hovered_chunk_keys.remove(key);
+            self.active_chunk_keys.remove(key);
             if let Some(old) = self.dynamic_chunks.remove(key) {
                 if let Some(s) = old.solid_vb {
                     self.retired_vb_slices[slot].push(s);
@@ -818,9 +835,8 @@ impl VoxelMeshPipeline {
         }
         let face = self.env_cube.face_cursor;
         self.env_cube.update_ubo(slot, face, ubo);
-        if self.debug_cfg.path_tracing {
-            self.path_tracer.update_ubo(slot, ubo);
-        }
+        // Debug config bu çağrıdan sonra güncellenebilir; PT UBO'sunu her karede tazele (tek küçük yazma).
+        self.path_tracer.update_ubo(slot, ubo);
     }
 
     pub fn update_hud(&mut self, bytes: &[u8]) {

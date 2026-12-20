@@ -38,6 +38,8 @@ layout(location = 5) out float v_translucency;
 layout(location = 6) out vec3 v_uv_kind;
 layout(location = 7) out vec4 v_local_vox;
 layout(location = 8) out vec3 v_local_norm;
+layout(location = 9) flat out vec3 v_local_axis_x;
+layout(location = 10) flat out vec3 v_local_axis_z;
 
 float hash_inst(uint id) {
     uint h = id * 747796405u + 2891336453u;
@@ -104,6 +106,8 @@ void main() {
         v_uv_kind = vec3(0.5, 1.0, is_emissive_vm ? 5.0 : -6.0);
         v_local_vox = vec4(0.0);
         v_local_norm = vec3(0.0, 1.0, 0.0);
+        v_local_axis_x = vec3(1.0, 0.0, 0.0);
+        v_local_axis_z = vec3(0.0, 0.0, 1.0);
 
         gl_Position = scene.view_proj * vec4(rel_pos, 1.0);
         gl_Position.z *= 0.12;
@@ -261,6 +265,8 @@ void main() {
 
     vec3 rot_p;
     vec3 rot_n;
+    vec3 local_axis_x;
+    vec3 local_axis_z;
     uint rpack = floatBitsToUint(inst_rot_color.x);
     if (!is_bird && !is_fish && (rpack & 0xF0000000u) == 0x50000000u) {
         // Devrilen ağaç / yatay gövde dönüşü: `0x50000000 | yaw(10b) | tilt(10b) | roll(8b)`
@@ -281,9 +287,18 @@ void main() {
         float tys = sin(t_yaw);
         rot_p = vec3(p2.x * tyc + p2.z * tys, p2.y, -p2.x * tys + p2.z * tyc);
         rot_n = normalize(vec3(n2.x * tyc + n2.z * tys, n2.y, -n2.x * tys + n2.z * tyc));
+        // Aynı Euler dönüşünü yerel X/Z eksenlerine uygula (yuvarlak voksel normalleri için)
+        vec3 e1x = vec3(cr, 0.0, sr);
+        vec3 e1z = vec3(-sr, 0.0, cr);
+        vec3 e2x = vec3(e1x.x, e1x.y * ct - e1x.z * st, e1x.y * st + e1x.z * ct);
+        vec3 e2z = vec3(e1z.x, e1z.y * ct - e1z.z * st, e1z.y * st + e1z.z * ct);
+        local_axis_x = vec3(e2x.x * tyc + e2x.z * tys, e2x.y, -e2x.x * tys + e2x.z * tyc);
+        local_axis_z = vec3(e2z.x * tyc + e2z.z * tys, e2z.y, -e2z.x * tys + e2z.z * tyc);
     } else {
         rot_p = vec3(local.x * cy - local.z * sy, local.y, local.x * sy + local.z * cy);
         rot_n = normalize(vec3(n_loc.x * cy - n_loc.z * sy, n_loc.y, n_loc.x * sy + n_loc.z * cy));
+        local_axis_x = vec3(cy, 0.0, sy);
+        local_axis_z = vec3(-sy, 0.0, cy);
     }
 
     // Koherent makro rüzgar: dünya uzayında ilerleyen esinti dalgaları.
@@ -368,6 +383,8 @@ void main() {
     float tree_vox_m = (pc.cascade_pad.z == 2u) ? 0.1875 : ((pc.cascade_pad.z >= 3u) ? 0.625 : 0.0625);
     v_local_vox = vec4(in_pos_wind.xyz / tree_vox_m, float(pc.cascade_pad.z));
     v_local_norm = in_norm_ao.xyz;
+    v_local_axis_x = local_axis_x;
+    v_local_axis_z = local_axis_z;
     v_ao = is_billboard ? 0.88 : (is_firefly ? firefly_pulse : (is_creature ? 0.95 : in_norm_ao.w));
     v_translucency = (is_placed_obj || is_solid_prop) ? 0.0 : (is_billboard ? 0.25 : min(in_color_tint.a, 1.0));
     if (is_placed_obj) {

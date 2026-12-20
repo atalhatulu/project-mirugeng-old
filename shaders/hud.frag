@@ -33,31 +33,7 @@ void main() {
     // HUD + Nisangah veya ESC Duraklatma/Ayarlar Menusu katmani (alpha harmanlamali)
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     ivec2 img_size = ivec2(scene.screen_hud_params.xy);
-    bool menu_open = (pc.mode_pad.y > 0.5 && pc.mode_pad.y < 1.5);
-    bool side_panel_open = (pc.mode_pad.y > 1.5);
-
-    if (side_panel_open) {
-        // Ortalanmış Canlı Render Kontrol Paneli (380×362 px) — Minimalist Translucent Glass
-        ivec2 p_orig = (img_size - ivec2(380, 362)) / 2;
-        ivec2 lp = pixel - p_orig;
-        if (lp.x >= 0 && lp.x < 380 && lp.y >= 0 && lp.y < 362) {
-            uint idx = uint(lp.y * 512 + lp.x);
-            uint code = (hud_data[idx >> 2u] >> ((idx & 3u) * 8u)) & 0xFFu;
-            if (code == 1u)  { out_color = vec4(0.118, 0.133, 0.169, 0.48); return; }
-            if (code == 2u)  { out_color = vec4(0.080, 0.090, 0.115, 0.56); return; }
-            if (code == 3u)  { out_color = vec4(0.96, 0.97, 0.99, 1.0); return; }
-            if (code == 4u)  { out_color = vec4(0.94, 0.96, 1.00, 1.0); return; }
-            if (code == 5u)  { out_color = vec4(0.52, 0.92, 0.64, 1.0); return; }
-            if (code == 6u)  { out_color = vec4(0.150, 0.170, 0.215, 0.48); return; }
-            if (code == 7u)  { out_color = vec4(0.260, 0.295, 0.365, 0.66); return; }
-            if (code == 8u)  { out_color = vec4(1.00, 1.00, 1.00, 0.25); return; }
-            if (code == 9u)  { out_color = vec4(0.92, 0.42, 0.40, 1.0); return; }
-            if (code == 10u) { out_color = vec4(0.118, 0.133, 0.169, 0.52); return; }
-            if (code == 11u) { out_color = vec4(1.00, 1.00, 1.00, 0.78); return; }
-            if (code == 12u) { out_color = vec4(0.76, 0.80, 0.86, 0.88); return; }
-        }
-        // Kutu dışındaki piksellerde return ETME -> nişangah ve hotbar görünmeye devam eder!
-    }
+    bool menu_open = (pc.mode_pad.y > 0.5);
 
     if (menu_open) {
         ivec2 origin = (img_size - ivec2(512, 480)) / 2;
@@ -243,7 +219,7 @@ void main() {
     }
 
     // 3. Ekranın sol altında Minecraft tarzı Sohbet & Komut Konsolu (hud_data satır 200..372)
-    if (!side_panel_open) {
+    {
         ivec2 con_orig = ivec2(16, img_size.y - 284);
         ivec2 cp = pixel - con_orig;
         if (cp.x >= 0 && cp.x < 512 && cp.y >= 0 && cp.y < 172) {
@@ -284,7 +260,7 @@ void main() {
     }
 
     // 3b. Crosshair sağ kenarında bakılan hedef etiketi (hud_data satır 176..200)
-    if (!side_panel_open) {
+    {
         ivec2 tip_orig = ivec2(img_size.x / 2 + 18, img_size.y / 2 - 11);
         ivec2 tp = pixel - tip_orig;
         if (tp.x >= 0 && tp.x < 380 && tp.y >= 0 && tp.y < 24) {
@@ -319,7 +295,7 @@ void main() {
     }
 
     // 4. Sol Üst (y=0..176) & Sağ Üst (y=480..656) Temiz İki Sütunlu Debug HUD (Voxelia / F3 tarzı)
-    if (scene.screen_hud_params.z > 0.5 && !side_panel_open && pixel.y < 176) {
+    if (scene.screen_hud_params.z > 0.5 && pixel.y < 176) {
         uint code = 0u;
         if (pixel.x < 512) {
             uint idx = uint(pixel.y * 512 + pixel.x);
@@ -359,43 +335,102 @@ void main() {
     // Not: mode = 3.0 oyma önizlemesi artık havada yüzen küre yerine doğrudan `voxel_mesh.frag` ve `flora.frag`
     // içinde kırılacak gerçek 12.5 cm voksel kutularının yüzeyi üzerine çizilir!
 
-    // 3B Blok / Sürükle-İnşa Kutusu (1.0), 3B İnşa Küresi (1.25), Sürükle-Kır (2.0) & Minecraft Dış Hattı (2.5)
-    if (scene.brush_sphere.w > 0.01 && scene.brush_sphere.w < 2.75) {
+    // 3B önizlemeler (şeffaf voksel parçaları) yalnız İNŞA modu içindir:
+    // 1.0=inşa tek kutu, 1.25=inşa küresi, 1.5=sağ tık çek-doldur, 1.75/1.92=LIMIT/stok yetersiz.
+    // Kırma modu (w=3.0/4.0) artık 3B debug şekli çizmez; kırılacak alan gerçek voksel
+    // yüzeylerinde ince voxel outline olarak gösterilir (voxel_mesh.frag / flora.frag).
+    if (scene.brush_sphere.w > 0.01 && scene.brush_sphere.w < 2.5) {
         vec2 ndc = v_uv * 2.0 - 1.0;
         vec4 p_far = scene.inv_view_proj * vec4(ndc, 0.5, 1.0);
         vec3 rd = normalize(p_far.xyz / p_far.w);
         vec3 b_center = scene.brush_sphere.xyz;
-        bool is_build_sphere = (scene.brush_sphere.w > 1.15 && scene.brush_sphere.w < 1.40);
-        bool is_mc_outline = (scene.brush_sphere.w > 2.25);
-        bool is_break_box = (!is_mc_outline && scene.brush_sphere.w > 1.5);
+        float bm = scene.brush_sphere.w;
+        bool is_destroy_preview = (bm > 2.75);
+        bool is_invalid_sphere = (bm > 1.88 && bm < 1.99);
+        bool is_build_sphere = (bm > 1.15 && bm < 1.40);
+        bool is_sphere_preview = is_build_sphere || is_invalid_sphere || (is_destroy_preview && bm > 3.5);
+        bool is_mc_outline = (bm > 2.25 && bm < 2.75);
+        bool is_drag_preview = (!is_mc_outline && !is_destroy_preview && bm > 1.40 && bm < 1.60);
+        bool is_break_box = (!is_mc_outline && !is_destroy_preview && !is_invalid_sphere && bm > 1.70 && bm < 2.25);
+        bool is_invalid_build = is_break_box || is_invalid_sphere;
         vec3 he = max(scene.point_light_meta.yzw, vec3(0.03125));
+        // Sabit, sakin önizleme: yanıp sönme yok (inşayı engellemez).
+        float preview_vis = 0.58;
+        vec3 fill_c = is_destroy_preview
+            ? vec3(1.0, 0.45, 0.14)
+            : (is_invalid_build
+                ? vec3(0.96, 0.24, 0.18)
+                : (is_drag_preview ? vec3(1.0, 0.68, 0.16) : vec3(0.18, 0.82, 1.0)));
+        vec3 edge_c = is_destroy_preview
+            ? vec3(1.0, 0.88, 0.55)
+            : (is_invalid_build
+                ? vec3(1.0, 0.55, 0.38)
+                : (is_drag_preview ? vec3(1.0, 0.94, 0.55) : vec3(0.80, 0.98, 1.0)));
 
-        if (is_build_sphere) {
-            // Voksel basamaklı 3B küre önizlemesi (pürüzsüz değil; 6.25 cm voksel dış hattı + ince ızgara!)
+        if (is_sphere_preview) {
+            // 3B voksel parçalarından şeffaf küre: ışın gerçek voksel hücrelerinde yürür.
             float r = he.x;
             float b_dot = dot(b_center, rd);
             vec3 closest = rd * max(b_dot, 0.0) - b_center;
             float d2 = dot(closest, closest);
-            if (b_dot > 0.05 && d2 <= (r + 0.04) * (r + 0.04)) {
-                float th = sqrt(max(r * r - min(d2, r * r), 0.0));
-                float t_hit = max(b_dot - th, 0.05);
-                vec3 hit_rel = rd * t_hit - b_center;
-                // 0.0625 m voksel ızgarasına oturtulmuş basamaklı dış kontur ve voksel çizgileri
-                float vox_s = 0.0625;
-                vec3 q_vox = (floor(hit_rel / vox_s) + 0.5) * vox_s;
-                float q_dist = length(q_vox);
-                if (q_dist > r + vox_s * 0.55) {
-                    discard;
+            if (b_dot > 0.05 && d2 <= r * r) {
+                float th = sqrt(max(r * r - d2, 0.0));
+                float t_enter = max(b_dot - th, 0.05);
+                float t_exit = b_dot + th;
+                float vs = clamp(r * 0.22, 0.125, 0.5);
+                vs = min(vs, max(r * 0.65, 0.0625));
+                float step_t = max(vs * 0.35, 0.01);
+                bool hit = false;
+                vec3 q = vec3(0.0);
+                vec3 cell_id = vec3(0.0);
+                vec3 cell_c = vec3(0.0);
+                float t = t_enter;
+                for (int i = 0; i < 96; ++i) {
+                    if (t > t_exit) break;
+                    q = rd * t - b_center;
+                    cell_id = floor(q / vs);
+                    cell_c = (cell_id + 0.5) * vs;
+                    if (length(cell_c) <= r) {
+                        hit = true;
+                        break;
+                    }
+                    t += step_t;
                 }
-                vec3 v_frac = abs(fract(hit_rel / vox_s) - 0.5);
-                float vox_edge = 1.0 - smoothstep(0.36, 0.48, max(max(v_frac.x, v_frac.y), v_frac.z));
-                float outer_rim = smoothstep(r - vox_s * 1.4, r + vox_s * 0.2, q_dist);
-                float rim_view = pow(1.0 - clamp(abs(dot(normalize(q_vox), rd)), 0.0, 1.0), 1.8);
-                float wire_s = max(max(outer_rim * 0.85, rim_view * 0.90), vox_edge * 0.42);
-                vec3 col_s = mix(vec3(0.22, 0.88, 1.0), vec3(1.0, 0.94, 0.62), wire_s);
-                float alpha_s = clamp(0.06 + wire_s * 0.82, 0.0, 0.92);
-                out_color = vec4(col_s, alpha_s);
-                return;
+                if (hit) {
+                    vec3 cube_min = b_center + cell_id * vs;
+                    vec3 cube_max = cube_min + vec3(vs);
+                    vec3 srd = vec3(
+                        abs(rd.x) < 1e-6 ? (rd.x >= 0.0 ? 1e-6 : -1e-6) : rd.x,
+                        abs(rd.y) < 1e-6 ? (rd.y >= 0.0 ? 1e-6 : -1e-6) : rd.y,
+                        abs(rd.z) < 1e-6 ? (rd.z >= 0.0 ? 1e-6 : -1e-6) : rd.z
+                    );
+                    vec3 c0 = cube_min / srd;
+                    vec3 c1 = cube_max / srd;
+                    vec3 clo = min(c0, c1);
+                    float tc = max(max(clo.x, clo.y), max(clo.z, 0.05));
+                    vec3 hp = rd * tc - cube_min;
+                    vec3 ff = clamp(hp / vs, 0.0, 1.0);
+                    vec3 df = abs(ff - 0.5);
+                    float edge;
+                    vec3 nrm;
+                    if (df.x >= df.y && df.x >= df.z) {
+                        edge = min(min(ff.y, 1.0 - ff.y), min(ff.z, 1.0 - ff.z));
+                        nrm = vec3(rd.x > 0.0 ? -1.0 : 1.0, 0.0, 0.0);
+                    } else if (df.y >= df.z) {
+                        edge = min(min(ff.x, 1.0 - ff.x), min(ff.z, 1.0 - ff.z));
+                        nrm = vec3(0.0, rd.y > 0.0 ? -1.0 : 1.0, 0.0);
+                    } else {
+                        edge = min(min(ff.x, 1.0 - ff.x), min(ff.y, 1.0 - ff.y));
+                        nrm = vec3(0.0, 0.0, rd.z > 0.0 ? -1.0 : 1.0);
+                    }
+                    float border = 1.0 - smoothstep(0.055, 0.15, edge);
+                    float light = 0.82 + 0.18 * clamp(dot(nrm, normalize(vec3(0.35, 0.75, 0.55))), 0.0, 1.0);
+                    vec3 col_s = mix(fill_c * light, edge_c, border);
+                    float alpha_s = (0.10 + border * 0.50) * preview_vis;
+                    out_color = vec4(col_s, clamp(alpha_s, 0.0, 0.82));
+                    return;
+                }
+                discard;
             }
             discard;
         }
@@ -418,7 +453,9 @@ void main() {
 
         if (t_exit > max(t_enter, 0.05)) {
             float min_he = min(he.x, min(he.y, he.z));
-            float edge_w = is_mc_outline ? clamp(min_he * 0.07, 0.008, 0.018) : 0.036;
+            float edge_w = is_mc_outline
+                ? clamp(min_he * 0.07, 0.008, 0.018)
+                : ((is_drag_preview || is_destroy_preview) ? 0.050 : 0.040);
             vec3 p_front = abs(rd * max(t_enter, 0.0) - b_center);
             vec3 d_front = max(he - p_front, vec3(0.0));
             float f_e1 = min(max(d_front.x, d_front.y), min(max(d_front.y, d_front.z), max(d_front.x, d_front.z)));
@@ -427,31 +464,59 @@ void main() {
             vec3 p_back = abs(rd * t_exit - b_center);
             vec3 d_back = max(he - p_back, vec3(0.0));
             float b_e1 = min(max(d_back.x, d_back.y), min(max(d_back.y, d_back.z), max(d_back.x, d_back.z)));
-            float wire_back = (1.0 - smoothstep(edge_w * 0.45, edge_w, b_e1)) * (is_mc_outline ? 0.30 : 0.40);
+            float wire_back = (1.0 - smoothstep(edge_w * 0.45, edge_w, b_e1)) * (is_mc_outline ? 0.30 : 0.10);
 
-            // Çoklu blok sürüklerken yüzeyde 1 m alt-ızgara çizgileri göster
-            float grid_line = 0.0;
-            if (!is_mc_outline && (he.x > 0.6 || he.y > 0.6 || he.z > 0.6)) {
-                vec3 pf_loc = (rd * max(t_enter, 0.0) - b_min);
-                vec3 gf = abs(fract(pf_loc + 0.5) - 0.5);
-                float g2 = (d_front.x < 0.01) ? min(gf.y, gf.z) : ((d_front.y < 0.01) ? min(gf.x, gf.z) : min(gf.x, gf.y));
-                grid_line = (1.0 - smoothstep(0.012, 0.028, g2)) * 0.45;
-            }
-
-            float wire = max(max(wire_front, wire_back), grid_line);
-            if (wire > 0.04 || (!is_mc_outline && t_enter > 0.05)) {
-                if (is_mc_outline) {
-                    // Minecraft tarzı keskin koyu-siyah/beyaz dış kenar çizgisi (iç dolgu SIFIR!)
+            if (is_mc_outline) {
+                float wire = max(wire_front, wire_back);
+                if (wire > 0.04) {
                     out_color = vec4(vec3(0.06, 0.07, 0.09), clamp(wire * 0.85, 0.0, 0.85));
                     return;
                 }
-                vec3 fill_c = is_break_box ? vec3(0.96, 0.24, 0.18) : vec3(0.18, 0.86, 1.0);
-                vec3 edge_c = is_break_box ? vec3(1.0, 0.55, 0.38) : vec3(1.0, 0.95, 0.65);
-                vec3 outline_col = mix(fill_c, edge_c, wire_front);
-                float alpha = clamp(0.08 + wire * 0.88, 0.0, 0.95);
-                out_color = vec4(outline_col, alpha);
-                return;
+                discard;
             }
+
+            // Yalnız dış kabuk: ön yüzeyde ince voksel ızgarası + kalın dış hat + köşe braketleri.
+            float t_front = max(t_enter, 0.0);
+            vec3 lp = rd * t_front - b_min;
+            // Sabit dünya ölçekli önizleme ızgarası: kutu büyüse de hücreler büyümez.
+            const float PREVIEW_GRID_M = 0.25;
+            float vs = PREVIEW_GRID_M;
+            float edge_px;
+            float tan_a;
+            float tan_b;
+            if (d_front.x <= d_front.y && d_front.x <= d_front.z) {
+                tan_a = d_front.y;
+                tan_b = d_front.z;
+                vec2 uv2 = vec2(lp.y, lp.z) / vs;
+                vec2 f2 = abs(fract(uv2 - 0.5) - 0.5);
+                edge_px = min(f2.x, f2.y);
+            } else if (d_front.y <= d_front.z) {
+                tan_a = d_front.x;
+                tan_b = d_front.z;
+                vec2 uv2 = vec2(lp.x, lp.z) / vs;
+                vec2 f2 = abs(fract(uv2 - 0.5) - 0.5);
+                edge_px = min(f2.x, f2.y);
+            } else {
+                tan_a = d_front.x;
+                tan_b = d_front.y;
+                vec2 uv2 = vec2(lp.x, lp.y) / vs;
+                vec2 f2 = abs(fract(uv2 - 0.5) - 0.5);
+                edge_px = min(f2.x, f2.y);
+            }
+            float vox_border = 1.0 - smoothstep(0.035, 0.085, edge_px);
+            float corner_len = clamp(min_he * 0.30, 0.10, 0.34);
+            float corner_mask = 1.0 - smoothstep(corner_len * 0.35, corner_len, max(tan_a, tan_b));
+            // Dış kabuk hissi: iç dolgu düşük, dış hat/köşeler belirgin.
+            float shell_fill = is_drag_preview ? 0.070 : 0.050;
+            float grid_a = is_drag_preview ? 0.34 : 0.26;
+            float wire_a = is_drag_preview ? 0.62 : 0.52;
+            vec3 col_b = mix(fill_c, edge_c, max(max(vox_border * 0.85, wire_front), corner_mask));
+            float alpha = (shell_fill
+                + vox_border * grid_a
+                + max(wire_front * wire_a, wire_back)
+                + corner_mask * 0.20) * preview_vis;
+            out_color = vec4(col_b, clamp(alpha, 0.0, 0.82));
+            return;
         }
     }
 

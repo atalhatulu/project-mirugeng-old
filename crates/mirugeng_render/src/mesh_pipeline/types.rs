@@ -28,7 +28,8 @@ pub struct RenderDebugConfig {
     pub auto_exposure_enabled: bool,
     pub mirror_bounces: u32,
     pub path_tracing: bool,
-    pub render_panel_open: bool,
+    /// Yumuşak voksel modu: final post-process'te hafif yumuşak odak (keskin köşeler/silüetler erir).
+    pub soft_voxels: bool,
 }
 
 impl Default for RenderDebugConfig {
@@ -51,7 +52,7 @@ impl Default for RenderDebugConfig {
             auto_exposure_enabled: true,
             mirror_bounces: 4,
             path_tracing: false,
-            render_panel_open: false,
+            soft_voxels: false,
         }
     }
 }
@@ -152,6 +153,14 @@ pub struct MeshSceneUniforms {
     pub mirror_plane: [f32; 4],
     /// `xyz`: 6.25 cm RT Brickmap başlangıç köşesi (m), `w`: mikro-voksel boyutu (`0.0625`, 0 = kapalı)
     pub rt_origin_cell: [f32; 4],
+    /// Bitki/çimen yumuşak gölgelendirme config'i (tek A/B bloğu):
+    /// `x`: yumuşak mod (0 = keskin A, 1 = yumuşak B), `y`: wrap diffuse (0.65),
+    /// `z`: thin-foliage SSS/translucency (0.55), `w`: albedo desatürasyonu (0.18)
+    pub foliage_params: [f32; 4],
+    /// `xyz`: kesilen ağacın kök dünya konumu, `w`: kesim ilerlemesi `0..1` (`0` = etkin değil)
+    pub chop_params: [f32; 4],
+    /// `xyz`: son vuruşun dünya konumu, `w`: ayrılmış
+    pub chop_hit: [f32; 4],
 }
 
 #[repr(C)]

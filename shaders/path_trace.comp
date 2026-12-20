@@ -23,12 +23,13 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 gi_origin_cell;
     vec4 mirror_plane;
     vec4 rt_origin_cell;
+    vec4 foliage_params;       // x: yumusak bitki modu (0=keskin A, 1=yumusak B), y: wrap diffuse, z: thin-foliage SSS, w: desaturasyon
 } scene;
 
 layout(std140, set = 0, binding = 1) uniform PtUBO {
     mat4 prev_view_proj;
     vec4 prev_cam_pos;
-    uvec4 frame_dims; // x: frame_idx, y: width, z: height, w: bounces
+    uvec4 frame_dims; // x: frame_idx, y: width, z: height, w: bounce count
 } pt;
 
 layout(set = 0, binding = 2) uniform sampler2D depth_tex;
@@ -42,9 +43,13 @@ layout(std430, set = 0, binding = 5) readonly buffer RtBrickPool {
 };
 
 layout(rgba16f, set = 0, binding = 6) uniform image2D io_color;
+// Çıktı: xyz = raster tabanına uygulanacak ışık/oklüzyon modülasyonu (≈1), a = geçerlilik (1 = modüle et)
 layout(rgba16f, set = 0, binding = 7) uniform writeonly image2D pt_raw;
 
-// PCG / R2 mavi-gürültü benzeri düşük tutarsızlıklı rastgele sayı üreteci
+const int RT_GRID_XZ = 64;
+const int RT_GRID_Y = 64;
+
+// PCG / düşük tutarsızlıklı rastgele sayı üreteci
 uint pcg_hash(uint v) {
     uint state = v * 747796405u + 2891336453u;
     uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
@@ -107,7 +112,23 @@ vec3 mat_albedo_srgb(uint mat, vec3 hit_n) {
     return (mat < 37u) ? MAT_PALETTE[mat] : vec3(0.55);
 }
 
-// 2-seviyeli 3D DDA (64x32x64 tuğla, 8x8x8 mikro-voksel)
+bool is_foliage_mat(uint m) {
+    return m == 7u || m == 20u || m == 21u || m == 33u || m == 36u;
+}
+
+bool is_soft_foliage_mat(uint m) {
+    return is_foliage_mat(m) || m == 1u || m == 11u || m == 15u || m == 16u
+        || m == 25u || m == 26u || m == 28u || m == 30u
+        || (m >= 37u && m <= 44u);
+}
+
+float foliage_transmittance(uint m) {
+    if (m == 30u) return 0.88; // kaktüs
+    if (m == 7u || m == 20u || m == 21u || m == 33u || m == 36u) return 0.68;
+    return 1.0;
+}
+
+// 2-seviyeli 3D DDA (64x64x64 tuğla, 8x8x8 mikro-voksel)
 bool trace_voxel_rt(vec3 ro_w, vec3 rd, float max_dist_m, out float out_t_m, out uint out_mat, out vec3 out_n) {
     float vox_m = scene.rt_origin_cell.w;
     if (vox_m <= 0.01) {
@@ -117,7 +138,7 @@ bool trace_voxel_rt(vec3 ro_w, vec3 rd, float max_dist_m, out float out_t_m, out
     vec3 grid_org = scene.rt_origin_cell.xyz;
     vec3 local_ro = (ro_w - grid_org) / brick_m;
     ivec3 bc = ivec3(floor(local_ro));
-    if (bc.x < 0 || bc.x >= 64 || bc.y < 0 || bc.y >= 32 || bc.z < 0 || bc.z >= 64) {
+    if (bc.x < 0 || bc.x >= RT_GRID_XZ || bc.y < 0 || bc.y >= RT_GRID_Y || bc.z < 0 || bc.z >= RT_GRID_XZ) {
         return false;
     }
 
@@ -133,15 +154,14 @@ bool trace_voxel_rt(vec3 ro_w, vec3 rd, float max_dist_m, out float out_t_m, out
 
     float max_t_b = max_dist_m / brick_m;
     float hit_t_b = 0.0;
-    // İlk adımda (bi == 0, vi == 0) yanlış sabit X-normali dönmesini önlemek için baskın ışın ekseni
     vec3 ard = abs(safe_rd);
     int last_axis_b = (ard.y >= ard.x && ard.y >= ard.z) ? 1 : ((ard.z >= ard.x) ? 2 : 0);
 
-    for (int bi = 0; bi < 68; ++bi) {
-        if (bc.x < 0 || bc.x >= 64 || bc.y < 0 || bc.y >= 32 || bc.z < 0 || bc.z >= 64 || hit_t_b > max_t_b) {
+    for (int bi = 0; bi < 100; ++bi) {
+        if (bc.x < 0 || bc.x >= RT_GRID_XZ || bc.y < 0 || bc.y >= RT_GRID_Y || bc.z < 0 || bc.z >= RT_GRID_XZ || hit_t_b > max_t_b) {
             return false;
         }
-        uint gval = rt_grid[(bc.z * 32 + bc.y) * 64 + bc.x];
+        uint gval = rt_grid[(bc.z * RT_GRID_Y + bc.y) * RT_GRID_XZ + bc.x];
         if (gval != 0u) {
             if ((gval & 0x80000000u) != 0u) {
                 out_t_m = hit_t_b * brick_m;
@@ -211,10 +231,10 @@ uint sample_voxel_mat_at(vec3 wpos) {
     float brick_m = vox_m * 8.0;
     vec3 lpos = (wpos - scene.rt_origin_cell.xyz) / brick_m;
     ivec3 bc = ivec3(floor(lpos));
-    if (bc.x < 0 || bc.x >= 64 || bc.y < 0 || bc.y >= 32 || bc.z < 0 || bc.z >= 64) {
+    if (bc.x < 0 || bc.x >= RT_GRID_XZ || bc.y < 0 || bc.y >= RT_GRID_Y || bc.z < 0 || bc.z >= RT_GRID_XZ) {
         return 0u;
     }
-    uint gval = rt_grid[(bc.z * 32 + bc.y) * 64 + bc.x];
+    uint gval = rt_grid[(bc.z * RT_GRID_Y + bc.y) * RT_GRID_XZ + bc.x];
     if (gval == 0u) return 0u;
     if ((gval & 0x80000000u) != 0u) return gval & 0xFFu;
     uint pool_base = (gval - 1u) * 128u;
@@ -228,6 +248,98 @@ vec3 view_pos_at_uv(vec2 uv, float d) {
     return p.xyz / p.w;
 }
 
+// Yumuşak yarı saydam yaprak/çimen gölge geçirgenliği: ilk self-hit'leri atlar, yeşil siluetlerde
+// her yaprak hücresinde ışığı kısmen geçirir. Sonuç 0..1 görünürlük.
+float shadow_visibility(vec3 ro, vec3 rd, float max_dist, float skip_before) {
+    float vis = 1.0;
+    vec3 o = ro;
+    float remaining = max_dist;
+    int leaf_hits = 0;
+    bool first = true;
+    for (int i = 0; i < 7; ++i) {
+        if (remaining <= 0.05) {
+            return vis;
+        }
+        float ht; uint hm; vec3 hn;
+        if (!trace_voxel_rt(o, rd, remaining, ht, hm, hn)) {
+            return vis;
+        }
+        if (first && skip_before > 0.0 && ht < skip_before) {
+            if (is_foliage_mat(hm)) {
+                float adv = skip_before + 0.02;
+                o += rd * adv;
+                remaining -= adv;
+                first = false;
+                continue;
+            }
+        }
+        first = false;
+        if (is_foliage_mat(hm)) {
+            vis *= foliage_transmittance(hm);
+            leaf_hits += 1;
+            if (leaf_hits >= 3 || vis < 0.06) {
+                return vis;
+            }
+            float step_m = (ht > 0.02) ? (ht + 0.075) : 0.09;
+            o += rd * step_m;
+            remaining -= step_m;
+            continue;
+        }
+        if (hm == 24u) {
+            return vis; // ışık bloğu gölge engeli sayılmaz
+        }
+        return 0.0;
+    }
+    return vis;
+}
+
+// Birincil yüzeyin hemen içindeki yaprak/kendi proxy tuğlasına çarpmamak için kısa mesafeyi atlayan ışın.
+bool trace_bounce_ray(vec3 ro, vec3 rd, float max_dist, out float out_t_m, out uint out_mat, out vec3 out_n) {
+    vec3 o = ro;
+    float remaining = max_dist;
+    float skipped = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        float ht; uint hm; vec3 hn;
+        if (!trace_voxel_rt(o, rd, remaining, ht, hm, hn)) {
+            return false;
+        }
+        float total = skipped + ht;
+        if (total < 0.32 && is_foliage_mat(hm)) {
+            float adv = 0.32 - skipped + 0.05;
+            o += rd * adv;
+            remaining -= adv;
+            skipped += adv;
+            if (remaining <= 0.05) {
+                return false;
+            }
+            continue;
+        }
+        out_t_m = total;
+        out_mat = hm;
+        out_n = hn;
+        return true;
+    }
+    return false;
+}
+
+// Raster voxel_mesh.frag ile aynı formüldeki serbest gökyüzü ortam ışığı; PT modülasyonunun referansı.
+vec3 analytic_ambient(vec3 n, vec3 light_dir, float day_t, float sunset_t, float overcast, bool is_day, vec3 active_lcol) {
+    float hemi = n.y * 0.5 + 0.5;
+    vec3 sky_day = mix(vec3(0.30, 0.48, 0.78), vec3(0.46, 0.42, 0.54), sunset_t * 0.50);
+    vec3 ground_day = mix(vec3(0.15, 0.20, 0.24), vec3(0.21, 0.19, 0.22), sunset_t * 0.40) * 0.96;
+    vec3 sky_amb = mix(vec3(0.018, 0.032, 0.072), sky_day, day_t);
+    vec3 ground_amb = mix(vec3(0.008, 0.012, 0.024), ground_day, day_t);
+    vec3 overcast_sky_amb = mix(vec3(0.020, 0.030, 0.054), vec3(0.36, 0.42, 0.50), day_t);
+    vec3 overcast_ground_amb = mix(vec3(0.010, 0.014, 0.024), vec3(0.20, 0.23, 0.26), day_t);
+    sky_amb = mix(sky_amb, overcast_sky_amb, overcast * 0.48);
+    ground_amb = mix(ground_amb, overcast_ground_amb, overcast * 0.48);
+    vec3 ambient = mix(ground_amb, sky_amb, hemi) * mix(0.48, mix(0.52, 0.74, overcast), day_t);
+    float bounce = max(dot(n, normalize(vec3(-light_dir.x, 0.32, -light_dir.z))), 0.0);
+    vec3 cool_bounce_col = is_day ? mix(active_lcol, vec3(0.76, 0.88, 1.04), 0.45) : active_lcol;
+    ambient += cool_bounce_col * bounce * (is_day ? mix(0.11, 0.06, overcast) : 0.028);
+    return max(ambient, vec3(0.0));
+}
+
 void main() {
     ivec2 px = ivec2(gl_GlobalInvocationID.xy);
     ivec2 dims = ivec2(pt.frame_dims.yz);
@@ -235,12 +347,10 @@ void main() {
         return;
     }
 
-    vec4 base_raster = imageLoad(io_color, px);
     vec2 uv = (vec2(px) + 0.5) / vec2(dims);
     float d = texture(depth_tex, uv).r;
     if (d >= 0.99999) {
-        // Gökyüzü ve hacimsel bulutlar olduğu gibi korunur
-        imageStore(pt_raw, px, vec4(base_raster.rgb, 1.0));
+        imageStore(pt_raw, px, vec4(1.0, 1.0, 1.0, 0.0));
         return;
     }
 
@@ -249,6 +359,20 @@ void main() {
     vec3 view_dir = -hit_rel / max(dist, 0.001);
     vec3 cam_pos = scene.cam_pos_time.xyz;
     vec3 world_pos = cam_pos + hit_rel;
+
+    float vox_m = scene.rt_origin_cell.w;
+    if (vox_m <= 0.01) {
+        imageStore(pt_raw, px, vec4(1.0, 1.0, 1.0, 0.0));
+        return;
+    }
+    float brick_m = vox_m * 8.0;
+    vec3 grid_local = (world_pos - scene.rt_origin_cell.xyz) / brick_m;
+    ivec3 grid_cell = ivec3(floor(grid_local));
+    if (grid_cell.x < 0 || grid_cell.x >= RT_GRID_XZ || grid_cell.y < 0 || grid_cell.y >= RT_GRID_Y || grid_cell.z < 0 || grid_cell.z >= RT_GRID_XZ) {
+        // Brickmap dışı uzak zemin/ağaç: raster sonucu değiştirilmeden korunur.
+        imageStore(pt_raw, px, vec4(1.0, 1.0, 1.0, 0.0));
+        return;
+    }
 
     // Derinlik türevlerinden keskin kenar koruyucu normal
     vec2 tx = 1.0 / vec2(dims);
@@ -260,185 +384,109 @@ void main() {
                                              : (hit_rel - view_pos_at_uv(uv - vec2(tx.x, 0.0), d_l));
     vec3 p_v = (abs(d_d - d) < abs(d_u - d)) ? (view_pos_at_uv(uv + vec2(0.0, tx.y), d_d) - hit_rel)
                                              : (hit_rel - view_pos_at_uv(uv - vec2(0.0, tx.y), d_u));
-    vec3 n = normalize(cross(p_v, p_h));
+    vec3 n = cross(p_v, p_h);
+    float n_len = length(n);
+    n = (n_len > 1e-8) ? (n / n_len) : view_dir;
     if (dot(n, view_dir) < 0.0) n = -n;
 
-    float vox_m = scene.rt_origin_cell.w;
-    uint mat_id = sample_voxel_mat_at(world_pos - n * (vox_m * 0.60));
+    // Emissive / ayna / prizma yüzeyleri raster gölgelendiricinin özel çıktısını korur.
+    uint mat_id = sample_voxel_mat_at(world_pos - n * (vox_m * 0.75));
     if (mat_id == 0u) {
-        mat_id = sample_voxel_mat_at(world_pos - n * (vox_m * 1.45));
+        mat_id = sample_voxel_mat_at(world_pos - n * (vox_m * 1.5));
     }
-    if (mat_id == 0u) {
-        // Brickmap dışı (uzak arazi, ağaçlar, instanced küp/küreler):
-        // Emissive (GlowOrb vb.) ise dokunma; değilse tek ışınlı AO + sekme ışığı ile sahneye pürüzsüz bağla.
-        float peak_r = max(base_raster.r, max(base_raster.g, base_raster.b));
-        if (peak_r > 1.35 || dist > 64.0) {
-            imageStore(pt_raw, px, vec4(base_raster.rgb, 0.0));
-            return;
-        }
-        uint rng_out = pcg_hash(uint(px.x) * 1973u + uint(px.y) * 9277u + pt.frame_dims.x * 26699u + 7u);
-        vec3 rd_out = sample_cosine_hemisphere(n, rng_out);
-        float ht_o; uint hm_o; vec3 hn_o;
-        vec3 ro_out = world_pos + n * (vox_m * 0.85);
-        vec3 out_col = base_raster.rgb;
-        if (trace_voxel_rt(ro_out, rd_out, 18.0, ht_o, hm_o, hn_o)) {
-            float ao_f = clamp(ht_o / 6.0, 0.28, 1.0);
-            vec3 b_alb = pow(mat_albedo_srgb(hm_o, hn_o), vec3(2.15));
-            out_col = base_raster.rgb * ao_f + base_raster.rgb * b_alb * 0.45;
-        } else {
-            vec3 sky_o = max(texture(env_cube_tex, rd_out).rgb, vec3(0.0));
-            out_col = base_raster.rgb * 0.88 + base_raster.rgb * sky_o * 0.14;
-        }
-        imageStore(pt_raw, px, vec4(out_col, 1.0));
+    if (mat_id == 8u || mat_id == 24u || mat_id == 34u) {
+        imageStore(pt_raw, px, vec4(1.0, 1.0, 1.0, 0.0));
         return;
     }
+    // Yumuşak bitki modu (Uniform config: scene.foliage_params)
+    float pt_fol = scene.foliage_params.x * (is_soft_foliage_mat(mat_id) ? 1.0 : 0.0);
 
-    vec3 surf_srgb = mat_albedo_srgb(mat_id, n);
-    // 6.25 cm mikro-voxel doku detayı (yüzeylerin düzleşmesini önler)
-    ivec3 vox_coord = ivec3(floor((world_pos - n * (vox_m * 0.5)) / vox_m));
-    uint vh = pcg_hash(uint(vox_coord.x) * 73856093u ^ uint(vox_coord.y) * 19349663u ^ uint(vox_coord.z) * 83492791u);
-    float v_rnd = float(vh & 0xFFu) / 255.0;
-    surf_srgb *= mix(0.88, 1.12, v_rnd);
-
-    if (mat_id == 24u) {
-        imageStore(pt_raw, px, vec4(2.2, 1.95, 1.45, 1.0));
-        return;
-    }
-
-    uint rng = pcg_hash(uint(px.x) * 1973u + uint(px.y) * 9277u + pt.frame_dims.x * 26699u + 1u);
+    uint rng = pcg_hash(uint(px.x) * 1973u + uint(px.y) * 9277u + pt.frame_dims.x * 26699u + 17u);
 
     vec3 sun_dir = normalize(scene.sun_dir_intensity.xyz);
     bool is_day = (sun_dir.y >= 0.0);
     vec3 light_dir = is_day ? sun_dir : -sun_dir;
     float day_t = smoothstep(-0.08, 0.22, sun_dir.y);
     float sunset_t = smoothstep(-0.14, 0.08, sun_dir.y) * (1.0 - smoothstep(0.14, 0.42, sun_dir.y));
-    vec3 sun_col = mix(vec3(1.06, 0.96, 0.86), vec3(1.12, 0.56, 0.24), sunset_t);
-    vec3 moon_col = vec3(0.32, 0.50, 0.88);
+    vec3 sun_col = mix(vec3(1.00, 0.91, 0.74), vec3(1.00, 0.62, 0.30), sunset_t);
+    vec3 moon_col = vec3(0.30, 0.46, 0.84);
     float sun_int = is_day
-        ? scene.sun_dir_intensity.w * 1.18 * smoothstep(0.0, 0.14, sun_dir.y)
-        : 0.20 * smoothstep(0.0, 0.18, -sun_dir.y);
+        ? scene.sun_dir_intensity.w * 1.14 * smoothstep(0.0, 0.14, sun_dir.y)
+        : 0.135 * smoothstep(0.0, 0.18, -sun_dir.y);
     vec3 active_lcol = (is_day ? sun_col : moon_col) * sun_int;
+    float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
 
-    vec3 albedo = pow(clamp(surf_srgb, 0.01, 1.0), vec3(2.15));
-    vec3 ro = world_pos + n * (vox_m * 0.85);
+    float ndl_raw = dot(n, light_dir);
+    float ndl = max(ndl_raw, 0.0);
+    if (pt_fol > 0.001) {
+        float pt_wrap = scene.foliage_params.y;
+        ndl = mix(ndl, max((ndl_raw + pt_wrap) / (1.0 + pt_wrap), 0.0), pt_fol);
+    }
+    vec3 amb_ref = analytic_ambient(n, light_dir, day_t, sunset_t, overcast, is_day, active_lcol);
+    if (pt_fol > 0.001) {
+        vec3 fol_bounce = mix(vec3(0.10, 0.12, 0.07), vec3(0.18, 0.20, 0.11), day_t);
+        amb_ref += (fol_bounce + amb_ref * 0.10) * pt_fol * 0.55;
+    }
+    vec3 sun_term = active_lcol * ndl;
+    vec3 ro = world_pos + n * (vox_m * 1.5);
 
-    // 1. Gerçek Yumuşak Güneş Gölge Işını (Soft Area Shadow)
-    vec3 accum = vec3(0.0);
-    float ndl = max(dot(n, light_dir), 0.0);
+    // 1. Yumuşak güneş gölgesi (yaprak/çimen yarı saydam geçirgenlik dahil)
+    float sun_vis = 0.0;
     if (ndl > 0.001) {
         vec3 s_up = (abs(light_dir.y) < 0.98) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
         vec3 st = normalize(cross(s_up, light_dir));
         vec3 sb = cross(light_dir, st);
         float ang = rand01(rng) * 6.2831853;
-        float rad = sqrt(rand01(rng)) * 0.028; // Güneş disk yarıçapı -> doğal yumuşak gölge!
+        float rad = sqrt(rand01(rng)) * 0.028;
         vec3 s_rd = normalize(light_dir + (st * cos(ang) + sb * sin(ang)) * rad);
-        float sh_t; uint sh_m; vec3 sh_n;
-        bool occluded = trace_voxel_rt(ro, s_rd, 36.0, sh_t, sh_m, sh_n);
-        if (!occluded) {
-            accum += albedo * active_lcol * ndl;
-        }
+        sun_vis = shadow_visibility(ro, s_rd, 36.0, 0.30);
     }
 
-    // 1b. Stokastik Nokta Işığı Örneklemesi (menzil içinden 1 ışık seç -> tek 3D DDA gölge ışını + PDF telafisi)
-    int n_pl = int(clamp(scene.point_light_meta.x, 0.0, 32.0));
-    int pl_cands[32];
-    int n_cands = 0;
-    for (int li = 0; li < n_pl; ++li) {
-        vec4 pr = scene.point_lights_pos_rad[li];
-        vec3 to_l = pr.xyz - hit_rel;
-        float ld2 = dot(to_l, to_l);
-        if (ld2 < pr.w * pr.w && ld2 > 0.0025 && dot(n, to_l) > 0.0) {
-            pl_cands[n_cands++] = li;
-        }
-    }
-    if (n_cands > 0) {
-        int pick_idx = min(int(rand01(rng) * float(n_cands)), n_cands - 1);
-        int li = pl_cands[pick_idx];
-        vec4 pr = scene.point_lights_pos_rad[li];
-        vec4 ci = scene.point_lights_col_int[li];
-        vec3 to_l = pr.xyz - hit_rel;
-        float ld = length(to_l);
-        vec3 ldir = to_l / max(ld, 1e-4);
-        float l_ndl = max(dot(n, ldir), 0.0);
-        if (l_ndl > 0.001) {
-            float lt; uint lm; vec3 ln;
-            bool l_occ = trace_voxel_rt(ro, ldir, max(ld - 0.55, 0.1), lt, lm, ln);
-            if (!l_occ || lm == 24u) {
-                float att = pow(1.0 - ld / pr.w, 1.8) / (1.0 + 0.18 * ld * ld);
-                vec3 pl_contrib = albedo * ci.rgb * (ci.w * 1.15 * att * l_ndl * float(n_cands));
-                accum += min(pl_contrib, vec3(6.0));
+    // 2. Tek sekme dolaylı ışık: gökyüzü oklüzyonu + renk sızması (ikincil yüzeyde tek güneş gölge ışını)
+    vec3 indirect = vec3(0.0);
+    vec3 b_rd = sample_cosine_hemisphere(n, rng);
+    float bt; uint bm; vec3 bn;
+    if (!trace_bounce_ray(ro, b_rd, 42.0, bt, bm, bn)) {
+        // Gökyüzü / çevre cubemap'i: rasterın analitik ortamından bağımsız gerçek PT gökyüzü ışığı.
+        vec3 sky_env = max(texture(env_cube_tex, b_rd).rgb, vec3(0.0));
+        vec3 sky_tint = mix(vec3(0.62, 0.76, 1.10), mix(vec3(1.0), vec3(1.12, 0.86, 0.68), sunset_t), day_t);
+        vec3 sky_irr = sky_env * sky_tint * mix(0.46, 0.58, day_t);
+        indirect = mix(amb_ref, sky_irr, 0.72);
+    } else {
+        vec3 bp = ro + b_rd * bt;
+        if (bm == 24u) {
+            indirect = vec3(2.0, 1.72, 1.25);
+        } else if (is_soft_foliage_mat(bm)) {
+            // Yaprakların arkasından geçen ışık: yeşil yarı saydam sekme (yumuşak modda daha dolgun)
+            vec3 h_alb = pow(mat_albedo_srgb(bm, bn), vec3(2.15));
+            indirect = h_alb * amb_ref * mix(0.55, 0.66, pt_fol) + amb_ref * mix(0.18, 0.26, pt_fol);
+        } else {
+            vec3 h_alb = pow(mat_albedo_srgb(bm, bn), vec3(2.15));
+            float h_ndl = max(dot(bn, light_dir), 0.0);
+            float h_vis = 0.0;
+            if (h_ndl > 0.001) {
+                h_vis = shadow_visibility(bp + bn * (vox_m * 1.5), light_dir, 34.0, 0.28);
             }
+            vec3 h_amb = analytic_ambient(bn, light_dir, day_t, sunset_t, overcast, is_day, active_lcol) * 0.55;
+            vec3 inc = active_lcol * h_ndl * h_vis + h_amb;
+            indirect = h_alb * inc;
         }
     }
 
-    // Yapraklarda sıcak alt-yüzey saçılımı (SSS) -> ağaç içi karanlık blok görünümünü yumuşatır
-    if (mat_id == 7u || mat_id == 36u) {
-        float leaf_sss = pow(max(dot(-view_dir, light_dir), 0.0), 2.5) * 0.35 + 0.08;
-        accum += albedo * vec3(0.85, 1.0, 0.55) * active_lcol * leaf_sss;
+    // 3. Raster taban rengine uygulanacak düşük frekanslı modülasyon oranı:
+    //    raster dokuları/karı/ıslaklığı/gece tonunu KORUR; PT gölge/oklüzyon/sekme katkısı ekler.
+    vec3 ref_total = sun_term + amb_ref;
+    vec3 pt_total = sun_term * sun_vis + indirect;
+    vec3 ratio = pt_total / max(ref_total, vec3(0.045));
+    vec3 mod = mix(vec3(1.0), ratio, 0.72);
+    mod = clamp(mod, vec3(0.45), vec3(1.65));
+    if (pt_fol > 0.001) {
+        // Bitki bölgesinde aşırı kontrastlı ışık sıçramalarını ham geçişte sınırla (denoise öncesi leke/sızma önlemi)
+        mod = mix(mod, sqrt(max(mod, vec3(0.0))), 0.35 * pt_fol);
+        float fol_trans = scene.foliage_params.z;
+        vec3 sss_lift = vec3(0.80, 0.88, 0.40) * (0.10 * fol_trans * pt_fol);
+        mod = mix(mod, mod + sss_lift, 0.35);
+        mod = clamp(mod, vec3(mix(0.45, 0.68, pt_fol)), vec3(mix(1.65, 1.42, pt_fol)));
     }
-
-    // 2. Çoklu Sekmeli Enerji-Korunumlu Path Tracing (Diffuse GI + Color Bleeding + Fresnel Specular)
-    vec3 refl_dir = normalize(reflect(-view_dir, n));
-    float cos_v = clamp(dot(n, view_dir), 0.0, 1.0);
-    float f0 = (mat_id == 8u) ? 0.92 : ((mat_id == 31u || mat_id == 32u || mat_id == 3u) ? 0.12 : 0.04);
-    float fresnel = clamp(f0 + (1.0 - f0) * pow(1.0 - cos_v, 5.0), 0.0, 1.0);
-    float p_spec = clamp(fresnel * 1.25, 0.0, 0.95);
-    bool do_spec = (mat_id == 8u) || (rand01(rng) < p_spec);
-
-    vec3 throughput = (mat_id == 8u)
-        ? vec3(0.94, 0.96, 0.99)
-        : (do_spec
-            ? vec3(clamp(fresnel / max(p_spec, 0.05), 0.0, 1.0))
-            : albedo * clamp((1.0 - fresnel) / max(1.0 - p_spec, 0.05), 0.0, 1.0));
-    vec3 ray_o = ro;
-    vec3 ray_d = do_spec
-        ? normalize(mix(refl_dir, sample_cosine_hemisphere(n, rng), (mat_id == 8u) ? 0.0 : 0.12))
-        : sample_cosine_hemisphere(n, rng);
-
-    int max_b = int(clamp(pt.frame_dims.w, 1u, 3u));
-    for (int b = 0; b < max_b; ++b) {
-        float ht; uint hm; vec3 hn;
-        if (!trace_voxel_rt(ray_o, ray_d, 34.0, ht, hm, hn)) {
-            // Gökyüzü / Uzak çevre Cubemap'i (gün doğumu/gece/gündüz tutarlı dolgu)
-            vec3 sky_env = max(texture(env_cube_tex, ray_d).rgb, vec3(0.0));
-            vec3 sky_tint = mix(vec3(0.62, 0.76, 1.10), mix(vec3(1.0), vec3(1.12, 0.86, 0.68), sunset_t), day_t);
-            accum += throughput * sky_env * sky_tint * (do_spec && b == 0 ? 0.72 : mix(0.32, 0.42, day_t));
-            break;
-        }
-        vec3 hp = ray_o + ray_d * ht;
-        if (hm == 24u) {
-            accum += throughput * vec3(2.4, 2.05, 1.5);
-            break;
-        }
-        if (hm == 8u) {
-            throughput *= vec3(0.92, 0.95, 0.98);
-            ray_d = normalize(reflect(ray_d, hn));
-            ray_o = hp + hn * (vox_m * 0.75);
-            continue;
-        }
-        vec3 h_alb = pow(mat_albedo_srgb(hm, hn), vec3(2.15));
-        // Next-Event Estimation (enerji-korunumlu ikincil güneş örneklemesi)
-        float h_ndl = max(dot(hn, light_dir), 0.0);
-        if (h_ndl > 0.001) {
-            float st2; uint sm2; vec3 sn2;
-            if (!trace_voxel_rt(hp + hn * (vox_m * 0.75), light_dir, 28.0, st2, sm2, sn2)) {
-                accum += throughput * h_alb * active_lcol * h_ndl;
-            }
-        }
-        throughput *= h_alb;
-        ray_o = hp + hn * (vox_m * 0.75);
-        ray_d = sample_cosine_hemisphere(hn, rng);
-    }
-
-    // Mesafe sisi ile harmanlama (uzak brickmap sınırı yumuşak geçer)
-    float fog_d = scene.fog_color_density.w;
-    if (fog_d > 0.00001) {
-        float fog_t = clamp(1.0 - exp(-dist * fog_d * 0.85), 0.0, 0.92);
-        vec3 fog_lin = pow(max(scene.fog_color_density.rgb, vec3(0.0)), vec3(2.15));
-        accum = mix(accum, fog_lin, fog_t);
-    }
-
-    // Firefly clamp: izole parlak nokta örneklerinin temporal history'yi patlatmasını önler
-    accum = min(max(accum, vec3(0.0)), vec3(6.0));
-    imageStore(pt_raw, px, vec4(accum, 1.0));
+    imageStore(pt_raw, px, vec4(mod, 1.0));
 }

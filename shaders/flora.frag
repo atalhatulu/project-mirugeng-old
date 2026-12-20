@@ -10,6 +10,8 @@ layout(location = 5) in float v_translucency;
 layout(location = 6) in vec3 v_uv_kind;
 layout(location = 7) in vec4 v_local_vox;
 layout(location = 8) in vec3 v_local_norm;
+layout(location = 9) flat in vec3 v_local_axis_x;
+layout(location = 10) flat in vec3 v_local_axis_z;
 
 layout(std140, set = 0, binding = 0) uniform SceneUBO {
     mat4 view_proj;
@@ -33,6 +35,9 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 gi_origin_cell;
     vec4 mirror_plane;
     vec4 rt_origin_cell;
+    vec4 foliage_params;       // x: yumusak bitki modu (0=keskin A, 1=yumusak B), y: wrap diffuse, z: thin-foliage SSS, w: desaturasyon
+    vec4 chop_params;          // xyz: kesilen agacin kok dunya konumu, w: kesim ilerlemesi 0..1
+    vec4 chop_hit;             // xyz: son vurus dunya konumu, w: ayrilmis
 } scene;
 
 layout(set = 0, binding = 2) uniform sampler2DArrayShadow shadow_map;
@@ -55,6 +60,29 @@ float noise2(vec2 p) {
     float c = hash21(i + vec2(0.0, 1.0));
     float d = hash21(i + vec2(1.0, 1.0));
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// Yumuşak voksel normali (yerel uzay): hücre kenarına yaklaştıkça normali yan yüze doğru döndürür.
+vec3 voxel_round_offset(vec3 geo_n_local, vec3 cell_f, float rb) {
+    vec3 an = abs(geo_n_local);
+    vec3 off = vec3(0.0);
+    if (an.x > 0.5) {
+        float ey = min(cell_f.y, 1.0 - cell_f.y);
+        float ez = min(cell_f.z, 1.0 - cell_f.z);
+        off.y = sign(cell_f.y - 0.5) * sqrt(max(0.0, 1.0 - (ey / rb) * (ey / rb)));
+        off.z = sign(cell_f.z - 0.5) * sqrt(max(0.0, 1.0 - (ez / rb) * (ez / rb)));
+    } else if (an.y > 0.5) {
+        float ex = min(cell_f.x, 1.0 - cell_f.x);
+        float ez = min(cell_f.z, 1.0 - cell_f.z);
+        off.x = sign(cell_f.x - 0.5) * sqrt(max(0.0, 1.0 - (ex / rb) * (ex / rb)));
+        off.z = sign(cell_f.z - 0.5) * sqrt(max(0.0, 1.0 - (ez / rb) * (ez / rb)));
+    } else {
+        float ex = min(cell_f.x, 1.0 - cell_f.x);
+        float ey = min(cell_f.y, 1.0 - cell_f.y);
+        off.x = sign(cell_f.x - 0.5) * sqrt(max(0.0, 1.0 - (ex / rb) * (ex / rb)));
+        off.y = sign(cell_f.y - 0.5) * sqrt(max(0.0, 1.0 - (ey / rb) * (ey / rb)));
+    }
+    return off;
 }
 
 // Su altı bitkileri için çift-katmanlı Voronoi + dalga girişimli kostik ağı
@@ -150,6 +178,10 @@ void main() {
     }
     vec3 base_col = v_color;
     float dist_pre = length(v_rel_pos);
+    float fol_soft = scene.foliage_params.x;
+    float fol_wrap_w = scene.foliage_params.y;
+    float fol_trans = scene.foliage_params.z;
+    float fol_desat = scene.foliage_params.w;
     bool is_atomic_tree_f = (v_uv_kind.z > 5.5 && v_uv_kind.z < 6.5);
     bool is_solid_prop_f = (v_uv_kind.z > 6.5 && v_uv_kind.z < 7.5);
     if (is_atomic_tree_f && (dist_pre < 58.0 || abs(scene.planet_seed_params.z - 1.0) < 0.25)) {
@@ -174,8 +206,15 @@ void main() {
             } else {
                 float h_val = fract(sin(dot(vox_cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 2.0 - 1.0;
                 float h_hue = fract(sin(dot(vox_cell, vec3(93.989, 67.345, 41.231))) * 43758.5453);
+                // Yumuşak mod: keskin 6.25 cm'lik voksel beneklerini bırak, dünya-uzayında
+                // akışkan düşük frekanslı yaprak ton dalgasına geç (komşu küpler kaynaşır).
+                float soft_n = noise2(v_world_pos.xz * 2.6 + vec2(v_world_pos.y * 1.9, -v_world_pos.y * 1.3));
+                float soft_h = noise2(v_world_pos.xz * 1.1 + vec2(7.3, 4.1) + v_world_pos.y * 2.2);
+                h_val = mix(h_val, (soft_n - 0.5) * 2.0, fol_soft);
+                h_hue = mix(h_hue, soft_h, fol_soft);
                 vec3 leaf_shift = mix(vec3(0.88, 0.96, 1.04), vec3(1.12, 1.03, 0.84), h_hue);
-                base_col = clamp(base_col * (1.0 + h_val * 0.18) * leaf_shift, 0.01, 1.0);
+                leaf_shift = mix(vec3(1.0), leaf_shift, mix(1.0, 0.45, fol_soft));
+                base_col = clamp(base_col * (1.0 + h_val * mix(0.18, 0.035, fol_soft)) * leaf_shift, 0.01, 1.0);
             }
         }
     } else if (is_solid_prop_f || (v_uv_kind.z >= -0.05 && v_uv_kind.z < 2.5)) {
@@ -195,9 +234,50 @@ void main() {
             vec3 prop_shift = mix(vec3(0.93, 0.96, 1.03), vec3(1.06, 1.01, 0.93), g_hue);
             base_col = clamp(base_col * (1.0 + gh * 0.14) * prop_shift, 0.01, 1.0);
         } else {
-            // Çimen, eğrelti, çiçek, sazlık: 6.25 cm yaprak ton & hafif soğuk/sıcak yeşil kırılımı
-            vec3 foliage_shift = mix(vec3(0.92, 0.97, 1.02), vec3(1.08, 1.02, 0.90), g_hue);
-            base_col = clamp(base_col * (1.0 + gh * 0.12) * foliage_shift, 0.01, 1.0);
+            // Çimen, eğrelti, çiçek, sazlık: 6.25 cm yaprak ton & hafif soğuk/sıcak yeşil kırılımı.
+            // Yumuşak modda voksel-başı hash benekleri dünya-uzayı yumuşak ton dalgasına dönüşür.
+            float soft_n = noise2(v_world_pos.xz * 2.8 + vec2(v_world_pos.y * 1.6, -v_world_pos.y * 2.2));
+            float soft_h = noise2(v_world_pos.xz * 1.2 + vec2(3.7, 9.4) + v_world_pos.y * 1.8);
+            float gh_eff = mix(gh, (soft_n - 0.5) * 2.0, fol_soft);
+            float g_hue_eff = mix(g_hue, soft_h, fol_soft);
+            vec3 foliage_shift = mix(vec3(0.92, 0.97, 1.02), vec3(1.08, 1.02, 0.90), g_hue_eff);
+            foliage_shift = mix(vec3(1.0), foliage_shift, mix(1.0, 0.40, fol_soft));
+            base_col = clamp(base_col * (1.0 + gh_eff * mix(0.12, 0.030, fol_soft)) * foliage_shift, 0.01, 1.0);
+        }
+    }
+
+    // Ağaç kesim hasarı: ilerleme %'sine göre gövde voksel renkleri çatlar, koyulaşır ve açık ahşap görünür.
+    if (is_atomic_tree_f && scene.chop_params.w > 0.0005) {
+        vec3 root = scene.chop_params.xyz;
+        float prog = clamp(scene.chop_params.w, 0.0, 1.0);
+        vec3 hit = scene.chop_hit.xyz;
+        vec3 lgeo = normalize(v_local_norm);
+        vec3 lcell = floor(v_local_vox.xyz - lgeo * 0.25);
+        float r_xz = length(v_world_pos.xz - root.xz);
+        float dy = abs(v_world_pos.y - hit.y);
+        float reach = 0.75 + prog * 2.4;
+        bool on_trunk = r_xz < 1.15 && v_world_pos.y > root.y - 0.25 && dy < reach;
+        bool bark = v_translucency < 0.20;
+        if (on_trunk && bark) {
+            float h1 = fract(sin(dot(lcell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+            float h2 = fract(sin(dot(lcell, vec3(93.989, 67.345, 41.231))) * 43758.5453);
+            float near_f = 1.0 - clamp(dy / max(reach, 0.001), 0.0, 1.0);
+            float score = h1 * 0.62 + near_f * 0.38;
+            float broken = 1.0 - smoothstep(prog - 0.10, prog + 0.04, score);
+            broken *= smoothstep(0.0, 0.02, prog);
+            vec3 inner_wood = mix(vec3(0.46, 0.35, 0.22), vec3(0.62, 0.50, 0.34), h2);
+            vec3 char_col = vec3(0.11, 0.075, 0.045);
+            vec3 crack_col = mix(inner_wood, char_col, step(0.74, h2));
+            base_col = mix(base_col, crack_col, broken * 0.86);
+            // Voxel içi ince çatlak/kenar gölgesi
+            vec3 cell_f = fract(v_local_vox.xyz);
+            vec3 ed = min(cell_f, 1.0 - cell_f);
+            float min_ed = (abs(lgeo.y) > 0.5) ? min(ed.x, ed.z)
+                         : ((abs(lgeo.x) > 0.5) ? min(ed.y, ed.z) : min(ed.x, ed.y));
+            float crack_line = (1.0 - smoothstep(0.0, 0.13, min_ed)) * step(0.40, h2);
+            base_col *= 1.0 - 0.40 * broken * crack_line;
+            // Henüz çatlamamış gövde kısmında da hafif solma/gerilme belirtisi
+            base_col = mix(base_col, base_col * vec3(0.86, 0.88, 0.88), prog * 0.32 * (1.0 - broken));
         }
     }
 
@@ -206,9 +286,27 @@ void main() {
         n = -n;
     }
     bool is_ground_foliage = (!is_atomic_tree_f && !is_solid_prop_f && v_uv_kind.z >= 0.5 && v_uv_kind.z < 1.5);
+    bool is_atomic_tree_leaf = is_atomic_tree_f && v_translucency > 0.20;
+    bool is_foliage_surface = is_ground_foliage || is_atomic_tree_leaf || (v_uv_kind.z >= -0.05 && v_uv_kind.z < 2.5);
+    float fol_soft_mask = fol_soft * (is_foliage_surface ? 1.0 : 0.0);
+    bool static_voxel_geo = is_atomic_tree_f || is_solid_prop_f || (v_uv_kind.z >= -0.05 && v_uv_kind.z < 2.5);
+    if (fol_soft > 0.001 && static_voxel_geo) {
+        // Yumuşak mod: her voksel küpünü yuvarlak köşeli göster (köşe/kenar çizgileri görünmez olur).
+        vec3 lg = normalize(v_local_norm);
+        vec3 cell_f = v_local_vox.xyz - floor(v_local_vox.xyz - lg * 0.25);
+        vec3 off_l = voxel_round_offset(lg, cell_f, 0.46);
+        vec3 axis_y = cross(v_local_axis_z, v_local_axis_x);
+        vec3 off_w = v_local_axis_x * off_l.x + axis_y * off_l.y + v_local_axis_z * off_l.z;
+        float round_w = fol_soft * 0.92 * exp(-dist_pre * 0.030);
+        n = normalize(n + off_w * round_w);
+    }
     // Çimen ve eğrelti aydınlatma normalini zemin normaline (0,1,0) doğru yumuşat:
     // böylece yer örtüsü zeminin ışığı ve gölgesiyle tek parça gibi kaynaşır (yapıştırılmış kutu gibi durmaz!).
-    vec3 n_lit = is_ground_foliage ? normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.58)) : n;
+    vec3 n_lit = is_ground_foliage ? normalize(mix(n, vec3(0.0, 1.0, 0.0), mix(0.58, 0.86, fol_soft))) : n;
+    if (is_foliage_surface && fol_soft > 0.001) {
+        // Sert dik yaprak yüzü normallerini yumuşak taç normaline doğru yuvarla.
+        n_lit = normalize(mix(n_lit, normalize(vec3(n_lit.x * 0.45, n_lit.y + 0.55, n_lit.z * 0.45)), 0.42 * fol_soft));
+    }
 
     vec3 sun_dir = normalize(scene.sun_dir_intensity.xyz);
     vec3 moon_dir = -sun_dir;
@@ -220,9 +318,18 @@ void main() {
     float dist = length(v_rel_pos);
     vec3 rd = v_rel_pos / max(dist, 0.001);
 
-    float ndotl = max(dot(n_lit, light_dir), 0.0);
-    // Yaprak ve ladin iğnelerinden arkadan sıcak güneş süzülmesi (backlit translucency)
-    float back_lit = pow(clamp(dot(rd, light_dir), 0.0, 1.0), 2.4) * v_translucency * 0.88;
+    float ndotl_raw = dot(n_lit, light_dir);
+    float ndotl = max(ndotl_raw, 0.0);
+    if (fol_soft_mask > 0.001) {
+        float wrapped = max((ndotl_raw + fol_wrap_w) / (1.0 + fol_wrap_w), 0.0);
+        ndotl = mix(ndotl, wrapped, fol_soft_mask);
+    }
+    // Yaprak ve ladin iğnelerinden arkadan sıcak güneş süzülmesi (thin-foliage backlit translucency)
+    float fol_tip_mask = is_ground_foliage
+        ? mix(0.40, 1.0, smoothstep(0.20, 0.95, clamp(v_uv_kind.y, 0.0, 1.0)))
+        : 1.0;
+    float back_lit = pow(clamp(dot(rd, light_dir), 0.0, 1.0), mix(2.4, 1.75, fol_soft_mask))
+        * v_translucency * mix(0.88, 0.55, fol_soft_mask) * fol_tip_mask;
 
     float csm = sample_csm_flora(v_rel_pos, n, light_dir, dist);
     float cld = (scene.shadow_params.z > 0.5)
@@ -253,6 +360,12 @@ void main() {
     hemi_amb += cool_bounce_f * bounce_f * (is_day ? mix(0.11, 0.06, overcast_f) : 0.028);
     vec3 cld_tint = mix(vec3(0.92, 0.95, 1.04), vec3(1.0), cld);
     hemi_amb *= mix(0.84, 1.0, cld) * mix(vec3(1.0), cld_tint, day_t);
+    if (fol_soft_mask > 0.001) {
+        // Ground bounce / yükseltilmiş ortam tabanı: gölgedeki çimen dipleri sert kahveye düşmesin.
+        vec3 fol_bounce = mix(vec3(0.10, 0.12, 0.07), vec3(0.18, 0.20, 0.11), day_t);
+        float fol_up = clamp(n_lit.y * 0.5 + 0.70, 0.40, 1.0);
+        hemi_amb += (fol_bounce * (0.55 + 0.45 * overcast_f) + hemi_amb * 0.10) * fol_soft_mask * fol_up;
+    }
 
     bool is_placed_solid = (v_uv_kind.z > 3.5 && v_uv_kind.z < 4.5);
     bool is_placed_emissive = (v_uv_kind.z > 4.5 && v_uv_kind.z < 5.5);
@@ -325,9 +438,9 @@ void main() {
 
         float root_h = clamp(v_uv_kind.y, 0.0, 1.0);
         // Kök tabanı zeminin yosun yeşiliyle birebir kaynaşır, üst uçlar soluk nane yerine doğal zengin Alp yeşiline açılır
-        vec3 tinted_blade = mix(terrain_col * 1.05, base_col * mix(vec3(0.86, 0.94, 0.84), vec3(1.06, 1.08, 0.92), smoothstep(0.24, 0.85, macro_g)), 0.72);
+        vec3 tinted_blade = mix(terrain_col * 1.05, base_col * mix(vec3(0.86, 0.94, 0.84), vec3(1.06, 1.08, 0.92), smoothstep(0.24, 0.85, macro_g)), mix(0.72, 0.40, fol_soft));
         grounded_col = mix(terrain_col * 0.94, tinted_blade, smoothstep(0.0, 0.52, root_h));
-        root_ao = mix(0.72, 1.0, smoothstep(0.0, 0.48, root_h)) * max(v_ao, 0.46);
+        root_ao = mix(0.72, mix(1.0, 0.82, fol_soft), smoothstep(0.0, 0.48, root_h)) * max(v_ao, 0.46);
     } else if (is_solid_prop_f && !in_underwater_flora) {
         // Kaya ve devrik kütüklerde zemine temas eden alt kenarda yumuşak toprak/yosun gölgesi (havada/yapıştırılmış hissi biter)
         float prop_h = clamp(v_local_vox.y / 3.5, 0.0, 1.0);
@@ -366,6 +479,17 @@ void main() {
         grounded_col *= mix(1.0, 0.72, dyn_wet * 0.75);
     }
 
+    // Yumuşak bitki modu: hafif desatürasyon + kök-uçta açık zeytin/sarı-yeşil gradyan + yumuşak AO tabanı
+    if (fol_soft_mask > 0.001) {
+        float fol_lum = dot(grounded_col, vec3(0.299, 0.587, 0.114));
+        grounded_col = mix(vec3(fol_lum), grounded_col, 1.0 - fol_desat * fol_soft_mask);
+        grounded_col = mix(grounded_col, grounded_col * vec3(1.05, 1.025, 0.86) + vec3(0.022, 0.027, 0.010), 0.30 * fol_soft_mask);
+        float fol_root_h = is_ground_foliage ? clamp(v_uv_kind.y, 0.0, 1.0) : 0.45;
+        float tip_w = fol_soft_mask * smoothstep(0.25, 1.0, fol_root_h);
+        grounded_col = mix(grounded_col, grounded_col + vec3(0.026, 0.028, -0.006), 0.42 * tip_w * (is_ground_foliage ? 1.0 : 0.55));
+        root_ao = mix(root_ao, max(root_ao, 0.66), fol_soft_mask * 0.75);
+    }
+
     // Lineer albedo dönüşümü + Gece Purkinje tonlaması (voxel_mesh.frag ile %100 uyumlu!)
     vec3 albedo_lin = pow(clamp(grounded_col, 0.0, 1.5), vec3(2.15));
     float luma = dot(albedo_lin, vec3(0.2126, 0.7152, 0.0722));
@@ -375,21 +499,27 @@ void main() {
     float lightning = scene.wind_params.w * smoothstep(0.35, 0.75, v_ao);
     vec3 back_col = mix(direct_col, vec3(0.86, 0.96, 1.04) * active_int, 0.42);
     vec3 lit = eff_col * (hemi_amb * root_ao + direct_col * (ndotl * 0.95) * vis + back_col * back_lit * max(vis, 0.25) + vec3(0.55, 0.72, 1.0) * lightning * (0.35 + 0.65 * max(n.y, 0.15)));
+    if (fol_soft_mask > 0.001) {
+        // Thin-foliage SSS: ışık ters yönden gelirse üst/uç kısımlara yumuşak sarı-yeşil katkı
+        vec3 fol_sss = mix(eff_col, vec3(0.78, 0.86, 0.38), 0.60)
+            * direct_col * (fol_soft_mask * fol_trans * back_lit * fol_tip_mask * max(vis, 0.25) * 0.28);
+        lit += fol_sss;
+    }
     // Fresnel kenar ışığı (rim light) + soğuk kırağılı çimen ve yaprak uçlarında serin Alp güneş parıltısı
     float ndotv_f = max(dot(n, -rd), 0.0);
-    float rim = pow(1.0 - ndotv_f, 3.0) * smoothstep(-0.2, 0.65, n.y) * root_ao;
+    float rim = pow(1.0 - ndotv_f, mix(3.0, 2.15, fol_soft_mask)) * smoothstep(-0.2, 0.65, n.y) * root_ao;
     vec3 rim_col = mix(sky_amb * 0.88, mix(sun_col, vec3(0.88, 0.96, 1.06), 0.50) * 0.72, smoothstep(-0.15, 0.75, dot(rd, light_dir)) * max(vis, 0.30));
-    lit += eff_col * rim_col * rim * (is_day ? 0.48 : 0.18);
+    lit += eff_col * rim_col * rim * (is_day ? mix(0.48, 0.12, fol_soft_mask) : 0.18);
     if (is_day && !in_underwater_flora) {
         float sun_grazing = 0.45 + 0.55 * smoothstep(-0.15, 0.85, dot(rd, light_dir));
         vec3 alpine_tip_col = mix(vec3(0.92, 0.97, 0.88), vec3(1.04, 0.76, 0.54), sunset_t);
         if (is_ground_foliage) {
             float tip_h = smoothstep(0.45, 1.0, clamp(v_uv_kind.y, 0.0, 1.0));
             float tip_lift = tip_h * (0.24 + 0.76 * vis) * sun_grazing * (1.0 - overcast_f * 0.55);
-            lit += eff_col * alpine_tip_col * active_int * (tip_lift * 0.14);
+            lit += eff_col * alpine_tip_col * active_int * (tip_lift * mix(0.14, 0.045, fol_soft_mask));
         } else if (is_atomic_tree_f && v_translucency > 0.20) {
             float canopy_tip = pow(1.0 - ndotv_f, 2.4) * smoothstep(0.10, 0.75, n.y) * vis * sun_grazing * (1.0 - overcast_f * 0.55);
-            lit += eff_col * alpine_tip_col * active_int * (canopy_tip * 0.18);
+            lit += eff_col * alpine_tip_col * active_int * (canopy_tip * mix(0.18, 0.06, fol_soft_mask));
         }
     }
     if (v_uv_kind.z < -0.5) {
@@ -437,7 +567,10 @@ void main() {
             float att_win = clamp(1.0 - d2 / (rad * rad), 0.0, 1.0);
             float att = ((att_win * att_win) / (1.0 + 0.14 * d2)) * occ;
             vec4 ci = scene.point_lights_col_int[li];
-            float ndl = max(dot(n, ldir), 0.18);
+            float ndl_raw_pl = dot(n, ldir);
+            float ndl = (fol_soft_mask > 0.001)
+                ? mix(max(ndl_raw_pl, 0.18), max((ndl_raw_pl + fol_wrap_w) / (1.0 + fol_wrap_w), 0.12), fol_soft_mask)
+                : max(ndl_raw_pl, 0.18);
             pl_acc += eff_col * ci.rgb * (ci.w * att * ndl);
         }
         lit += pl_acc;
@@ -564,7 +697,7 @@ void main() {
     vec3 col = mix(lit, fog_col, clamp(fog_f * (1.0 - uw_sub_f), 0.0, 0.72));
 
     // Kırılacak gerçek ağaç voksellerinin yüzeyi üzerinde İŞARET-İÇİ ŞEFFAF, yalnızca ince kenar çizgisi!
-    if (is_atomic_tree_f && scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 3.25) {
+    if (is_atomic_tree_f && scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 4.5) {
         float r = max(scene.point_light_meta.y, 0.16);
         vec3 ln = normalize(v_local_norm);
         vec3 cell_idx = floor(v_local_vox.xyz - ln * 0.25);
@@ -577,13 +710,13 @@ void main() {
             float min_e = (abs(ln.y) > 0.5) ? min(ed.x, ed.z) : ((abs(ln.x) > 0.5) ? min(ed.y, ed.z) : min(ed.x, ed.y));
             float vox_wire = 1.0 - smoothstep(0.02, 0.075, min_e);
             if (vox_wire > 0.01) {
-                col = mix(col, vec3(0.95, 0.97, 0.94), vox_wire * 0.72);
+                col = mix(col, vec3(1.0, 0.64, 0.26), vox_wire * 0.72 * 0.85);
             }
         }
     }
 
     // Hedeflenen canlı / ağaç / kütük / cisim için YALNIZCA ince dış hat (nesnenin iç rengi hiç değişmez!)
-    if (scene.brush_sphere.w > 3.5 && v_uv_kind.z > -5.5) {
+    if (scene.brush_sphere.w > 4.5 && v_uv_kind.z > -5.5) {
         float bm = scene.brush_sphere.w;
         bool kind_ok = (bm < 4.5)
             ? (v_uv_kind.z > 5.5 && v_uv_kind.z < 6.5)
@@ -601,7 +734,8 @@ void main() {
                 float edge_line = max(n_edge * 0.85, grazing_edge * 0.70);
                 if (edge_line > 0.02) {
                     vec3 hl_col = vec3(1.12, 1.04, 0.72);
-                    col = mix(col, hl_col, clamp(edge_line, 0.0, 0.88));
+                    float pv2 = 0.04 + 0.96 * pow(max(0.0, cos(6.2831853 * scene.cam_pos_time.w / 1.5)), 8.0);
+                    col = mix(col, hl_col, clamp(edge_line, 0.0, 0.88) * pv2);
                 }
             }
         }

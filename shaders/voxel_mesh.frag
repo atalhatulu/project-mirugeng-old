@@ -2,13 +2,46 @@
 
 #include "voxel_common.glsl"
 
+// Yumuşak/ yuvarlak voksel normali: hücre içinde kenara yaklaştıkça yüzey normalini
+// komşu yan yüze doğru döndürür. Keskin 90° küp köşeleri görünmez olur, küpler yastık gibi yuvarlanır.
+// `geo_n_local`: yerel 6 yönlü yüz normali, `cell_f`: hücre içi [0,1] koordinatı.
+vec3 voxel_round_offset(vec3 geo_n_local, vec3 cell_f, float rb) {
+    vec3 an = abs(geo_n_local);
+    vec3 off = vec3(0.0);
+    if (an.x > 0.5) {
+        float ey = min(cell_f.y, 1.0 - cell_f.y);
+        float ez = min(cell_f.z, 1.0 - cell_f.z);
+        off.y = sign(cell_f.y - 0.5) * sqrt(max(0.0, 1.0 - (ey / rb) * (ey / rb)));
+        off.z = sign(cell_f.z - 0.5) * sqrt(max(0.0, 1.0 - (ez / rb) * (ez / rb)));
+    } else if (an.y > 0.5) {
+        float ex = min(cell_f.x, 1.0 - cell_f.x);
+        float ez = min(cell_f.z, 1.0 - cell_f.z);
+        off.x = sign(cell_f.x - 0.5) * sqrt(max(0.0, 1.0 - (ex / rb) * (ex / rb)));
+        off.z = sign(cell_f.z - 0.5) * sqrt(max(0.0, 1.0 - (ez / rb) * (ez / rb)));
+    } else {
+        float ex = min(cell_f.x, 1.0 - cell_f.x);
+        float ey = min(cell_f.y, 1.0 - cell_f.y);
+        off.x = sign(cell_f.x - 0.5) * sqrt(max(0.0, 1.0 - (ex / rb) * (ex / rb)));
+        off.y = sign(cell_f.y - 0.5) * sqrt(max(0.0, 1.0 - (ey / rb) * (ey / rb)));
+    }
+    return off;
+}
+
 void main() {
-    // F2 Greedy Meshing Tel Kafesi (Referans Gorsel 2): eksen renkli net cizgiler!
+    // F2 tel kafes: sabit dünya tek renk; pasif/uyuyan fizik cisimleri sabit camgöbeği;
+    // hareket eden/aktif fizik cisimleri yeşil yanıp söner.
     if (scene.screen_hud_params.w > 0.5) {
-        vec3 axis_col = abs(v_normal.y) > 0.5
-            ? vec3(0.18, 0.65, 1.0)
-            : (abs(v_normal.x) > 0.5 ? vec3(1.0, 0.32, 0.18) : vec3(0.22, 0.96, 0.42));
-        out_color = vec4(axis_col, 1.0);
+        bool wf_phys = (v_flags & (1u << 19u)) != 0u;
+        bool wf_active = (v_flags & (1u << 22u)) != 0u;
+        float wf_time = scene.cam_pos_time.w;
+        if (wf_active) {
+            float wf_pulse = 0.35 + 0.65 * (0.5 + 0.5 * sin(wf_time * 5.0));
+            out_color = vec4(vec3(0.12, 1.0, 0.30) * wf_pulse + vec3(0.04, 0.16, 0.06), 1.0);
+        } else if (wf_phys) {
+            out_color = vec4(vec3(0.20, 0.78, 1.0), 1.0);
+        } else {
+            out_color = vec4(vec3(0.20, 0.44, 0.70), 1.0);
+        }
         return;
     }
 
@@ -101,6 +134,8 @@ void main() {
     bool is_dynamic_body = (v_flags & (1u << 19u)) != 0u;
     bool is_held_body = (v_flags & (1u << 20u)) != 0u;
     bool is_hovered_body = (v_flags & (1u << 21u)) != 0u;
+    bool is_active_body = (v_flags & (1u << 22u)) != 0u;
+    bool is_edited_chunk = (v_flags & (1u << 23u)) != 0u;
 
     // Düz tek renk modu: her malzeme temiz katı rengiyle (v_color) çizilir; desen tekrarı/harelenme yok.
     const vec3 RAW_NORMALS[6] = vec3[6](
@@ -140,9 +175,13 @@ void main() {
     bool is_ice_mat = (mat_id == 32u);
     bool is_sand_mat = (mat_id == 5u);
     bool is_black_sand = (mat_id == 17u || mat_id == 18u);
-    bool is_wood_mat = (mat_id == 6u || mat_id == 19u || mat_id == 35u);
-    bool is_leaf_mat = is_foliage || (mat_id == 7u || mat_id == 12u || mat_id == 13u || mat_id == 14u || mat_id == 20u || mat_id == 21u || mat_id == 23u || mat_id == 30u || mat_id == 33u || mat_id == 36u);
+    bool is_wood_mat = (mat_id == 6u || mat_id == 19u || mat_id == 35u || (mat_id >= 45u && mat_id <= 49u));
+    bool is_leaf_mat = is_foliage || (mat_id >= 37u && mat_id <= 44u) || (mat_id == 7u || mat_id == 12u || mat_id == 13u || mat_id == 14u || mat_id == 20u || mat_id == 21u || mat_id == 23u || mat_id == 30u || mat_id == 33u || mat_id == 36u);
     bool is_rock_mat = (mat_id == 3u || mat_id == 4u || mat_id == 22u || mat_id == 29u);
+    bool is_foliage_surface = is_leaf_mat || is_grass_mat;
+    float soft_mode = scene.foliage_params.x;
+    float fol_soft = soft_mode * (is_foliage_surface ? 1.0 : 0.0);
+    float fol_wrap_w = scene.foliage_params.y;
     float steep_cliff = 1.0 - smoothstep(0.18, 0.55, abs(n.y));
 
     vec3 tex_col = v_color;
@@ -227,14 +266,22 @@ void main() {
             float macro_g = noise2(gp * 0.048) * 0.62 + noise2(gp * 0.16) * 0.38;
             float soil_n = noise2(gp * 0.11 + vec2(17.3, -9.1)) * 0.58
                          + noise2(gp * 0.36 - vec2(4.7, 13.2)) * 0.42;
+            // Yumuşak mod: düşük frekanslı, dünya-uzayında akışkan çayır ton dalgası
+            float soft_g = noise2(gp * 1.9 + vec2(3.1, 8.7)) * 0.62
+                         + noise2(gp * 4.6 - vec2(6.3, 2.9)) * 0.38;
+            float soft_g_hue = noise2(gp * 1.25 + vec2(11.7, -4.2) + vec2(tex_w.y * 1.3));
             vec3 meadow_deep = tex_col * vec3(0.70, 0.78, 0.68);
             vec3 meadow_warm = tex_col * vec3(1.18, 1.02, 0.66);
+            // Yumuşak modda makro yama kontrastı da hafifçe yumuşar (keskin halı deseni yerine sakin geçiş)
+            meadow_deep = mix(meadow_deep, tex_col, 0.22 * fol_soft);
+            meadow_warm = mix(meadow_warm, tex_col, 0.30 * fol_soft);
             tex_col = mix(meadow_deep, tex_col, smoothstep(0.24, 0.70, macro_g));
             tex_col = mix(tex_col, meadow_warm, smoothstep(0.60, 0.90, macro_g) * 0.48);
             // Orman tabanında doğal kahverengi çam iğnesi / nemli toprak yamaları (düz yeşil halı hissini kırar!)
-            float dirt_mask = smoothstep(0.65, 0.84, soil_n + (v_rnd - 0.5) * 0.12) * smoothstep(0.50, 0.85, n.y);
-            vec3 forest_soil = mix(vec3(0.20, 0.15, 0.10), vec3(0.29, 0.21, 0.13), v_rnd);
-            tex_col = mix(tex_col, forest_soil, dirt_mask * 0.52);
+            float dirt_jitter = mix(v_rnd, soft_g, fol_soft);
+            float dirt_mask = smoothstep(0.65, 0.84, soil_n + (dirt_jitter - 0.5) * 0.12) * smoothstep(0.50, 0.85, n.y);
+            vec3 forest_soil = mix(vec3(0.20, 0.15, 0.10), vec3(0.29, 0.21, 0.13), mix(v_rnd, soft_g, fol_soft));
+            tex_col = mix(tex_col, forest_soil, dirt_mask * mix(0.52, 0.32, fol_soft));
 
             // Arazi basamak yumuşatma (Terrace Soil/Moss Blend): dik basamak yan yüzlerinde sert merdiven
             // çizgilerini kırmak için üstten sarkan yosun + alt kısımda nemli orman toprağı harmanlanır
@@ -245,58 +292,71 @@ void main() {
                 vec3 damp_soil = mix(vec3(0.16, 0.13, 0.09), vec3(0.24, 0.19, 0.13), soil_n);
                 vec3 side_moss = tex_col * vec3(0.78, 0.86, 0.74);
                 vec3 terrace_col = mix(damp_soil, side_moss, moss_hang * 0.68);
-                tex_col = mix(tex_col, terrace_col, side_step * 0.78);
+                tex_col = mix(tex_col, terrace_col, side_step * mix(0.78, 0.45, fol_soft));
             }
 
-            // Güçlü, okunaklı 6.25 cm voksel küp ton & renk kırılımı (yan basamaklarda daha yumuşak)
+            // Güçlü, okunaklı 6.25 cm voksel küp ton & renk kırılımı (yan basamaklarda daha yumuşak).
+            // Yumuşak mod: voksel-başı hash benekleri yerine komşu küpleri kaynaştıran düz ton.
             float v_hue = fract(v_rnd * 7.31);
-            vec3 vox_tint = mix(vec3(0.90, 0.98, 0.96), vec3(1.10, 1.02, 0.86), v_hue);
-            float var_amp = mix(0.36, 0.18, side_step);
-            tex_col *= (1.0 - var_amp * 0.5 + var_amp * v_rnd) * vox_tint;
+            float v_smooth = mix(v_rnd, soft_g, fol_soft);
+            float hue_smooth = mix(v_hue, soft_g_hue, fol_soft);
+            vec3 vox_tint = mix(vec3(0.96, 0.99, 0.98), vec3(1.04, 1.01, 0.95), hue_smooth);
+            vox_tint = mix(vec3(1.0), vox_tint, mix(1.0, 0.42, fol_soft));
+            float var_amp = mix(mix(0.14, 0.07, side_step), 0.075, fol_soft);
+            tex_col *= (1.0 - var_amp * 0.5 + var_amp * v_smooth) * vox_tint;
         } else if (is_dirt_mat) {
             float soil_g = noise2(tex_w.xz * 0.22 + vec2(5.2, -3.8)) * 0.65
                          + noise2(tex_w.xz * 0.75) * 0.35;
-            tex_col *= (0.82 + 0.18 * soil_g + (v_rnd - 0.5) * 0.24);
+            tex_col *= (0.88 + 0.12 * soil_g + (v_rnd - 0.5) * 0.07);
         } else if (is_rock_mat) {
-            // GORSEL_DIL: sıcak kumtaşı-bej / gri taş 12.5 cm küp kırılımı + yumuşak jeolojik bantlar
+            // Temiz bloğumsu taş: voksel-başı keskin benek yerine yumuşak mottling + ince doku.
             float strata_warp = (n_macro - 0.5) * 1.9 + sin(tex_w.x * 0.042 + tex_w.z * 0.036) * 1.3;
             float strata_coord = tex_w.y * 0.44 + strata_warp;
             float strata_band = sin(strata_coord * 1.9) * 0.62 + sin(strata_coord * 4.7 + 1.3) * 0.38;
             vec2 cliff_uv = vec2(tex_w.x + tex_w.z * 0.82, tex_w.y);
             float grain_med = noise2(cliff_uv * 1.65 + vec2(3.7, -5.1)) - 0.5;
             float grain_fine = (noise2(cliff_uv * 5.8 + vec2(-11.3, 7.9)) - 0.5) * detail_near;
+            float rock_patch = noise2(tex_w.xz * 0.65 + vec2(tex_w.y * 0.42, -tex_w.y * 0.37)) * 0.60
+                             + noise2(tex_w.xz * 2.1 + vec2(-tex_w.y * 0.9, tex_w.y * 0.7)) * 0.40 - 0.5;
             float vox_w = is_smooth ? 0.0 : (1.0 - smoothstep(0.4, 1.5, v_voxel_m));
+            float vox_fine = (v_rnd - 0.5) * 0.045 * vox_w;
 
             float rock_luma = dot(tex_col, vec3(0.299, 0.587, 0.114));
             float dark_rock_lift = (1.0 - smoothstep(0.16, 0.34, rock_luma)) * steep_cliff;
             tex_col = mix(tex_col, max(tex_col, vec3(0.24, 0.24, 0.25)), dark_rock_lift * 0.70);
 
-            vec3 warm_mineral = tex_col * vec3(1.07, 1.01, 0.92);
-            vec3 cool_mineral = tex_col * vec3(0.93, 0.96, 1.03);
-            tex_col = mix(cool_mineral, warm_mineral, clamp(0.5 + strata_band * 0.44 + (v_rnd - 0.5) * 0.32 * vox_w, 0.0, 1.0));
-            float rock_var = steep_cliff * (strata_band * 0.09 + grain_med * 0.10 + grain_fine * 0.06 + (v_rnd - 0.5) * 0.20 * vox_w)
-                           + (1.0 - steep_cliff) * (grain_med * 0.06 + (v_rnd - 0.5) * 0.18 * vox_w);
+            vec3 warm_mineral = tex_col * vec3(1.05, 1.01, 0.94);
+            vec3 cool_mineral = tex_col * vec3(0.95, 0.97, 1.02);
+            tex_col = mix(cool_mineral, warm_mineral, clamp(0.5 + strata_band * 0.30 + rock_patch * 0.26 + vox_fine * 0.5, 0.0, 1.0));
+            float rock_var = steep_cliff * (strata_band * 0.055 + grain_med * 0.045 + grain_fine * 0.025 + rock_patch * 0.10 + vox_fine * 0.6)
+                           + (1.0 - steep_cliff) * (grain_med * 0.035 + rock_patch * 0.07 + vox_fine * 0.6);
             tex_col *= (1.0 + rock_var);
 
             float strata_deriv = cos(strata_coord * 1.9) * 0.62 + cos(strata_coord * 4.7 + 1.3) * 0.38;
             float cliff_relief = steep_cliff * (0.35 + 0.65 * detail_near);
-            rock_bump_y = (strata_deriv * 0.14 + grain_fine * 0.12) * cliff_relief;
-            rock_bump_h = (grain_med * 0.14 + grain_fine * 0.16) * cliff_relief;
+            rock_bump_y = (strata_deriv * 0.10 + grain_fine * 0.06) * cliff_relief;
+            rock_bump_h = (grain_med * 0.08 + grain_fine * 0.07) * cliff_relief;
             mat_spec = 0.22 * detail_near;
             mat_rough = 0.62;
         } else if (is_wood_mat) {
             ivec3 vc = ivec3(floor(v_tex_pos - raw_n * 0.25));
             vec3 bark_cell = vec3(float(vc.x), floor(float(vc.y) * 0.35), float(vc.z));
             float h_grain = fract(sin(dot(bark_cell, vec3(127.1, 311.7, 74.7))) * 43758.5453) * 2.0 - 1.0;
-            float bark_val = 1.0 + h_grain * 0.20;
-            vec3 bark_hue = mix(vec3(0.90, 0.92, 0.98), vec3(1.10, 0.96, 0.84), h_grain * 0.5 + 0.5);
+            float bark_val = 1.0 + h_grain * 0.07;
+            vec3 bark_hue = mix(vec3(0.97, 0.98, 1.01), vec3(1.03, 0.99, 0.94), h_grain * 0.5 + 0.5);
             tex_col = clamp(tex_col * bark_val * bark_hue, 0.01, 1.0);
         } else if (is_leaf_mat) {
             ivec3 vc = ivec3(floor(v_tex_pos - raw_n * 0.25));
             float h_val = fract(sin(dot(vec3(vc), vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 2.0 - 1.0;
             float h_hue = fract(sin(dot(vec3(vc), vec3(93.989, 67.345, 41.231))) * 43758.5453);
+            // Yumuşak mod: yaprak voksellerini keskin beneklerden arındır, akışkan ton dalgasına geçir.
+            float soft_l = noise2(v_world_pos.xz * 3.1 + vec2(v_world_pos.y * 2.1, -v_world_pos.y * 1.6));
+            float soft_lh = noise2(v_world_pos.xz * 1.3 + vec2(4.9, 6.2) + v_world_pos.y * 2.0);
+            h_val = mix(h_val, (soft_l - 0.5) * 2.0, fol_soft);
+            h_hue = mix(h_hue, soft_lh, fol_soft);
             vec3 leaf_shift = mix(vec3(0.88, 0.96, 1.04), vec3(1.12, 1.03, 0.84), h_hue);
-            tex_col = clamp(tex_col * (1.0 + h_val * 0.18) * leaf_shift, 0.01, 1.0);
+            leaf_shift = mix(vec3(1.0), leaf_shift, mix(1.0, 0.45, fol_soft));
+            tex_col = clamp(tex_col * (1.0 + h_val * mix(0.18, 0.035, fol_soft)) * leaf_shift, 0.01, 1.0);
         } else {
             tex_col *= (0.94 + 0.12 * v_rnd);
             mat_spec = 0.18 * detail_near;
@@ -310,6 +370,19 @@ void main() {
             tex_col *= mix(1.0, wet_darken, shore_wet);
             wet_spec = max(wet_spec, shore_wet * (is_sand_mat ? 0.68 : (is_rock_mat ? 0.60 : 0.42)));
         }
+    }
+
+    // Yumuşak bitki/çimen modu (KeyJ): hafif desatürasyon, açık zeytin/sarı-yeşil ton,
+    // düşük spec / yüksek roughness (plastik/boyalı blok parlaklığı yok).
+    if (is_foliage_surface && scene.foliage_params.x > 0.5) {
+        float fol_a = scene.foliage_params.x;
+        float fol_lum = dot(tex_col, vec3(0.299, 0.587, 0.114));
+        tex_col = mix(tex_col, tex_col * vec3(1.05, 1.025, 0.86) + vec3(0.025, 0.03, 0.012), 0.34 * fol_a);
+        tex_col = mix(vec3(fol_lum), tex_col, 1.0 - scene.foliage_params.w * fol_a);
+        mat_spec = mix(mat_spec, 0.015, fol_a);
+        mat_rough = mix(mat_rough, 0.96, fol_a);
+        mat_f0 = mix(mat_f0, 0.015, fol_a);
+        mat_env_refl *= (1.0 - 0.92 * fol_a);
     }
 
     // Dinamik hava durumu: kar örtüsü ve yağmur ıslaklığı (su altı ve yüksek göl tabanı hariç)
@@ -365,6 +438,11 @@ void main() {
         }
     }
 
+    if (fol_soft > 0.001) {
+        wet_spec *= mix(1.0, 0.22, fol_soft);
+        sparkle *= mix(1.0, 0.35, fol_soft);
+    }
+
     // Yüzey normaline eksen-hizalı teğet kabartma + alfa yükseklik mikro-bump (dikey kayalıklarda gerçek 3B derinlik!)
     vec3 n_base = n;
     if (!is_smooth && !is_water && (is_grass_mat || is_sand_mat || is_snow_mat || is_dirt_mat) && abs(n.y) < 0.5) {
@@ -381,6 +459,20 @@ void main() {
         bump_vec.x += rock_bump_h;
     }
     vec3 n_lit = normalize(n_base + bump_vec);
+    if (soft_mode > 0.001 && !is_water && !is_emissive) {
+        // Yumuşak mod: her voksel hücresini yuvarlak köşeli bir bloğa çevir (köşe/kenar çizgileri erir).
+        vec3 cell_f = fract(v_tex_pos);
+        vec3 off_l = voxel_round_offset(raw_n, cell_f, 0.46);
+        vec3 axis_y = cross(v_local_axis_z, v_local_axis_x);
+        vec3 off_w = v_local_axis_x * off_l.x + axis_y * off_l.y + v_local_axis_z * off_l.z;
+        float round_w = soft_mode * 0.90 * exp(-dist * 0.030);
+        n_lit = normalize(n_lit + off_w * round_w);
+    }
+    if (fol_soft > 0.001) {
+        // Dik voksel yüzlerindeki sert yön değişimini yumuşak yaprak normaline doğru yuvarla.
+        vec3 fol_soft_n = normalize(mix(n_lit, normalize(vec3(n_lit.x * 0.35, abs(n_lit.y) + 0.75, n_lit.z * 0.35)), 0.50 * fol_soft));
+        n_lit = fol_soft_n;
+    }
 
     vec3 albedo_srgb = clamp(tex_col, 0.0, 1.0);
     if (dbg_view == 2 && !is_water) {
@@ -439,12 +531,20 @@ void main() {
     float day_t = smoothstep(-0.08, 0.22, sun_dir.y);
     float sunset_t = smoothstep(-0.14, 0.08, sun_dir.y) * (1.0 - smoothstep(0.14, 0.42, sun_dir.y));
 
-    float ndotl = max(dot(n_lit, light_dir), 0.0);
+    float ndotl_raw = dot(n_lit, light_dir);
+    float ndotl = max(ndotl_raw, 0.0);
+    if (fol_soft > 0.001) {
+        float wrapped = max((ndotl_raw + fol_wrap_w) / (1.0 + fol_wrap_w), 0.0);
+        ndotl = mix(ndotl, wrapped, fol_soft);
+    }
     float geom_ndotl = dot(n, light_dir);
+    float csm_gate_lo = mix(0.0, -0.35, fol_soft);
+    float csm_gate_hi = mix(0.07, 0.28, fol_soft);
+    float csm_ndl = mix(ndotl, max(geom_ndotl, 0.0), fol_soft * 0.4);
     // Gercek 2-kademeli donanim golge haritasi (is_emissive icin bosuna CSM + bulut golgesi calismaz!)
-    float csm_shadow = (!is_emissive && (is_water || geom_ndotl > 0.001))
-        ? compute_csm_shadow(v_rel_pos, n, light_dir, ndotl, dist, is_water)
-            * (is_water ? 1.0 : smoothstep(0.0, 0.07, geom_ndotl))
+    float csm_shadow = (!is_emissive && (is_water || geom_ndotl > csm_gate_lo))
+        ? compute_csm_shadow(v_rel_pos, n, light_dir, csm_ndl, dist, is_water)
+            * (is_water ? 1.0 : smoothstep(csm_gate_lo, csm_gate_hi, geom_ndotl))
         : (is_emissive ? 1.0 : 0.0);
     float cloud_shadow = (!is_emissive && scene.shadow_params.z > 0.5 && (ndotl > 0.001 || is_water))
         ? compute_cloud_shadow(v_world_pos, light_dir, time)
@@ -464,8 +564,19 @@ void main() {
     float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
     float ao_floor = mix(0.32, mix(0.42, 0.54, overcast), steep_cliff);
     float ao_pow = mix(1.32, mix(1.12, 0.96, overcast), steep_cliff);
+    if (soft_mode > 0.001) {
+        // Tüm voksellerde köşe diplerini yumuşat (sert karanlık kenar çizgisi yok)
+        ao_floor = mix(ao_floor, 0.54, soft_mode);
+        ao_pow = mix(ao_pow, 0.94, soft_mode);
+    }
+    if (fol_soft > 0.001) {
+        // Yaprak/çimen dipleri gölgede sert kahve/siyaha düşmesin: yumuşak AO tabanı
+        ao_floor = mix(ao_floor, 0.68, fol_soft);
+        ao_pow = mix(ao_pow, 0.86, fol_soft);
+    }
     float ao_lin = pow(clamp(v_ao, ao_floor, 1.0), ao_pow);
-    float bevel_fade = (1.0 - smoothstep(10.0, 26.0, dist)) * (1.0 - smoothstep(0.18, 0.40, v_voxel_m));
+    float bevel_fade = (1.0 - smoothstep(10.0, 26.0, dist)) * (1.0 - smoothstep(0.18, 0.40, v_voxel_m))
+        * mix(1.0, 0.15, fol_soft);
     float bevel_edge = 0.0;
     if (bevel_fade > 0.01 && !is_water && !is_emissive) {
         vec3 fv = fract(v_tex_pos);
@@ -528,6 +639,14 @@ void main() {
         float local_sky = gi_sky_vis * mix(1.0, 0.12, cave_dark);
         ambient *= mix(0.018, 1.0, local_sky);
         ambient += gi_bounce * (0.42 + 0.58 * ao_lin);
+        if (fol_soft > 0.001) {
+            // Ground bounce + yükseltilmiş ortam tabanı: gölgedeki çimen/yaprak diplerini canlı tutar.
+            vec3 fol_bounce = mix(vec3(0.10, 0.12, 0.07), vec3(0.17, 0.20, 0.10), day_t);
+            float fol_up = clamp(n_lit.y * 0.5 + 0.65, 0.35, 1.0);
+            ambient += (fol_bounce * (0.55 + 0.45 * overcast) + gi_bounce * 0.25)
+                * fol_soft * fol_up * mix(0.35, 1.0, local_sky);
+            ambient += sky_amb * (0.10 * fol_soft * fol_up);
+        }
 
         // Gece insan gozunun renk algisi (Purkinje): canli yesil/kirmizi gece serin mavi-griye doner
         float luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
@@ -537,12 +656,16 @@ void main() {
             eff_albedo = vec3(0.06, 0.055, 0.05);
         }
 
-        // Yaprak/cimen icin renk-uyumlu isik gecirgenligi (subsurface scattering - gunes ve ay isigi arkadan vurunca!)
-        float sss_view = pow(max(dot(-view_dir, light_dir), 0.0), 2.8);
-        vec3 sss_tint = mix(vec3(0.36, 0.98, 0.26), eff_albedo * 1.45, 0.65);
+        // Yaprak/cimen icin renk-uyumlu isik gecirgenligi (thin-foliage SSS - gunes ve ay isigi arkadan vurunca!)
+        float sss_exp = mix(2.8, 1.85, fol_soft);
+        float sss_view = pow(max(dot(-view_dir, light_dir), 0.0), sss_exp);
+        vec3 sss_tint_soft = mix(vec3(0.62, 0.78, 0.30), eff_albedo * 1.25, 0.55);
+        vec3 sss_tint = mix(mix(vec3(0.36, 0.98, 0.26), eff_albedo * 1.45, 0.65), sss_tint_soft, fol_soft);
+        float sss_height = mix(0.72, 1.0, smoothstep(0.22, 0.85, n_lit.y * 0.5 + 0.5));
         vec3 sss_glow = is_leaf_mat
-            ? sss_tint * sss_view * (is_day ? 0.52 : 0.28) * max(shadow, 0.20)
+            ? sss_tint * sss_view * sss_height * (is_day ? mix(0.52, 0.42, fol_soft) : 0.28) * max(shadow, 0.20)
             : vec3(0.0);
+        sss_glow *= mix(1.0, 0.82 + 0.55 * scene.foliage_params.z, fol_soft);
 
         vec3 direct = light_col * active_int * (vec3(ndotl * shadow) + sss_glow);
         float lightning = scene.wind_params.w * smoothstep(0.35, 0.75, v_ao);
@@ -555,7 +678,7 @@ void main() {
         }
         lit = eff_albedo * (snow_amb * ao_lin + direct * mix(0.64, 1.0, ao_lin) + vec3(0.55, 0.72, 1.0) * lightning * (0.35 + 0.65 * max(n_lit.y, 0.15)));
         if (bevel_edge > 0.005) {
-            lit += eff_albedo * light_col * (bevel_edge * shadow * active_int * 0.14 * max(n_lit.y, 0.25));
+            lit += eff_albedo * light_col * (bevel_edge * shadow * active_int * mix(0.14, 0.06, fol_soft) * max(n_lit.y, 0.25));
         }
         lit += light_col * sparkle * shadow * active_int * 0.40;
         if (is_snow_mat && !is_underside) {
@@ -853,7 +976,11 @@ void main() {
             float att_win = clamp(1.0 - d2 / (rad * rad), 0.0, 1.0);
             float att = ((att_win * att_win) / (1.0 + 0.14 * d2)) * occ;
             vec4 ci = scene.point_lights_col_int[li];
-            float ndl = is_water ? 0.45 : max(dot(pl_n, ldir), 0.14);
+            float ndl = is_water
+                ? 0.45
+                : (fol_soft > 0.001
+                    ? mix(max(dot(pl_n, ldir), 0.14), max((dot(pl_n, ldir) + fol_wrap_w) / (1.0 + fol_wrap_w), 0.10), fol_soft)
+                    : max(dot(pl_n, ldir), 0.14));
             pl_acc += albedo * ci.rgb * (ci.w * att * ndl);
             if (is_water) {
                 vec3 h_pl = normalize(ldir + view_dir);
@@ -958,6 +1085,9 @@ void main() {
     // Kırma (w=3.0 küp / w=4.0 küre) ve İnşa Modu (w=5.0 3B kutu / w=6.0 küre) için yalnızca DIŞ HAT çerçevesi
     if (!is_water && scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 6.25) {
         bool is_build_preview = (scene.brush_sphere.w > 4.5);
+        bool is_destroy_preview = !is_build_preview;
+        // Sabit, yanıp sönmeyen voksel outline görünümü.
+        float preview_vis = 0.85;
         bool is_sphere_preview = (scene.brush_sphere.w > 3.5 && scene.brush_sphere.w < 4.5)
             || (scene.brush_sphere.w > 5.5);
         float hx = max(scene.point_light_meta.y, 0.03125);
@@ -966,7 +1096,8 @@ void main() {
         vec3 half_ext = vec3(hx, hy, hz);
         float min_h = min(min(hx, hy), hz);
         float border_w = clamp(min_h * 0.075, 0.014, 0.065);
-        vec3 outline_col = is_build_preview ? vec3(0.32, 0.96, 0.88) : vec3(0.96, 0.99, 0.96);
+        // Sol tık kırma/koparma önizlemesi sıcak turuncu, inşa önizlemesi camgöbeği.
+        vec3 outline_col = is_build_preview ? vec3(0.32, 0.96, 0.88) : vec3(1.0, 0.60, 0.22);
 
         if (is_sphere_preview) {
             // 6.25 cm voksel ızgarasına basamaklı voksel küre dış hattı!
@@ -974,14 +1105,18 @@ void main() {
             vec3 cell_center_rel = v_rel_pos + ((cell_idx + 0.5) - v_tex_pos) * v_voxel_m;
             float r_vox = length(cell_center_rel - scene.brush_sphere.xyz);
             float shell_w = max(v_voxel_m * 0.92, 0.0625);
-            if (r_vox <= hx + 0.005 && r_vox >= max(hx - shell_w, 0.0)) {
+            bool in_sphere = is_destroy_preview
+                ? (r_vox <= hx + 0.015)
+                : (r_vox <= hx + 0.005 && r_vox >= max(hx - shell_w, 0.0));
+            if (in_sphere) {
                 vec3 fv_hl = fract(v_tex_pos);
                 vec3 ed_hl = min(fv_hl, 1.0 - fv_hl);
                 float min_e = (abs(raw_n.y) > 0.5)
                     ? min(ed_hl.x, ed_hl.z)
                     : ((abs(raw_n.x) > 0.5) ? min(ed_hl.y, ed_hl.z) : min(ed_hl.x, ed_hl.y));
                 float vox_rim = 1.0 - smoothstep(0.04, 0.14, min_e);
-                col = mix(col, outline_col, 0.20 + vox_rim * 0.68);
+                float fill = is_destroy_preview ? 0.20 : 0.14;
+                col = mix(col, outline_col, (fill + vox_rim * 0.32) * preview_vis);
             }
         } else {
             // 3B bağımsız X/Y/Z kutu (veya 2-nokta çekme duvarı) dış hat çerçevesi
@@ -993,9 +1128,15 @@ void main() {
                     : ((abs(raw_n.x) > 0.5) ? min(edge_d.y, edge_d.z) : min(edge_d.x, edge_d.y));
                 float outer_line = 1.0 - smoothstep(border_w * 0.45, border_w, face_edge);
                 if (outer_line > 0.01) {
-                    col = mix(col, outline_col, outer_line * 0.88);
-                } else if (is_build_preview) {
-                    col = mix(col, outline_col, 0.14);
+                    col = mix(col, outline_col, outer_line * 0.92 * preview_vis);
+                } else if (is_destroy_preview || is_build_preview) {
+                    vec3 fv_hl = fract(v_tex_pos);
+                    vec3 ed_hl = min(fv_hl, 1.0 - fv_hl);
+                    float min_e = (abs(raw_n.y) > 0.5)
+                        ? min(ed_hl.x, ed_hl.z)
+                        : ((abs(raw_n.x) > 0.5) ? min(ed_hl.y, ed_hl.z) : min(ed_hl.x, ed_hl.y));
+                    float vox_rim = 1.0 - smoothstep(0.04, 0.14, min_e);
+                    col = mix(col, outline_col, (is_destroy_preview ? (0.16 + vox_rim * 0.32) : (0.10 + vox_rim * 0.24)) * preview_vis);
                 }
             }
         }
@@ -1025,6 +1166,20 @@ void main() {
         if (main_line > 0.01) {
             col = mix(col, vec3(1.15, 0.96, 0.16), main_line * 0.92);
         }
+    }
+
+    // Düzenlenmiş (inşa/kazı/kayıttan yüklenmiş) LOD 0 chunk'ları: macenta 2 m çerçeve + hafif ton (F10)
+    if (!is_water && dbg_view == 3 && is_edited_chunk) {
+        col = mix(col, vec3(1.0, 0.30, 0.86), 0.10);
+        vec3 p2 = fract(v_world_pos * 0.5) * 2.0;
+        vec3 e2 = min(p2, 2.0 - p2);
+        float dx2 = (abs(raw_n.x) < 0.5) ? e2.x : 999.0;
+        float dy2 = (abs(raw_n.y) < 0.5) ? e2.y : 999.0;
+        float dz2 = (abs(raw_n.z) < 0.5) ? e2.z : 999.0;
+        float d2 = min(min(dx2, dy2), dz2);
+        float w2 = clamp(0.050 + dist * 0.0014, 0.050, 0.16);
+        float edit_line = (1.0 - smoothstep(w2 * 0.45, w2, d2)) * (1.0 - smoothstep(55.0, 120.0, dist));
+        col = mix(col, vec3(1.0, 0.34, 0.90), edit_line * 0.88);
     }
 
     // H tuşu: Estetik Soğuk → Sıcak (Mavi > Kırmızı) Ağırlık/Sertlik Isı Haritası + Tutulan Blokta 3B Ağırlık Merkezi (CoM)
@@ -1142,6 +1297,30 @@ void main() {
                 }
             }
         }
+    }
+
+    // Hata ayıklama görünümünde aktif (uyanık) fizik cisimleri yeşil, uyuyanlar camgöbeği gösterilir.
+    if (!is_water && is_dynamic_body && dbg_view == 3) {
+        float body_lum = clamp(dot(col, vec3(0.299, 0.587, 0.114)), 0.0, 1.6);
+        if (is_active_body) {
+            float active_pulse = 0.45 + 0.55 * pow(max(0.0, sin(time * 4.2)), 2.0);
+            vec3 active_green = vec3(0.10, 1.0, 0.34);
+            vec3 green_col = active_green * (0.32 + 0.72 * body_lum);
+            col = mix(col, green_col, 0.52 + 0.30 * active_pulse);
+            col += active_green * (0.16 * active_pulse) * (0.35 + 0.65 * v_ao);
+        } else {
+            vec3 passive_cyan = vec3(0.18, 0.72, 1.0);
+            vec3 cyan_col = passive_cyan * (0.36 + 0.68 * body_lum);
+            col = mix(col, cyan_col, 0.46);
+            col += passive_cyan * 0.05 * (0.35 + 0.65 * v_ao);
+        }
+    }
+
+    // Gravity Gun ile tutulan blokta yumuşak, nabız atan enerji kenar parlaması (taşıma geri bildirimi)
+    if (!is_water && is_held_body) {
+        float held_rim = pow(1.0 - clamp(abs(dot(n, view_dir)), 0.0, 1.0), 2.6);
+        float held_pulse = 0.78 + 0.22 * sin(time * 4.5);
+        col += vec3(0.16, 0.48, 0.72) * held_rim * held_pulse * 0.85;
     }
 
     // Tutulan (10.0) veya bakılan (30.0) fiziksel bloğun yalnızca dış silüetini post_process'te çizmek için alpha işareti

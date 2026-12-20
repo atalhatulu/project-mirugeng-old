@@ -95,6 +95,8 @@ pub struct VoxelMeshPipeline {
     held_chunk_keys: HashSet<(u8, i32, i32, i32)>,
     /// İmleçle (raycast) bakılan fiziksel bloğun GPU alt-chunk anahtarları (ince dış silüet vurgusu için).
     hovered_chunk_keys: HashSet<(u8, i32, i32, i32)>,
+    /// Şu an hareket eden/uyanık (resting olmayan) aktif fizik gövdelerinin alt-chunk anahtarları.
+    active_chunk_keys: HashSet<(u8, i32, i32, i32)>,
     /// Dinamik fiziksel blokların aşınma sonrası sabit doku ofseti (`[sx, sy, sz]` voksel cinsinden).
     dynamic_tex_shifts: HashMap<(u8, i32, i32, i32), [u16; 3]>,
     /// Dinamik fiziksel blokların 3B dönüş quaternion'ı ve ağırlık merkezi pivotu (`rot_quat`, `pivot_local`).
@@ -103,6 +105,8 @@ pub struct VoxelMeshPipeline {
     retired_ib_slices: [Vec<ArenaSlice>; FRAMES_IN_FLIGHT],
     last_fade_instant: Instant,
     chunk_flash: HashMap<(u8, i32, i32, i32), f32>,
+    /// Tanı katmanında (F10) farklı çerçeveyle işaretlenecek düzenlenmiş chunk anahtarları.
+    edited_chunk_keys: HashSet<(u8, i32, i32, i32)>,
     lod_fade_parents: HashMap<(u8, i32, i32, i32), f32>,
     prev_covered_parents: HashSet<(u8, i32, i32, i32)>,
     last_cam_y: f32,
@@ -171,6 +175,10 @@ impl VoxelMeshPipeline {
     }
 
     /// 3B Voksel GI doluluk ızgarasını GPU'ya yükler ve bir sonraki karede compute ışık yayılımını tetikler.
+    pub fn reset_path_tracing_history(&mut self) {
+        self.path_tracer.reset_history();
+    }
+
     pub fn upload_gi_occupancy(
         &mut self,
         origin_m: [f32; 3],
@@ -314,6 +322,7 @@ impl VoxelMeshPipeline {
         self.dynamic_chunks.clear();
         self.held_chunk_keys.clear();
         self.hovered_chunk_keys.clear();
+        self.active_chunk_keys.clear();
         self.dynamic_tex_shifts.clear();
         self.dynamic_rotations.clear();
         for q in &mut self.retired_vb_slices {

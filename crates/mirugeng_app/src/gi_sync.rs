@@ -1,9 +1,19 @@
 //! 3B Voksel GI (Mini Lumen) senkronizasyonu ve emissive ışık kürelerinden yönlü nokta ışık çıkarımı.
 
 use glam::Vec3;
-use mirugeng_render::flora::{FloraInstance, SPECIES_PROP_BASE, SPECIES_TREE_BASE, TREE_LOD_COUNT};
+use mirugeng_render::flora::{
+    FloraInstance, PROP_LOG_VARIANTS, PROP_MUSHROOM_VARIANTS, PROP_ROCK_VARIANTS, SPECIES_BOULDER,
+    SPECIES_BUSH, SPECIES_FLOWER, SPECIES_GRASS, SPECIES_OAK, SPECIES_OBJ_BASE, SPECIES_PINE,
+    SPECIES_PROP_BASE, SPECIES_PROP_CACTUS_BASE, SPECIES_PROP_LOG_BASE,
+    SPECIES_PROP_MUSHROOM_BASE, SPECIES_PROP_ROCK_BASE, SPECIES_TREE_BASE, TREE_LOD_COUNT,
+};
 use mirugeng_render::{VoxelMeshPipeline, GI_CELL_M, GI_DIM_XZ, GI_DIM_Y};
-use mirugeng_voxel::editable_world::{RT_GRID_XZ, RT_GRID_Y};
+use mirugeng_voxel::editable_world::{
+    RtFloraProxy, RT_GRID_XZ, RT_GRID_Y, RT_PROXY_BUSH, RT_PROXY_FLOWER, RT_PROXY_GRASS,
+    RT_PROXY_GRASS_SHORT, RT_PROXY_GRASS_TALL, RT_PROXY_LOG_BASE, RT_PROXY_MUSHROOM_BASE,
+    RT_PROXY_PEBBLE, RT_PROXY_REED, RT_PROXY_ROCK_BASE, RT_PROXY_RUIN_ALTAR,
+    RT_PROXY_RUIN_MONUMENT, RT_PROXY_TREE_BASE,
+};
 use mirugeng_voxel::{EditableMicroWorld, MICRO_VOXEL_M};
 
 pub(crate) struct GiLightSyncOut {
@@ -30,7 +40,7 @@ pub(crate) fn sync_voxel_gi_and_lights(
     gi_last_sun_y: &mut f32,
     gi_last_lod0_gen: &mut u64,
     cached_emissive_lights: &mut Vec<(Vec3, f32, f32, [f32; 6])>,
-    gi_nearby_trees: &mut Vec<(Vec3, f32)>,
+    gi_nearby_trees: &mut Vec<RtFloraProxy>,
     gi_trees_eye: &mut Option<Vec3>,
     gi_trees_count: &mut usize,
     rt_grid_buf: &mut [u32],
@@ -104,10 +114,10 @@ pub(crate) fn sync_voxel_gi_and_lights(
 
     // 2-Seviyeli 6.25 cm RT Brickmap senkronizasyonu (yalnızca Path Tracing veya aktif ayna varken!)
     let rt_half_xz = (RT_GRID_XZ as f32) * 0.5 * 0.5; // 16.0 m
-    let rt_half_y = (RT_GRID_Y as f32) * 0.5 * 0.5;   // 8.0 m
+    // 32 m yüksek ızgara: zemin altından başlayıp uzun ağaç taçlarını da kapsayacak şekilde konumlanır.
     let rt_target = Vec3::new(
         ((eye.x - rt_half_xz) / 4.0).floor() * 4.0,
-        ((eye.y - rt_half_y) / 4.0).floor() * 4.0,
+        ((eye.y - 4.0) / 4.0).floor() * 4.0,
         ((eye.z - rt_half_xz) / 4.0).floor() * 4.0,
     );
     // GI occupancy ile aynı karede çalışmaz (else if !synced_this_frame -> kareye yayma)
@@ -121,30 +131,72 @@ pub(crate) fn sync_voxel_gi_and_lights(
         }
         *rt_pending_dirty = false;
         world.fill_rt_brickmap(rt_target, rt_grid_buf, rt_pool_buf);
-        let mut total_tree_cnt = 0usize;
-        for sp in SPECIES_TREE_BASE..SPECIES_PROP_BASE {
-            if (sp - SPECIES_TREE_BASE) % TREE_LOD_COUNT == 0 {
-                total_tree_cnt += flora_lists[sp].len();
-            }
-        }
+        let total_proxy_cnt: usize = flora_lists
+            .iter()
+            .take(SPECIES_OBJ_BASE)
+            .map(Vec::len)
+            .sum();
         let eye_moved = gi_trees_eye.map_or(true, |p| (p - eye).length_squared() > 16.0);
-        if eye_moved || *gi_trees_count != total_tree_cnt {
+        if eye_moved || *gi_trees_count != total_proxy_cnt {
             gi_nearby_trees.clear();
+            let rt_max = rt_target
+                + Vec3::new(
+                    RT_GRID_XZ as f32 * 0.5,
+                    RT_GRID_Y as f32 * 0.5,
+                    RT_GRID_XZ as f32 * 0.5,
+                );
+            let margin = 6.0f32;
+            let inside_grid = |p: Vec3| {
+                p.x >= rt_target.x - margin
+                    && p.x <= rt_max.x + margin
+                    && p.z >= rt_target.z - margin
+                    && p.z <= rt_max.z + margin
+                    && p.y >= rt_target.y - 3.0
+                    && p.y <= rt_max.y + 4.0
+            };
             for sp in SPECIES_TREE_BASE..SPECIES_PROP_BASE {
                 if (sp - SPECIES_TREE_BASE) % TREE_LOD_COUNT != 0 {
                     continue;
                 }
+                let variant = ((sp - SPECIES_TREE_BASE) / TREE_LOD_COUNT) as u8;
                 for inst in &flora_lists[sp] {
                     let p = Vec3::new(inst.pos_scale[0], inst.pos_scale[1], inst.pos_scale[2]);
-                    if (p - eye).length_squared() < 32.0 * 32.0 {
-                        gi_nearby_trees.push((p, inst.pos_scale[3].max(0.25)));
+                    if !inside_grid(p) {
+                        continue;
                     }
+                    gi_nearby_trees.push(RtFloraProxy {
+                        pos: p,
+                        scale: inst.pos_scale[3].abs().max(0.25),
+                        yaw: inst.rot_color[0],
+                        kind: RT_PROXY_TREE_BASE + variant,
+                    });
                 }
             }
+            // Çimen/çiçek/çalı/sazlık: zeminin üstünde kendi boylarında kaba gölge/oklüzyon silueti
+            push_species_proxies(flora_lists, SPECIES_GRASS, RT_PROXY_GRASS, &inside_grid, gi_nearby_trees);
+            push_species_proxies(flora_lists, SPECIES_FLOWER, RT_PROXY_FLOWER, &inside_grid, gi_nearby_trees);
+            push_species_proxies(flora_lists, SPECIES_BUSH, RT_PROXY_BUSH, &inside_grid, gi_nearby_trees);
+            push_species_proxies(flora_lists, SPECIES_PINE, RT_PROXY_GRASS_TALL, &inside_grid, gi_nearby_trees);
+            push_species_proxies(flora_lists, SPECIES_OAK, RT_PROXY_REED, &inside_grid, gi_nearby_trees);
+            push_species_proxies(flora_lists, SPECIES_BOULDER, RT_PROXY_GRASS_SHORT, &inside_grid, gi_nearby_trees);
+            // Doğa prop'ları (define sırası flora/props_objects.rs ile aynı)
+            push_species_proxies(flora_lists, SPECIES_PROP_CACTUS_BASE, RT_PROXY_RUIN_ALTAR, &inside_grid, gi_nearby_trees);
+            push_species_proxies(flora_lists, SPECIES_PROP_CACTUS_BASE + 1, RT_PROXY_RUIN_MONUMENT, &inside_grid, gi_nearby_trees);
+            push_species_proxies(flora_lists, SPECIES_PROP_CACTUS_BASE + 2, RT_PROXY_BUSH, &inside_grid, gi_nearby_trees);
+            push_species_proxies(flora_lists, SPECIES_PROP_CACTUS_BASE + 3, RT_PROXY_PEBBLE, &inside_grid, gi_nearby_trees);
+            for vi in 0..PROP_ROCK_VARIANTS {
+                push_species_proxies(flora_lists, SPECIES_PROP_ROCK_BASE + vi, RT_PROXY_ROCK_BASE + vi as u8, &inside_grid, gi_nearby_trees);
+            }
+            for vi in 0..PROP_MUSHROOM_VARIANTS {
+                push_species_proxies(flora_lists, SPECIES_PROP_MUSHROOM_BASE + vi, RT_PROXY_MUSHROOM_BASE + vi as u8, &inside_grid, gi_nearby_trees);
+            }
+            for vi in 0..PROP_LOG_VARIANTS {
+                push_species_proxies(flora_lists, SPECIES_PROP_LOG_BASE + vi, RT_PROXY_LOG_BASE + vi as u8, &inside_grid, gi_nearby_trees);
+            }
             *gi_trees_eye = Some(eye);
-            *gi_trees_count = total_tree_cnt;
+            *gi_trees_count = total_proxy_cnt;
         }
-        world.stamp_trees_into_brickmap(rt_target, gi_nearby_trees, rt_grid_buf, rt_pool_buf);
+        world.stamp_flora_proxies_into_brickmap(rt_target, gi_nearby_trees, rt_grid_buf, rt_pool_buf);
         pipeline.upload_rt_brickmap(rt_grid_buf, rt_pool_buf);
         *rt_last_origin = Some(rt_target);
     }
@@ -172,6 +224,30 @@ pub(crate) fn sync_voxel_gi_and_lights(
         col_int,
         occ_a,
         occ_b,
+    }
+}
+
+fn push_species_proxies<F: Fn(Vec3) -> bool>(
+    flora_lists: &[Vec<FloraInstance>],
+    sp: usize,
+    kind: u8,
+    inside_grid: &F,
+    out: &mut Vec<RtFloraProxy>,
+) {
+    let Some(list) = flora_lists.get(sp) else {
+        return;
+    };
+    for inst in list {
+        let p = Vec3::new(inst.pos_scale[0], inst.pos_scale[1], inst.pos_scale[2]);
+        if !inside_grid(p) {
+            continue;
+        }
+        out.push(RtFloraProxy {
+            pos: p,
+            scale: inst.pos_scale[3].abs().max(0.25),
+            yaw: inst.rot_color[0],
+            kind,
+        });
     }
 }
 

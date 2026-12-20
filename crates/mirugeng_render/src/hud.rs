@@ -100,9 +100,16 @@ impl DebugHudCanvas {
         }
     }
 
-    fn draw_hud_bar_at(&mut self, x0: usize, y0: usize, text: &str, max_chars: usize, color: u8) {
-        let scale = 2usize;
-        let char_adv = 6 * scale; // 12 px
+    fn draw_hud_bar_at_scaled(
+        &mut self,
+        x0: usize,
+        y0: usize,
+        text: &str,
+        max_chars: usize,
+        color: u8,
+        scale: usize,
+    ) {
+        let char_adv = 6 * scale;
         let pad_x = 5usize;
         let pad_y = 2usize;
         let visible_len = text.chars().count().min(max_chars);
@@ -147,6 +154,19 @@ impl DebugHudCanvas {
         }
     }
 
+    fn draw_hud_bar_at(&mut self, x0: usize, y0: usize, text: &str, max_chars: usize, color: u8) {
+        self.draw_hud_bar_at_scaled(x0, y0, text, max_chars, color, 2);
+    }
+
+    /// Sol üst sütuna 1x küçük fontla bağlamsal tuş ipucu şeridi çizer.
+    pub fn draw_hud_bar_left_small(&mut self, y: usize, text: &str, color: u8) {
+        if text.is_empty() || y + 12 > 176 {
+            return;
+        }
+        let max_chars = (HUD_WIDTH.saturating_sub(16)) / 6;
+        self.draw_hud_bar_at_scaled(8, y, text, max_chars, color, 1);
+    }
+
     /// Sol üst sütuna (y = 0..176) metin genişliğine tam oturan yarı saydam koyu şerit + gölgeli metin çizer.
     pub fn draw_hud_bar_left(&mut self, y: usize, text: &str, color: u8) {
         if text.is_empty() || y + 18 > 176 {
@@ -168,12 +188,24 @@ impl DebugHudCanvas {
         self.draw_hud_bar_at(x0, HUD_RIGHT_Y + y, text, max_chars, color);
     }
 
-    /// Crosshair sağ kenarına (`hud.frag` 3b slotu: `y = 176..200`, `x = 0..380`) F3 HUD tarzında şerit çizer.
+    /// Sağ üst sütuna 1x kompakt fontla sağa yaslı şerit + gölgeli metin çizer.
+    pub fn draw_hud_bar_right_small(&mut self, y: usize, text: &str, color: u8) {
+        if text.is_empty() || y + 12 > 176 {
+            return;
+        }
+        let max_chars = (HUD_WIDTH.saturating_sub(16)) / 6;
+        let visible_len = text.chars().count().min(max_chars);
+        let box_w = visible_len * 6 + 7;
+        let x0 = HUD_WIDTH.saturating_sub(8 + box_w);
+        self.draw_hud_bar_at_scaled(x0, HUD_RIGHT_Y + y, text, max_chars, color, 1);
+    }
+
+    /// Crosshair sağ kenarına (`hud.frag` 3b slotu: `y = 176..200`, `x = 0..380`) kompakt F3 HUD şeridi çizer.
     pub fn draw_crosshair_bar(&mut self, text: &str, color: u8) {
         if text.is_empty() {
             return;
         }
-        self.draw_hud_bar_at(0, 179, text, 30, color);
+        self.draw_hud_bar_at_scaled(0, 179, text, 48, color, 1);
     }
 
     /// Belirtilen satıra (`0..9`) yarı saydam koyu şerit + gölgeli metin çizer (2x piksel ölçeği).

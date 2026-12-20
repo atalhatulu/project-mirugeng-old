@@ -40,7 +40,7 @@ pub(super) fn append_props_and_objects(
                 let shrink = if iy >= 2 { 4 } else { 0 };
                 for iz in (-12 + shrink)..=(12 - shrink) {
                     for ix in (-18 + shrink)..=(18 - shrink) {
-                        let h = ((ix * 73 ^ iz * 199 ^ iy * 31) & 255) as f32 / 255.0;
+                        let h = (((ix * 73) ^ (iz * 199) ^ (iy * 31)) & 255) as f32 / 255.0;
                         // Kırık/aşınmış köşeler
                         if iy >= 2 && ix.abs() > 11 && iz.abs() > 6 && h > 0.65 {
                             continue;
@@ -66,7 +66,7 @@ pub(super) fn append_props_and_objects(
                     for dz in (-2 - cap)..=(2 + cap) {
                         for dx in (-2 - cap)..=(2 + cap) {
                             let ix = px + dx;
-                            let h = ((ix * 53 ^ dz * 131 ^ iy * 29) & 255) as f32 / 255.0;
+                            let h = (((ix * 53) ^ (dz * 131) ^ (iy * 29)) & 255) as f32 / 255.0;
                             if dx.abs() == 2 + cap && dz.abs() == 2 + cap && h > 0.55 {
                                 continue;
                             }
@@ -89,7 +89,7 @@ pub(super) fn append_props_and_objects(
             for iy in 36..42i32 {
                 for iz in -3..=3i32 {
                     for ix in -14..=12i32 {
-                        let h = ((ix * 41 ^ iz * 97 ^ iy * 61) & 255) as f32 / 255.0;
+                        let h = (((ix * 41) ^ (iz * 97) ^ (iy * 61)) & 255) as f32 / 255.0;
                         if ix > 7 && iy >= 39 && h > 0.35 {
                             continue;
                         }
@@ -110,7 +110,7 @@ pub(super) fn append_props_and_objects(
             for iy in 4..13i32 {
                 for iz in -3..=3i32 {
                     for ix in -4..=4i32 {
-                        let h = ((ix * 19 ^ iz * 83 ^ iy * 47) & 255) as f32 / 255.0;
+                        let h = (((ix * 19) ^ (iz * 83) ^ (iy * 47)) & 255) as f32 / 255.0;
                         let col = if iy == 12 && h > 0.45 { moss_mid } else if h > 0.60 { stone_hi } else { stone_mid };
                         g.set(ix, iy, iz, col, 0.35, 0.0);
                     }
@@ -142,7 +142,7 @@ pub(super) fn append_props_and_objects(
                         for ix in (ox - rx)..=(ox + rx) {
                             let dx = (ix - ox) as f32 / (rx as f32 + 0.5);
                             let dz = (iz - oz) as f32 / (rz as f32 + 0.5);
-                            let h = ((ix * 67 ^ iz * 149 ^ iy * 37) & 255) as f32 / 255.0;
+                            let h = (((ix * 67) ^ (iz * 149) ^ (iy * 37)) & 255) as f32 / 255.0;
                             if dx * dx + dz * dz > 1.05 - h * 0.22 {
                                 continue;
                             }
@@ -202,7 +202,7 @@ pub(super) fn append_props_and_objects(
                             if iy < 0 {
                                 continue;
                             }
-                            let h = ((ix * 71 ^ iy * 37 ^ iz * 113) & 255) as f32 / 255.0;
+                            let h = (((ix * 71) ^ (iy * 37) ^ (iz * 113)) & 255) as f32 / 255.0;
                             if d2 > 0.95 - h * 0.28 {
                                 continue;
                             }
@@ -253,7 +253,7 @@ pub(super) fn append_props_and_objects(
                             }
                             let ix = px + dx;
                             let iz = pz + dz;
-                            let h = ((ix * 43 ^ iz * 107 ^ iy * 29) & 255) as f32 / 255.0;
+                            let h = (((ix * 43) ^ (iz * 107) ^ (iy * 29)) & 255) as f32 / 255.0;
                             let col = if iy == h_top - 1 && h > 0.78 {
                                 moss
                             } else if h > 0.64 {
@@ -447,7 +447,7 @@ pub(super) fn append_props_and_objects(
                     };
                     if d <= 0.96 || side_d <= 0.90 {
                         let h_t = ((y + 2) as f32 / (gy_max + 3) as f32).clamp(0.0, 1.0);
-                        let jitter = (((x * 37 ^ y * 17 ^ z * 53) & 15) as f32 / 15.0 - 0.5) * 0.12;
+                        let jitter = ((((x * 37) ^ (y * 17) ^ (z * 53)) & 15) as f32 / 15.0 - 0.5) * 0.12;
                         let shade = (0.48 + h_t * 0.26 + jitter).clamp(0.38, 0.80);
                         g.set(x, y, z, [shade * 0.92, shade * 0.97, shade * 1.06], 1.0, 0.0);
                     }
@@ -470,7 +470,7 @@ pub(super) fn append_props_and_objects(
                 }
             }
             for (x, y, z) in moss_coords {
-                let jitter = (((x * 37 ^ y * 17 ^ z * 53) & 15) as f32 / 15.0 - 0.5) * 0.12;
+                let jitter = ((((x * 37) ^ (y * 17) ^ (z * 53)) & 15) as f32 / 15.0 - 0.5) * 0.12;
                 let m_sh = (0.86 + jitter).clamp(0.72, 1.06);
                 g.set(x, y, z, [0.13 * m_sh, 0.30 * m_sh, 0.21 * m_sh], 0.0, 0.0);
             }
@@ -537,7 +537,7 @@ pub(super) fn append_props_and_objects(
                         let dy = iy as f32 - 2.8;
                         let dz = iz as f32;
                         let r = (dy * dy + dz * dz).sqrt();
-                        let bark_n = ((ix * 19 ^ iy * 31 ^ iz * 13) & 7) as f32 * 0.06;
+                        let bark_n = (((ix * 19) ^ (iy * 31) ^ (iz * 13)) & 7) as f32 * 0.06;
                         if r > rad + bark_n - 0.15 {
                             continue;
                         }
@@ -609,7 +609,7 @@ pub(super) fn append_props_and_objects(
                         }
                         let is_top = iy == rim_h && r < rad - 0.5;
                         let is_moss = (iy >= rim_h - 1 && ix > -1 && ((ix + iz) & 1 == 0))
-                            || (iy <= 3 && r > rad - 0.3 && ((ix * 7 ^ iz * 13) & 3) == 0);
+                            || (iy <= 3 && r > rad - 0.3 && (((ix * 7) ^ (iz * 13)) & 3) == 0);
                         let (col, tint_mask) = if is_moss {
                             (if (ix ^ iz) & 1 == 0 { moss_lo } else { moss_hi }, 0.0)
                         } else if is_top {

@@ -477,6 +477,17 @@ impl VoxelMeshPipeline {
                 );
             }
 
+            // Pass 1A.6: Path Tracing modülasyonu (opak arazi + flora + gökyüzü; su/bulut/parçacık öncesi)
+            if self.debug_cfg.path_tracing && !wireframe {
+                self.path_tracer.dispatch(
+                    ctx,
+                    cmd,
+                    frame_slot,
+                    self.color_target.image,
+                    color_sub,
+                );
+            }
+
             // Pass 1B (Yarım çözünürlüklü bulutlar + güneş huzmeleri): su ve AYNA'dan ÖNCE çizilir ki
             // bulutlar ve arkadaki ağaç siluetleri ayna yüzeyinin önüne asla binmesin!
             if cloud_mode > 0 && !wireframe {
@@ -853,15 +864,6 @@ impl VoxelMeshPipeline {
             if !frustum_frozen && !wireframe {
                 self.hiz_cull.dispatch_build_hiz(ctx, cmd, frame_slot);
             }
-            if self.debug_cfg.path_tracing && !wireframe {
-                self.path_tracer.dispatch(
-                    ctx,
-                    cmd,
-                    frame_slot,
-                    self.color_target.image,
-                    color_sub,
-                );
-            }
             if self.debug_cfg.god_rays_enabled && !wireframe {
                 self.volumetric_fog.dispatch(
                     ctx,
@@ -937,6 +939,7 @@ impl VoxelMeshPipeline {
                 self.debug_cfg.fsr_mode > 0,
                 underwater_params,
                 sun_screen_post,
+                self.debug_cfg.soft_voxels,
             );
 
             // Pass 3 (LDR `post_target` üzerinde, en son): Debug HUD + Nişangah + Menü (FXAA/Bloom'dan keskin korunur)
@@ -995,13 +998,7 @@ impl VoxelMeshPipeline {
             );
             ctx.device
                 .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.hud_pipeline);
-            let overlay_mode = if menu_open {
-                1.0
-            } else if self.debug_cfg.render_panel_open {
-                2.0
-            } else {
-                0.0
-            };
+            let overlay_mode = if menu_open { 1.0 } else { 0.0 };
             let hud_push = MeshPushConstants {
                 origin_scale: [1.0, overlay_mode, 0.0, 0.0],
                 cascade_pad: [0; 4],

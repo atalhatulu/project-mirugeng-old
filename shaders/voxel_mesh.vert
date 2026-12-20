@@ -47,6 +47,8 @@ layout(location = 7) flat out float v_flash;
 layout(location = 8) out vec3 v_tex_pos;
 layout(location = 9) flat out uint v_chunk_hash;
 layout(location = 10) out vec3 v_com_rel;
+layout(location = 11) flat out vec3 v_local_axis_x;
+layout(location = 12) flat out vec3 v_local_axis_z;
 
 const vec3 NORMALS[6] = vec3[6](
     vec3( 1.0,  0.0,  0.0),
@@ -154,7 +156,7 @@ void main() {
     float b = float((in_color_rgba >> 16u) & 0xFFu) / 255.0;
     v_color = vec3(r, g, b);
     uint mat_id = (in_packed0 >> 23u) & 0xFFu;
-    uint phys_flags = meta.flags.z & 7u;
+    uint phys_flags = meta.flags.z & 31u;
     v_flags = ((in_color_rgba >> 24u) & 0x0Fu)
             | ((mat_id & 0xFFu) << 8u)
             | ((face_n_id & 7u) << 16u)
@@ -178,6 +180,14 @@ void main() {
         );
     }
     v_tex_pos = vec3(lx, ly, lz) + dyn_shift;
+    if ((phys_flags & 1u) != 0u) {
+        // Dönen fizik cisminde yerel voksel eksenlerini dünyaya taşı (yuvarlak köşe normalleri hizalı kalsın)
+        v_local_axis_x = quat_rotate(meta.rot_quat, vec3(1.0, 0.0, 0.0));
+        v_local_axis_z = quat_rotate(meta.rot_quat, vec3(0.0, 0.0, 1.0));
+    } else {
+        v_local_axis_x = vec3(1.0, 0.0, 0.0);
+        v_local_axis_z = vec3(0.0, 0.0, 1.0);
+    }
 
     gl_Position = scene.view_proj * vec4(rel_pos, 1.0);
 }

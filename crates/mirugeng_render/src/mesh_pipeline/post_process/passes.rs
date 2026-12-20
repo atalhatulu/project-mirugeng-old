@@ -24,6 +24,7 @@ impl PostProcessResources {
         fsr_active: bool,
         underwater: [f32; 4],
         sun_screen: [f32; 4],
+        soft_voxels: bool,
     ) {
         let b_ext = self.bloom_a.extent;
         let full_vp = vk::Viewport {
@@ -298,7 +299,8 @@ impl PostProcessResources {
                 self.final_pipeline,
                 self.sets[3],
                 &PostPushConstants {
-                    params: [3.0, exposure, bloom_str, bloom_thresh],
+                    // Final modda params.w: yumuşak voksel odak gücü (0 = kapalı, 1 = açık)
+                    params: [3.0, exposure, bloom_str, if soft_voxels { 1.0 } else { 0.0 }],
                     texel_fxaa: [inv_full[0], inv_full[1], fxaa_on, vig_str],
                     underwater,
                     sun_screen: final_sun_screen,

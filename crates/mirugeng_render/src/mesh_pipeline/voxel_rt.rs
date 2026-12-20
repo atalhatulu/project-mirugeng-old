@@ -1,5 +1,5 @@
 //! 2-Seviyeli GPU Voxel Ray Tracing (Brickmap) SSBO kaynakları.
-//! `brick_grid` (`64×32×64` tuğla = `512 KB`) + `brick_pool` (`8×8×8` mikro-voksel, max `8 MB`).
+//! `brick_grid` (`64×64×64` tuğla = `1 MB`) + `brick_pool` (`8×8×8` mikro-voksel, max `8 MB`).
 
 use ash::vk;
 use gpu_allocator::MemoryLocation;
@@ -8,7 +8,7 @@ use crate::context::VulkanContext;
 
 use super::gpu_resources::GpuBuf;
 
-pub const RT_GRID_BYTES: u64 = (64 * 32 * 64 * std::mem::size_of::<u32>()) as u64;
+pub const RT_GRID_BYTES: u64 = (64 * 64 * 64 * std::mem::size_of::<u32>()) as u64;
 pub const RT_POOL_MAX_BYTES: u64 = (16_384 * 128 * std::mem::size_of::<u32>()) as u64;
 
 pub(super) struct VoxelRtBrickmap {
@@ -127,14 +127,20 @@ impl VoxelRtBrickmap {
                 vk::BufferMemoryBarrier2::default()
                     .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)
                     .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
-                    .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                    .dst_stage_mask(
+                        vk::PipelineStageFlags2::FRAGMENT_SHADER
+                            | vk::PipelineStageFlags2::COMPUTE_SHADER,
+                    )
                     .dst_access_mask(vk::AccessFlags2::SHADER_STORAGE_READ)
                     .buffer(self.grid_gpu.buffer)
                     .size(RT_GRID_BYTES),
                 vk::BufferMemoryBarrier2::default()
                     .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)
                     .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
-                    .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                    .dst_stage_mask(
+                        vk::PipelineStageFlags2::FRAGMENT_SHADER
+                            | vk::PipelineStageFlags2::COMPUTE_SHADER,
+                    )
                     .dst_access_mask(vk::AccessFlags2::SHADER_STORAGE_READ)
                     .buffer(self.pool_gpu.buffer)
                     .size(pool_bytes),

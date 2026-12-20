@@ -33,6 +33,9 @@ pub(super) struct PathTracerResources {
     denoise_pipeline: vk::Pipeline,
     prev_vp: Mat4,
     prev_cam_pos: [f32; 3],
+    prev_sun: [f32; 4],
+    prev_weather: [f32; 4],
+    has_prev_light: bool,
     frame_counter: u32,
     extent: vk::Extent2D,
 }
@@ -254,6 +257,9 @@ impl PathTracerResources {
             denoise_pipeline,
             prev_vp: Mat4::IDENTITY,
             prev_cam_pos: [0.0; 3],
+            prev_sun: [0.0; 4],
+            prev_weather: [0.0; 4],
+            has_prev_light: false,
             frame_counter: 0,
             extent,
         };
@@ -541,7 +547,27 @@ impl PathTracerResources {
         Ok(())
     }
 
+    /// Path tracing aç/kapanınca eski kamera/geçmiş çerçevesiyle hayalet üretmemek için
+    /// temporal history'yi sıfırlar (ilk karede history kullanılmaz, yeni history yazılır).
+    pub fn reset_history(&mut self) {
+        self.frame_counter = 0;
+    }
+
     pub fn update_ubo(&mut self, slot: usize, base_ubo: &MeshSceneUniforms) {
+        let cur_sun = base_ubo.sun_dir_intensity;
+        let cur_weather = base_ubo.weather_params;
+        if self.has_prev_light {
+            let sun_delta: f32 = (0..4).map(|i| (cur_sun[i] - self.prev_sun[i]).abs()).sum();
+            let weather_delta: f32 = (0..4)
+                .map(|i| (cur_weather[i] - self.prev_weather[i]).abs())
+                .sum();
+            if sun_delta > 0.06 || weather_delta > 0.05 {
+                self.frame_counter = 0;
+            }
+        }
+        self.prev_sun = cur_sun;
+        self.prev_weather = cur_weather;
+        self.has_prev_light = true;
         let u = PtUniforms {
             prev_view_proj: self.prev_vp.to_cols_array_2d(),
             prev_cam_pos: [
