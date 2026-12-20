@@ -28,7 +28,7 @@ project-mirugeng/
 
 - **Hareket:** `WASD` yürüme, `Shift` koşma, `Ctrl` çömelme, `Space` zıplama, `2x Space` uçuş (`FLY`), `G` süzülme (`GLIDE`), `Z` yakınlaştırma.
 - **Etkileşim:** `Sol Tık` kazma / ağaç kesme / kırma, `Sağ Tık` blok/istasyon yerleştirme, ocakta eritme/pişirme, eşya taşıma, `E` envanter/üretim, `1..9` / fare tekeri hızlı çubuk.
-- **Dünya & Hata Ayıklama:** `Esc` ayarlar (Genel / LOD / Sis & Chunk / Ses — `DUSUK / ORTA / YUKSEK / COK YUKSEK` LOD seviyesi dahil), `M` 2B gezegen haritası, `Enter` komut konsolu (`/give`, `/tp`, `/gamemode`), `F2` telkafes, `F3` Debug HUD (GPU ms dahil), `F4` gölgeler, `F5` bulut modu (`MED / ULTRA / KAPALI`), `F6` FPS kilidi, `F7` frustum dondurma, `F8` hava durumu, `F9` biyom keşfi, `F10` chunk sınırları.
+- **Dünya & Hata Ayıklama:** `Esc` ayarlar (Genel / LOD / Sis & Chunk / Ses — `DUSUK / ORTA / YUKSEK / COK YUKSEK` LOD seviyesi dahil), `M` 2B gezegen haritası, `Enter` komut konsolu (`/give`, `/tp`, `/gamemode`), `F2` telkafes, `F3` Debug HUD (GPU ms dahil), `F5` bulut modu (`MED / ULTRA / KAPALI`), `F6` FPS kilidi, `F7` frustum dondurma, `F8` hava durumu, `F9` biyom keşfi, `F10` chunk sınırları.
 
 ## Özel İçerik Ekleme
 

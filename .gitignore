@@ -7,6 +7,12 @@ saves/*.miru
 saves/*.miru.tmp
 saves/*.miru.vox
 saves/*.miru.vox.tmp
+*.save
+*.save.tmp
+
+# Yerel playtest, ekran kaydi ve buyuk referans medya klasorleri
+/playtest/
+/reference/
 
 # Gecici gunluk, profil, ekran goruntusu ve test ciktilari
 *.log
