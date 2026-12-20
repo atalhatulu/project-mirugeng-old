@@ -12,15 +12,20 @@ mod app_world;
 mod audio;
 mod build_mode;
 mod catalog;
+mod chat;
+mod crafting;
+mod damage;
+mod inventory;
+mod mining;
 mod flora_physics;
 mod gi_sync;
 mod physics;
-mod render_panel;
 mod island_trees;
 mod player;
 mod space_trees;
 mod spawn;
 mod ui_menu;
+mod save_system;
 mod weather;
 mod world_gen;
 
@@ -47,6 +52,8 @@ use weather::WeatherSystem;
 use world_gen::{build_landscape_parallel, BuiltLandscape};
 
 const DOUBLE_TAP_WINDOW_SECS: f32 = 0.30;
+/// Karakterin vurma/kazma menzili (m).
+pub(crate) const PLAYER_HIT_REACH_M: f64 = 3.0;
 // KRİTİK: `ctx`, `window` yok edilmeden önce düşmelidir (Wayland/X11).
 pub(crate) struct RenderState {
     pub(crate) pipeline: VoxelMeshPipeline,
@@ -80,17 +87,11 @@ pub(crate) struct MirugengApp {
     pub(crate) coarse_remesh_timer: f32,
     pub(crate) gi_emissive_cd: f32,
     pub(crate) rt_pending_dirty: bool,
-    pub(crate) gi_nearby_trees: Vec<(Vec3, f32)>,
+    pub(crate) gi_nearby_trees: Vec<mirugeng_voxel::editable_world::RtFloraProxy>,
     pub(crate) gi_trees_eye: Option<Vec3>,
     pub(crate) gi_trees_count: usize,
-    pub(crate) stream_loaded: usize,
     pub(crate) stream_pending: usize,
-    pub(crate) stream_vis_loaded: usize,
-    pub(crate) stream_vis_pending: usize,
-    pub(crate) stream_unseen_loaded: usize,
-    pub(crate) stream_unseen_pending: usize,
     pub(crate) initial_landscape: Option<BuiltLandscape>,
-    pub(crate) greedy_ratio: f32,
     pub(crate) last_stats: MeshFrameStats,
     pub(crate) render: Option<RenderState>,
     pub(crate) hud_canvas: DebugHudCanvas,
@@ -101,6 +102,8 @@ pub(crate) struct MirugengApp {
     pub(crate) random_face_colors: bool,
     pub(crate) show_chunk_borders: bool,
     pub(crate) show_weight_heatmap: bool,
+    /// Bitki/çimen yumuşak (thin-foliage) shader modu (devre dışı; oynanış odaklı keskin görünüm).
+    pub(crate) foliage_soft: bool,
     pub(crate) view_mode: u8,
     pub(crate) shadows_enabled: bool,
     pub(crate) cloud_mode: u32,
@@ -157,18 +160,33 @@ pub(crate) struct MirugengApp {
     pub(crate) max_frames: Option<u64>,
     pub(crate) screenshot_path: Option<String>,
     pub(crate) flora_lists: Box<[Vec<mirugeng_render::flora::FloraInstance>; mirugeng_render::flora::FLORA_SPECIES_COUNT]>,
+    pub(crate) static_flora_colliders: flora_physics::StaticFloraColliders,
     pub(crate) debris: physics::DebrisSystem,
     pub(crate) carve_size_idx: usize,
     pub(crate) carve_sphere_mode: bool,
+    pub(crate) mining: mining::MiningState,
     pub(crate) windowed_mode: bool,
     pub(crate) window_res_idx: usize,
     pub(crate) inspected_body_info: Option<(usize, f32, u8)>,
     pub(crate) tool_mode: build_mode::ToolMode,
+    pub(crate) mode_wheel: build_mode::ModeWheelState,
+    pub(crate) mouse_left_held: bool,
+    pub(crate) mouse_right_held: bool,
     pub(crate) build: build_mode::BuildState,
     pub(crate) build_preview_extents: Option<Vec3>,
     pub(crate) build_snapped: bool,
     pub(crate) build_over_limit: bool,
-    pub(crate) hotbar: catalog::HotbarState,
+    pub(crate) build_preview_cost_units: u32,
+    pub(crate) build_preview_stock_units: u32,
+    pub(crate) build_preview_insufficient: bool,
+    pub(crate) build_preview_overlaps_player: bool,
+    pub(crate) inventory: inventory::InventoryState,
+    pub(crate) game_mode: chat::GameMode,
+    pub(crate) chat: chat::ChatState,
+    pub(crate) pending_voxel_damages: Vec<damage::PendingVoxelDamage>,
+    pub(crate) tree_chop: Option<damage::TreeChopState>,
+    pub(crate) log_chop: Option<damage::LogChopState>,
+    pub(crate) standing_tree_bodies: std::collections::HashMap<i32, damage::StandingTreeInfo>,
     pub(crate) gi_occ_buf: Vec<u8>,
     pub(crate) gi_last_origin: Option<Vec3>,
     pub(crate) gi_dirty: bool,
@@ -190,7 +208,6 @@ pub(crate) struct MirugengApp {
     pub(crate) auto_exposure_enabled: bool,
     pub(crate) mirror_bounces: u32,
     pub(crate) path_tracing: bool,
-    pub(crate) render_panel: render_panel::RenderPanelState,
 }
 
 pub(crate) const CARVE_BOX_SIZES_M: [f32; 10] = [0.0625, 0.125, 0.25, 0.50, 1.00, 1.50, 2.00, 3.00, 4.00, 5.00];
@@ -206,6 +223,17 @@ impl MirugengApp {
             .ok()
             .and_then(|v| v.parse::<u64>().ok());
         let screenshot_path = std::env::var("MIRUGENG_SCREENSHOT").ok();
+        let save_data = if save_system::autosave_enabled() {
+            match save_system::load_save_file() {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("[Mirugeng] Kayit okunamadi, yeni dunya aciliyor: {e}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
         let wireframe = std::env::var("MIRUGENG_WIREFRAME").is_ok();
         let random_face_colors = std::env::var("MIRUGENG_RANDOM_COLORS").is_ok();
         let far_fly = std::env::var("MIRUGENG_FAR_FLY").is_ok();
@@ -220,19 +248,23 @@ impl MirugengApp {
             _ => 1, // Varsayilan: 720p (1280x720)
         };
         let windowed_mode = std::env::var("MIRUGENG_FULLSCREEN").is_err();
-        let seed = match std::env::var("MIRUGENG_SEED") {
-            Ok(raw) if !raw.trim().is_empty() && !raw.trim().eq_ignore_ascii_case("random") => {
-                parse_world_seed(&raw)
-            }
-            _ => {
-                let mut z = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_nanos() as u64)
-                    .unwrap_or(DEFAULT_WORLD_SEED);
-                z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-                z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-                z = z ^ (z >> 31);
-                100_000_000 + (z % 900_000_000)
+        let seed = if let Some(s) = &save_data {
+            s.seed
+        } else {
+            match std::env::var("MIRUGENG_SEED") {
+                Ok(raw) if !raw.trim().is_empty() && !raw.trim().eq_ignore_ascii_case("random") => {
+                    parse_world_seed(&raw)
+                }
+                _ => {
+                    let mut z = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_nanos() as u64)
+                        .unwrap_or(DEFAULT_WORLD_SEED);
+                    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                    z = z ^ (z >> 31);
+                    100_000_000 + (z % 900_000_000)
+                }
             }
         };
 
@@ -249,17 +281,49 @@ impl MirugengApp {
         } else {
             scenic_feet
         };
+        if let Some(s) = &save_data {
+            feet = s.feet.as_vec3();
+        }
 
         let t0 = Instant::now();
         let mut built = build_landscape_parallel(seed, feet);
         let near_chunks = std::mem::take(&mut built.near_chunks);
         let initial_keys = std::mem::take(&mut built.initial_keys);
-        let world = EditableMicroWorld::new_from_chunks(seed, near_chunks);
-        if !far_fly {
+        let mut world = EditableMicroWorld::new_from_chunks(seed, near_chunks);
+        if !far_fly && save_data.is_none() {
             feet = ensure_safe_spawn_above_world(&world, feet);
         }
+        let mut startup_uploads: std::collections::VecDeque<(
+            ChunkKey,
+            [f32; 3],
+            f32,
+            mirugeng_voxel::GreedyChunkMesh,
+        )> = std::collections::VecDeque::new();
+        let mut loaded_edited_keys: Vec<(i32, i32, i32)> = Vec::new();
+        if let Some(s) = &save_data {
+            loaded_edited_keys = s
+                .deltas
+                .iter()
+                .filter(|(_, entries)| !entries.is_empty())
+                .map(|&(k, _)| k)
+                .collect();
+            for (key, origin, mesh) in world.import_deltas(s.deltas.clone()) {
+                startup_uploads.push_back((key, origin, mirugeng_voxel::MICRO_VOXEL_M, mesh));
+            }
+        }
+        let saved_inventory = save_data
+            .as_ref()
+            .map(|s| s.inventory.clone())
+            .unwrap_or_default();
         let mut streamer = InfiniteChunkStreamer::new(seed, initial_keys);
         streamer.set_render_chunks(256);
+        streamer.register_edited_lod0_chunks(&loaded_edited_keys);
+        save_system::collect_loaded_edited_uploads(
+            &mut world,
+            &streamer,
+            &loaded_edited_keys,
+            &mut startup_uploads,
+        );
         let gen_ms = t0.elapsed().as_secs_f32() * 1000.0;
         let vram_bytes = built.vertices.len() * std::mem::size_of::<VoxelVertex>()
             + built.indices.len() * std::mem::size_of::<u32>();
@@ -277,7 +341,7 @@ impl MirugengApp {
             vram_mb,
         );
         println!(
-            "[Mirugeng 0.4] Kontroller: Esc = Ayarlar Menusu | G = Suzul | 2x Space = Ucus | Z = Zoom | T = Gun/Gece"
+            "[Mirugeng 0.4] Kontroller: Esc = Ayarlar Menusu | G = Suzul | 2x Space = Ucus | Z = Zoom | T = Gun/Gece | P = Path Tracing | Sag Tik = Blok Al | Q+Fare = Tutulan Blogu Dondur"
         );
 
         let target = if far_fly {
@@ -289,7 +353,7 @@ impl MirugengApp {
         player.fly_mode = wireframe || far_fly;
 
         let now = Instant::now();
-        Self {
+        let mut app = Self {
             seed,
             world,
             streamer,
@@ -298,21 +362,15 @@ impl MirugengApp {
             pending_coarse_tasks: Vec::new(),
             pending_cluster_extracts: std::collections::HashMap::new(),
             next_cluster_job_id: 1,
-            pending_gpu_chunk_uploads: std::collections::VecDeque::new(),
+            pending_gpu_chunk_uploads: startup_uploads,
             coarse_remesh_timer: 0.0,
             gi_emissive_cd: 0.0,
             rt_pending_dirty: false,
             gi_nearby_trees: Vec::new(),
             gi_trees_eye: None,
             gi_trees_count: usize::MAX,
-            stream_loaded: built.initial_keys.len(),
             stream_pending: 0,
-            stream_vis_loaded: built.initial_keys.len(),
-            stream_vis_pending: 0,
-            stream_unseen_loaded: 0,
-            stream_unseen_pending: 0,
             initial_landscape: Some(built),
-            greedy_ratio,
             last_stats: MeshFrameStats::default(),
             render: None,
             hud_canvas: DebugHudCanvas::new(),
@@ -323,6 +381,7 @@ impl MirugengApp {
             random_face_colors,
             show_chunk_borders: false,
             show_weight_heatmap: false,
+            foliage_soft: false,
             view_mode: 0,
             shadows_enabled: true,
             cloud_mode: 2, // Her şey tek MAX profilde (F5 ile Açık/Kapalı)
@@ -383,18 +442,33 @@ impl MirugengApp {
             max_frames,
             screenshot_path,
             flora_lists: Box::new(std::array::from_fn(|_| Vec::new())),
+            static_flora_colliders: flora_physics::StaticFloraColliders::new(),
             debris: physics::DebrisSystem::new(seed),
             carve_size_idx: 4, // Varsayılan: 1.00 m (6.25 cm .. 5.00 m)
             carve_sphere_mode: true, // Varsayılan: Voksel Küre (B ile Küp/Küre geçişi)
+            mining: mining::MiningState::default(),
             windowed_mode,
             window_res_idx,
             inspected_body_info: None,
             tool_mode: build_mode::ToolMode::DestroyPhysics,
+            mode_wheel: build_mode::ModeWheelState::default(),
+            mouse_left_held: false,
+            mouse_right_held: false,
             build: build_mode::BuildState::default(),
             build_preview_extents: None,
             build_snapped: false,
             build_over_limit: false,
-            hotbar: catalog::HotbarState::default(),
+            build_preview_cost_units: 0,
+            build_preview_stock_units: 0,
+            build_preview_insufficient: false,
+            build_preview_overlaps_player: false,
+            inventory: saved_inventory,
+            game_mode: chat::GameMode::Survival,
+            chat: chat::ChatState::default(),
+            pending_voxel_damages: Vec::new(),
+            tree_chop: None,
+            log_chop: None,
+            standing_tree_bodies: std::collections::HashMap::new(),
             gi_occ_buf: vec![0u8; mirugeng_render::GI_VOXEL_COUNT],
             gi_last_origin: None,
             gi_dirty: true,
@@ -413,8 +487,28 @@ impl MirugengApp {
             auto_exposure_enabled: true,
             mirror_bounces: 4,
             path_tracing: false,
-            render_panel: render_panel::RenderPanelState::default(),
+        };
+        if let Some(s) = save_data {
+            app.player.feet_pos = s.feet;
+            app.player.yaw = s.yaw;
+            app.player.pitch = s.pitch;
+            app.player.vel_y = 0.0;
+            app.player.grounded = false;
+            app.game_mode = s.game_mode;
+            app.sun_angle = s.sun_angle;
+            app.auto_sun = s.auto_sun;
+            app.time_scale = s.time_scale;
+            app.world_time = s.world_time;
+            app.inventory.open = false;
+            app.inventory.ui_tab = 0;
+            app.inventory.hover_slot = None;
+            app.inventory.craft_hover = None;
+            app.inventory.cursor_stack = None;
+            println!("[Mirugeng] Kayit yuklendi: SEED {} ({} degisiklik).", s.seed, app.world.export_deltas().len());
+        } else {
+            println!("[Mirugeng] Yeni dunya olusturuldu (henuz kaydedilmedi; Esc > KAYIT).");
         }
+        app
     }
 
     pub(crate) fn apply_window_mode(&mut self) {
@@ -435,7 +529,16 @@ impl MirugengApp {
         CARVE_BOX_SIZES_M[self.carve_size_idx.min(CARVE_BOX_SIZES_M.len() - 1)]
     }
 
+    /// Normal modda sol tık kırma alanı: fare tekerleğiyle 1 voksel (6.25 cm) .. 5.00 m arası ayarlanır.
+    pub(crate) fn mining_carve_size_m(&self) -> f32 {
+        self.carve_size_m()
+    }
+
     pub(crate) fn set_cursor_lock(&mut self, lock: bool) {
+        if !lock {
+            self.mining.held = false;
+            self.mining.timer = 0.0;
+        }
         let Some(state) = self.render.as_ref() else {
             return;
         };
@@ -529,6 +632,8 @@ impl ApplicationHandler for MirugengApp {
                 island_trees::generate_island_trees(self.seed, self.player.feet_position_f32());
             pipeline.update_static_flora_instances(DVec3::ZERO, &tree_lists);
             *self.flora_lists = tree_lists;
+            self.static_flora_colliders
+                .rebuild(self.flora_lists.as_slice());
             let atlas_tris_k = atlas.indices.len() / 3000;
             let atlas_mb = (atlas.vertices.len() * std::mem::size_of::<mirugeng_render::flora::FloraVertex>()
                 + atlas.indices.len() * 4) as f32

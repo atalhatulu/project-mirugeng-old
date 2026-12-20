@@ -35,21 +35,6 @@ impl WeatherMode {
     }
 }
 
-pub const fn biome_label(biome: BiomeId) -> &'static str {
-    match biome {
-        BiomeId::Plains => "OVA",
-        BiomeId::TemperateForest => "ORMAN",
-        BiomeId::Taiga => "TAYGA",
-        BiomeId::Swamp => "BATAKLIK",
-        BiomeId::Jungle => "YAGMUR-ORM",
-        BiomeId::Savanna => "SAVAN",
-        BiomeId::Desert => "COL",
-        BiomeId::Badlands => "KANYON",
-        BiomeId::Tundra => "TUNDRA",
-        BiomeId::Volcanic => "VOLKAN",
-    }
-}
-
 pub struct WeatherSystem {
     pub mode: WeatherMode,
     pub active_biome: BiomeId,

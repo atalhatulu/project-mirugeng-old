@@ -13,38 +13,26 @@ impl MirugengApp {
         state: ElementState,
         button: MouseButton,
     ) {
+        // Fiziksel tuş durumlarını her zaman izle (bırakma olayı arayüz açıkken gelse bile).
+        match button {
+            MouseButton::Left => self.mouse_left_held = state == ElementState::Pressed,
+            MouseButton::Right => self.mouse_right_held = state == ElementState::Pressed,
+            _ => {}
+        }
+        if self.chat.open || self.mode_wheel.open {
+            return;
+        }
         match button {
             MouseButton::Right => {
-                if self.render_panel.open {
+                if self.inventory.open {
                     if state == ElementState::Pressed {
                         if let Some(st) = self.render.as_ref() {
                             let ext = st.ctx.swapchain.extent;
-                            if let Some(idx) = crate::render_panel::panel_hit_test(
-                                self.cursor_pos.0,
-                                self.cursor_pos.1,
+                            self.handle_inventory_screen_click(
                                 ext.width,
                                 ext.height,
-                            ) {
-                                self.activate_render_panel_item(idx, -1);
-                            }
-                        }
-                    }
-                    return;
-                }
-                if self.hotbar.catalog_open {
-                    if state == ElementState::Pressed {
-                        if let Some(st) = self.render.as_ref() {
-                            let ext = st.ctx.swapchain.extent;
-                            let cnt = self.hotbar.filtered_indices().len();
-                            if let Some(idx) = crate::catalog::catalog_hit_test(
-                                self.cursor_pos.0,
-                                self.cursor_pos.1,
-                                ext.width,
-                                ext.height,
-                                cnt,
-                            ) {
-                                self.handle_catalog_click(idx, false);
-                            }
+                                true,
+                            );
                         }
                     }
                     return;
@@ -58,6 +46,7 @@ impl MirugengApp {
                                 self.cursor_pos.1,
                                 ext.width,
                                 ext.height,
+                                self.menu_tab,
                             ) {
                                 self.activate_menu_item(idx, -1, event_loop);
                             }
@@ -68,47 +57,41 @@ impl MirugengApp {
                 if !self.cursor_locked {
                     self.right_mouse_looking = state == ElementState::Pressed;
                 } else if state == ElementState::Pressed {
-                    match self.tool_mode {
-                        crate::build_mode::ToolMode::DestroyPhysics => {
-                            self.perform_gravity_grab_or_drop();
-                        }
-                        crate::build_mode::ToolMode::Build => {
-                            self.perform_build_drag_click();
+                    // Sol tuş basılıyken sağ tık kazmayı/boyamayı kesmez ve ikinci eylem başlatmaz.
+                    if !self.mouse_left_held {
+                        self.stop_hold_mining();
+                        self.build.paint_held = false;
+                        self.build.last_paint_pos = None;
+                        match self.tool_mode {
+                            crate::build_mode::ToolMode::DestroyPhysics => {
+                                // Sağ tık Gravity Gun taşıma: Survival ve Creative'de nesneleri tut/bırak.
+                                self.perform_gravity_grab_or_drop();
+                            }
+                            crate::build_mode::ToolMode::Build => {
+                                // İki adımlı hacim: 1. sağ tık başlangıcı kaydeder, 2. sağ tık bitişi onaylayıp inşa eder.
+                                self.stop_hold_mining();
+                                self.build.paint_held = false;
+                                self.build.last_paint_pos = None;
+                                if self.build.drag_start.is_some() {
+                                    self.perform_build_drag_click();
+                                } else if self.begin_build_selection() {
+                                    self.audio.play(crate::audio::SoundId::UiClick);
+                                }
+                            }
                         }
                     }
                 }
             }
             MouseButton::Left => {
-                if self.render_panel.open {
+                if self.inventory.open {
                     if state == ElementState::Pressed {
                         if let Some(st) = self.render.as_ref() {
                             let ext = st.ctx.swapchain.extent;
-                            if let Some(idx) = crate::render_panel::panel_hit_test(
-                                self.cursor_pos.0,
-                                self.cursor_pos.1,
+                            self.handle_inventory_screen_click(
                                 ext.width,
                                 ext.height,
-                            ) {
-                                self.activate_render_panel_item(idx, 1);
-                            }
-                        }
-                    }
-                    return;
-                }
-                if self.hotbar.catalog_open {
-                    if state == ElementState::Pressed {
-                        if let Some(st) = self.render.as_ref() {
-                            let ext = st.ctx.swapchain.extent;
-                            let cnt = self.hotbar.filtered_indices().len();
-                            if let Some(idx) = crate::catalog::catalog_hit_test(
-                                self.cursor_pos.0,
-                                self.cursor_pos.1,
-                                ext.width,
-                                ext.height,
-                                cnt,
-                            ) {
-                                self.handle_catalog_click(idx, true);
-                            }
+                                false,
+                            );
                         }
                     }
                     return;
@@ -122,6 +105,7 @@ impl MirugengApp {
                                 self.cursor_pos.1,
                                 ext.width,
                                 ext.height,
+                                self.menu_tab,
                             ) {
                                 self.activate_menu_item(idx, 1, event_loop);
                             }
@@ -133,24 +117,55 @@ impl MirugengApp {
                     if !self.cursor_locked {
                         self.set_cursor_lock(true);
                     } else {
-                        match self.tool_mode {
-                            crate::build_mode::ToolMode::DestroyPhysics => {
-                                if self.debris.has_held_body() {
-                                    self.perform_gravity_throw();
-                                } else {
-                                    self.perform_box_break();
+                        if !self.mouse_right_held {
+                            match self.tool_mode {
+                                crate::build_mode::ToolMode::DestroyPhysics => {
+                                    if self.debris.has_held_body() {
+                                        self.stop_hold_mining();
+                                        if self.game_mode == crate::chat::GameMode::Creative {
+                                            self.perform_gravity_throw();
+                                        } else {
+                                            let _ = self.debris.release_held_body();
+                                        }
+                                    } else {
+                                        self.begin_hold_mining();
+                                    }
                                 }
-                            }
-                            crate::build_mode::ToolMode::Build => {
-                                self.build.paint_held = true;
-                                self.build.last_paint_pos = None;
-                                self.perform_build_place(false);
+                                crate::build_mode::ToolMode::Build => {
+                                    // Sol tık inşa yerleştirmez; hacim sağ tık başlangıç/bitiş akışıyla yapılır.
+                                }
                             }
                         }
                     }
-                } else if state == ElementState::Released {
+                } else if state == ElementState::Released && button == MouseButton::Left {
+                    self.stop_hold_mining();
                     self.build.paint_held = false;
                     self.build.last_paint_pos = None;
+                }
+            }
+            MouseButton::Middle => {
+                if state == ElementState::Pressed
+                    && self.cursor_locked
+                    && !self.menu_open
+                    && !self.inventory.open
+                    && !self.chat.open
+                    && !self.mode_wheel.open
+                {
+                    if self.tool_mode == crate::build_mode::ToolMode::Build {
+                        // Orta tık: bekleyen seçimi iptal et; seçim yoksa son inşa hamlesini geri al.
+                        if self.build.drag_start.is_some() {
+                            self.build.drag_start = None;
+                            self.build.drag_start_normal = None;
+                            self.build.drag_extra_y = 0;
+                            self.audio.play(crate::audio::SoundId::UiClick);
+                        } else {
+                            self.perform_build_undo();
+                        }
+                    } else if self.game_mode == crate::chat::GameMode::Creative
+                        && self.debris.has_held_body()
+                    {
+                        self.debris.reset_held_rotation();
+                    }
                 }
             }
             _ => {}

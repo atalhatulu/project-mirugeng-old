@@ -15,49 +15,113 @@ impl MirugengApp {
         event: KeyEvent,
     ) {
         if let PhysicalKey::Code(code) = event.physical_key {
+            if self.chat.open {
+                if event.state == ElementState::Pressed {
+                    if code == KeyCode::Escape {
+                        if !event.repeat {
+                            self.close_chat();
+                        }
+                        return;
+                    }
+                    if code == KeyCode::Enter {
+                        if !event.repeat {
+                            self.submit_chat_input();
+                        }
+                        return;
+                    }
+                    if code == KeyCode::Tab {
+                        if !event.repeat && self.chat.apply_first_suggestion() {
+                            self.menu_dirty = true;
+                        }
+                        return;
+                    }
+                    if code == KeyCode::Backspace {
+                        if self.chat.input.pop().is_some() {
+                            self.menu_dirty = true;
+                        }
+                        return;
+                    }
+                    if code == KeyCode::Delete {
+                        self.chat.input.clear();
+                        self.menu_dirty = true;
+                        return;
+                    }
+                    if code == KeyCode::ArrowUp {
+                        self.chat.recall_history(-1);
+                        self.menu_dirty = true;
+                        return;
+                    }
+                    if code == KeyCode::ArrowDown {
+                        self.chat.recall_history(1);
+                        self.menu_dirty = true;
+                        return;
+                    }
+                    if let Some(text) = event.text.as_ref() {
+                        let mut changed = false;
+                        for ch in text.chars() {
+                            if !ch.is_control() && self.chat.input.chars().count() < 180 {
+                                self.chat.input.push(ch);
+                                changed = true;
+                            }
+                        }
+                        if changed {
+                            self.menu_dirty = true;
+                        }
+                    }
+                }
+                return;
+            }
             match event.state {
                 ElementState::Pressed => {
                     if code == KeyCode::Escape {
                         if !event.repeat {
-                            if self.render_panel.open {
-                                self.render_panel.open = false;
-                                self.render_panel.hovered_idx = None;
-                                self.menu_dirty = true;
-                                self.set_cursor_lock(true);
-                            } else if self.hotbar.catalog_open {
-                                self.hotbar.catalog_open = false;
-                                self.hotbar.catalog_hover = None;
-                                self.menu_dirty = true;
-                                self.set_cursor_lock(true);
+                            if self.tool_mode == crate::build_mode::ToolMode::Build
+                                && self.build.drag_start.is_some()
+                            {
+                                self.build.drag_start = None;
+                                self.build.drag_start_normal = None;
+                                self.build.drag_extra_y = 0;
+                                self.audio.play(crate::audio::SoundId::UiClick);
+                                return;
+                            }
+                            if self.mode_wheel.open {
+                                self.close_mode_wheel(false);
+                                return;
+                            }
+                            if self.inventory.open {
+                                if !self.close_inventory() {
+                                    return;
+                                }
                             } else if self.menu_open {
                                 self.menu_open = false;
-                                self.menu_dirty = true;
-                                self.set_cursor_lock(true);
                             } else {
                                 self.menu_open = true;
-                                self.menu_dirty = true;
                                 self.hovered_menu_idx = None;
                                 self.pressed_keys.clear();
                                 self.build.paint_held = false;
                                 self.build.last_paint_pos = None;
                                 self.set_cursor_lock(false);
                             }
+                            self.menu_dirty = true;
+                            if !self.menu_open {
+                                self.set_cursor_lock(true);
+                            }
                         }
                         return;
                     }
                     if !event.repeat {
-                        if code == KeyCode::F4 && !self.menu_open {
-                            self.toggle_render_panel();
+                        if code == KeyCode::KeyF && !self.menu_open && !self.inventory.open {
+                            self.open_mode_wheel();
                             return;
                         }
-                        if self.render_panel.open {
+                        if self.mode_wheel.open {
                             return;
                         }
                         if code == KeyCode::Tab && !self.menu_open {
-                            self.toggle_catalog_menu();
+                            self.toggle_inventory();
                             return;
                         }
-                        if self.hotbar.catalog_open {
+                        if self.inventory.open {
                             let slot_opt = match code {
                                 KeyCode::Digit1 => Some(0),
                                 KeyCode::Digit2 => Some(1),
@@ -97,7 +161,9 @@ impl MirugengApp {
                                     && self.player.vel_y < -2.0
                                 {
                                     self.player.toggle_glide();
-                                    self.last_space_press = None;
+                                    // Ilk dokunus suzulmeyi acar; cift dokunus ayni pencerede
+                                    // ucusu (FLY) acabilmeli diye zaman damgasini koruyoruz.
+                                    self.last_space_press = Some(now);
                                 } else if let Some(prev) = self.last_space_press {
                                     if now.duration_since(prev).as_secs_f32()
                                         <= DOUBLE_TAP_WINDOW_SECS
@@ -113,15 +179,23 @@ impl MirugengApp {
                                     self.last_space_press = Some(now);
                                 }
                             }
+                            KeyCode::Enter => {
+                                self.open_chat();
+                            }
                             KeyCode::KeyG => {
                                 self.player.toggle_glide();
                                 self.menu_dirty = true;
+                            }
+                            KeyCode::KeyI => {
+                                // Ayrı inşa tuşu: Normal ↔ İnşa modu.
+                                self.toggle_build_mode();
                             }
                             KeyCode::F8 => {
                                 self.weather.cycle_mode();
                                 self.menu_dirty = true;
                             }
                             KeyCode::KeyR => self.regenerate_random_island(),
+                            KeyCode::KeyP => self.toggle_path_tracing(),
                             KeyCode::KeyT => {
                                 self.auto_sun = true;
                                 self.time_scale = if self.time_scale < 1.5 {
@@ -166,68 +240,16 @@ impl MirugengApp {
                                 self.select_hotbar_slot(slot);
                                 self.audio.play(crate::audio::SoundId::UiClick);
                             }
-                            KeyCode::KeyQ => {
-                                if self.tool_mode == crate::build_mode::ToolMode::Build {
-                                    self.build.cycle_material(-1);
-                                    self.audio.play(crate::audio::SoundId::UiClick);
-                                }
-                            }
-                            KeyCode::KeyE => {
-                                if self.tool_mode == crate::build_mode::ToolMode::Build {
-                                    self.build.cycle_material(1);
-                                    self.audio.play(crate::audio::SoundId::UiClick);
-                                }
-                            }
-                            KeyCode::KeyU => {
-                                if self.tool_mode == crate::build_mode::ToolMode::Build {
-                                    self.perform_build_undo();
-                                }
-                            }
-                            KeyCode::KeyF => {
-                                if self.tool_mode == crate::build_mode::ToolMode::DestroyPhysics
+                            KeyCode::KeyK => {
+                                if self.game_mode == crate::chat::GameMode::Creative
+                                    && self.tool_mode == crate::build_mode::ToolMode::DestroyPhysics
                                     && self.debris.has_held_body()
                                 {
                                     self.perform_weld_held_body();
                                 }
                             }
-                            KeyCode::KeyB => {
-                                if self.tool_mode == crate::build_mode::ToolMode::Build {
-                                    self.build.shape = self.build.shape.next();
-                                    self.build.drag_start = None;
-                                    self.audio.play(crate::audio::SoundId::UiClick);
-                                } else if !self.debris.has_held_body() {
-                                    self.carve_sphere_mode = !self.carve_sphere_mode;
-                                    let shape = if self.carve_sphere_mode { "KURE" } else { "KUP" };
-                                    println!(
-                                        "[Mirugeng] Kirma sekli: {} ({:.4} m)",
-                                        shape,
-                                        self.carve_size_m()
-                                    );
-                                }
-                            }
-                            KeyCode::KeyH => {
-                                self.show_weight_heatmap = !self.show_weight_heatmap;
-                                println!(
-                                    "[Mirugeng] Agirlik/Sertlik Isı Haritasi: {}",
-                                    if self.show_weight_heatmap { "ACIK" } else { "KAPALI" }
-                                );
-                            }
-                            KeyCode::KeyX => {
-                                if self.tool_mode == crate::build_mode::ToolMode::Build {
-                                    // Planet dalındaki 5 eksen kilidi döngüsü: OTO -> XZ -> DUVAR -> X -> Z
-                                    self.build.axis_mode = self.build.axis_mode.next();
-                                    self.audio.play(crate::audio::SoundId::UiClick);
-                                } else if self.debris.has_held_body() {
-                                    self.debris.reset_held_rotation();
-                                }
-                            }
-                            KeyCode::KeyV => self.debug_lod_colors = !self.debug_lod_colors,
-                            KeyCode::KeyC => {
-                                self.random_face_colors = !self.random_face_colors
-                            }
                             KeyCode::F2 => self.wireframe = !self.wireframe,
                             KeyCode::F3 => self.show_hud = !self.show_hud,
-                            KeyCode::F4 => self.shadows_enabled = !self.shadows_enabled,
                             KeyCode::F5 => {
                                 self.cloud_mode = if self.cloud_mode > 0 { 0 } else { 2 };
                             }
@@ -248,9 +270,6 @@ impl MirugengApp {
                                     ));
                                 }
                             }
-                            KeyCode::F10 => {
-                                self.show_chunk_borders = !self.show_chunk_borders;
-                            }
                             KeyCode::F11 => self.toggle_fullscreen(),
                             KeyCode::Tab => {}
                             KeyCode::PageUp | KeyCode::Equal => {
@@ -265,6 +284,9 @@ impl MirugengApp {
                     self.pressed_keys.insert(code);
                 }
                 ElementState::Released => {
+                    if code == KeyCode::KeyF && self.mode_wheel.open {
+                        self.close_mode_wheel(true);
+                    }
                     self.pressed_keys.remove(&code);
                 }
             }
