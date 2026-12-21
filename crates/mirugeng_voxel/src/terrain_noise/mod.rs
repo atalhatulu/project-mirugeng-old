@@ -1,6 +1,5 @@
-//! Prosedürel gürültü, 2 km Ada iklimi, yükseklik haritası ve yeraltı mağara/kristal alanı.
+//! Prosedürel gürültü, 2 km Ada iklimi ve yükseklik haritası.
 
-mod caves;
 mod config;
 mod island;
 #[cfg(test)]
@@ -8,9 +7,6 @@ pub(crate) static TEST_CFG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(()
 #[cfg(test)]
 mod tests;
 
-pub(crate) use caves::{chunk_has_potential_cave, sample_cave_override_with_water};
-#[cfg(test)]
-pub(crate) use caves::sample_cave_override;
 pub use config::{active_world_gen_config, set_active_world_gen_config, WorldGenConfig};
 pub use island::{island_seed_basis, IslandBlueprint};
 use island::sample_island_1km_m;

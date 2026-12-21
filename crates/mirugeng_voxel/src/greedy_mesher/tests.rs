@@ -1,5 +1,4 @@
     use super::*;
-    use crate::terrain_noise::sample_cave_override;
 
     #[test]
     fn test_greedy_mesher_reduces_flat_slab_to_minimal_quads() {
@@ -119,35 +118,6 @@
             mesh1.is_empty(),
             "Yuzey modunda (caves_allowed=false) gomulu LOD 1 magara boslugu oyulmamali"
         );
-    }
-
-    #[test]
-    fn test_caves_and_crystal_grottos_carve_underground() {
-        // Yüksek arazi altında mağara ve kristal grotto üretiminin deterministik çalıştığını doğrula
-        let seed = 421337u64;
-        let mut carved_air = false;
-        let mut found_crystal = false;
-        for iz in 0..8 {
-            for ix in 0..8 {
-                let wx = 400.0 + ix as f32 * 18.0;
-                let wz = 400.0 + iz as f32 * 18.0;
-                let surf_h = 120.0;
-                for iy in 0..16 {
-                    let wy = 24.0 + iy as f32 * 3.0;
-                    if let Some(mat) = sample_cave_override(wx, wy, wz, surf_h, 0.2, seed) {
-                        if mat == material::AIR {
-                            carved_air = true;
-                        } else if mat == material::CRYSTAL {
-                            found_crystal = true;
-                        }
-                    }
-                }
-            }
-        }
-        assert!(carved_air, "Yeraltinda en az bir magara boslugu oyulmali");
-        assert!(found_crystal, "Magaralarda parlayan CRYSTAL kumesi uretilmeli");
-        // Doğuş alanı (0, 0) yüzeye yakın oyulmamalı
-        assert!(sample_cave_override(0.0, 66.0, 0.0, 72.0, 0.1, seed).is_none());
     }
 
     #[test]

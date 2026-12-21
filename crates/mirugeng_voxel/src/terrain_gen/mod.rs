@@ -4,17 +4,12 @@ mod column_cache;
 #[cfg(test)]
 mod tests;
 
-use column_cache::{compute_column_map, compute_waterfall_cascade_ys, COL_HEIGHT_CACHE};
+use column_cache::{compute_column_map, COL_HEIGHT_CACHE};
 
 use crate::biome_gen::BiomeId;
 use crate::greedy_mesher::{PaddedChunk, GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M, PADDED_SIZE};
 use crate::material;
-use crate::terrain_noise::{
-    chunk_has_potential_cave, hash2_seed, sample_cave_override_with_water, sample_planet_climate,
-};
-
-/// Düz dikey şelale perdesi şimdilik kapalı (gerçek dinamik sıvı akışı eklendiğinde açılacak).
-const ENABLE_WATERFALL_CASCADES: bool = false;
+use crate::terrain_noise::{hash2_seed, sample_planet_climate};
 
 #[inline]
 fn smooth_noise_2d(x: f32, z: f32, seed: u64) -> f32 {
@@ -107,21 +102,8 @@ pub fn generate_landscape_chunk_ex(
     if base_y > max_h.max(max_water_y) + sky_margin {
         return chunk;
     }
-    // Eski prosedürel yer altı mağaraları yalnızca caves_allowed=true iken aktif (ada modunda tamamen kapalı)
-    let caves_enabled = caves_allowed && voxel_m <= 1.05;
-    let is_below_skipped = |top_y: f32, bot_y: f32| -> bool {
-        if !caves_enabled {
-            top_y < nbr_min_h - voxel_m * 2.5
-        } else if !caves_allowed {
-            top_y < nbr_min_h - 4.5
-        } else {
-            top_y < nbr_min_h - 15.0
-                && !chunk_has_potential_cave(
-                    base_x, bot_y, base_z, chunk_m, max_h, min_water_y, seed,
-                )
-        }
-    };
-    let underground_skip = is_below_skipped(base_y + chunk_m, base_y);
+    let is_below_skipped = |top_y: f32| -> bool { top_y < nbr_min_h - voxel_m * 2.5 };
+    let underground_skip = is_below_skipped(base_y + chunk_m);
     if underground_skip {
         return if fill_underground_stone {
             PaddedChunk::new_filled(material::STONE)
@@ -130,17 +112,12 @@ pub fn generate_landscape_chunk_ex(
         };
     }
     // Alttaki chunk atlandıysa (veya taban dışıysa), bu chunk'ın en alt yüzeyini (-Y) kapat ki
-    // yeraltından/mağaradan yukarı bakınca dağların içi tek taraflı saydam görünüp gökyüzü sızdırmasın!
-    let seal_bottom = !fill_underground_stone && is_below_skipped(base_y, base_y - chunk_m);
-    let _ = (min_h, detail_flora);
+    // yeraltından yukarı bakınca dağların içi tek taraflı saydam görünüp gökyüzü sızdırmasın!
+    let seal_bottom = !fill_underground_stone && is_below_skipped(base_y);
+    let _ = (min_h, min_water_y, detail_flora, caves_allowed);
 
-    // 2. Saf arazi, kaya katmanları, sahil, su, şelale dökümü ve 3B mağaralar/kristal grottolar
+    // 2. Saf arazi, kaya katmanları, sahil ve su
     if base_y - voxel_m <= max_h.max(max_water_y) {
-        let cascade_water_ys = if ENABLE_WATERFALL_CASCADES && max_water_y > LANDSCAPE_WATER_Y_M + 1.0 {
-            compute_waterfall_cascade_ys(&heights, &water_ys, voxel_m)
-        } else {
-            water_ys
-        };
         // LOD 0..4 (<= 64 m chunk): iklim alanını dünya hizalı 4 köşeden örnekleyip bilineer ara değerle (289x daha az atlas araması!)
         let use_corner_climate = voxel_m <= 2.05;
         let corner_clim = if use_corner_climate {
@@ -166,9 +143,7 @@ pub fn generate_landscape_chunk_ex(
                 let col_idx = lx + lz * PADDED_SIZE;
                 let surf_h = heights[col_idx];
                 let local_water_y = water_ys[col_idx];
-                let effective_water_y = cascade_water_ys[col_idx];
-                let is_waterfall_col = effective_water_y > local_water_y + 0.01;
-                let col_top = surf_h.max(effective_water_y);
+                let col_top = surf_h.max(local_water_y);
                 if base_y - voxel_m > col_top {
                     continue;
                 }
@@ -288,11 +263,6 @@ pub fn generate_landscape_chunk_ex(
                 } else {
                     (1.48, 440.0, 440.0, 0.0, 0.0, 0.0)
                 };
-                // Yüzey modunda eğimsiz sütunlarda ve kıyı/su kenarlarında 3B mağara oyuğunu tamamen atla
-                let col_caves_possible = caves_enabled
-                    && (caves_allowed || (slope > 0.35 && surf_h > local_water_y + 8.0))
-                    && surf_h > local_water_y + 5.0;
-
                 let max_ly = (((col_top - base_y) / voxel_m + 0.5).floor() as isize + 1)
                     .clamp(0, PADDED_SIZE as isize - 1) as usize;
                 let min_ly = if seal_bottom { 1usize } else { 0usize };
@@ -300,23 +270,6 @@ pub fn generate_landscape_chunk_ex(
                     let wy = base_y + (ly as f32 - 0.5) * voxel_m;
                     if wy <= surf_h {
                         let depth = surf_h - wy;
-                        if col_caves_possible && (caves_allowed || depth < 2.6) {
-                            if let Some(cave_mat) = sample_cave_override_with_water(
-                                wx,
-                                wy,
-                                wz,
-                                surf_h,
-                                local_water_y,
-                                slope,
-                                seed,
-                                caves_allowed,
-                            ) {
-                                if cave_mat != material::AIR {
-                                    chunk.set(lx, ly, lz, cave_mat);
-                                }
-                                continue;
-                            }
-                        }
                         let mat = if (temp_c < 0.11 && biome_c != BiomeId::Volcanic
                             || abs_lat_c > 0.955)
                             && slope < 1.85
@@ -573,8 +526,8 @@ pub fn generate_landscape_chunk_ex(
                             material::DIRT
                         };
                         chunk.set(lx, ly, lz, mat);
-                    } else if wy <= effective_water_y {
-                        if is_polar_ice_c && !is_waterfall_col && wy > local_water_y - 1.2 {
+                    } else if wy <= local_water_y {
+                        if is_polar_ice_c && wy > local_water_y - 1.2 {
                             let ice_mat = if wy > local_water_y - 0.35 {
                                 material::SNOW
                             } else {

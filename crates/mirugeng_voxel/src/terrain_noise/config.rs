@@ -97,47 +97,6 @@ impl WorldGenConfig {
             _ => 1.45,
         }
     }
-
-    #[inline]
-    pub const fn size_label(self) -> &'static str {
-        match self.size_idx {
-            0 => "2 KM ADA (R=1000M)",
-            1 => "R=250 KM (ORTA)",
-            2 => "R=500 KM (GENIS)",
-            3 => "R=1000 KM (DEV)",
-            _ => "R=1737 KM (AY)",
-        }
-    }
-
-    #[inline]
-    pub const fn sea_label(self) -> &'static str {
-        match self.sea_idx {
-            0 => "AZ DENIZ",
-            1 => "DENGELI",
-            2 => "TAKIMADA",
-            _ => "OKYANUS",
-        }
-    }
-
-    #[inline]
-    pub const fn biome_label(self) -> &'static str {
-        match self.biome_idx {
-            0 => "TUM BIYOMLAR",
-            1 => "ORMAN",
-            2 => "TAYGA / KAR",
-            3 => "COL / SAVAN",
-            _ => "YAGMUR ORMANI",
-        }
-    }
-
-    #[inline]
-    pub const fn mountain_label(self) -> &'static str {
-        match self.mountain_idx {
-            0 => "DUZ (0.55X)",
-            1 => "NORMAL (1.0X)",
-            _ => "DIK (1.45X)",
-        }
-    }
 }
 
 static ACTIVE_WORLD_GEN_CONFIG: AtomicU64 = AtomicU64::new(WorldGenConfig {

@@ -28,34 +28,6 @@
     }
 
     #[test]
-    fn test_waterfall_cascade_fills_steep_cliff_drop_without_flooding_flat_valley() {
-        let mut heights = [110.0f32; PADDED_SIZE * PADDED_SIZE];
-        let mut water_ys = [LANDSCAPE_WATER_Y_M; PADDED_SIZE * PADDED_SIZE];
-
-        // Sol yarıda (lx <= 16) yüksek dağ nehri: taban 118 m, su yüzeyi 120 m; sağ yarıda (lx >= 17) 110 m düz vadi
-        for lz in 0..PADDED_SIZE {
-            for lx in 0..=16 {
-                heights[lx + lz * PADDED_SIZE] = 118.0;
-                water_ys[lx + lz * PADDED_SIZE] = 120.0;
-            }
-        }
-
-        let cascade = compute_waterfall_cascade_ys(&heights, &water_ys, 0.125);
-        // Uçurum kenarındaki (lx = 17) sütun şelale perdesi olarak ~120 m'ye kadar suyla dolmalı
-        let cliff_y = cascade[17 + 10 * PADDED_SIZE];
-        assert!(
-            cliff_y > 119.5,
-            "Ucurum kenarindaki selale sutunu 120m'ye yakin olmali, alinan: {cliff_y}"
-        );
-        // Düz vadi tabanı (lx = 18) eğimsiz olduğundan su basmamalı
-        let flat_y = cascade[18 + 10 * PADDED_SIZE];
-        assert!(
-            (flat_y - LANDSCAPE_WATER_Y_M).abs() < 1e-4,
-            "Duz vadi tabani selale tarafindan basilmamali, alinan: {flat_y}"
-        );
-    }
-
-    #[test]
     fn test_steep_cliff_and_water_rim_chunk_borders_are_watertight() {
         let seed = 421337u64;
         // Farklı koordinatlarda dik uçurum ve kıyı kenarı chunk çiftleri üretip

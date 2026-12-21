@@ -558,21 +558,9 @@ impl InfiniteChunkStreamer {
             cy >= (cy_min - 1).max(min_cy) && cy <= cy_max + 1
         };
 
-        let in_proc_cave = player_pos.y < ground_y
-            && crate::terrain_noise::sample_cave_override_with_water(
-                player_pos.x,
-                player_pos.y,
-                player_pos.z,
-                ground_y,
-                LANDSCAPE_WATER_Y_M,
-                0.3,
-                self.seed,
-                true,
-            )
-            .is_some();
-        let player_underground = overhead_cover || in_proc_cave || player_pos.y < ground_y - 3.0;
+        let player_underground = overhead_cover || player_pos.y < ground_y - 3.0;
         let deep_enclosed_cave =
-            player_underground && (overhead_cover || in_proc_cave) && player_pos.y < ground_y - 16.0;
+            player_underground && overhead_cover && player_pos.y < ground_y - 16.0;
         let eff_max_active_lod = if deep_enclosed_cave {
             self.max_active_lod.min(3)
         } else {
