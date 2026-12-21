@@ -161,39 +161,6 @@ pub fn break_duration_s(mat: u8, size_m: f32, active_item: Option<usize>) -> f32
     ((base_half_m * size_scale) / mult).clamp(0.08, 3.0)
 }
 
-/// Sert malzemelerde parça boyutu küçülür; yumuşak zeminde daha iri parçalar kopar.
-pub fn chip_size_factor(mat: u8) -> f32 {
-    let h = material::props(mat).hardness.max(0.4);
-    (1.15 - (h - 1.0) * 0.055).clamp(0.62, 1.15)
-}
-
-/// Seçili fırça boyutundan tek kazma tıkında kopacak parçanın boyutunu (m) hesaplar.
-/// Küçük hassas fırçalar (<= 0.50 m) seçilen boyutu birebir korur; büyük fırçalarda
-/// hacim küçük parçalara bölünerek parça parça oyulur.
-#[allow(dead_code)]
-pub fn chip_size_for_carve(carve_size_m: f32, mat: u8) -> f32 {
-    let carve = carve_size_m.max(mirugeng_voxel::MICRO_VOXEL_M);
-    if carve <= 0.50 {
-        carve
-    } else {
-        let base = (carve * 0.40).clamp(0.25, 1.0);
-        (base * chip_size_factor(mat)).clamp(mirugeng_voxel::MICRO_VOXEL_M, 2.0)
-    }
-}
-
-/// Vurulan voxel parçasının hasar alıp kırılıp yok olmasına kadar geçen süre (saniye).
-#[allow(dead_code)]
-pub fn damage_delay_s(mat: u8) -> f32 {
-    (hardness_interval(mat) * 2.6).clamp(0.34, 0.78)
-}
-
-/// Tek parça kazma tıkı için parçacık patlaması sayısı: malzeme ne kadar sertse o kadar ince/az iri parça.
-#[allow(dead_code)]
-pub fn burst_count(mat: u8) -> usize {
-    let h = material::props(mat).hardness.max(0.4);
-    (24.0 - h * 1.8).clamp(9.0, 22.0).round() as usize
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,7 +170,6 @@ mod tests {
         assert!(hardness_interval(material::SNOW) < hardness_interval(material::DIRT));
         assert!(hardness_interval(material::DIRT) < hardness_interval(material::STONE));
         assert!(hardness_interval(material::STONE) < hardness_interval(material::BASALT));
-        assert!(damage_delay_s(material::DIRT) < damage_delay_s(material::STONE));
         assert!(
             break_duration_s(material::STONE, 0.0625, None)
                 < break_duration_s(material::STONE, 0.25, None)
@@ -219,19 +185,6 @@ mod tests {
                 Some(crate::catalog::ITEM_STONE_PICKAXE)
             ) < break_duration_s(material::STONE, 0.50, None)
         );
-        assert!(chip_size_factor(material::DIRT) > chip_size_factor(material::STONE));
-        assert!(chip_size_factor(material::STONE) > chip_size_factor(material::BASALT));
-    }
-
-    #[test]
-    fn test_chip_size_scales_from_precision_brush_to_large_carve() {
-        assert!((chip_size_for_carve(0.0625, material::STONE) - 0.0625).abs() < 1e-5);
-        assert!((chip_size_for_carve(0.25, material::STONE) - 0.25).abs() < 1e-5);
-        let dirt = chip_size_for_carve(1.0, material::DIRT);
-        let stone = chip_size_for_carve(1.0, material::STONE);
-        assert!(dirt > stone);
-        assert!(stone >= 0.25 && dirt <= 0.5);
-        assert!(chip_size_for_carve(5.0, material::DIRT) <= 2.0);
     }
 
     #[test]

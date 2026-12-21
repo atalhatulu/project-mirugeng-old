@@ -412,15 +412,6 @@ impl InventoryState {
         amount == 0
     }
 
-    /// İnşa maliyetini ilgili malzeme eşyasından düşer.
-    #[allow(dead_code)]
-    pub fn consume_material(&mut self, mat: u8, amount: u32) -> bool {
-        let Some(item_idx) = item_for_material(mat) else {
-            return false;
-        };
-        self.remove_item(item_idx, amount)
-    }
-
     /// Bir eşyanın envanterdeki toplam voxel karşılığı: tam eşyalar + 64 altı artık.
     pub fn total_voxels_for_item(&self, item_idx: usize) -> u64 {
         if item_idx >= CATALOG_ITEMS.len() {
@@ -1506,9 +1497,9 @@ mod tests {
         let wood = item_for_material(material::WOOD).unwrap();
         inv.grant_material(material::WOOD, 4096);
         assert_eq!(inv.count_item(wood), 8); // 1 m³ = 8 eşya
-        assert!(inv.consume_material(material::WOOD, 4));
+        assert!(inv.remove_item(wood, 4));
         assert_eq!(inv.count_item(wood), 4);
-        assert!(!inv.consume_material(material::WOOD, 5));
+        assert!(!inv.remove_item(wood, 5));
         assert_eq!(inv.count_item(wood), 4);
     }
 

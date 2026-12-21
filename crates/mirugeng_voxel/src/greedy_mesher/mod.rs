@@ -126,9 +126,7 @@ impl VoxelVertex {
 /// Verilen LOD kademesi için pürüzsüz eğimli ağ mı yoksa saf micro-voxel küp mü üretilsin?
 /// - Varsayılan (Saf Mikro-Voksel): TÜM kademeler (`LOD 0..9`: `12.5 cm .. 64 m`) kübik Greedy Meshing!
 /// - `MIRUGENG_SMOOTH=1`: isteğe bağlı pürüzsüz yükseklik ağı modu.
-pub use crate::terrain_noise::{
-    sample_landscape_height_m, sample_planet_climate, seed_planet_offset,
-};
+pub use crate::terrain_noise::{sample_landscape_height_m, sample_planet_climate};
 
 
 /// Tek bir chunk'ın Greedy Meshing çıktısı (opak arazi + yarı saydam/yansımalı su ayrı).

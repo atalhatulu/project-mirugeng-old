@@ -410,68 +410,6 @@ impl DebrisSystem {
         }
     }
 
-    /// Kırılan ağaç için gövde (odun) ve alt taç (çam yaprağı) boyunca 6.25 cm dökülen parçacıklar üretir.
-    #[allow(dead_code)]
-    pub fn spawn_tree_debris(&mut self, base: Vec3, scale: f32) {
-        let s = scale.clamp(0.6, 2.2);
-        // Gövde odun kıymıkları
-        for i in 0..22 {
-            let h = 0.4 + (i as f32 / 22.0) * 5.2 * s;
-            let ang = self.next_f32() * std::f32::consts::TAU;
-            let rad = 0.12 + self.next_f32() * 0.35 * s;
-            let pos = base + Vec3::new(ang.cos() * rad, h, ang.sin() * rad);
-            let vel = Vec3::new(
-                ang.cos() * (0.6 + self.next_f32() * 1.4),
-                0.8 + self.next_f32() * 1.8,
-                ang.sin() * (0.6 + self.next_f32() * 1.4),
-            );
-            let c = material_debris_color(material::WOOD);
-            let tone = 0.85 + self.next_f32() * 0.28;
-            let col = [c[0] * tone, c[1] * tone, c[2] * tone];
-            let cube = DebrisCube {
-                pos,
-                vel,
-                yaw: self.next_f32() * std::f32::consts::TAU,
-                yaw_vel: (self.next_f32() - 0.5) * 6.5,
-                base_scale: VOXEL_PARTICLE_SCALE * (0.95 + self.next_f32() * 0.35),
-                color: col,
-                end_color: col,
-                gravity_scale: 1.0,
-                age: 0.0,
-                max_age: 2.0 + self.next_f32() * 1.2,
-            };
-            self.push_cube(cube);
-        }
-        // Taç yaprak/dal parçacıkları
-        for i in 0..34 {
-            let h = (2.6 + (i as f32 / 34.0) * 6.8) * s;
-            let ang = self.next_f32() * std::f32::consts::TAU;
-            let rad = 0.4 + self.next_f32() * 2.0 * s;
-            let pos = base + Vec3::new(ang.cos() * rad, h, ang.sin() * rad);
-            let vel = Vec3::new(
-                ang.cos() * (0.4 + self.next_f32() * 1.2),
-                0.2 + self.next_f32() * 1.1,
-                ang.sin() * (0.4 + self.next_f32() * 1.2),
-            );
-            let c = material_debris_color(material::LEAVES);
-            let tone = 0.80 + self.next_f32() * 0.35;
-            let col = [c[0] * tone, c[1] * tone, c[2] * tone];
-            let cube = DebrisCube {
-                pos,
-                vel,
-                yaw: self.next_f32() * std::f32::consts::TAU,
-                yaw_vel: (self.next_f32() - 0.5) * 5.0,
-                base_scale: VOXEL_PARTICLE_SCALE * (0.90 + self.next_f32() * 0.30),
-                color: col,
-                end_color: col,
-                gravity_scale: 1.0,
-                age: 0.0,
-                max_age: 2.2 + self.next_f32() * 1.4,
-            };
-            self.push_cube(cube);
-        }
-    }
-
     /// Meşale çanağından yükselen dolgun 3B alev, kıvılcım ve duman parçacıkları üretir (kaldırma kuvveti + rüzgar).
     pub fn spawn_torch_flame(&mut self, base_pos: Vec3, wind_xz: Vec3) {
         for layer in 0..2 {

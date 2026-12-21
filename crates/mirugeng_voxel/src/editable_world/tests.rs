@@ -74,59 +74,6 @@
     }
 
     #[test]
-    fn test_stamp_tree_voxels_carve_and_clear() {
-        let mut world = EditableMicroWorld::new_from_chunks(42, HashMap::new());
-        let surf = crate::sample_landscape_height_m(4.0, 4.0, 42);
-        let base = Vec3::new(4.0, surf + 0.5, 4.0);
-        let (coords, _, dirty) = world.stamp_tree_voxels(base.as_dvec3(), 0.3, 1.0, 0, None);
-        assert!(coords.len() > 200, "agac vokselleri basilmali: {}", coords.len());
-        assert!(!dirty.is_empty());
-        // Gövde ortasını yatay testere kesiğiyle oy
-        let cut = base + Vec3::new(0.0, 1.5, 0.0);
-        let before_wood = world.count_wood_in_slice(base.x, base.z, cut.y, 1.5);
-        assert!(before_wood > 0, "kesik yuksekliginde odun olmali");
-        let res = world.carve_horizontal_cut(cut, 0.95, 0.16);
-        assert!(res.carved_voxels > 5, "yatay kesik odun voksellerini oymali");
-        let after_wood = world.count_wood_in_slice(base.x, base.z, cut.y, 1.5);
-        assert_eq!(after_wood, 0, "tam yatay kesik govdeyi koparmali");
-        // Kalan ağaç voksellerini temizle
-        let (cleared, _) = world.clear_voxels(&coords);
-        assert!(cleared > 100);
-    }
-
-    #[test]
-    fn test_check_tree_severed_detects_diagonal_and_horizontal_cuts() {
-        let mut world = EditableMicroWorld::new_from_chunks(42, HashMap::new());
-        let surf = crate::sample_landscape_height_m(4.0, 4.0, 42);
-        let base = Vec3::new(4.0, surf + 0.5, 4.0);
-        let (coords, _, _) = world.stamp_tree_voxels(base.as_dvec3(), 0.2, 1.0, 0, None);
-        assert!(coords.len() > 200);
-        // Kesik yokken ağaç bağlı olmalı
-        let (sev0, rem0) = world.check_tree_severed(&coords, base.y, base.y + 1.4);
-        assert!(sev0.is_none(), "kesilmemis agac kopuk sayilmamali");
-        assert!(rem0 > 0);
-        // Eğik yarık aç (farklı X noktalarında farklı Y yüksekliklerinde, tüm Z derinliği boyunca oy)
-        for step in -4..=4 {
-            let off_x = step as f32 * 0.18;
-            let off_y = 1.35 + step as f32 * 0.08;
-            for dz in [-0.36f32, 0.0, 0.36] {
-                let _ = world.carve_sphere(
-                    Vec3::new(base.x + off_x, base.y + off_y, base.z + dz),
-                    0.35,
-                    true,
-                );
-            }
-        }
-        let (sev1, rem1) = world.check_tree_severed(&coords, base.y, base.y + 1.35);
-        assert_eq!(rem1, 0, "egik kesik govdeyi tamamen koparmali");
-        let (cut_y, floating) = sev1.expect("BFS egik kesikte kopmayi kesin yakalamali");
-        assert!(cut_y >= base.y && cut_y < base.y + 3.0);
-        assert!(floating.len() > 100, "havadaki ust agac vokselleri listelenmeli");
-        let (cleared, _) = world.clear_voxels(&floating);
-        assert!(cleared > 100);
-    }
-
-    #[test]
     fn test_infinite_streamer_enqueues_and_drains() {
         let mut streamer = InfiniteChunkStreamer::new(421337, std::iter::empty());
         let pos = Vec3::new(120.0, 14.0, -80.0);

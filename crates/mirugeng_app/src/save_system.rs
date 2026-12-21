@@ -547,11 +547,6 @@ impl MirugengApp {
     }
 }
 
-// Kullanılmayan uyarıları önlemek için tip bağlantısı (ileride hızlı yükleme için hazır).
-#[allow(dead_code)]
-fn _save_chunk_mesh_type_hint(_: ChunkKey, _: [f32; 3], _: GreedyChunkMesh) {}
-
-
 #[cfg(test)]
 mod tests {
     use super::*;

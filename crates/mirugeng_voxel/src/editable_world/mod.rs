@@ -3,7 +3,6 @@
 mod brickmap;
 mod build_ops;
 mod carve_ops;
-mod tree_ops;
 mod cluster_physics;
 mod gi_grid;
 

@@ -1,51 +1,6 @@
     use super::*;
     use super::column_cache::{compute_column_map, CachedColumnMap};
-    use super::trees::stamp_coarse_tree;
-    use crate::procedural_trees::ProcTreeKind;
-
-    #[test]
-    fn test_emit_tree_keeps_procedural_shape_across_lod1_and_lod2() {
-        let tree_seed = 0x1234_5678_9ABC_DEF0u64;
-        for &vox_m in &[0.125f32, 0.25, 0.50, 1.0] {
-            let chunk_m = GREEDY_CHUNK_SIZE as f32 * vox_m;
-            let mut c_emit = PaddedChunk::new_empty();
-            emit_tree(
-                &mut c_emit,
-                ProcTreeKind::Oak,
-                tree_seed,
-                16.0,
-                0.0,
-                16.0,
-                0.0,
-                0.0,
-                0.0,
-                vox_m,
-                chunk_m,
-                42,
-                false,
-                false, // detail_flora = false (LOD 1..3 simülasyonu)
-            );
-            let mut c_proc = PaddedChunk::new_empty();
-            let skel = crate::procedural_trees::build_tree_skeleton(ProcTreeKind::Oak, tree_seed, vox_m);
-            crate::procedural_trees::stamp_procedural_tree(
-                &mut c_proc,
-                &skel,
-                16.0,
-                0.0,
-                16.0,
-                0.0,
-                0.0,
-                0.0,
-                vox_m,
-                42,
-                false,
-            );
-            assert_eq!(
-                c_emit.voxels, c_proc.voxels,
-                "voxel_m={vox_m} icin emit_tree prosedurel agacla birebir ayni olmali"
-            );
-        }
-    }
+    use crate::sample_landscape_height_m;
 
     #[test]
     fn test_upsampled_column_heightmap_is_seamless_across_chunk_borders() {
@@ -198,29 +153,6 @@
                     "vox_m={vox_m} lx={lx} Z kenar egimi (33 vs 1) esit olmali: {s_l33} vs {s_s1}"
                 );
             }
-        }
-    }
-
-    #[test]
-    fn test_stamp_coarse_tree_handles_all_10_species() {
-        for kind in crate::procedural_trees::ALL_TREE_KINDS {
-            let mut chunk = PaddedChunk::new_empty();
-            stamp_coarse_tree(
-                &mut chunk,
-                kind,
-                0xCAFE_BABE_1234_5678,
-                32.0,
-                0.0,
-                32.0,
-                0.0,
-                0.0,
-                0.0,
-                2.0,
-                64.0,
-                false,
-            );
-            let filled = chunk.voxels.iter().filter(|&&m| m != material::AIR).count();
-            assert!(filled > 0, "{kind:?} kaba agac en az 1 voksel uretmeli");
         }
     }
 

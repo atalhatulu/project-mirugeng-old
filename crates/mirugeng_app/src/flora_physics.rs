@@ -19,7 +19,6 @@ pub(crate) enum FloraHitKind {
     Plant(usize),
 }
 
-#[allow(dead_code)]
 pub(crate) struct FloraRaycastHit {
     pub pos: DVec3,
     pub normal: Vec3,
@@ -273,7 +272,6 @@ pub(crate) fn build_cluster_from_voxels(
 }
 
 /// Ağaç, doğa objesi (kaya/taş/kütük/mantar/kaktüs) ve bitkiler üzerinde en yakın ışın isabetini bulur.
-#[allow(dead_code)]
 pub(crate) fn raycast_flora(
     flora_lists: &[Vec<FloraInstance>],
     eye: DVec3,

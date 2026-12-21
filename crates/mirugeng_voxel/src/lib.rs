@@ -8,7 +8,6 @@ pub mod biome_gen;
 pub mod chunk_streamer;
 pub mod editable_world;
 pub mod greedy_mesher;
-pub mod procedural_trees;
 pub mod terrain_gen;
 pub mod terrain_noise;
 
@@ -19,14 +18,13 @@ pub use editable_world::{
 };
 pub use greedy_mesher::{
     generate_landscape_chunk, generate_landscape_chunk_ex, greedy_mesh_chunk,
-    sample_landscape_height_m, sample_planet_climate, seed_planet_offset, GreedyChunkMesh,
-    PaddedChunk, VoxelVertex,
+    sample_landscape_height_m, sample_planet_climate, GreedyChunkMesh, PaddedChunk, VoxelVertex,
     GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M, MICRO_VOXEL_M,
 };
 
 pub use terrain_noise::{
-    active_world_gen_config, island_seed_basis, is_water_test_scene, set_active_world_gen_config,
-    IslandBlueprint, WorldGenConfig, WATER_TEST_SCENE_SEED,
+    active_world_gen_config, island_seed_basis, set_active_world_gen_config, IslandBlueprint,
+    WorldGenConfig,
 };
 
 pub const DEFAULT_WORLD_SEED: u64 = 42_1337;

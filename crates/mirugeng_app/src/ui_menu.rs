@@ -8,9 +8,9 @@ use mirugeng_render::{
 };
 
 pub const MENU_TAB_GENEL: usize = 100;
-#[allow(dead_code)]
+#[cfg(test)]
 pub const MENU_TAB_DEBUG: usize = 105;
-#[allow(dead_code)]
+#[cfg(test)]
 pub const MENU_TAB_SAVE: usize = 106;
 pub const MENU_TAB_BUILD: usize = 107;
 const MENU_TAB_COUNT: usize = 8;

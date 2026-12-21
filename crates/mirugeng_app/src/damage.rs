@@ -189,101 +189,11 @@ pub struct StandingTreeInfo {
     pub trunk_hits: u8,
 }
 
-#[allow(dead_code)]
-const REPEAT_HIT_ACCEL_S: f32 = 0.16;
-#[allow(dead_code)]
-const MIN_DAMAGE_TIMER_S: f32 = 0.035;
 const TREE_DETACH_EPS_M: f32 = 0.28;
 /// Dikili ağacın devrilmesi için gereken başarılı gövde kesimi sayısı.
 const TREE_CHOPS_TO_FELL: u8 = 4;
 
 impl MirugengApp {
-    #[allow(dead_code)]
-    pub(crate) fn schedule_terrain_damage(
-        &mut self,
-        center: DVec3,
-        size_m: f32,
-        sphere: bool,
-        mat: u8,
-        dir: Vec3,
-    ) {
-        let pos = center.as_vec3();
-        let mut accelerated = false;
-        for d in self.pending_voxel_damages.iter_mut() {
-            if let DamageTarget::Terrain {
-                center: c,
-                size_m: s,
-                ..
-            } = d.target
-            {
-                let radius = (s.max(size_m) * 0.34).max(0.12);
-                if (c.as_vec3() - pos).length_squared() <= radius * radius {
-                    d.timer = (d.timer - REPEAT_HIT_ACCEL_S).max(MIN_DAMAGE_TIMER_S);
-                    accelerated = true;
-                    break;
-                }
-            }
-        }
-        if !accelerated {
-            self.pending_voxel_damages.push(PendingVoxelDamage {
-                target: DamageTarget::Terrain {
-                    center,
-                    size_m,
-                    sphere,
-                },
-                timer: crate::mining::damage_delay_s(mat),
-                dir,
-            });
-        }
-        self.emit_damage_crack(pos, mat, dir);
-    }
-
-    #[allow(dead_code, clippy::too_many_arguments)]
-    pub(crate) fn schedule_body_damage(
-        &mut self,
-        body_id: i32,
-        center: Vec3,
-        size_m: f32,
-        sphere: bool,
-        mat: u8,
-        dir: Vec3,
-        standing_tree: bool,
-        _tree_base_y: f32,
-    ) {
-        let mut accelerated = false;
-        for d in self.pending_voxel_damages.iter_mut() {
-            if let DamageTarget::Body {
-                body_id: id,
-                center: c,
-                size_m: s,
-                ..
-            } = d.target
-            {
-                let radius = (s.max(size_m) * 0.30).max(0.10);
-                if id == body_id && (c - center).length_squared() <= radius * radius {
-                    d.timer = (d.timer - REPEAT_HIT_ACCEL_S).max(MIN_DAMAGE_TIMER_S);
-                    accelerated = true;
-                    break;
-                }
-            }
-        }
-        if !accelerated {
-            self.pending_voxel_damages.push(PendingVoxelDamage {
-                target: DamageTarget::Body {
-                    body_id,
-                    center,
-                    size_m,
-                    sphere,
-                    standing_tree,
-                    hit_dir: dir,
-                },
-                timer: crate::mining::damage_delay_s(mat),
-                dir,
-            });
-        }
-        self.emit_damage_crack(center, mat, dir);
-    }
-
     pub(crate) fn emit_damage_crack(&mut self, center: Vec3, mat: u8, dir: Vec3) {
         let count = if self.mining_carve_size_m() <= mirugeng_voxel::MICRO_VOXEL_M * 2.1 {
             1

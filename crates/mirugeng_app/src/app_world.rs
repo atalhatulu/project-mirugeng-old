@@ -11,16 +11,6 @@ use crate::spawn::{ensure_safe_spawn_above_world, find_scenic_spawn};
 use crate::world_gen::build_landscape_parallel;
 use crate::MirugengApp;
 
-#[allow(dead_code)]
-pub(crate) fn approx_carve_voxels(size_m: f32, sphere: bool) -> usize {
-    let cells = (size_m / mirugeng_voxel::MICRO_VOXEL_M).max(1.0);
-    if sphere {
-        (4.18879 * (cells * 0.5).powi(3)).max(1.0) as usize
-    } else {
-        (cells * cells * cells).max(1.0) as usize
-    }
-}
-
 impl MirugengApp {
     /// `R` tuşuna basıldığında oyunu kapatmadan anlık yeni rastgele 1 km Ada üretir (~15-30 ms).
     pub(crate) fn regenerate_random_island(&mut self) {
