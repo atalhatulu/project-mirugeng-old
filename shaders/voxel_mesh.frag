@@ -592,7 +592,9 @@ void main() {
     float gi_sky_vis = 1.0;
     if (dist < 46.0 && scene.gi_origin_cell.w > 0.01) {
         vec3 gi_ext = vec3(64.0, 48.0, 64.0) * scene.gi_origin_cell.w;
-        vec3 gi_sample_pos = v_world_pos + n * (scene.gi_origin_cell.w * 0.85);
+        float gi_view_w = 0.55 * smoothstep(0.0, 0.25, dot(view_dir, n));
+        vec3 gi_bias_dir = normalize(n + view_dir * gi_view_w);
+        vec3 gi_sample_pos = v_world_pos + gi_bias_dir * (scene.gi_origin_cell.w * 0.58);
         vec3 gi_uvw = (gi_sample_pos - scene.gi_origin_cell.xyz) / gi_ext;
         vec3 edge_d = min(gi_uvw, 1.0 - gi_uvw);
         float gi_blend = smoothstep(0.0, 0.08, min(edge_d.x, min(edge_d.y, edge_d.z)));
@@ -636,9 +638,10 @@ void main() {
         vec3 cloud_shadow_tint = mix(vec3(0.92, 0.95, 1.04), vec3(1.0), cloud_shadow);
         ambient *= mix(0.84, 1.0, cloud_shadow) * mix(vec3(1.0), cloud_shadow_tint, day_t);
         // Gerçek 3B Voksel GI gökyüzü oklüzyonu + dolaylı sekme ışığı (pencereden odaya yumuşak akış!)
-        float local_sky = gi_sky_vis * mix(1.0, 0.12, cave_dark);
+        float gi_corner_ao = smoothstep(0.38, 0.85, ao_lin);
+        float local_sky = gi_sky_vis * mix(0.10, 1.0, gi_corner_ao) * mix(1.0, 0.12, cave_dark);
         ambient *= mix(0.018, 1.0, local_sky);
-        ambient += gi_bounce * (0.42 + 0.58 * ao_lin);
+        ambient += gi_bounce * (0.04 + 0.96 * gi_corner_ao) * (0.35 + 0.65 * ao_lin);
         if (fol_soft > 0.001) {
             // Ground bounce + yükseltilmiş ortam tabanı: gölgedeki çimen/yaprak diplerini canlı tutar.
             vec3 fol_bounce = mix(vec3(0.10, 0.12, 0.07), vec3(0.17, 0.20, 0.10), day_t);
@@ -741,9 +744,17 @@ void main() {
         bool is_cold_ice = (mat_id == 31u);
         float fres_e = pow(1.0 - max(dot(n, view_dir), 0.0), 2.0);
         if (is_warm_light) {
-            float face_shade = 0.92 + 0.08 * (n.y * 0.5 + 0.5);
-            vec3 core_col = mix(vec3(1.0, 0.96, 0.86), vec3(1.0, 0.72, 0.32), fres_e * 0.85);
-            lit = core_col * (2.85 + 0.85 * (1.0 - fres_e)) * face_shade;
+            // Gerçek doygun ateş rengi (AgX tonemap'te beyaza patlamadan zengin turuncu-altın kor)
+            float flick = 0.88 + 0.12 * sin(time * 13.7 + v_world_pos.x * 9.3 + v_world_pos.z * 7.1)
+                + 0.06 * cos(time * 23.1 + v_world_pos.y * 14.0);
+            float heat_n = fract(sin(dot(floor(v_world_pos * 16.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+            float top_hot = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+            vec3 ember_dark = vec3(0.78, 0.14, 0.02);
+            vec3 fire_orange = vec3(1.00, 0.42, 0.04);
+            vec3 fire_yellow = vec3(1.00, 0.78, 0.14);
+            vec3 core_col = mix(ember_dark, fire_orange, smoothstep(0.10, 0.70, top_hot + heat_n * 0.25));
+            core_col = mix(core_col, fire_yellow, smoothstep(0.55, 1.0, top_hot + (1.0 - fres_e) * 0.30));
+            lit = core_col * (1.38 + 0.36 * top_hot) * flick;
         } else if (is_cold_ice) {
             vec3 refl_dir = normalize(reflect(-view_dir, n));
             vec3 fallback_r = sky_gradient(refl_dir, light_dir) * mix(0.08, 1.0, gi_sky_vis) + gi_bounce * 0.65;
@@ -1082,54 +1093,87 @@ void main() {
     }
 #endif
 
-    // Kırma (w=3.0 küp / w=4.0 küre) ve İnşa Modu (w=5.0 3B kutu / w=6.0 küre) için yalnızca DIŞ HAT çerçevesi
+    // Kırma (w=3.0..3.48 küp / w=4.0..4.48 küre) ve İnşa Modu (w=5.0 3B kutu / w=6.0 küre)
+    // - Boşta bakarken (mine_prog == 0): kırılacak voksellerin şeffaf turuncu önizlemesi.
+    // - Basılı tutarak kırarken (mine_prog > 0): turuncu iç dolgu kapanır, yalnız dış hat (outline)
+    //   kalır ve kırılma yüzdesine (%0..%100) göre MC tarzı büyüyen piksel çatlak dokusu çizilir.
     if (!is_water && scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 6.25) {
         bool is_build_preview = (scene.brush_sphere.w > 4.5);
         bool is_destroy_preview = !is_build_preview;
-        // Sabit, yanıp sönmeyen voksel outline görünümü.
         float preview_vis = 0.85;
         bool is_sphere_preview = (scene.brush_sphere.w > 3.5 && scene.brush_sphere.w < 4.5)
             || (scene.brush_sphere.w > 5.5);
+        float base_w = is_sphere_preview ? 4.0 : 3.0;
+        float mine_prog = is_destroy_preview
+            ? clamp((scene.brush_sphere.w - base_w) / 0.46, 0.0, 1.0)
+            : 0.0;
+        bool is_mining_active = is_destroy_preview && (mine_prog > 0.005);
+
         float hx = max(scene.point_light_meta.y, 0.03125);
         float hy = (scene.point_light_meta.z > 0.01) ? scene.point_light_meta.z : hx;
         float hz = (scene.point_light_meta.w > 0.01) ? scene.point_light_meta.w : hx;
         vec3 half_ext = vec3(hx, hy, hz);
         float min_h = min(min(hx, hy), hz);
         float border_w = clamp(min_h * 0.075, 0.014, 0.065);
-        // Sol tık kırma/koparma önizlemesi sıcak turuncu, inşa önizlemesi camgöbeği.
-        vec3 outline_col = is_build_preview ? vec3(0.32, 0.96, 0.88) : vec3(1.0, 0.60, 0.22);
+        vec3 outline_col = is_build_preview
+            ? vec3(0.32, 0.96, 0.88)
+            : (is_mining_active ? vec3(0.95, 0.96, 0.98) : vec3(1.0, 0.60, 0.22));
 
+        bool inside_mine_area = false;
         if (is_sphere_preview) {
-            // 6.25 cm voksel ızgarasına basamaklı voksel küre dış hattı!
+            // 6.25 cm voksel ızgarasına basamaklı voksel küre alanı
             vec3 cell_idx = floor(v_tex_pos - raw_n * 0.25);
             vec3 cell_center_rel = v_rel_pos + ((cell_idx + 0.5) - v_tex_pos) * v_voxel_m;
             float r_vox = length(cell_center_rel - scene.brush_sphere.xyz);
-            float shell_w = max(v_voxel_m * 0.92, 0.0625);
+            float shell_w = max(v_voxel_m * 1.12, 0.075);
             bool in_sphere = is_destroy_preview
                 ? (r_vox <= hx + 0.015)
                 : (r_vox <= hx + 0.005 && r_vox >= max(hx - shell_w, 0.0));
             if (in_sphere) {
+                inside_mine_area = is_mining_active;
                 vec3 fv_hl = fract(v_tex_pos);
                 vec3 ed_hl = min(fv_hl, 1.0 - fv_hl);
                 float min_e = (abs(raw_n.y) > 0.5)
                     ? min(ed_hl.x, ed_hl.z)
                     : ((abs(raw_n.x) > 0.5) ? min(ed_hl.y, ed_hl.z) : min(ed_hl.x, ed_hl.y));
                 float vox_rim = 1.0 - smoothstep(0.04, 0.14, min_e);
-                float fill = is_destroy_preview ? 0.20 : 0.14;
-                col = mix(col, outline_col, (fill + vox_rim * 0.32) * preview_vis);
+                if (is_mining_active) {
+                    // Kırarken iç ortak çizgiler yok: yalnız gerçekten dışa (küre dışına) bakan kenarları çiz.
+                    vec3 u_axis = (abs(raw_n.y) > 0.5) ? vec3(1.0, 0.0, 0.0) : ((abs(raw_n.x) > 0.5) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0));
+                    vec3 v_axis = (abs(raw_n.y) > 0.5) ? vec3(0.0, 0.0, 1.0) : ((abs(raw_n.x) > 0.5) ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0));
+                    float fu = dot(fv_hl, u_axis);
+                    float fv_c = dot(fv_hl, v_axis);
+                    float r_thresh = hx + 0.015;
+                    bool out_u0 = length((cell_center_rel - u_axis * v_voxel_m) - scene.brush_sphere.xyz) > r_thresh;
+                    bool out_u1 = length((cell_center_rel + u_axis * v_voxel_m) - scene.brush_sphere.xyz) > r_thresh;
+                    bool out_v0 = length((cell_center_rel - v_axis * v_voxel_m) - scene.brush_sphere.xyz) > r_thresh;
+                    bool out_v1 = length((cell_center_rel + v_axis * v_voxel_m) - scene.brush_sphere.xyz) > r_thresh;
+                    float outer_rim = 0.0;
+                    if (out_u0) outer_rim = max(outer_rim, 1.0 - smoothstep(0.045, 0.14, fu));
+                    if (out_u1) outer_rim = max(outer_rim, 1.0 - smoothstep(0.045, 0.14, 1.0 - fu));
+                    if (out_v0) outer_rim = max(outer_rim, 1.0 - smoothstep(0.045, 0.14, fv_c));
+                    if (out_v1) outer_rim = max(outer_rim, 1.0 - smoothstep(0.045, 0.14, 1.0 - fv_c));
+                    if (outer_rim > 0.05) {
+                        col = mix(col, outline_col, outer_rim * 0.85);
+                    }
+                } else {
+                    float fill = is_destroy_preview ? 0.20 : 0.14;
+                    col = mix(col, outline_col, (fill + vox_rim * 0.32) * preview_vis);
+                }
             }
         } else {
             // 3B bağımsız X/Y/Z kutu (veya 2-nokta çekme duvarı) dış hat çerçevesi
             vec3 dv = abs(v_rel_pos - scene.brush_sphere.xyz);
             if (dv.x <= half_ext.x + 0.006 && dv.y <= half_ext.y + 0.006 && dv.z <= half_ext.z + 0.006) {
+                inside_mine_area = is_mining_active;
                 vec3 edge_d = half_ext - dv;
                 float face_edge = (abs(raw_n.y) > 0.5)
                     ? min(edge_d.x, edge_d.z)
                     : ((abs(raw_n.x) > 0.5) ? min(edge_d.y, edge_d.z) : min(edge_d.x, edge_d.y));
                 float outer_line = 1.0 - smoothstep(border_w * 0.45, border_w, face_edge);
                 if (outer_line > 0.01) {
-                    col = mix(col, outline_col, outer_line * 0.92 * preview_vis);
-                } else if (is_destroy_preview || is_build_preview) {
+                    col = mix(col, outline_col, outer_line * (is_mining_active ? 0.78 : 0.92 * preview_vis));
+                } else if (!is_mining_active && (is_destroy_preview || is_build_preview)) {
                     vec3 fv_hl = fract(v_tex_pos);
                     vec3 ed_hl = min(fv_hl, 1.0 - fv_hl);
                     float min_e = (abs(raw_n.y) > 0.5)
@@ -1139,6 +1183,51 @@ void main() {
                     col = mix(col, outline_col, (is_destroy_preview ? (0.16 + vox_rim * 0.32) : (0.10 + vox_rim * 0.24)) * preview_vis);
                 }
             }
+        }
+
+        // MC / ağaç kesimi tarzı 8 aşamalı ilerleyen çatlak dokusu (yalnız aktif kırma alanında!)
+        if (inside_mine_area) {
+            float stage = clamp(floor(mine_prog * 8.0 + 0.35) / 8.0, 0.125, 1.0);
+            // Yüzey düzleminde 4x alt-voksel piksel ızgarasına kilitli keskin çatlaklar
+            vec2 face_uv = (abs(raw_n.y) > 0.5)
+                ? v_tex_pos.xz
+                : ((abs(raw_n.x) > 0.5) ? v_tex_pos.yz : v_tex_pos.xy);
+            float crack_scale = clamp(0.45 / max(min_h, 0.03125), 0.75, 2.5);
+            vec2 p_pix = floor(face_uv * 6.0 * crack_scale) / 6.0;
+            vec2 cell_i = floor(p_pix);
+            vec2 cell_f = fract(p_pix);
+            // 3x3 Voronoi çatlak ağı (f2 - f1 küçükse damar çizgisi üzerindeyiz)
+            float f1 = 8.0;
+            float f2 = 8.0;
+            for (int oy = -1; oy <= 1; ++oy) {
+                for (int ox = -1; ox <= 1; ++ox) {
+                    vec2 g = vec2(float(ox), float(oy));
+                    vec2 id = cell_i + g;
+                    vec2 rnd = fract(sin(vec2(dot(id, vec2(127.1, 311.7)), dot(id, vec2(269.5, 183.3)))) * 43758.5453);
+                    vec2 r = g + rnd * 0.78 + 0.11 - cell_f;
+                    float d = dot(r, r);
+                    if (d < f1) {
+                        f2 = f1;
+                        f1 = d;
+                    } else if (d < f2) {
+                        f2 = d;
+                    }
+                }
+            }
+            float edge_dist = sqrt(f2) - sqrt(f1);
+            // Merkezden dışa doğru büyüyen kırılma dalgası
+            float radial = length(v_rel_pos - scene.brush_sphere.xyz) / max(length(half_ext), 0.04);
+            float reach = smoothstep(stage * 1.18 + 0.12, max(stage * 1.18 - 0.32, 0.0), radial);
+            float crack_w = mix(0.055, 0.24, stage);
+            float primary_crack = (1.0 - smoothstep(crack_w * 0.35, crack_w, edge_dist)) * reach;
+            // İkincil ince çatlak dalları (%45 sonrası belirginleşir)
+            float fine_t = smoothstep(0.35, 0.95, stage);
+            float fine_crack = (1.0 - smoothstep(0.03, 0.11, edge_dist * 1.65)) * fine_t * reach;
+            float crack_mask = clamp(max(primary_crack, fine_crack * 0.72), 0.0, 1.0);
+            // Kırılan parçanın genel hafif kararması + koyu çatlak yarığı
+            float bruise = stage * 0.18 * reach;
+            col *= (1.0 - bruise);
+            col = mix(col, col * 0.12, crack_mask * (0.65 + 0.30 * stage));
         }
     }
 
@@ -1323,12 +1412,19 @@ void main() {
         col += vec3(0.16, 0.48, 0.72) * held_rim * held_pulse * 0.85;
     }
 
-    // Tutulan (10.0) veya bakılan (30.0) fiziksel bloğun yalnızca dış silüetini post_process'te çizmek için alpha işareti
-    // (GTAO/bulut/huzme/su/hava geçişleri RGB-only yazdığı için bu değer post_process'e %100 bozulmadan ulaşır.)
+    // Tutulan (10.0) veya bakılan (30.0) fiziksel bloğun / tek bütün meşalenin yalnızca gerçek 3B dış silüetini
+    // post_process'te beyaz outline olarak çizmek için alpha işareti (zemin temas yüzeyi hariç tutulur).
+    vec3 ent_rel = (v_world_pos - cam_pos) - scene.brush_sphere.xyz;
+    vec3 ent_he = scene.point_light_meta.yzw;
+    bool is_hovered_entity = (scene.brush_sphere.w > 2.55 && scene.brush_sphere.w < 2.75)
+        && abs(ent_rel.x) <= ent_he.x + 0.004
+        && abs(ent_rel.z) <= ent_he.z + 0.004
+        && ent_rel.y >= -ent_he.y + 0.004
+        && ent_rel.y <= ent_he.y + 0.008;
     if (!is_water) {
         if (is_held_body) {
             out_alpha = 10.0;
-        } else if (is_hovered_body) {
+        } else if (is_hovered_body || is_hovered_entity) {
             out_alpha = 30.0;
         }
     }

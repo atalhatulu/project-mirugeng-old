@@ -52,6 +52,7 @@ pub struct MenuViewState<'a> {
     pub windowed_mode: bool,
     pub window_res_label: &'a str,
     pub save_file_exists: bool,
+    pub creative_mode: bool,
     pub world_seed: u64,
     pub build_shape: crate::build_mode::BuildShape,
     pub build_axis: crate::build_mode::BuildAxisMode,
@@ -406,12 +407,17 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
         } else {
             ("YOK", HUD_MUTED)
         };
+        let mode_val = if st.creative_mode {
+            ("CREATIVE", HUD_GOLD)
+        } else {
+            ("SURVIVAL", HUD_GREEN)
+        };
         let seed_s = format!("{}", st.world_seed);
         let items: [(&str, Option<(&str, u8)>, u8); 6] = [
             ("DURUMU KAYDET", Some(("SIMDI", HUD_CYAN)), HUD_WHITE),
             ("SON KAYDI YUKLE", Some(("YUKLE", HUD_GOLD)), HUD_WHITE),
             ("YENI DUNYA OLUSTUR", Some(("SIFIRLA", HUD_GOLD)), HUD_WHITE),
-            ("OTOMATIK KAYIT", Some(("KAPALI", HUD_MUTED)), HUD_WHITE),
+            ("OYUN MODU", Some(mode_val), HUD_WHITE),
             ("KAYIT DOSYASI", Some(file_val), HUD_WHITE),
             ("DUNYA TOHUMU (SEED)", Some((&seed_s, HUD_CYAN)), HUD_WHITE),
         ];
@@ -503,6 +509,73 @@ fn draw_build_shape_icon(
                 let bx = x + 4 + i * sw;
                 let by = y + 4 + (size - 8 - h);
                 canvas.fill_rect(bx, by, sw.saturating_sub(1).max(1), h, color);
+            }
+        }
+        crate::build_mode::BuildShape::Cylinder => {
+            let rx = (size as f32 - 10.0) * 0.5;
+            let cx = (size as f32) * 0.5 - 0.5;
+            let top_y = 6usize;
+            let bot_y = size.saturating_sub(7);
+            canvas.fill_rect(x + 6, y + top_y + 2, size - 12, bot_y - top_y - 2, color);
+            for px in 5..(size - 5) {
+                let dx = (px as f32 - cx) / rx.max(1.0);
+                if dx * dx <= 1.0 {
+                    let dy = ((1.0 - dx * dx).sqrt() * 2.5).round() as isize;
+                    canvas.set_pixel(x + px, (y as isize + top_y as isize - dy).max(0) as usize, HUD_WHITE);
+                    canvas.set_pixel(x + px, (y as isize + top_y as isize + dy).max(0) as usize, HUD_WHITE);
+                    canvas.set_pixel(x + px, (y as isize + bot_y as isize + dy).max(0) as usize, HUD_WHITE);
+                }
+            }
+        }
+        crate::build_mode::BuildShape::HollowCylinder => {
+            let rx = (size as f32 - 10.0) * 0.5;
+            let irx = (rx - 4.0).max(2.0);
+            let cx = (size as f32) * 0.5 - 0.5;
+            let top_y = 7usize;
+            let bot_y = size.saturating_sub(7);
+            // Side walls
+            canvas.fill_rect(x + 6, y + top_y + 2, 4, bot_y - top_y - 2, color);
+            canvas.fill_rect(x + size - 10, y + top_y + 2, 4, bot_y - top_y - 2, color);
+            // Outer top/bottom rims
+            for px in 5..(size - 5) {
+                let dx = (px as f32 - cx) / rx.max(1.0);
+                if dx * dx <= 1.0 {
+                    let dy = ((1.0 - dx * dx).sqrt() * 3.0).round() as isize;
+                    canvas.set_pixel(x + px, (y as isize + top_y as isize - dy).max(0) as usize, HUD_WHITE);
+                    canvas.set_pixel(x + px, (y as isize + top_y as isize + dy).max(0) as usize, color);
+                    canvas.set_pixel(x + px, (y as isize + bot_y as isize + dy).max(0) as usize, HUD_WHITE);
+                }
+                let idx = (px as f32 - cx) / irx;
+                if idx * idx <= 1.0 {
+                    let idy = ((1.0 - idx * idx).sqrt() * 1.6).round() as isize;
+                    canvas.set_pixel(x + px, (y as isize + top_y as isize - idy).max(0) as usize, HUD_WHITE);
+                    canvas.set_pixel(x + px, (y as isize + top_y as isize + idy).max(0) as usize, HUD_WHITE);
+                }
+            }
+        }
+        crate::build_mode::BuildShape::Cone => {
+            let cx = (size as f32) * 0.5 - 0.5;
+            let top_y = 5usize;
+            let bot_y = size.saturating_sub(8);
+            let h = (bot_y - top_y).max(1) as f32;
+            let max_rx = (size as f32 - 12.0) * 0.5;
+            for py in top_y..=bot_y {
+                let t = (py - top_y) as f32 / h;
+                let half_w = (t * max_rx).round() as isize;
+                let x0 = (cx - half_w as f32).round().max(3.0) as usize;
+                let x1 = (cx + half_w as f32).round().min((size - 4) as f32) as usize;
+                if x1 >= x0 {
+                    canvas.fill_rect(x + x0, y + py, x1 - x0 + 1, 1, color);
+                    canvas.set_pixel(x + x0, y + py, HUD_WHITE);
+                    canvas.set_pixel(x + x1, y + py, HUD_WHITE);
+                }
+            }
+            for px in 5..(size - 5) {
+                let dx = (px as f32 - cx) / max_rx.max(1.0);
+                if dx * dx <= 1.0 {
+                    let dy = ((1.0 - dx * dx).sqrt() * 2.5).round() as isize;
+                    canvas.set_pixel(x + px, (y as isize + bot_y as isize + dy).max(0) as usize, HUD_WHITE);
+                }
             }
         }
     }

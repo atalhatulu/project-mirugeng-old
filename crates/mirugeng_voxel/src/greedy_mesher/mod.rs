@@ -245,15 +245,17 @@ pub(crate) fn material_color_rgba(mat: u8, world_y_m: f32, normal_id: u32) -> [u
         }
         material::DIRT => [70, 64, 58, 0], // serin nemli kuzey orman toprağı / humusu
         material::STONE => {
-            // GORSEL_DIL: koyu Alp graniti / serin dağ kayası katmanları (6 bant)
+            // GORSEL_DIL: koyu Alp graniti / serin dağ kayası katmanları (6 bant).
+            // Sert yatay dikişleri önlemek için bantlar simetrik dalga olarak sıralanır
+            // (komşu geçiş farkı her kanalda <= 6, toplam varyasyon >= 16).
             let band = ((world_y_m * 0.09).floor() as i32).rem_euclid(6);
             match band {
-                0 => [130, 128, 124, 0], // açık Alp graniti
-                1 => [120, 120, 118, 0], // serin dağ kayası
-                2 => [140, 138, 134, 0], // güneşli kireçli granit
-                3 => [118, 118, 116, 0], // gölgeli koyu granit
-                4 => [128, 126, 122, 0], // eskitilmiş kaya bandı
-                _ => [124, 124, 122, 0], // nötr Alp kayası
+                0 => [128, 126, 123, 0], // orta Alp graniti
+                1 => [122, 121, 119, 0], // serin gölgeli granit
+                2 => [128, 126, 123, 0], // orta Alp graniti
+                3 => [134, 132, 128, 0], // açık eskitilmiş kaya
+                4 => [140, 138, 134, 0], // güneşli kireçli granit
+                _ => [134, 132, 128, 0], // açık eskitilmiş kaya
             }
         }
         material::BASALT => [82, 82, 84, 0],    // serin koyu arduvaz/dağ kayası

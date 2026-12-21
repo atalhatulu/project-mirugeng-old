@@ -97,7 +97,7 @@ pub(crate) fn sync_voxel_gi_and_lights(
                 *rt_pending_dirty = true;
             }
             *gi_dirty = false;
-            *gi_sync_cd = 0.65;
+            *gi_sync_cd = 0.20;
             *gi_last_sun_y = sun_y;
             synced_this_frame = true;
             if *gi_emissive_cd <= 0.0 {
@@ -123,11 +123,13 @@ pub(crate) fn sync_voxel_gi_and_lights(
     // GI occupancy ile aynı karede çalışmaz (else if !synced_this_frame -> kareye yayma)
     if need_rt
         && !synced_this_frame
-        && (*rt_pending_dirty || *rt_last_origin != Some(rt_target) || (*gi_dirty && *gi_sync_cd <= 0.0))
+        && (*rt_pending_dirty
+            || *rt_last_origin != Some(rt_target)
+            || (gi_quality == 0 && *gi_dirty && *gi_sync_cd <= 0.0))
     {
-        if *gi_dirty {
+        if gi_quality == 0 && *gi_dirty {
             *gi_dirty = false;
-            *gi_sync_cd = 0.65;
+            *gi_sync_cd = 0.20;
         }
         *rt_pending_dirty = false;
         world.fill_rt_brickmap(rt_target, rt_grid_buf, rt_pool_buf);

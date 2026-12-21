@@ -55,6 +55,7 @@ impl MirugengApp {
                 [self.window_res_idx.min(crate::WINDOW_RESOLUTIONS.len() - 1)]
                 .2,
             save_file_exists: crate::save_system::save_path().exists(),
+            creative_mode: self.game_mode == crate::chat::GameMode::Creative,
             world_seed: self.seed,
             build_shape: self.build.shape,
             build_axis: self.build.axis_mode,
@@ -198,6 +199,7 @@ impl MirugengApp {
                     self.build.drag_start = None;
                     self.build.drag_start_normal = None;
                     self.build.drag_extra_y = 0;
+                    self.build.locked_preview = None;
                 }
                 9 => self.carve_sphere_mode = !self.carve_sphere_mode,
                 10 => {
@@ -220,6 +222,18 @@ impl MirugengApp {
                     self.regenerate_random_island();
                     self.menu_open = false;
                     self.set_cursor_lock(true);
+                }
+                3 => {
+                    let next = if self.game_mode == crate::chat::GameMode::Creative {
+                        crate::chat::GameMode::Survival
+                    } else {
+                        crate::chat::GameMode::Creative
+                    };
+                    self.set_game_mode(next);
+                    self.toasts.push(
+                        format!("MOD: {}", next.label()),
+                        mirugeng_render::hud::HUD_CYAN,
+                    );
                 }
                 _ => {}
             },
@@ -403,6 +417,15 @@ impl MirugengApp {
                 "LIMIT ASILDI - KUCULT".to_string()
             } else if self.build_preview_insufficient {
                 "STOK YETERSIZ".to_string()
+            } else if self.build.blueprint_active {
+                let deg = self.build.blueprint.as_ref().map(|b| b.yaw_deg()).unwrap_or(0);
+                if self.build.locked_preview.is_some() {
+                    format!("SABLON {deg}° KILITLI | OK/PG: KAYDIR | SOL: BAS")
+                } else {
+                    format!("SABLON {deg}° | Q: DONDUR | SOL: BAS | ESC: CIK")
+                }
+            } else if self.build.locked_preview.is_some() {
+                "KILITLI | OK/PGUP/DN: KAYDIR (+SHIFT INCE)".to_string()
             } else if self.build.drag_start.is_some() {
                 if self.build_snapped {
                     "BITIS BEKLENIYOR (MIKNATISLI)".to_string()
@@ -410,17 +433,33 @@ impl MirugengApp {
                     "BITIS BEKLENIYOR - SAG TIK: BITIR".to_string()
                 }
             } else if self.build_snapped {
-                "MIKNATISLI HIZALI".to_string()
+                "MIKNATISLI HIZALI | E: KILITLE".to_string()
             } else {
-                "YERLESTIRMEYE HAZIR".to_string()
+                "HAZIR | B: SEKIL | E: KILITLE | CTRL+C/V".to_string()
             };
             if warning && !invalid {
                 status = "OYUNCU ALANI KORUNACAK".to_string();
             }
+            let shape_lbl = if self.build.blueprint_active {
+                let vox_n = self
+                    .build
+                    .blueprint
+                    .as_ref()
+                    .map(|b| b.voxels.len())
+                    .unwrap_or(0);
+                format!("SABLON ({vox_n} VOX)")
+            } else if self.build.shape == crate::build_mode::BuildShape::Ramp {
+                if self.build.ramp_inverted {
+                    format!("RAMPA {} TERS", self.build.ramp_dir_label())
+                } else {
+                    format!("RAMPA {}", self.build.ramp_dir_label())
+                }
+            } else {
+                self.build.shape.label().to_string()
+            };
             BuildPanelView {
                 title: format!(
-                    "INSA | {} | {} | EKSEN {}",
-                    self.build.shape.label(),
+                    "INSA | {shape_lbl} | {} | EKSEN {}",
                     mirugeng_voxel::material::tr_label(self.build.material()),
                     self.build.axis_mode.label()
                 ),
@@ -432,10 +471,24 @@ impl MirugengApp {
                 } else {
                     format!("OLCU {:.2} X {:.2} X {:.2} M", ext.x, ext.y, ext.z)
                 },
-                cost: format!(
-                    "MALIYET {} ESRYA | STOK {} ESRYA",
-                    self.build_preview_cost_units, self.build_preview_stock_units
-                ),
+                cost: if self.game_mode == crate::chat::GameMode::Creative {
+                    let cost_vox = self.build_preview_cost_units as u64
+                        * crate::inventory::INV_VOXELS_PER_ITEM;
+                    format!(
+                        "MALIYET {} VOX | STOK SINIRSIZ",
+                        crate::inventory::format_compact_count(cost_vox)
+                    )
+                } else {
+                    let cost_vox = self.build_preview_cost_units as u64
+                        * crate::inventory::INV_VOXELS_PER_ITEM;
+                    let stock_vox = self.build_preview_stock_units as u64
+                        * crate::inventory::INV_VOXELS_PER_ITEM;
+                    format!(
+                        "MALIYET {} VOX | STOK {} VOX",
+                        crate::inventory::format_compact_count(cost_vox),
+                        crate::inventory::format_compact_count(stock_vox)
+                    )
+                },
                 status,
                 invalid,
                 warning,
@@ -493,6 +546,60 @@ impl MirugengApp {
         let mode_label = format!("{} / {}", self.game_mode.label(), self.tool_mode.label());
         crate::inventory::draw_hotbar(&mut self.hud_canvas, &self.inventory, &mode_label);
         self.chat.draw(&mut self.hud_canvas);
+
+        // Oyun içi 5 yeni HUD katmanı: Sol-Üst saat/mevsim/derece, Üst-Orta pusula,
+        // Sol-Alt hayatta kalma göstergeleri ve Sağ-Üst canlı kare mini harita
+        let player_pos = self.player.feet_position_f32();
+        let hour_f = crate::gameplay_hud::sun_angle_to_hour(self.sun_angle);
+        let temp_c = crate::gameplay_hud::compute_ambient_temp_c(
+            player_pos,
+            self.seed,
+            hour_f,
+            self.vitals.season_index(),
+            &self.weather,
+        );
+        let starter_obj = (self.game_mode == crate::chat::GameMode::Survival)
+            .then(|| {
+                crate::gameplay_hud::survival_starter_objective(
+                    &self.inventory,
+                    !self.build.undo_stack.is_empty(),
+                )
+            })
+            .flatten();
+        crate::gameplay_hud::draw_clock_weather_hud(
+            &mut self.hud_canvas,
+            self.sun_angle,
+            &self.vitals,
+            temp_c,
+            starter_obj,
+        );
+        crate::gameplay_hud::draw_compass_hud(&mut self.hud_canvas, self.player.yaw);
+        crate::gameplay_hud::draw_survival_vitals_hud(
+            &mut self.hud_canvas,
+            &self.vitals,
+            &self.inventory,
+        );
+        self.toasts.draw(&mut self.hud_canvas);
+        let active_item = self.inventory.active_stack().map(|s| s.item);
+        let swinging = self.mining.held || self.mouse_left_held;
+        crate::gameplay_hud::write_held_viewmodel_params(
+            &mut self.hud_canvas,
+            active_item,
+            self.player.bob_amp(),
+            swinging,
+        );
+        let vig = self.vitals.low_vitals_vignette_u8(
+            self.world_time,
+            self.game_mode == crate::chat::GameMode::Creative,
+        );
+        crate::gameplay_hud::write_vignette_byte(&mut self.hud_canvas, vig);
+        self.minimap.draw(
+            &mut self.hud_canvas,
+            player_pos,
+            self.player.yaw,
+            self.seed,
+            self.flora_lists.as_slice(),
+        );
         if let Some(state) = self.render.as_mut() {
             state.pipeline.update_hud(self.hud_canvas.as_bytes());
         }

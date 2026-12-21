@@ -7,7 +7,13 @@ pub const HUD_WIDTH: usize = 512;
 pub const HUD_HEIGHT: usize = 480;
 /// Sağ üst debug HUD sütunu için ek şerit alanı (`y = 480..656`, menü ve hotbar'la sıfır çakışma).
 pub const HUD_RIGHT_Y: usize = HUD_HEIGHT;
-pub const HUD_TOTAL_HEIGHT: usize = HUD_HEIGHT + 176;
+/// Oyun içi üst HUD şeridi (`y = 656..720`: x=0..224 saat/mevsim/derece, x=224..512 üst-orta pusula).
+pub const HUD_GAME_TOP_Y: usize = HUD_RIGHT_Y + 176;
+/// Oyun içi sol-alt hayatta kalma göstergeleri (`y = 720..792`: susuzluk/açlık/ağırlık + sağlık/enerji).
+pub const HUD_SURVIVAL_Y: usize = HUD_GAME_TOP_Y + 64;
+/// Oyun içi sağ-üst kare mini harita (`y = 792..952`, 152x160).
+pub const HUD_MINIMAP_Y: usize = HUD_SURVIVAL_Y + 72;
+pub const HUD_TOTAL_HEIGHT: usize = HUD_MINIMAP_Y + 160;
 pub const HUD_BYTES: usize = HUD_WIDTH * HUD_TOTAL_HEIGHT;
 
 pub const HUD_TRANSPARENT: u8 = 0;
@@ -288,6 +294,32 @@ impl DebugHudCanvas {
         self.fill_rect(x, y + h.saturating_sub(t), w, t, val);
         self.fill_rect(x, y, t, h, val);
         self.fill_rect(x + w.saturating_sub(t), y, t, h, val);
+    }
+
+    /// Dört köşeye modern nişangah/çerçeve braketi (`┌ ┐ └ ┘`) çizer.
+    pub fn draw_corner_brackets(
+        &mut self,
+        x: usize,
+        y: usize,
+        w: usize,
+        h: usize,
+        arm: usize,
+        t: usize,
+        val: u8,
+    ) {
+        let a = arm.min(w / 2).min(h / 2).max(t);
+        // Sol-üst
+        self.fill_rect(x, y, a, t, val);
+        self.fill_rect(x, y, t, a, val);
+        // Sağ-üst
+        self.fill_rect(x + w.saturating_sub(a), y, a, t, val);
+        self.fill_rect(x + w.saturating_sub(t), y, t, a, val);
+        // Sol-alt
+        self.fill_rect(x, y + h.saturating_sub(t), a, t, val);
+        self.fill_rect(x, y + h.saturating_sub(a), t, a, val);
+        // Sağ-alt
+        self.fill_rect(x + w.saturating_sub(a), y + h.saturating_sub(t), a, t, val);
+        self.fill_rect(x + w.saturating_sub(t), y + h.saturating_sub(a), t, a, val);
     }
 
     pub fn draw_text_at(&mut self, x: usize, y: usize, text: &str, color: u8, scale: usize) {

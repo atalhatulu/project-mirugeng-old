@@ -13,7 +13,28 @@ use crate::inventory::{InventoryState, ItemStack, INV_HOTBAR_SLOTS, INV_TOTAL_SL
 use crate::MirugengApp;
 
 const SAVE_MAGIC: &[u8; 4] = b"MIRV";
-const SAVE_VERSION: u32 = 1;
+const SAVE_VERSION: u32 = 2;
+
+pub fn weather_mode_to_u8(mode: crate::weather::WeatherMode) -> u8 {
+    match mode {
+        crate::weather::WeatherMode::AutoBiome => 0,
+        crate::weather::WeatherMode::Clear => 1,
+        crate::weather::WeatherMode::Rain => 2,
+        crate::weather::WeatherMode::Storm => 3,
+        crate::weather::WeatherMode::Snow => 4,
+    }
+}
+
+pub fn weather_mode_from_u8(v: u8) -> crate::weather::WeatherMode {
+    match v {
+        0 => crate::weather::WeatherMode::AutoBiome,
+        1 => crate::weather::WeatherMode::Clear,
+        2 => crate::weather::WeatherMode::Rain,
+        3 => crate::weather::WeatherMode::Storm,
+        4 => crate::weather::WeatherMode::Snow,
+        _ => crate::weather::WeatherMode::Clear,
+    }
+}
 
 pub struct SaveData {
     pub seed: u64,
@@ -26,6 +47,12 @@ pub struct SaveData {
     pub auto_sun: bool,
     pub time_scale: f32,
     pub world_time: f32,
+    pub health: f32,
+    pub energy: f32,
+    pub hunger: f32,
+    pub thirst: f32,
+    pub day_count: u32,
+    pub weather_mode: u8,
     pub deltas: Vec<mirugeng_voxel::editable_world::ChunkVoxelDelta>,
 }
 
@@ -194,7 +221,7 @@ pub fn load_save_file_from(path: &std::path::Path) -> Result<Option<SaveData>, S
         return Err("gecersiz kayit dosyasi (magic)".into());
     }
     let version = read_u32(&mut r)?;
-    if version != SAVE_VERSION {
+    if version != 1 && version != SAVE_VERSION {
         return Err(format!("desteklenmeyen kayit surumu: {version}"));
     }
     let seed = read_u64(&mut r)?;
@@ -216,6 +243,35 @@ pub fn load_save_file_from(path: &std::path::Path) -> Result<Option<SaveData>, S
     if !sun_angle.is_finite() || !time_scale.is_finite() || !world_time.is_finite() {
         return Err("kayit dosyasi gecersiz zaman/gunes degeri (NaN/Inf)".into());
     }
+    let (health, energy, hunger, thirst, day_count, weather_mode) = if version >= 2 {
+        let health = read_f32(&mut r)?;
+        let energy = read_f32(&mut r)?;
+        let hunger = read_f32(&mut r)?;
+        let thirst = read_f32(&mut r)?;
+        if !health.is_finite() || !energy.is_finite() || !hunger.is_finite() || !thirst.is_finite()
+        {
+            return Err("kayit dosyasi gecersiz hayatta kalma degeri (NaN/Inf)".into());
+        }
+        let day_count = read_u32(&mut r)?.max(1);
+        let weather_mode = read_u8(&mut r)?;
+        (
+            health.clamp(0.0, 100.0),
+            energy.clamp(0.0, 100.0),
+            hunger.clamp(0.0, 100.0),
+            thirst.clamp(0.0, 100.0),
+            day_count,
+            weather_mode,
+        )
+    } else {
+        (
+            100.0,
+            100.0,
+            100.0,
+            100.0,
+            1,
+            weather_mode_to_u8(crate::weather::WeatherMode::Clear),
+        )
+    };
     let chunk_count = read_u32(&mut r)? as usize;
     if chunk_count > 4_000_000 {
         return Err("kayit dosyasi cok buyuk chunk sayisi".into());
@@ -253,6 +309,12 @@ pub fn load_save_file_from(path: &std::path::Path) -> Result<Option<SaveData>, S
         auto_sun,
         time_scale,
         world_time,
+        health,
+        energy,
+        hunger,
+        thirst,
+        day_count,
+        weather_mode,
         deltas,
     }))
 }
@@ -282,6 +344,12 @@ pub fn write_save_file_to(path: &std::path::Path, data: &SaveData) -> Result<(),
     out.push(if data.auto_sun { 1 } else { 0 });
     write_f32(&mut out, data.time_scale);
     write_f32(&mut out, data.world_time);
+    write_f32(&mut out, data.health);
+    write_f32(&mut out, data.energy);
+    write_f32(&mut out, data.hunger);
+    write_f32(&mut out, data.thirst);
+    write_u32(&mut out, data.day_count.max(1));
+    out.push(data.weather_mode);
     write_u32(&mut out, data.deltas.len() as u32);
     for ((cx, cy, cz), entries) in &data.deltas {
         write_i32(&mut out, *cx);
@@ -329,6 +397,12 @@ impl MirugengApp {
             auto_sun: self.auto_sun,
             time_scale: self.time_scale,
             world_time: self.world_time,
+            health: self.vitals.health,
+            energy: self.vitals.energy,
+            hunger: self.vitals.hunger,
+            thirst: self.vitals.thirst,
+            day_count: self.vitals.day_count.max(1),
+            weather_mode: weather_mode_to_u8(self.weather.mode),
             deltas: self.world.export_deltas(),
         }
     }
@@ -364,9 +438,9 @@ impl MirugengApp {
         }
     }
 
-    /// Uygulama içinden (`F4`) kayıt dosyasını yeniden yükler.
+    /// Uygulama içinden (`F4` veya `/load`) kayıt dosyasını yeniden yükler.
     pub(crate) fn load_game_from_disk(&mut self) -> bool {
-        let save = match load_save_file() {
+        let save = match load_save_file_from(&save_path()) {
             Ok(Some(s)) => s,
             Ok(None) => {
                 self.chat.push_line("Kayit dosyasi bulunamadi.", ChatLineKind::Info);
@@ -427,6 +501,13 @@ impl MirugengApp {
         self.auto_sun = save.auto_sun;
         self.time_scale = save.time_scale;
         self.world_time = save.world_time;
+        self.vitals.reset(save.sun_angle);
+        self.vitals.health = save.health;
+        self.vitals.energy = save.energy;
+        self.vitals.hunger = save.hunger;
+        self.vitals.thirst = save.thirst;
+        self.vitals.day_count = save.day_count.max(1);
+        self.weather.mode = weather_mode_from_u8(save.weather_mode);
         if self.game_mode == GameMode::Survival {
             self.tool_mode = crate::build_mode::ToolMode::DestroyPhysics;
         }
@@ -476,6 +557,18 @@ mod tests {
     use super::*;
     use crate::inventory::{ItemStack, INV_TOTAL_SLOTS};
 
+    fn unique_temp_save_path(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "mirugeng_{}_{}_{}.save",
+            tag,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
     #[test]
     fn test_save_roundtrip_preserves_deltas_inventory_and_player() {
         let mut inv = InventoryState::empty();
@@ -494,19 +587,18 @@ mod tests {
             auto_sun: false,
             time_scale: 2.0,
             world_time: 99.5,
+            health: 73.5,
+            energy: 42.25,
+            hunger: 61.0,
+            thirst: 18.75,
+            day_count: 14,
+            weather_mode: weather_mode_to_u8(crate::weather::WeatherMode::Storm),
             deltas: vec![
                 ((1, 2, 3), vec![(0u16, 1u8), (17, 0x20), (32767, 1)]),
                 ((-4, 5, -6), vec![(10u16, 9u8)]),
             ],
         };
-        let path = std::env::temp_dir().join(format!(
-            "mirugeng_save_roundtrip_{}_{}.save",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let path = unique_temp_save_path("save_roundtrip");
         write_save_file_to(&path, &data).expect("save yazilmali");
         let loaded = load_save_file_from(&path)
             .expect("save okunmali")
@@ -526,6 +618,108 @@ mod tests {
         assert!(!loaded.auto_sun);
         assert_eq!(loaded.time_scale, data.time_scale);
         assert_eq!(loaded.world_time, data.world_time);
+        assert_eq!(loaded.health, data.health);
+        assert_eq!(loaded.energy, data.energy);
+        assert_eq!(loaded.hunger, data.hunger);
+        assert_eq!(loaded.thirst, data.thirst);
+        assert_eq!(loaded.day_count, 14);
+        assert_eq!(
+            weather_mode_from_u8(loaded.weather_mode),
+            crate::weather::WeatherMode::Storm
+        );
         let _ = INV_TOTAL_SLOTS;
+    }
+
+    #[test]
+    fn test_save_v1_backward_compat_defaults_v2_fields() {
+        let mut out = Vec::new();
+        out.extend_from_slice(SAVE_MAGIC);
+        write_u32(&mut out, 1);
+        write_u64(&mut out, 4242);
+        write_f64(&mut out, 1.0);
+        write_f64(&mut out, 20.0);
+        write_f64(&mut out, -3.0);
+        write_f32(&mut out, 0.5);
+        write_f32(&mut out, -0.2);
+        out.push(0); // Survival
+        write_inv(&mut out, &InventoryState::empty());
+        write_f32(&mut out, 0.26);
+        out.push(1);
+        write_f32(&mut out, 1.0);
+        write_f32(&mut out, 12.0);
+        write_u32(&mut out, 0); // 0 chunk deltas
+
+        let path = unique_temp_save_path("save_v1_compat");
+        fs::write(&path, &out).expect("v1 yazilmali");
+        let loaded = load_save_file_from(&path)
+            .expect("v1 okunmali")
+            .expect("v1 bulunmali");
+        let _ = fs::remove_file(&path);
+        assert_eq!(loaded.seed, 4242);
+        assert_eq!(loaded.health, 100.0);
+        assert_eq!(loaded.energy, 100.0);
+        assert_eq!(loaded.hunger, 100.0);
+        assert_eq!(loaded.thirst, 100.0);
+        assert_eq!(loaded.day_count, 1);
+        assert_eq!(
+            weather_mode_from_u8(loaded.weather_mode),
+            crate::weather::WeatherMode::Clear
+        );
+    }
+
+    #[test]
+    fn test_save_rejects_invalid_deltas_and_nan_values() {
+        let base = SaveData {
+            seed: 77,
+            feet: DVec3::new(0.0, 10.0, 0.0),
+            yaw: 0.0,
+            pitch: 0.0,
+            game_mode: GameMode::Survival,
+            inventory: InventoryState::empty(),
+            sun_angle: 0.26,
+            auto_sun: true,
+            time_scale: 1.0,
+            world_time: 1.0,
+            health: 90.0,
+            energy: 80.0,
+            hunger: 70.0,
+            thirst: 60.0,
+            day_count: 2,
+            weather_mode: weather_mode_to_u8(crate::weather::WeatherMode::Rain),
+            deltas: Vec::new(),
+        };
+
+        // 1. Out-of-bounds voxel delta index (>= 32_768)
+        let mut bad_idx = SaveData {
+            deltas: vec![((0, 0, 0), vec![(32_768u16, 1u8)])],
+            ..base
+        };
+        let path_idx = unique_temp_save_path("save_bad_delta_idx");
+        write_save_file_to(&path_idx, &bad_idx).unwrap();
+        assert!(load_save_file_from(&path_idx).is_err());
+        let _ = fs::remove_file(&path_idx);
+
+        // 2. Invalid material u8::MAX in delta
+        bad_idx.deltas = vec![((0, 0, 0), vec![(5u16, u8::MAX)])];
+        let path_mat = unique_temp_save_path("save_bad_delta_mat");
+        write_save_file_to(&path_mat, &bad_idx).unwrap();
+        assert!(load_save_file_from(&path_mat).is_err());
+        let _ = fs::remove_file(&path_mat);
+
+        // 3. NaN in vitals
+        bad_idx.deltas.clear();
+        bad_idx.health = f32::NAN;
+        let path_nan = unique_temp_save_path("save_bad_vitals_nan");
+        write_save_file_to(&path_nan, &bad_idx).unwrap();
+        assert!(load_save_file_from(&path_nan).is_err());
+        let _ = fs::remove_file(&path_nan);
+
+        // 4. NaN in player coordinates
+        bad_idx.health = 50.0;
+        bad_idx.feet.y = f64::INFINITY;
+        let path_inf = unique_temp_save_path("save_bad_feet_inf");
+        write_save_file_to(&path_inf, &bad_idx).unwrap();
+        assert!(load_save_file_from(&path_inf).is_err());
+        let _ = fs::remove_file(&path_inf);
     }
 }

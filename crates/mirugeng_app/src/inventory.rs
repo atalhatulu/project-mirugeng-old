@@ -7,7 +7,7 @@ use mirugeng_render::hud::{
 };
 use mirugeng_voxel::material;
 
-use crate::catalog::{draw_item_icon, CatalogCategory, CatalogKind, CATALOG_ITEMS};
+use crate::catalog::{draw_item_icon, CatalogCategory, CatalogKind, ItemRole, CATALOG_ITEMS};
 
 pub const INV_HOTBAR_SLOTS: usize = 9;
 pub const INV_BACKPACK_SLOTS: usize = 27;
@@ -18,11 +18,62 @@ pub const INV_VOXELS_PER_ITEM: u64 = 512;
 /// 0.50 m kenarlı eşya biriminin hacmi (m³).
 pub const INV_UNIT_VOLUME_M3: f32 = 0.125;
 /// Her envanter slotunun taşıyabileceği maksimum ağırlık (kg).
-/// Yığın sınırı 1000 eşyaya kadar çıkabilir; en ağır malzemede 1000 eşya sığacak kapasite.
-pub const INV_SLOT_CAPACITY_KG: f32 = 400_000.0;
-/// Blok/eşya yığın alt ve üst sınırı (200 yerine 1000'e kadar).
+/// Lay of the Land tarzı yüksek blok stoğu: tek slotta 100.000 birim (~51.2M mikro-voksel) tutulabilir.
+pub const INV_SLOT_CAPACITY_KG: f32 = 40_000_000.0;
+/// Blok/eşya yığın alt ve üst sınırı.
 pub const MIN_ITEM_STACK: u32 = 100;
-pub const MAX_ITEM_STACK: u32 = 1000;
+pub const MAX_ITEM_STACK: u32 = 100_000;
+
+/// Eşya mikro-voksel tabanlı inşa bloğu mu (hotbar'da ham voksel `12.2K` formatında gösterilir)?
+pub fn is_voxel_block_item(item_idx: usize) -> bool {
+    let Some(entry) = CATALOG_ITEMS.get(item_idx) else {
+        return false;
+    };
+    if !matches!(entry.role, ItemRole::Standard) {
+        return false;
+    }
+    !matches!(
+        entry.kind,
+        CatalogKind::DestroyPhysics | CatalogKind::LightOrb
+    )
+}
+
+/// Lay of the Land tarzı kompakt miktar biçimlendirici (`512`, `12.2K`, `14K`, `1.5M`).
+pub fn format_compact_count(n: u64) -> String {
+    if n < 1_000 {
+        format!("{n}")
+    } else if n < 1_000_000 {
+        let tenths = (n * 10 + 500) / 1_000;
+        let whole = tenths / 10;
+        let frac = tenths % 10;
+        if frac == 0 || whole >= 100 {
+            format!("{whole}K")
+        } else {
+            format!("{whole}.{frac}K")
+        }
+    } else {
+        let tenths = (n * 10 + 500_000) / 1_000_000;
+        let whole = tenths / 10;
+        let frac = tenths % 10;
+        if frac == 0 || whole >= 100 {
+            format!("{whole}M")
+        } else {
+            format!("{whole}.{frac}M")
+        }
+    }
+}
+
+/// Slot rozet metni: bloklarda ham mikro-voksel (`12.2K`), aletlerde boş, yiyeceklerde düz adet.
+pub fn format_stack_badge(st: ItemStack, extra_voxels: u64) -> String {
+    if is_voxel_block_item(st.item) {
+        let vox = st.count as u64 * INV_VOXELS_PER_ITEM + extra_voxels;
+        format_compact_count(vox)
+    } else if max_stack_for(st.item) <= 1 {
+        String::new()
+    } else {
+        format!("{}", st.count)
+    }
+}
 
 const SLOT_SIZE: usize = 46;
 const SLOT_GAP: usize = 5;
@@ -36,10 +87,10 @@ const TAB_ENVANTER_X: usize = 29;
 const TAB_CRAFT_X: usize = 261;
 const TAB_W: usize = 222;
 pub(crate) const CRAFT_X: usize = 191;
-pub(crate) const CRAFT_Y: usize = 104;
+pub(crate) const CRAFT_Y: usize = 88;
 pub(crate) const CRAFT_W: usize = 292;
-pub(crate) const CRAFT_H: usize = 55;
-pub(crate) const CRAFT_STRIDE: usize = 60;
+pub(crate) const CRAFT_H: usize = 26;
+pub(crate) const CRAFT_STRIDE: usize = 28;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ItemStack {
@@ -57,30 +108,69 @@ impl ItemStack {
     }
 }
 
-/// Tek eşya biriminin kg ağırlığı: bloklarda gerçek malzeme yoğunluğu × 0.25 m³ hacim.
+/// Tek eşya biriminin kg ağırlığı: bloklarda gerçek malzeme yoğunluğu × 0.125 m³ hacim.
 pub fn unit_mass_kg(item_idx: usize) -> f32 {
-    match CATALOG_ITEMS.get(item_idx).map(|e| e.kind) {
-        Some(CatalogKind::DestroyPhysics) => 12.0,
-        Some(CatalogKind::LightOrb) => 8.0,
-        Some(CatalogKind::MirrorBlock) => 40.0,
-        Some(CatalogKind::Block(mat)) if mat == material::PRISM => 30.0,
-        Some(CatalogKind::Block(mat)) => {
+    let Some(entry) = CATALOG_ITEMS.get(item_idx) else {
+        return 25.0;
+    };
+    match entry.role {
+        ItemRole::WoodAxe | ItemRole::WoodPickaxe | ItemRole::WoodShovel => return 1.8,
+        ItemRole::StoneAxe | ItemRole::StonePickaxe | ItemRole::StoneShovel => return 3.5,
+        ItemRole::ConsumableFood => return 0.25,
+        ItemRole::Standard => {}
+    }
+    match entry.kind {
+        CatalogKind::DestroyPhysics => 12.0,
+        CatalogKind::LightOrb => 8.0,
+        CatalogKind::MirrorBlock => 40.0,
+        CatalogKind::Block(mat) if mat == material::PRISM => 30.0,
+        CatalogKind::Block(mat) => {
             material::props(mat).density_kg_m3 * INV_UNIT_VOLUME_M3
         }
-        None => 25.0,
     }
 }
 
-/// Slot kapasitesi (kg) içine sığan maksimum eşya adedi; aletler istiflenmez.
+/// Slot kapasitesi (kg) içine sığan maksimum eşya adedi; aletler istiflenmez, yiyecek 64 istiflenir.
 pub fn max_stack_for(item_idx: usize) -> u32 {
-    if matches!(
-        CATALOG_ITEMS.get(item_idx).map(|e| e.kind),
-        Some(CatalogKind::DestroyPhysics)
-    ) {
-        return 1;
+    if let Some(entry) = CATALOG_ITEMS.get(item_idx) {
+        match entry.role {
+            ItemRole::ConsumableFood => return 64,
+            ItemRole::WoodAxe
+            | ItemRole::WoodPickaxe
+            | ItemRole::WoodShovel
+            | ItemRole::StoneAxe
+            | ItemRole::StonePickaxe
+            | ItemRole::StoneShovel => return 1,
+            ItemRole::Standard => {
+                if matches!(entry.kind, CatalogKind::DestroyPhysics) {
+                    return 1;
+                }
+            }
+        }
     }
     let mass = unit_mass_kg(item_idx).max(0.05);
     ((INV_SLOT_CAPACITY_KG / mass).floor() as u32).clamp(MIN_ITEM_STACK, MAX_ITEM_STACK)
+}
+
+/// Envanter eşyası için yere düşen fiziksel küp rengine karşılık gelen voksel malzemesi.
+pub fn material_for_item(item_idx: usize) -> u8 {
+    let Some(entry) = CATALOG_ITEMS.get(item_idx) else {
+        return material::STONE;
+    };
+    match entry.role {
+        ItemRole::WoodAxe | ItemRole::WoodPickaxe | ItemRole::WoodShovel => return material::WOOD,
+        ItemRole::StoneAxe | ItemRole::StonePickaxe | ItemRole::StoneShovel => {
+            return material::STONE;
+        }
+        ItemRole::ConsumableFood => return material::RED_FLOWER,
+        ItemRole::Standard => {}
+    }
+    match entry.kind {
+        CatalogKind::Block(mat) => mat,
+        CatalogKind::LightOrb => material::CAMPFIRE_EMBER,
+        CatalogKind::MirrorBlock => material::CRYSTAL,
+        CatalogKind::DestroyPhysics => material::BASALT,
+    }
 }
 
 pub fn slot_mass_kg(stack: ItemStack) -> f32 {
@@ -480,6 +570,62 @@ impl InventoryState {
         before_active_item != self.active_stack().map(|s| s.item)
     }
 
+    /// Shift + Sol Tık hızlı aktarım: hotbar (`0..9`) ↔ çanta (`9..36`).
+    /// `true` dönerse aktif hotbar eşyası değişmiştir.
+    pub fn quick_transfer_slot(&mut self, slot: usize) -> bool {
+        if slot >= INV_TOTAL_SLOTS {
+            return false;
+        }
+        let Some(stack) = self.slots[slot] else {
+            return false;
+        };
+        let before_active_item = self.active_stack().map(|s| s.item);
+        let (target_start, target_end) = if slot < INV_HOTBAR_SLOTS {
+            (INV_HOTBAR_SLOTS, INV_TOTAL_SLOTS)
+        } else {
+            (0, INV_HOTBAR_SLOTS)
+        };
+        let max_stack = max_stack_for(stack.item);
+        let mut remaining = stack.count;
+        // 1. Geçiş: hedef bölgedeki mevcut kısmi yığınlara birleştir
+        for idx in target_start..target_end {
+            if remaining == 0 {
+                break;
+            }
+            if let Some(dst) = self.slots[idx].as_mut() {
+                if dst.item == stack.item && dst.count < max_stack {
+                    let room = max_stack - dst.count;
+                    let put = room.min(remaining);
+                    dst.count += put;
+                    remaining -= put;
+                }
+            }
+        }
+        // 2. Geçiş: kalanı hedef bölgedeki boş slotlara yerleştir
+        for idx in target_start..target_end {
+            if remaining == 0 {
+                break;
+            }
+            if self.slots[idx].is_none() {
+                let put = max_stack.min(remaining);
+                self.slots[idx] = Some(ItemStack {
+                    item: stack.item,
+                    count: put,
+                });
+                remaining -= put;
+            }
+        }
+        self.slots[slot] = if remaining > 0 {
+            Some(ItemStack {
+                item: stack.item,
+                count: remaining,
+            })
+        } else {
+            None
+        };
+        before_active_item != self.active_stack().map(|s| s.item)
+    }
+
     /// Envanter kapanırken imleçteki yığını çantaya geri koyar; sığmazsa `false`.
     pub fn return_cursor_to_inventory(&mut self) -> bool {
         let Some(cur) = self.cursor_stack else {
@@ -532,8 +678,11 @@ fn draw_slot(
     if let Some(st) = stack {
         let entry = &CATALOG_ITEMS[st.item.min(CATALOG_ITEMS.len() - 1)];
         draw_item_icon(canvas, x + (SLOT_SIZE - 24) / 2, y + 9, 24, entry);
-        let cs = format!("{}", st.count);
-        canvas.draw_text_at(x + 4, y + SLOT_SIZE - 11, &cs, HUD_WHITE, 1);
+        let cs = format_stack_badge(st, 0);
+        if !cs.is_empty() {
+            let cx = x + SLOT_SIZE.saturating_sub(cs.chars().count() * 6 + 8).max(3);
+            canvas.draw_text_at(cx, y + SLOT_SIZE - 11, &cs, HUD_WHITE, 1);
+        }
         // Sağ kenarda kg doluluk çubuğu (yeşil/camgöbeği -> altın -> kırmızı).
         let frac = slot_fill_fraction(st);
         let bar_x = x + SLOT_SIZE - 6;
@@ -551,49 +700,86 @@ fn draw_slot(
     }
 }
 
-/// Ekranın alt ortasına (`hud_data` y = 380..480) 9-slotlu Hotbar çizer.
+/// 2. görsel tarzı piksel-sanat sırt çantası ikonu çizer.
+fn draw_backpack_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize) {
+    use mirugeng_render::hud::{HUD_ICON_BARK, HUD_ICON_WOOD};
+    // Üst taşıma sapı
+    canvas.fill_rect(x + 6, y, 6, 2, HUD_ICON_BARK);
+    canvas.fill_rect(x + 5, y + 1, 2, 2, HUD_ICON_BARK);
+    canvas.fill_rect(x + 11, y + 1, 2, 2, HUD_ICON_BARK);
+    // Ana gövde
+    canvas.fill_rect(x + 2, y + 3, 14, 13, HUD_ICON_WOOD);
+    canvas.draw_rect_border(x + 2, y + 3, 14, 13, 1, HUD_ICON_BARK);
+    // Üst kapak + altın toka
+    canvas.fill_rect(x + 3, y + 4, 12, 4, HUD_ICON_BARK);
+    canvas.fill_rect(x + 8, y + 7, 2, 3, HUD_GOLD);
+    // Ön cep + yan şeritler
+    canvas.fill_rect(x + 4, y + 10, 10, 4, HUD_ICON_BARK);
+    canvas.fill_rect(x + 5, y + 11, 8, 2, HUD_ICON_WOOD);
+}
+
+/// Ekranın alt ortasına (`hud_data` y = 380..480) 2. görsel tarzı 9-slotlu Hotbar + TAB Çanta slotu çizer.
 pub fn draw_hotbar(canvas: &mut DebugHudCanvas, inv: &InventoryState, mode_label: &str) {
     canvas.fill_rect(0, 380, HUD_WIDTH, 100, 0);
 
+    // Üstte sade seçili eşya & mod etiketi (bloklarda ham voksel miktarı `12.2K VOX`)
     let banner = match inv.active_stack() {
         Some(st) => {
             let entry = &CATALOG_ITEMS[st.item.min(CATALOG_ITEMS.len() - 1)];
-            format!(
-                "{} | {}: {} x{}  [TAB: ENVANTER]",
-                mode_label,
-                inv.active_slot + 1,
-                entry.name,
-                st.count
-            )
+            if is_voxel_block_item(st.item) {
+                let total_v = inv.total_voxels_for_item(st.item);
+                format!(
+                    "{} | {} ({} VOX)",
+                    mode_label,
+                    entry.name,
+                    format_compact_count(total_v)
+                )
+            } else if max_stack_for(st.item) <= 1 {
+                format!("{} | {}", mode_label, entry.name)
+            } else {
+                format!("{} | {} x{}", mode_label, entry.name, st.count)
+            }
         }
-        None => format!(
-            "{} | {}: BOS  [TAB: ENVANTER]",
-            mode_label,
-            inv.active_slot + 1
-        ),
+        None => format!("{} | BOS", mode_label),
     };
-    let bw = (banner.chars().count() * 6 + 12).min(HUD_WIDTH - 16);
+    let bw = (banner.chars().count() * 6).min(HUD_WIDTH - 16);
     let bx = (HUD_WIDTH - bw) / 2;
-    canvas.draw_text_at(bx + 6, 396, &banner, HUD_WHITE, 1);
+    canvas.draw_text_at(bx, 392, &banner, HUD_WHITE, 1);
 
-    let slot_w = 46usize;
-    let slot_h = 46usize;
+    let slot_w = 42usize;
+    let slot_h = 42usize;
     let gap = 4usize;
-    let total_w = 9 * slot_w + 8 * gap;
+    let bag_gap = 10usize;
+    let bag_w = 44usize;
+    let slots_w = INV_HOTBAR_SLOTS * slot_w + (INV_HOTBAR_SLOTS - 1) * gap;
+    let total_w = slots_w + bag_gap + bag_w;
     let x_start = (HUD_WIDTH - total_w) / 2;
-    canvas.fill_rect(x_start, 412, total_w, 1, HUD_BORDER);
-    let y0 = 420usize;
+    let y0 = 422usize;
 
     for i in 0..INV_HOTBAR_SLOTS {
         let sx = x_start + i * (slot_w + gap);
         let is_act = i == inv.active_slot;
         let stack = inv.slots[i];
+
+        // Yarı-saydam koyu kutu + ince çerçeve
         canvas.fill_rect(sx, y0, slot_w, slot_h, if is_act { HUD_BTN_HOVER } else { HUD_BG });
+        canvas.draw_rect_border(sx, y0, slot_w, slot_h, 1, HUD_BORDER);
+
+        // Aktif slotta 2. görseldeki gibi beyaz köşe braketleri + alt vurgu çizgisi
         if is_act {
-            canvas.draw_rect_border(sx, y0, slot_w, slot_h, 2, HUD_WHITE);
-        } else {
-            canvas.draw_rect_border(sx, y0, slot_w, slot_h, 1, HUD_BORDER);
+            canvas.draw_corner_brackets(
+                sx.saturating_sub(2),
+                y0.saturating_sub(2),
+                slot_w + 4,
+                slot_h + 4,
+                9,
+                2,
+                HUD_WHITE,
+            );
+            canvas.fill_rect(sx + 8, y0 + slot_h + 3, slot_w - 16, 2, HUD_WHITE);
         }
+
+        // Sol-üst slot numarası (1..9)
         let num_s = format!("{}", i + 1);
         canvas.draw_text_at(
             sx + 4,
@@ -602,27 +788,48 @@ pub fn draw_hotbar(canvas: &mut DebugHudCanvas, inv: &InventoryState, mode_label
             if is_act { HUD_WHITE } else { HUD_MUTED },
             1,
         );
+
         if let Some(st) = stack {
             let entry = &CATALOG_ITEMS[st.item.min(CATALOG_ITEMS.len() - 1)];
-            draw_item_icon(canvas, sx + (slot_w - 22) / 2, y0 + 10, 22, entry);
-            let cs = format!("{}", st.count);
-            let cx = sx + slot_w.saturating_sub(cs.chars().count() * 6 + 3);
-            canvas.draw_text_at(cx, y0 + 3, &cs, HUD_WHITE, 1);
-            let lbl_w = entry.short.chars().count() * 6;
-            let lx = sx + slot_w.saturating_sub(lbl_w) / 2;
-            canvas.draw_text_at(
-                lx,
-                y0 + slot_h - 10,
-                entry.short,
-                if is_act { HUD_WHITE } else { HUD_MUTED },
-                1,
-            );
-        } else {
-            let lbl = "BOS";
-            let lw = lbl.chars().count() * 6;
-            canvas.draw_text_at(sx + (slot_w - lw) / 2, y0 + 22, lbl, HUD_MUTED, 1);
+            draw_item_icon(canvas, sx + (slot_w - 20) / 2, y0 + 11, 20, entry);
+            let extra_v = inv.voxel_remainder.get(st.item).copied().unwrap_or(0) as u64;
+            let cs = format_stack_badge(st, extra_v);
+            if !cs.is_empty() {
+                let cx = sx + slot_w.saturating_sub(cs.chars().count() * 6 + 2);
+                canvas.draw_text_at(cx, y0 + slot_h - 10, &cs, HUD_WHITE, 1);
+            }
         }
     }
+
+    // Sağ tarafta ayrık "TAB" Çanta slotu (2. görsel)
+    let bag_x = x_start + slots_w + bag_gap;
+    canvas.draw_text_at(bag_x + (bag_w - 18) / 2, y0 - 11, "TAB", HUD_WHITE, 1);
+    canvas.fill_rect(bag_x, y0, bag_w, slot_h, HUD_BG);
+    canvas.draw_rect_border(bag_x, y0, bag_w, slot_h, 1, HUD_BORDER);
+    draw_backpack_icon(canvas, bag_x + (bag_w - 18) / 2, y0 + 7);
+
+    // Dolu slot sayısı ve alt doluluk çubuğu
+    let used_slots = inv.slots.iter().filter(|s| s.is_some()).count();
+    let bar_w = bag_w - 10;
+    let fill_w = ((used_slots as f32 / INV_TOTAL_SLOTS as f32) * bar_w as f32).round() as usize;
+    canvas.fill_rect(bag_x + 5, y0 + slot_h - 14, bar_w, 2, HUD_INPUT_BG);
+    if fill_w > 0 {
+        let bcol = if used_slots >= INV_TOTAL_SLOTS - 2 {
+            HUD_RED
+        } else {
+            HUD_GOLD
+        };
+        canvas.fill_rect(bag_x + 5, y0 + slot_h - 14, fill_w.min(bar_w), 2, bcol);
+    }
+    let cnt_str = format!("{used_slots}/{INV_TOTAL_SLOTS}");
+    let cw = cnt_str.len() * 6;
+    canvas.draw_text_at(
+        bag_x + bag_w.saturating_sub(cw) / 2,
+        y0 + slot_h - 10,
+        &cnt_str,
+        HUD_WHITE,
+        1,
+    );
 }
 
 fn draw_inventory_tabs(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
@@ -699,12 +906,12 @@ fn draw_inventory_tab(
     let info_y = HOTBAR_Y + SLOT_SIZE + 14;
     let info = if let Some(st) = inv.cursor_stack {
         let entry = &CATALOG_ITEMS[st.item.min(CATALOG_ITEMS.len() - 1)];
-        format!(
-            "ELINDE: {} x{} ({:.0} KG)",
-            entry.name,
-            st.count,
-            slot_mass_kg(st)
-        )
+        let amt = if is_voxel_block_item(st.item) {
+            format!("{} VOX", format_compact_count(st.count as u64 * INV_VOXELS_PER_ITEM))
+        } else {
+            format!("x{}", st.count)
+        };
+        format!("ELINDE: {} {} ({:.0} KG)", entry.name, amt, slot_mass_kg(st))
     } else if let Some(idx) = inv.hover_slot {
         if let Some(st) = inv.slots[idx] {
             let entry = &CATALOG_ITEMS[st.item.min(CATALOG_ITEMS.len() - 1)];
@@ -712,15 +919,20 @@ fn draw_inventory_tab(
                 CatalogCategory::Tools => "ALET",
                 CatalogCategory::Blocks => "BLOK",
                 CatalogCategory::Special => "OZEL",
+                CatalogCategory::Consumables => "YEMEK",
+            };
+            let amt = if is_voxel_block_item(st.item) {
+                format!("{} VOX", format_compact_count(st.count as u64 * INV_VOXELS_PER_ITEM))
+            } else {
+                format!("x{}", st.count)
             };
             format!(
-                "[{}] {} x{} - {} ({:.0}/{:.0} KG)",
+                "[{}] {} {} - {} ({:.0} KG)",
                 cat,
                 entry.name,
-                st.count,
+                amt,
                 entry.subtitle,
                 slot_mass_kg(st),
-                INV_SLOT_CAPACITY_KG
             )
         } else {
             "BOS SLOT".to_string()
@@ -734,7 +946,7 @@ fn draw_inventory_tab(
     canvas.draw_text_at(
         GRID_X,
         HUD_HEIGHT - 44,
-        "SLOT KAPASITESI: 1000 KG - AGIR MALZEME DAHA AZ YIGILIR",
+        "SLOT SINIRI: 1000 ADET (400 TON) - SHIFT+TIK: HIZLI TASI",
         HUD_MUTED,
         1,
     );
@@ -793,7 +1005,10 @@ fn draw_craft_tab(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
         let x = CRAFT_X;
         let y = CRAFT_Y + ri * CRAFT_STRIDE;
         let hover = inv.craft_hover == Some(ri);
-        let can = inv.can_craft(ri);
+        let has_inputs = inv.can_craft(ri);
+        let max_crafts = inv.recipe_max_crafts(ri);
+        let craftable = max_crafts > 0;
+        let inv_full = has_inputs && !craftable;
         canvas.fill_rect(
             x,
             y,
@@ -803,24 +1018,43 @@ fn draw_craft_tab(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
         );
         let border = if hover {
             HUD_CYAN
-        } else if can {
+        } else if craftable {
             HUD_GREEN
+        } else if inv_full {
+            HUD_GOLD
         } else {
             HUD_BORDER
         };
         canvas.draw_rect_border(x, y, CRAFT_W, CRAFT_H, if hover { 2 } else { 1 }, border);
         let out_entry = &CATALOG_ITEMS[recipe.output];
-        draw_item_icon(canvas, x + 8, y + 11, 32, out_entry);
+        draw_item_icon(canvas, x + 6, y + 5, 20, out_entry);
         let title = format!("{} x{}", recipe.name, recipe.output_count);
         canvas.draw_text_at(
-            x + 46,
-            y + 6,
+            x + 32,
+            y + 4,
             &title,
-            if can { HUD_WHITE } else { HUD_MUTED },
+            if craftable { HUD_WHITE } else { HUD_MUTED },
             1,
         );
-        let mut ix = x + 46;
-        let iy = y + 21;
+        let badge = if craftable {
+            "URET"
+        } else if inv_full {
+            "DOLU"
+        } else {
+            "EKSIK"
+        };
+        let badge_col = if craftable {
+            HUD_GREEN
+        } else if inv_full {
+            HUD_GOLD
+        } else {
+            HUD_RED
+        };
+        let bx = x + CRAFT_W.saturating_sub(badge.len() * 6 + 6);
+        canvas.draw_text_at(bx, y + 4, badge, badge_col, 1);
+
+        let mut ix = x + 32;
+        let iy = y + 17;
         for &(item, need) in recipe.inputs {
             let have = inv.count_item(item);
             let short = CATALOG_ITEMS[item].short;
@@ -836,11 +1070,6 @@ fn draw_craft_tab(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
                 );
                 ix += w + 7;
             }
-        }
-        if can {
-            canvas.draw_text_at(x + 46, y + 37, "SOL: URET  SAG: MAX", HUD_GREEN, 1);
-        } else {
-            canvas.draw_text_at(x + 46, y + 37, "MALZEME EKSIK", HUD_RED, 1);
         }
     }
     canvas.draw_text_at(
@@ -870,7 +1099,7 @@ pub fn draw_inventory_menu(
 ) {
     canvas.draw_panel_frame(
         if inv.ui_tab == 0 { "ENVANTER" } else { "ATOLYE" },
-        Some("TAB / ESC: KAPAT   SLOT KAPASITESI: 1000 KG"),
+        Some("TAB / ESC: KAPAT   SHIFT+TIK: TASI   Q: YERE BIRAK"),
     );
     draw_inventory_tabs(canvas, inv);
     if inv.ui_tab == 0 {
@@ -970,8 +1199,17 @@ impl crate::MirugengApp {
         self.build.last_paint_pos = None;
         let Some(st) = self.inventory.active_stack() else {
             self.build.active_item = None;
+            self.carve_size_idx = self.carve_size_idx.min(self.max_carve_size_idx());
             return;
         };
+        // Kürek seçildiğinde Survival geniş kazı boyutunu otomatik aç; başka eşyaya geçince üst sınıra indir
+        if self.game_mode == crate::chat::GameMode::Survival {
+            match st.item {
+                crate::catalog::ITEM_WOOD_SHOVEL => self.carve_size_idx = 4, // 1.00 m
+                crate::catalog::ITEM_STONE_SHOVEL => self.carve_size_idx = 5, // 1.50 m
+                _ => self.carve_size_idx = self.carve_size_idx.min(self.max_carve_size_idx()),
+            }
+        }
         let entry = &CATALOG_ITEMS[st.item.min(CATALOG_ITEMS.len() - 1)];
         match entry.kind {
             CatalogKind::DestroyPhysics => {
@@ -1037,6 +1275,7 @@ impl crate::MirugengApp {
         ext_w: u32,
         ext_h: u32,
         right_click: bool,
+        shift_held: bool,
     ) {
         if let Some(tab) = inventory_tab_hit_test(
             self.cursor_pos.0,
@@ -1070,19 +1309,84 @@ impl crate::MirugengApp {
         } else {
             let hit =
                 inventory_hit_test(self.cursor_pos.0, self.cursor_pos.1, ext_w, ext_h);
-            self.handle_inventory_click(hit, right_click);
+            self.handle_inventory_click(hit, right_click, shift_held);
         }
     }
 
-    pub(crate) fn handle_inventory_click(&mut self, slot: Option<usize>, right_click: bool) {
+    pub(crate) fn handle_inventory_click(
+        &mut self,
+        slot: Option<usize>,
+        right_click: bool,
+        shift_held: bool,
+    ) {
         let Some(slot) = slot else {
             return;
         };
         self.audio.play(crate::audio::SoundId::UiClick);
-        let active_changed = self.inventory.click_slot(slot, right_click);
+        let active_changed = if shift_held && !right_click {
+            self.inventory.quick_transfer_slot(slot)
+        } else {
+            self.inventory.click_slot(slot, right_click)
+        };
         if active_changed {
             self.apply_active_hotbar_item();
         }
+        self.menu_dirty = true;
+    }
+
+    /// Aktif hotbar slotunda tüketilebilir yiyecek varsa 1 adet yer ve vitalleri yeniler.
+    pub(crate) fn try_consume_active_food(&mut self) -> bool {
+        let slot_idx = self.inventory.active_slot.min(INV_HOTBAR_SLOTS - 1);
+        let Some(st) = self.inventory.slots[slot_idx] else {
+            return false;
+        };
+        let entry = &CATALOG_ITEMS[st.item.min(CATALOG_ITEMS.len() - 1)];
+        if entry.role != ItemRole::ConsumableFood {
+            return false;
+        }
+        if st.count > 1 {
+            self.inventory.slots[slot_idx] = Some(ItemStack {
+                item: st.item,
+                count: st.count - 1,
+            });
+        } else {
+            self.inventory.slots[slot_idx] = None;
+            self.apply_active_hotbar_item();
+        }
+        self.vitals.consume_food(35.0, 15.0, 10.0);
+        self.chat.push_line(
+            "+35 ACLIK  +15 SU  +10 CAN",
+            crate::chat::ChatLineKind::Success,
+        );
+        self.chat.show_timer = self.chat.show_timer.max(2.0);
+        self.audio.play(crate::audio::SoundId::ItemPickup);
+        self.menu_dirty = true;
+        true
+    }
+
+    /// DestroyPhysics modunda `Q` tuşuyla aktif hotbar eşyasından 1 adet yere bırakır.
+    pub(crate) fn drop_active_hotbar_item(&mut self) {
+        let slot_idx = self.inventory.active_slot.min(INV_HOTBAR_SLOTS - 1);
+        let Some(st) = self.inventory.slots[slot_idx] else {
+            return;
+        };
+        if st.count > 1 {
+            self.inventory.slots[slot_idx] = Some(ItemStack {
+                item: st.item,
+                count: st.count - 1,
+            });
+        } else {
+            self.inventory.slots[slot_idx] = None;
+            self.apply_active_hotbar_item();
+        }
+        let (fwd, _, _) = self.player.basis();
+        let eye = self.player.eye_position();
+        let drop_pos = eye + fwd * 0.9 - glam::Vec3::Y * 0.25;
+        let drop_vel = fwd * 3.4 + glam::Vec3::new(0.0, 1.3, 0.0);
+        let mat = material_for_item(st.item);
+        self.debris
+            .spawn_item_drop_with_delay(drop_pos, Some(drop_vel), mat, st.item, 1, 1.5);
+        self.audio.play(crate::audio::SoundId::UiClick);
         self.menu_dirty = true;
     }
 
@@ -1227,5 +1531,47 @@ mod tests {
         assert_eq!(inv.count_item(item), 2);
         assert_eq!(inv.voxel_remainder[item], 0);
         assert_eq!(inv.total_voxels_for_item(item), 1024);
+    }
+
+    #[test]
+    fn test_shift_click_quick_transfer_between_hotbar_and_backpack() {
+        let mut inv = InventoryState::empty();
+        inv.active_slot = 0;
+        inv.slots[0] = Some(ItemStack::new(1, 30)); // Hotbar 0: Stone x30
+        inv.slots[9] = Some(ItemStack::new(1, 20)); // Backpack 9: Stone x20
+
+        // Hotbar -> Backpack: mevcut yığınla birleşmeli ve aktif slot değişmeli
+        assert!(inv.quick_transfer_slot(0));
+        assert!(inv.slots[0].is_none());
+        assert_eq!(inv.slots[9], Some(ItemStack::new(1, 50)));
+
+        // Backpack -> Hotbar: boş slot 0'a geri taşınmalı ve aktif slot tekrar değişmeli
+        assert!(inv.quick_transfer_slot(9));
+        assert!(inv.slots[9].is_none());
+        assert_eq!(inv.slots[0], Some(ItemStack::new(1, 50)));
+    }
+
+    #[test]
+    fn test_craft_tab_recipes_fit_inside_hud_height() {
+        let last_bottom =
+            CRAFT_Y + (crate::crafting::RECIPES.len() - 1) * CRAFT_STRIDE + CRAFT_H;
+        assert!(
+            last_bottom <= HUD_HEIGHT - 44,
+            "Atolye kartlari HUD_HEIGHT icinde kalmali: last_bottom={last_bottom}"
+        );
+    }
+
+    #[test]
+    fn test_format_compact_count_and_high_voxel_stack() {
+        assert_eq!(format_compact_count(512), "512");
+        assert_eq!(format_compact_count(12_200), "12.2K");
+        assert_eq!(format_compact_count(14_000), "14K");
+        assert_eq!(format_compact_count(42_500), "42.5K");
+        assert_eq!(format_compact_count(1_500_000), "1.5M");
+
+        let st = ItemStack::new(1, 25_000);
+        assert_eq!(st.count, 25_000);
+        assert_eq!(format_stack_badge(st, 0), "12.8M");
+        assert_eq!(format_stack_badge(ItemStack::new(0, 1), 0), "");
     }
 }

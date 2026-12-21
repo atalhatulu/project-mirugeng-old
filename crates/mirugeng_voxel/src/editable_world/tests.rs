@@ -481,3 +481,278 @@ fn test_build_excludes_player_aabb_and_redo_restores() {
     assert_eq!(world.get_voxel(outside[0], outside[1], outside[2]), material::STONE);
     assert_eq!(redo_undo.len(), undo.len());
 }
+
+#[test]
+fn test_place_sphere_f64_ex_respects_exclude_and_undo() {
+    let mut ch = PaddedChunk::new_empty();
+    // Mevcut katı voksel (atlama testi) ve su vokseli (üzerine yazılabilir + geri alınabilir)
+    ch.set(16 + 1, 16 + 1, 16 + 1, material::DIRT);
+    ch.set(17 + 1, 16 + 1, 16 + 1, material::WATER);
+    let mut map = HashMap::new();
+    map.insert((0, 0, 0), ch);
+    let mut world = EditableMicroWorld::new_from_chunks(77, map);
+
+    let center = DVec3::new(16.5, 16.5, 16.5) * MICRO_VOXEL_M as f64;
+    let ex_min = DVec3::new(18.0, 15.0, 15.0) * MICRO_VOXEL_M as f64;
+    let ex_max = DVec3::new(20.0, 18.0, 18.0) * MICRO_VOXEL_M as f64;
+
+    let (res, undo) = world.place_sphere_f64_ex(
+        center,
+        4.0 * MICRO_VOXEL_M,
+        material::STONE,
+        Some((ex_min, ex_max)),
+    );
+    assert!(res.carved_voxels > 50, "kure vokselleri yerlestirmeli: {}", res.carved_voxels);
+    assert_eq!(res.carved_voxels, undo.len());
+    assert!(!res.dirty_chunks.is_empty());
+    // Mevcut toprak korunmalı, su taşla değiştirilmeli, exclude_aabb içi boş kalmalı, karşı taraf dolmalı
+    assert_eq!(world.get_voxel(16, 16, 16), material::DIRT);
+    assert_eq!(world.get_voxel(17, 16, 16), material::STONE);
+    assert_eq!(world.get_voxel(18, 16, 16), material::AIR);
+    assert_eq!(world.get_voxel(14, 16, 16), material::STONE);
+
+    let ur = world.apply_undo_edits(&undo);
+    assert_eq!(ur.carved_voxels, res.carved_voxels);
+    assert_eq!(world.get_voxel(16, 16, 16), material::DIRT);
+    assert_eq!(world.get_voxel(17, 16, 16), material::WATER);
+    assert_eq!(world.get_voxel(14, 16, 16), material::AIR);
+}
+
+#[test]
+fn test_place_ramp_oriented_f64_ex_normal_and_inverted() {
+    let make_empty_world = || {
+        let mut map = HashMap::new();
+        map.insert((0, 0, 0), PaddedChunk::new_empty());
+        EditableMicroWorld::new_from_chunks(88, map)
+    };
+
+    let bmin = DVec3::new(8.0, 8.0, 8.0) * MICRO_VOXEL_M as f64;
+    let bmax = DVec3::new(16.0, 16.0, 16.0) * MICRO_VOXEL_M as f64;
+    // Voxel bounds: x = 8..=15, y = 8..=15, z = 8..=15
+
+    // 1) Normal rampa, yaw = 0 (+X yükseliş): x=8 düşük (y=8 dolu, y=15 boş), x=15 yüksek (y=8 ve y=15 dolu)
+    let mut w_pos_x = make_empty_world();
+    let ex_min = DVec3::new(11.0, 8.0, 11.0) * MICRO_VOXEL_M as f64;
+    let ex_max = DVec3::new(13.0, 10.0, 13.0) * MICRO_VOXEL_M as f64;
+    let (res, undo) = w_pos_x.place_ramp_oriented_f64_ex(
+        bmin,
+        bmax,
+        material::STONE,
+        0,
+        false,
+        Some((ex_min, ex_max)),
+    );
+    assert!(res.carved_voxels > 100);
+    assert_eq!(res.carved_voxels, undo.len());
+    assert_eq!(w_pos_x.get_voxel(8, 8, 10), material::STONE);
+    assert_eq!(w_pos_x.get_voxel(8, 15, 10), material::AIR);
+    assert_eq!(w_pos_x.get_voxel(15, 8, 10), material::STONE);
+    assert_eq!(w_pos_x.get_voxel(15, 15, 10), material::STONE);
+    // exclude_aabb içi atlanmalı
+    assert_eq!(w_pos_x.get_voxel(11, 8, 11), material::AIR);
+    let ur = w_pos_x.apply_undo_edits(&undo);
+    assert_eq!(ur.carved_voxels, res.carved_voxels);
+    assert_eq!(w_pos_x.get_voxel(15, 15, 10), material::AIR);
+
+    // 2) Ters rampa (inverted = true, ters çatı kaması), yaw = 0 (+X):
+    // x=8 (t_axis=0): t_y >= 1.0 -> sadece y=15 dolu, y=8 boş
+    // x=15 (t_axis=1): t_y >= 0.0 -> y=8 ve y=15 dolu
+    let mut w_inv = make_empty_world();
+    let (inv_res, inv_undo) = w_inv.place_ramp_oriented_f64_ex(
+        bmin,
+        bmax,
+        material::WOOD,
+        0,
+        true,
+        None,
+    );
+    assert!(inv_res.carved_voxels > 100);
+    assert_eq!(inv_res.carved_voxels, inv_undo.len());
+    assert_eq!(w_inv.get_voxel(8, 8, 10), material::AIR);
+    assert_eq!(w_inv.get_voxel(8, 15, 10), material::WOOD);
+    assert_eq!(w_inv.get_voxel(15, 8, 10), material::WOOD);
+    assert_eq!(w_inv.get_voxel(15, 15, 10), material::WOOD);
+
+    // 3) Diğer yönler: yaw=1 (-X), yaw=2 (+Z), yaw=3 (-Z)
+    let mut w_neg_x = make_empty_world();
+    let _ = w_neg_x.place_ramp_oriented_f64_ex(bmin, bmax, material::STONE, 1, false, None);
+    assert_eq!(w_neg_x.get_voxel(8, 15, 10), material::STONE);
+    assert_eq!(w_neg_x.get_voxel(15, 15, 10), material::AIR);
+
+    let mut w_pos_z = make_empty_world();
+    let _ = w_pos_z.place_ramp_oriented_f64_ex(bmin, bmax, material::STONE, 2, false, None);
+    assert_eq!(w_pos_z.get_voxel(10, 15, 8), material::AIR);
+    assert_eq!(w_pos_z.get_voxel(10, 15, 15), material::STONE);
+
+    let mut w_neg_z = make_empty_world();
+    let _ = w_neg_z.place_ramp_oriented_f64_ex(bmin, bmax, material::STONE, 3, false, None);
+    assert_eq!(w_neg_z.get_voxel(10, 15, 8), material::STONE);
+    assert_eq!(w_neg_z.get_voxel(10, 15, 15), material::AIR);
+}
+
+#[test]
+fn test_stamp_rotated_cluster_f64_ex_respects_exclude_and_undo_restores() {
+    let mut ch = PaddedChunk::new_empty();
+    // Bazı hedef hücrelerde önceden toprak olsun; geri alma bunları geri getirmeli
+    ch.set(10 + 1, 10 + 1, 10 + 1, material::DIRT);
+    ch.set(11 + 1, 10 + 1, 10 + 1, material::GRASS);
+    let mut map = HashMap::new();
+    map.insert((0, 0, 0), ch);
+    let mut world = EditableMicroWorld::new_from_chunks(99, map);
+
+    let origin = Vec3::new(10.0, 10.0, 10.0) * MICRO_VOXEL_M;
+    let com_local = Vec3::ZERO;
+    let rot = glam::Quat::IDENTITY;
+    let voxels = vec![
+        ([0, 0, 0], material::STONE),
+        ([1, 0, 0], material::STONE),
+        ([2, 0, 0], material::WOOD),
+        ([3, 0, 0], material::WOOD),
+    ];
+    // (13, 10, 10) hücresini hariç tut
+    let ex_min = DVec3::new(13.0, 10.0, 10.0) * MICRO_VOXEL_M as f64;
+    let ex_max = DVec3::new(14.0, 11.0, 11.0) * MICRO_VOXEL_M as f64;
+
+    let (res, undo) = world.stamp_rotated_cluster_f64_ex(
+        origin,
+        com_local,
+        rot,
+        &voxels,
+        Some((ex_min, ex_max)),
+    );
+    assert_eq!(res.carved_voxels, 3);
+    assert_eq!(undo.len(), 3);
+    assert_eq!(world.get_voxel(10, 10, 10), material::STONE);
+    assert_eq!(world.get_voxel(11, 10, 10), material::STONE);
+    assert_eq!(world.get_voxel(12, 10, 10), material::WOOD);
+    // Hariç tutulan hücre değişmemeli
+    assert_eq!(world.get_voxel(13, 10, 10), material::AIR);
+
+    let ur = world.apply_undo_edits(&undo);
+    assert_eq!(ur.carved_voxels, 3);
+    assert_eq!(world.get_voxel(10, 10, 10), material::DIRT);
+    assert_eq!(world.get_voxel(11, 10, 10), material::GRASS);
+    assert_eq!(world.get_voxel(12, 10, 10), material::AIR);
+}
+
+#[test]
+fn test_place_hollow_cylinder_f64_ex_shell_and_small_radius() {
+    let make_empty = || {
+        let mut map = HashMap::new();
+        map.insert((0, 0, 0), PaddedChunk::new_empty());
+        EditableMicroWorld::new_from_chunks(111, map)
+    };
+    let vox = MICRO_VOXEL_M as f64;
+    // Diameter = 32 voxels (2.0m), radius = 1.0m, wall = 0.25m (4 voxels)
+    let mut world = make_empty();
+    let bmin = DVec3::new(0.0, 4.0 * vox, 0.0);
+    let bmax = DVec3::new(32.0 * vox, 12.0 * vox, 32.0 * vox);
+    let (res, undo) = world.place_hollow_cylinder_f64_ex(bmin, bmax, material::STONE, None);
+    assert!(res.carved_voxels > 0);
+    assert_eq!(res.carved_voxels, undo.len());
+    // Center must be hollow, outer wall rim must be solid, box corner outside circle must be air
+    assert_eq!(world.get_voxel(16, 6, 16), material::AIR);
+    assert_eq!(world.get_voxel(30, 6, 16), material::STONE);
+    assert_eq!(world.get_voxel(0, 6, 0), material::AIR);
+
+    let ur = world.apply_undo_edits(&undo);
+    assert_eq!(ur.carved_voxels, res.carved_voxels);
+    assert_eq!(world.get_voxel(30, 6, 16), material::AIR);
+
+    // Small radius (4 voxels = 0.25m) must still produce a valid shell without disappearing
+    let mut small = make_empty();
+    let sbmin = DVec3::new(10.0 * vox, 4.0 * vox, 10.0 * vox);
+    let sbmax = DVec3::new(18.0 * vox, 8.0 * vox, 18.0 * vox);
+    let (sres, _) = small.place_hollow_cylinder_f64_ex(sbmin, sbmax, material::WOOD, None);
+    assert!(sres.carved_voxels > 0);
+}
+
+#[test]
+fn test_place_cone_f64_ex_tapers_to_apex() {
+    let mut map = HashMap::new();
+    map.insert((0, 0, 0), PaddedChunk::new_empty());
+    let mut world = EditableMicroWorld::new_from_chunks(112, map);
+    let vox = MICRO_VOXEL_M as f64;
+    let bmin = DVec3::new(4.0 * vox, 2.0 * vox, 4.0 * vox);
+    let bmax = DVec3::new(28.0 * vox, 18.0 * vox, 28.0 * vox);
+    let (res, undo) = world.place_cone_f64_ex(bmin, bmax, material::STONE, None);
+    assert!(res.carved_voxels > 0);
+    assert_eq!(res.carved_voxels, undo.len());
+
+    // Base slice (y=2) has far more voxels than upper slice (y=17)
+    let count_slice = |y: i32| -> usize {
+        (4..28)
+            .flat_map(|z| (4..28).map(move |x| (x, z)))
+            .filter(|&(x, z)| world.get_voxel(x, y, z) == material::STONE)
+            .count()
+    };
+    let base_count = count_slice(2);
+    let mid_count = count_slice(10);
+    let top_count = count_slice(17);
+    assert!(base_count > mid_count && mid_count > top_count && top_count > 0);
+    // Corner outside base circle is air, top outer rim is air
+    assert_eq!(world.get_voxel(4, 2, 4), material::AIR);
+    assert_eq!(world.get_voxel(6, 17, 16), material::AIR);
+
+    let ur = world.apply_undo_edits(&undo);
+    assert_eq!(ur.carved_voxels, res.carved_voxels);
+    assert_eq!(world.get_voxel(16, 2, 16), material::AIR);
+}
+
+#[test]
+fn test_blueprint_copy_rotate_stamp_roundtrip() {
+    let mut ch = PaddedChunk::new_empty();
+    // Asymmetric L-shape: (2,2,2)=STONE, (3,2,2)=WOOD, (4,2,2)=WOOD, (2,2,3)=BRICK/GRASS
+    // plus WATER at (3,2,3) which must be ignored by copy.
+    ch.set(2 + 1, 2 + 1, 2 + 1, material::STONE);
+    ch.set(3 + 1, 2 + 1, 2 + 1, material::WOOD);
+    ch.set(4 + 1, 2 + 1, 2 + 1, material::WOOD);
+    ch.set(2 + 1, 2 + 1, 3 + 1, material::GRASS);
+    ch.set(3 + 1, 2 + 1, 3 + 1, material::WATER);
+    // Pre-existing voxel at target stamp location to verify undo restores it
+    ch.set(11 + 1, 10 + 1, 10 + 1, material::DIRT);
+    let mut map = HashMap::new();
+    map.insert((0, 0, 0), ch);
+    let mut world = EditableMicroWorld::new_from_chunks(113, map);
+    let vox = MICRO_VOXEL_M as f64;
+
+    let bmin = DVec3::new(1.0 * vox, 1.0 * vox, 1.0 * vox);
+    let bmax = DVec3::new(6.0 * vox, 5.0 * vox, 6.0 * vox);
+    let (size_vox, voxels) = world.copy_region_blueprint_f64(bmin, bmax, 64);
+    assert_eq!(size_vox, [3, 1, 2]);
+    assert_eq!(voxels.len(), 4);
+
+    // Cap test
+    let (_, capped) = world.copy_region_blueprint_f64(bmin, bmax, 2);
+    assert_eq!(capped.len(), 2);
+
+    // Stamp rotated by yaw_steps=1 (90 deg):
+    // (lx, lz) -> (sz-1-lz, lx) with sz=2:
+    // (0,0) STONE -> (1,0)
+    // (1,0) WOOD  -> (1,1)
+    // (2,0) WOOD  -> (1,2)
+    // (0,1) GRASS -> (0,0)
+    let origin = DVec3::new(10.0 * vox, 10.0 * vox, 10.0 * vox);
+    let ex_min = DVec3::new(11.0 * vox, 10.0 * vox, 12.0 * vox);
+    let ex_max = DVec3::new(12.0 * vox, 11.0 * vox, 13.0 * vox);
+    let (res, undo) = world.stamp_blueprint_f64_ex(
+        origin,
+        size_vox,
+        &voxels,
+        1,
+        Some((ex_min, ex_max)),
+    );
+    assert_eq!(res.carved_voxels, 3);
+    assert_eq!(undo.len(), 3);
+    assert_eq!(world.get_voxel(11, 10, 10), material::STONE);
+    assert_eq!(world.get_voxel(11, 10, 11), material::WOOD);
+    assert_eq!(world.get_voxel(10, 10, 10), material::GRASS);
+    // Excluded voxel (11,10,12) skipped
+    assert_eq!(world.get_voxel(11, 10, 12), material::AIR);
+
+    let ur = world.apply_undo_edits(&undo);
+    assert_eq!(ur.carved_voxels, 3);
+    assert_eq!(world.get_voxel(11, 10, 10), material::DIRT);
+    assert_eq!(world.get_voxel(11, 10, 11), material::AIR);
+    assert_eq!(world.get_voxel(10, 10, 10), material::AIR);
+}

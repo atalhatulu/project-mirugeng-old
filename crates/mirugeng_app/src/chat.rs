@@ -113,6 +113,12 @@ impl ChatState {
             ("give", &["ver"]),
             ("clear", &["temizle"]),
             ("time", &["zaman"]),
+            ("weather", &["hava"]),
+            ("tp", &["teleport", "isinla"]),
+            ("heal", &["iyilestir", "can"]),
+            ("save", &["kaydet"]),
+            ("load", &["yukle"]),
+            ("seed", &["tohum"]),
             ("run", &["script", "exec"]),
             ("help", &["?", "yardim"]),
         ];
@@ -140,6 +146,16 @@ impl ChatState {
                     .filter(|s| s.to_ascii_lowercase().starts_with(&prefix))
                     .map(|s| (*s).to_string())
                     .take(12)
+                    .collect(),
+                "time" | "zaman" => ["DAY", "NOON", "SUNSET", "NIGHT"]
+                    .into_iter()
+                    .filter(|s| s.to_ascii_lowercase().starts_with(&prefix))
+                    .map(str::to_string)
+                    .collect(),
+                "weather" | "hava" => ["CLEAR", "RAIN", "SNOW", "STORM", "AUTO"]
+                    .into_iter()
+                    .filter(|s| s.to_ascii_lowercase().starts_with(&prefix))
+                    .map(str::to_string)
                     .collect(),
                 _ => Vec::new(),
             };
@@ -305,6 +321,32 @@ fn parse_item_name(raw: &str) -> Option<usize> {
     Some(alias)
 }
 
+fn parse_tp_coords(rest: &str) -> Option<glam::DVec3> {
+    let mut parts = rest.split_whitespace();
+    let x = parts.next()?.parse::<f64>().ok()?;
+    let y = parts.next()?.parse::<f64>().ok()?;
+    let z = parts.next()?.parse::<f64>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let pos = glam::DVec3::new(x, y, z);
+    if !pos.is_finite() {
+        return None;
+    }
+    Some(pos)
+}
+
+fn parse_weather_arg(raw: &str) -> Option<crate::weather::WeatherMode> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "clear" | "acik" | "gunesli" => Some(crate::weather::WeatherMode::Clear),
+        "rain" | "yagmur" => Some(crate::weather::WeatherMode::Rain),
+        "snow" | "kar" => Some(crate::weather::WeatherMode::Snow),
+        "storm" | "firtina" => Some(crate::weather::WeatherMode::Storm),
+        "auto" | "oto" | "biyom" => Some(crate::weather::WeatherMode::AutoBiome),
+        _ => None,
+    }
+}
+
 impl crate::MirugengApp {
     pub(crate) fn open_chat(&mut self) {
         if self.menu_open || self.inventory.open {
@@ -370,11 +412,13 @@ impl crate::MirugengApp {
         match name.as_str() {
             "help" | "?" | "yardim" => {
                 self.chat
-                    .push_line("/GAMEMODE CREATIVE|SURVIVAL  (/GM C|S)", ChatLineKind::Info);
-                self.chat
-                    .push_line("/GIVE <ESYA> [ADET]   ORNEK: /GIVE TAS 24", ChatLineKind::Info);
+                    .push_line("/GAMEMODE CREATIVE|SURVIVAL (/GM C|S) | /GIVE <ESYA> [ADET]", ChatLineKind::Info);
                 self.chat.push_line(
-                    "/CLEAR | /TIME DAY|NOON|SUNSET|NIGHT | /RUN A; B",
+                    "/CLEAR | /TIME DAY|NOON|SUNSET|NIGHT | /WEATHER CLEAR|RAIN|SNOW|STORM",
+                    ChatLineKind::Info,
+                );
+                self.chat.push_line(
+                    "/TP <X> <Y> <Z> | /HEAL | /SAVE | /LOAD | /SEED | /RUN A; B",
                     ChatLineKind::Info,
                 );
                 self.chat.push_line(
@@ -463,6 +507,57 @@ impl crate::MirugengApp {
                         ChatLineKind::Error,
                     );
                 }
+            }
+            "save" | "kaydet" => {
+                self.save_game_now(true);
+            }
+            "load" | "yukle" => {
+                self.load_game_from_disk();
+            }
+            "heal" | "iyilestir" | "can" => {
+                self.vitals.health = 100.0;
+                self.vitals.energy = 100.0;
+                self.vitals.hunger = 100.0;
+                self.vitals.thirst = 100.0;
+                self.chat
+                    .push_line("TUM DEGERLER YENILENDI (100/100).", ChatLineKind::Success);
+                self.menu_dirty = true;
+            }
+            "tp" | "teleport" | "isinla" => {
+                if let Some(pos) = parse_tp_coords(rest) {
+                    self.player.feet_pos = pos;
+                    self.player.vel_y = 0.0;
+                    self.player.glide_vel = glam::Vec3::ZERO;
+                    self.player.grounded = false;
+                    self.chat.push_line(
+                        &format!("ISINLANDI: {:.1}, {:.1}, {:.1}", pos.x, pos.y, pos.z),
+                        ChatLineKind::Success,
+                    );
+                    self.menu_dirty = true;
+                } else {
+                    self.chat
+                        .push_line("KULLANIM: /TP <X> <Y> <Z>", ChatLineKind::Error);
+                }
+            }
+            "weather" | "hava" => {
+                let arg = rest.split_whitespace().next().unwrap_or("");
+                if let Some(mode) = parse_weather_arg(arg) {
+                    self.weather.mode = mode;
+                    self.chat.push_line(
+                        &format!("HAVA DURUMU: {}", mode.label()),
+                        ChatLineKind::Success,
+                    );
+                    self.menu_dirty = true;
+                } else {
+                    self.chat.push_line(
+                        "KULLANIM: /WEATHER CLEAR|RAIN|SNOW|STORM",
+                        ChatLineKind::Error,
+                    );
+                }
+            }
+            "seed" | "tohum" => {
+                self.chat
+                    .push_line(&format!("DUNYA SEED: {}", self.seed), ChatLineKind::Info);
             }
             "run" | "script" | "exec" => {
                 if depth >= 4 {
@@ -582,5 +677,48 @@ mod tests {
         let chunks = wrap_chars(&"A".repeat(165), 80);
         assert_eq!(chunks.len(), 3);
         assert!(chunks.iter().all(|c| c.chars().count() <= 80));
+    }
+
+    #[test]
+    fn test_expanded_command_parsing_and_suggestions() {
+        assert_eq!(
+            parse_tp_coords("10.5 85 -20.25"),
+            Some(glam::DVec3::new(10.5, 85.0, -20.25))
+        );
+        assert_eq!(parse_tp_coords("NaN 10 20"), None);
+        assert_eq!(parse_tp_coords("10 inf 20"), None);
+        assert_eq!(parse_tp_coords("10 20"), None);
+        assert_eq!(parse_tp_coords("10 20 30 40"), None);
+
+        assert_eq!(parse_weather_arg("clear"), Some(crate::weather::WeatherMode::Clear));
+        assert_eq!(parse_weather_arg("RAIN"), Some(crate::weather::WeatherMode::Rain));
+        assert_eq!(parse_weather_arg("snow"), Some(crate::weather::WeatherMode::Snow));
+        assert_eq!(parse_weather_arg("storm"), Some(crate::weather::WeatherMode::Storm));
+        assert_eq!(parse_weather_arg("auto"), Some(crate::weather::WeatherMode::AutoBiome));
+        assert_eq!(parse_weather_arg("unknown"), None);
+
+        let mut chat = ChatState::default();
+        for (prefix, expected) in [
+            ("/sa", "SAVE"),
+            ("/lo", "LOAD"),
+            ("/hea", "HEAL"),
+            ("/tp", "TP"),
+            ("/wea", "WEATHER"),
+            ("/see", "SEED"),
+        ] {
+            chat.input = prefix.to_string();
+            assert!(
+                chat.suggestions().iter().any(|s| s == expected),
+                "expected suggestion {expected} for {prefix}, got {:?}",
+                chat.suggestions()
+            );
+        }
+
+        chat.input = "/weather s".to_string();
+        let w_sugg = chat.suggestions();
+        assert!(w_sugg.iter().any(|s| s == "SNOW"));
+        assert!(w_sugg.iter().any(|s| s == "STORM"));
+        assert!(chat.apply_first_suggestion());
+        assert_eq!(chat.input, "/weather snow ");
     }
 }

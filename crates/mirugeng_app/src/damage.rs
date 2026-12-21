@@ -26,6 +26,7 @@ pub enum DamageTarget {
 pub struct PendingVoxelDamage {
     pub target: DamageTarget,
     pub timer: f32,
+    #[allow(dead_code)]
     pub dir: Vec3,
 }
 
@@ -188,13 +189,16 @@ pub struct StandingTreeInfo {
     pub trunk_hits: u8,
 }
 
+#[allow(dead_code)]
 const REPEAT_HIT_ACCEL_S: f32 = 0.16;
+#[allow(dead_code)]
 const MIN_DAMAGE_TIMER_S: f32 = 0.035;
 const TREE_DETACH_EPS_M: f32 = 0.28;
 /// Dikili ağacın devrilmesi için gereken başarılı gövde kesimi sayısı.
 const TREE_CHOPS_TO_FELL: u8 = 4;
 
 impl MirugengApp {
+    #[allow(dead_code)]
     pub(crate) fn schedule_terrain_damage(
         &mut self,
         center: DVec3,
@@ -234,7 +238,7 @@ impl MirugengApp {
         self.emit_damage_crack(pos, mat, dir);
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(dead_code, clippy::too_many_arguments)]
     pub(crate) fn schedule_body_damage(
         &mut self,
         body_id: i32,
@@ -281,9 +285,64 @@ impl MirugengApp {
     }
 
     pub(crate) fn emit_damage_crack(&mut self, center: Vec3, mat: u8, dir: Vec3) {
-        self.debris.spawn_mining_burst(center, mat, 6, dir);
+        let count = if self.mining_carve_size_m() <= mirugeng_voxel::MICRO_VOXEL_M * 2.1 {
+            1
+        } else {
+            2
+        };
+        if mat != mirugeng_voxel::material::AIR && mat != mirugeng_voxel::material::WATER {
+            self.debris.spawn_mining_burst(center, mat, count, dir);
+        }
         let sfx = self.material_hit_sfx(mat);
         self.audio.play(sfx);
+    }
+
+    /// Arazi hedefini gecikmesiz olarak anında kırar; parçacıklar yalnızca `res.debris_samples`
+    /// üzerinden gerçek kırılan voksel sayısı ve maddesiyle üretilir.
+    pub(crate) fn break_terrain_now(
+        &mut self,
+        center: DVec3,
+        size_m: f32,
+        sphere: bool,
+        dir: Vec3,
+    ) -> bool {
+        self.resolve_pending_voxel_damage(PendingVoxelDamage {
+            target: DamageTarget::Terrain {
+                center,
+                size_m,
+                sphere,
+            },
+            timer: 0.0,
+            dir,
+        });
+        true
+    }
+
+    /// Fiziksel gövdeyi gecikmesiz olarak anında oyar; parçacıklar `carve_resting_body`
+    /// içindeki gerçek silinen voksellerden (`removed_samples`) üretilir.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn break_body_now(
+        &mut self,
+        body_id: i32,
+        center: Vec3,
+        size_m: f32,
+        sphere: bool,
+        standing_tree: bool,
+        dir: Vec3,
+    ) -> bool {
+        self.resolve_pending_voxel_damage(PendingVoxelDamage {
+            target: DamageTarget::Body {
+                body_id,
+                center,
+                size_m,
+                sphere,
+                standing_tree,
+                hit_dir: dir,
+            },
+            timer: 0.0,
+            dir,
+        });
+        true
     }
 
     pub(crate) fn update_pending_voxel_damages(&mut self, dt: f32) {
@@ -318,10 +377,14 @@ impl MirugengApp {
                 let voxels = res.carved_voxels;
                 let pos = center.as_vec3();
                 self.grant_break_drops(mat, voxels);
-                self.debris
-                    .spawn_mining_burst(pos, mat, crate::mining::burst_count(mat), p.dir);
                 self.mining.last_mat = mat;
-                self.mining.interval = crate::mining::hardness_interval(mat);
+                self.mining.interval = crate::mining::break_duration_s(
+                    mat,
+                    size_m,
+                    self.active_hotbar_item_idx(),
+                );
+                // Not: `apply_carve_result` içindeki `spawn_carve_debris(&res.debris_samples, pos)`
+                // gerçekten kırılan her vokselin kendi konumu ve kendi maddesiyle tam sayıda parçacık üretir.
                 self.apply_carve_result(res, pos);
             }
             DamageTarget::Body {
@@ -357,10 +420,15 @@ impl MirugengApp {
                 let evict_keys = res.evict_keys;
                 let voxels = res.removed_voxels;
                 self.grant_break_drops(mat, voxels);
-                self.debris
-                    .spawn_mining_burst(center, mat, crate::mining::burst_count(mat), hit_dir);
                 self.mining.last_mat = mat;
-                self.mining.interval = crate::mining::hardness_interval(mat);
+                self.mining.interval = crate::mining::break_duration_s(
+                    mat,
+                    size_m,
+                    self.active_hotbar_item_idx(),
+                );
+                // Not: `carve_resting_body` gerçek silinen vokseller için `spawn_carve_debris` üretir.
+                let sfx = self.material_hit_sfx(mat);
+                self.audio.play(sfx);
 
                 if let Some(state) = self.render.as_mut() {
                     if !evict_keys.is_empty() {

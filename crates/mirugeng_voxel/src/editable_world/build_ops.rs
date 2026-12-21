@@ -188,6 +188,281 @@ impl EditableMicroWorld {
         })
     }
 
+    /// Yönlü rampa / ters çatı takozu yerleştirir.
+    /// `ramp_yaw % 4`: `0 = +X`, `1 = -X`, `2 = +Z`, `3 = -Z` yükseliş yönü.
+    /// `inverted == false`: eğimin altını doldurur (`t_y <= t_axis`).
+    /// `inverted == true`: eğimin üstünü doldurur (`t_y >= 1.0 - t_axis`, ters çatı kaması).
+    pub fn place_ramp_oriented_f64_ex(
+        &mut self,
+        bmin: DVec3,
+        bmax: DVec3,
+        mat: u8,
+        ramp_yaw: u8,
+        inverted: bool,
+        exclude_aabb: Option<(DVec3, DVec3)>,
+    ) -> (CarveResult, Vec<(i32, i32, i32, u8)>) {
+        if Self::estimate_ramp_voxels(bmin, bmax) > Self::MAX_BUILD_VOXELS {
+            return (self.finalize_build_result(0, mat, HashSet::new()), Vec::new());
+        }
+        let inv = 1.0 / MICRO_VOXEL_M as f64;
+        let x0 = (bmin.x.min(bmax.x) * inv).floor() as i32;
+        let x1 = ((bmin.x.max(bmax.x) * inv).ceil() as i32 - 1).max(x0);
+        let y0 = ((bmin.y.min(bmax.y) * inv).floor() as i32).max(1);
+        let y1 = ((bmin.y.max(bmax.y) * inv).ceil() as i32 - 1).max(y0);
+        let z0 = (bmin.z.min(bmax.z) * inv).floor() as i32;
+        let z1 = ((bmin.z.max(bmax.z) * inv).ceil() as i32 - 1).max(z0);
+        let span_x = (x1 - x0).max(1) as f64;
+        let span_y = (y1 - y0).max(1) as f64;
+        let span_z = (z1 - z0).max(1) as f64;
+        let yaw = ramp_yaw % 4;
+        self.place_box_filtered_f64(bmin, bmax, mat, exclude_aabb, |vx, vy, vz| {
+            let t_axis = match yaw {
+                0 => (vx - x0) as f64 / span_x,
+                1 => 1.0 - (vx - x0) as f64 / span_x,
+                2 => (vz - z0) as f64 / span_z,
+                _ => 1.0 - (vz - z0) as f64 / span_z,
+            }
+            .clamp(0.0, 1.0);
+            let t_y = ((vy - y0) as f64 / span_y).clamp(0.0, 1.0);
+            if inverted {
+                t_y + 1e-9 >= 1.0 - t_axis
+            } else {
+                t_y <= t_axis + 1e-9
+            }
+        })
+    }
+
+    /// Belirtilen `bmin..bmax` kutusu içine dikey silindir/kule (`Cylinder`) yerleştirir.
+    pub fn place_cylinder_f64_ex(
+        &mut self,
+        bmin: DVec3,
+        bmax: DVec3,
+        mat: u8,
+        exclude_aabb: Option<(DVec3, DVec3)>,
+    ) -> (CarveResult, Vec<(i32, i32, i32, u8)>) {
+        let vox = MICRO_VOXEL_M as f64;
+        let cx = (bmin.x + bmax.x) * 0.5;
+        let cz = (bmin.z + bmax.z) * 0.5;
+        let rx = ((bmax.x - bmin.x).abs() * 0.5).max(vox);
+        let rz = ((bmax.z - bmin.z).abs() * 0.5).max(vox);
+        self.place_box_filtered_f64(bmin, bmax, mat, exclude_aabb, |vx, _vy, vz| {
+            let px = (vx as f64 + 0.5) * vox;
+            let pz = (vz as f64 + 0.5) * vox;
+            let nx = (px - cx) / rx;
+            let nz = (pz - cz) / rz;
+            nx * nx + nz * nz <= 1.0 + 1e-6
+        })
+    }
+
+    /// Belirtilen `bmin..bmax` kutusu içine içi boş dikey silindir/kule (`HollowCylinder`) yerleştirir.
+    /// Duvar kalınlığı 0.25 m'dir; küçük yarıçaplarda geçerli bir kabuk kalacak şekilde kırpılır.
+    pub fn place_hollow_cylinder_f64_ex(
+        &mut self,
+        bmin: DVec3,
+        bmax: DVec3,
+        mat: u8,
+        exclude_aabb: Option<(DVec3, DVec3)>,
+    ) -> (CarveResult, Vec<(i32, i32, i32, u8)>) {
+        let vox = MICRO_VOXEL_M as f64;
+        let cx = (bmin.x + bmax.x) * 0.5;
+        let cz = (bmin.z + bmax.z) * 0.5;
+        let rx = ((bmax.x - bmin.x).abs() * 0.5).max(vox);
+        let rz = ((bmax.z - bmin.z).abs() * 0.5).max(vox);
+        let wall = 0.25f64.min(rx * 0.5).min(rz * 0.5);
+        let irx = (rx - wall).max(0.0);
+        let irz = (rz - wall).max(0.0);
+        self.place_box_filtered_f64(bmin, bmax, mat, exclude_aabb, |vx, _vy, vz| {
+            let px = (vx as f64 + 0.5) * vox;
+            let pz = (vz as f64 + 0.5) * vox;
+            let dx = px - cx;
+            let dz = pz - cz;
+            let outer = (dx / rx) * (dx / rx) + (dz / rz) * (dz / rz);
+            if outer > 1.0 + 1e-6 {
+                return false;
+            }
+            if irx <= vox * 0.5 || irz <= vox * 0.5 {
+                return true;
+            }
+            let inner = (dx / irx) * (dx / irx) + (dz / irz) * (dz / irz);
+            inner > 1.0 - 1e-6
+        })
+    }
+
+    /// Belirtilen `bmin..bmax` kutusu içine tabandan (`bmin.y`) tepeye (`bmax.y`) doğrusal daralan koni (`Cone`) yerleştirir.
+    pub fn place_cone_f64_ex(
+        &mut self,
+        bmin: DVec3,
+        bmax: DVec3,
+        mat: u8,
+        exclude_aabb: Option<(DVec3, DVec3)>,
+    ) -> (CarveResult, Vec<(i32, i32, i32, u8)>) {
+        let vox = MICRO_VOXEL_M as f64;
+        let cx = (bmin.x + bmax.x) * 0.5;
+        let cz = (bmin.z + bmax.z) * 0.5;
+        let rx0 = ((bmax.x - bmin.x).abs() * 0.5).max(vox);
+        let rz0 = ((bmax.z - bmin.z).abs() * 0.5).max(vox);
+        let y_min = bmin.y.min(bmax.y);
+        let y_max = bmin.y.max(bmax.y);
+        let height = (y_max - y_min).max(vox);
+        self.place_box_filtered_f64(bmin, bmax, mat, exclude_aabb, |vx, vy, vz| {
+            let py = (vy as f64 + 0.5) * vox;
+            let t = ((py - y_min) / height).clamp(0.0, 1.0);
+            let scale = (1.0 - t).max(0.0);
+            let rx = (rx0 * scale).max(vox * 0.75);
+            let rz = (rz0 * scale).max(vox * 0.75);
+            let px = (vx as f64 + 0.5) * vox;
+            let pz = (vz as f64 + 0.5) * vox;
+            let nx = (px - cx) / rx;
+            let nz = (pz - cz) / rz;
+            nx * nx + nz * nz <= 1.0 + 1e-6
+        })
+    }
+
+    /// `bmin..bmax` içindeki hava ve su dışındaki vokselleri tam sayı voksel min köşesine
+    /// göre normalize ederek blueprint olarak kopyalar (`max_voxels` ile sınırlanır).
+    pub fn copy_region_blueprint_f64(
+        &self,
+        bmin: DVec3,
+        bmax: DVec3,
+        max_voxels: usize,
+    ) -> ([u16; 3], Vec<([u16; 3], u8)>) {
+        if max_voxels == 0 {
+            return ([0, 0, 0], Vec::new());
+        }
+        let inv = 1.0 / MICRO_VOXEL_M as f64;
+        let x0 = (bmin.x.min(bmax.x) * inv).floor() as i32;
+        let x1 = ((bmin.x.max(bmax.x) * inv).ceil() as i32 - 1).max(x0);
+        let y0 = ((bmin.y.min(bmax.y) * inv).floor() as i32).max(1);
+        let y1 = ((bmin.y.max(bmax.y) * inv).ceil() as i32 - 1).max(y0);
+        let z0 = (bmin.z.min(bmax.z) * inv).floor() as i32;
+        let z1 = ((bmin.z.max(bmax.z) * inv).ceil() as i32 - 1).max(z0);
+
+        let mut raw = Vec::new();
+        let mut min_x = i32::MAX;
+        let mut min_y = i32::MAX;
+        let mut min_z = i32::MAX;
+        let mut max_x = i32::MIN;
+        let mut max_y = i32::MIN;
+        let mut max_z = i32::MIN;
+
+        'outer: for vy in y0..=y1 {
+            for vz in z0..=z1 {
+                for vx in x0..=x1 {
+                    let mat = self.get_voxel(vx, vy, vz);
+                    if mat == material::AIR || mat == material::WATER {
+                        continue;
+                    }
+                    min_x = min_x.min(vx);
+                    min_y = min_y.min(vy);
+                    min_z = min_z.min(vz);
+                    max_x = max_x.max(vx);
+                    max_y = max_y.max(vy);
+                    max_z = max_z.max(vz);
+                    raw.push((vx, vy, vz, mat));
+                    if raw.len() >= max_voxels {
+                        break 'outer;
+                    }
+                }
+            }
+        }
+
+        if raw.is_empty() {
+            return ([0, 0, 0], Vec::new());
+        }
+
+        let size_vox = [
+            (max_x - min_x + 1).clamp(1, u16::MAX as i32) as u16,
+            (max_y - min_y + 1).clamp(1, u16::MAX as i32) as u16,
+            (max_z - min_z + 1).clamp(1, u16::MAX as i32) as u16,
+        ];
+        let voxels = raw
+            .into_iter()
+            .map(|(vx, vy, vz, mat)| {
+                (
+                    [
+                        (vx - min_x).clamp(0, u16::MAX as i32) as u16,
+                        (vy - min_y).clamp(0, u16::MAX as i32) as u16,
+                        (vz - min_z).clamp(0, u16::MAX as i32) as u16,
+                    ],
+                    mat,
+                )
+            })
+            .collect();
+        (size_vox, voxels)
+    }
+
+    /// Blueprint voksellerini Y ekseni çevresinde `yaw_steps % 4` × 90° döndürerek `origin`
+    /// konumuna basar; `exclude_aabb` bölgesini atlar ve geri alma kaydı döndürür.
+    pub fn stamp_blueprint_f64_ex(
+        &mut self,
+        origin: DVec3,
+        size_vox: [u16; 3],
+        voxels: &[([u16; 3], u8)],
+        yaw_steps: u8,
+        exclude_aabb: Option<(DVec3, DVec3)>,
+    ) -> (CarveResult, Vec<(i32, i32, i32, u8)>) {
+        let inv = 1.0 / MICRO_VOXEL_M as f64;
+        let ox = (origin.x * inv).floor() as i32;
+        let oy = (origin.y * inv).floor() as i32;
+        let oz = (origin.z * inv).floor() as i32;
+        let sx = size_vox[0] as i32;
+        let sz = size_vox[2] as i32;
+        let steps = yaw_steps % 4;
+        let mut dirty_keys: HashSet<(i32, i32, i32)> = HashSet::new();
+        let mut recorded_undo: HashSet<(i32, i32, i32)> = HashSet::new();
+        let mut undo: Vec<(i32, i32, i32, u8)> = Vec::new();
+        let mut placed = 0usize;
+        let mut dom_mat = material::STONE;
+        let seed = self.seed;
+
+        for &([lx, ly, lz], mat) in voxels {
+            if mat == material::AIR || mat == material::WATER {
+                continue;
+            }
+            let (lx, ly, lz) = (lx as i32, ly as i32, lz as i32);
+            let (rx, rz) = match steps {
+                0 => (lx, lz),
+                1 => ((sz - 1 - lz).max(0), lx),
+                2 => ((sx - 1 - lx).max(0), (sz - 1 - lz).max(0)),
+                _ => (lz, (sx - 1 - lx).max(0)),
+            };
+            let vx = ox + rx;
+            let vy = oy + ly;
+            let vz = oz + rz;
+            if vy <= 0 {
+                continue;
+            }
+            if Self::voxel_overlaps_exclusion(vx, vy, vz, &exclude_aabb) {
+                continue;
+            }
+            let (ckey, _) = Self::voxel_to_chunk_local(vx, vy, vz);
+            self.chunks.entry(ckey).or_insert_with(|| {
+                crate::greedy_mesher::generate_landscape_chunk_ex(
+                    ckey.0,
+                    ckey.1,
+                    ckey.2,
+                    MICRO_VOXEL_M,
+                    seed,
+                    false,
+                    true,
+                    false,
+                )
+            });
+            let prev = self.get_voxel(vx, vy, vz);
+            if prev == mat {
+                continue;
+            }
+            if self.set_voxel_and_padding(vx, vy, vz, mat, false, &mut dirty_keys) {
+                if recorded_undo.insert((vx, vy, vz)) {
+                    undo.push((vx, vy, vz, prev));
+                }
+                dom_mat = mat;
+                placed += 1;
+            }
+        }
+        (self.finalize_build_result(placed, dom_mat, dirty_keys), undo)
+    }
+
     fn place_box_filtered_f64<F: Fn(i32, i32, i32) -> bool>(
         &mut self,
         min_m: DVec3,
@@ -303,6 +578,17 @@ impl EditableMicroWorld {
         radius_m: f32,
         mat: u8,
     ) -> (CarveResult, Vec<(i32, i32, i32, u8)>) {
+        self.place_sphere_f64_ex(center, radius_m, mat, None)
+    }
+
+    /// `center` merkezli `radius_m` yarıçaplı voksel küresi yerleştirir; `exclude_aabb` bölgesini atlar ve geri alma kaydı döndürür.
+    pub fn place_sphere_f64_ex(
+        &mut self,
+        center: DVec3,
+        radius_m: f32,
+        mat: u8,
+        exclude_aabb: Option<(DVec3, DVec3)>,
+    ) -> (CarveResult, Vec<(i32, i32, i32, u8)>) {
         let r = (radius_m as f64).clamp(MICRO_VOXEL_M as f64 * 0.5, 2.5);
         let r2 = r * r;
         let inv = 1.0 / MICRO_VOXEL_M as f64;
@@ -390,6 +676,14 @@ impl EditableMicroWorld {
                                         let vx = base_x + lx as i32;
                                         let wx = (vx as f64 + 0.5) * vox_d - center.x;
                                         if wx * wx + wyz2 > r2 {
+                                            continue;
+                                        }
+                                        if Self::voxel_overlaps_exclusion(
+                                            vx,
+                                            vy,
+                                            vz,
+                                            &exclude_aabb,
+                                        ) {
                                             continue;
                                         }
                                         let old = ch.get(lx + 1, ly + 1, lz + 1);
@@ -502,9 +796,23 @@ impl EditableMicroWorld {
         rot: glam::Quat,
         voxels: &[([u16; 3], u8)],
     ) -> CarveResult {
+        self.stamp_rotated_cluster_f64_ex(origin, com_local, rot, voxels, None).0
+    }
+
+    /// Döndürülmüş voksel kümesini `exclude_aabb` bölgesini koruyarak dünyaya kaynatır ve geri alma kaydı döndürür.
+    pub fn stamp_rotated_cluster_f64_ex(
+        &mut self,
+        origin: glam::Vec3,
+        com_local: glam::Vec3,
+        rot: glam::Quat,
+        voxels: &[([u16; 3], u8)],
+        exclude_aabb: Option<(DVec3, DVec3)>,
+    ) -> (CarveResult, Vec<(i32, i32, i32, u8)>) {
         let inv = 1.0 / MICRO_VOXEL_M;
         let pivot = origin + com_local;
         let mut dirty_keys: HashSet<(i32, i32, i32)> = HashSet::new();
+        let mut recorded_undo: HashSet<(i32, i32, i32)> = HashSet::new();
+        let mut undo: Vec<(i32, i32, i32, u8)> = Vec::new();
         let mut placed = 0usize;
         let mut dom_mat = material::STONE;
         let seed = self.seed;
@@ -522,6 +830,9 @@ impl EditableMicroWorld {
             if vy <= 0 {
                 continue;
             }
+            if Self::voxel_overlaps_exclusion(vx, vy, vz, &exclude_aabb) {
+                continue;
+            }
             let (ckey, _) = Self::voxel_to_chunk_local(vx, vy, vz);
             self.chunks.entry(ckey).or_insert_with(|| {
                 crate::greedy_mesher::generate_landscape_chunk_ex(
@@ -535,12 +846,16 @@ impl EditableMicroWorld {
                     false,
                 )
             });
+            let prev = self.get_voxel(vx, vy, vz);
             if self.set_voxel_and_padding(vx, vy, vz, mat, false, &mut dirty_keys) {
+                if recorded_undo.insert((vx, vy, vz)) {
+                    undo.push((vx, vy, vz, prev));
+                }
                 dom_mat = mat;
                 placed += 1;
             }
         }
-        self.finalize_build_result(placed, dom_mat, dirty_keys)
+        (self.finalize_build_result(placed, dom_mat, dirty_keys), undo)
     }
 
     fn finalize_build_result(

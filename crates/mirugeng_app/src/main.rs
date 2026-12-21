@@ -15,6 +15,7 @@ mod catalog;
 mod chat;
 mod crafting;
 mod damage;
+mod gameplay_hud;
 mod inventory;
 mod mining;
 mod flora_physics;
@@ -183,6 +184,9 @@ pub(crate) struct MirugengApp {
     pub(crate) inventory: inventory::InventoryState,
     pub(crate) game_mode: chat::GameMode,
     pub(crate) chat: chat::ChatState,
+    pub(crate) vitals: gameplay_hud::SurvivalVitals,
+    pub(crate) toasts: gameplay_hud::ToastQueue,
+    pub(crate) minimap: gameplay_hud::MinimapCache,
     pub(crate) pending_voxel_damages: Vec<damage::PendingVoxelDamage>,
     pub(crate) tree_chop: Option<damage::TreeChopState>,
     pub(crate) log_chop: Option<damage::LogChopState>,
@@ -197,6 +201,8 @@ pub(crate) struct MirugengApp {
     pub(crate) gi_quality: u8,
     /// Emissive ışık kürelerinden çıkarılan yönlü nokta ışık önbelleği: `(world_pos, radius_m, intensity, occ_6dir)`
     pub(crate) cached_emissive_lights: Vec<(Vec3, f32, f32, [f32; 6])>,
+    pub(crate) placed_torches: Vec<build_mode::PlacedTorch>,
+    pub(crate) torch_fx_accum: f32,
     /// En son bakılan / yakındaki aktif planar ayna yüzeyi: `(plane_world_pos, plane_normal)`
     pub(crate) last_mirror_plane: Option<(glam::DVec3, Vec3)>,
     pub(crate) rt_grid_buf: Vec<u32>,
@@ -314,7 +320,7 @@ impl MirugengApp {
         let saved_inventory = save_data
             .as_ref()
             .map(|s| s.inventory.clone())
-            .unwrap_or_default();
+            .unwrap_or_else(inventory::InventoryState::empty);
         let mut streamer = InfiniteChunkStreamer::new(seed, initial_keys);
         streamer.set_render_chunks(256);
         streamer.register_edited_lod0_chunks(&loaded_edited_keys);
@@ -444,7 +450,7 @@ impl MirugengApp {
             flora_lists: Box::new(std::array::from_fn(|_| Vec::new())),
             static_flora_colliders: flora_physics::StaticFloraColliders::new(),
             debris: physics::DebrisSystem::new(seed),
-            carve_size_idx: 4, // Varsayılan: 1.00 m (6.25 cm .. 5.00 m)
+            carve_size_idx: crate::mining::SURVIVAL_MAX_CARVE_IDX, // Varsayılan: 0.50 m (Survival max; Creative'de 5.00 m'ye kadar)
             carve_sphere_mode: true, // Varsayılan: Voksel Küre (B ile Küp/Küre geçişi)
             mining: mining::MiningState::default(),
             windowed_mode,
@@ -465,6 +471,9 @@ impl MirugengApp {
             inventory: saved_inventory,
             game_mode: chat::GameMode::Survival,
             chat: chat::ChatState::default(),
+            vitals: gameplay_hud::SurvivalVitals::default(),
+            toasts: gameplay_hud::ToastQueue::new(),
+            minimap: gameplay_hud::MinimapCache::new(),
             pending_voxel_damages: Vec::new(),
             tree_chop: None,
             log_chop: None,
@@ -477,6 +486,8 @@ impl MirugengApp {
             gi_last_lod0_gen: 0,
             gi_quality: 2, // Varsayılan: ORTA (4.5m kayma, 10 adım)
             cached_emissive_lights: Vec::new(),
+            placed_torches: Vec::new(),
+            torch_fx_accum: 0.0,
             last_mirror_plane: None,
             rt_grid_buf: vec![0u32; mirugeng_voxel::editable_world::RT_GRID_COUNT],
             rt_pool_buf: Vec::with_capacity(65536),
@@ -499,11 +510,19 @@ impl MirugengApp {
             app.auto_sun = s.auto_sun;
             app.time_scale = s.time_scale;
             app.world_time = s.world_time;
+            app.vitals.reset(s.sun_angle);
+            app.vitals.health = s.health;
+            app.vitals.energy = s.energy;
+            app.vitals.hunger = s.hunger;
+            app.vitals.thirst = s.thirst;
+            app.vitals.day_count = s.day_count.max(1);
+            app.weather.mode = save_system::weather_mode_from_u8(s.weather_mode);
             app.inventory.open = false;
             app.inventory.ui_tab = 0;
             app.inventory.hover_slot = None;
             app.inventory.craft_hover = None;
             app.inventory.cursor_stack = None;
+            app.apply_active_hotbar_item();
             println!("[Mirugeng] Kayit yuklendi: SEED {} ({} degisiklik).", s.seed, app.world.export_deltas().len());
         } else {
             println!("[Mirugeng] Yeni dunya olusturuldu (henuz kaydedilmedi; Esc > KAYIT).");
@@ -525,8 +544,21 @@ impl MirugengApp {
         }
     }
 
+    pub(crate) fn max_carve_size_idx(&self) -> usize {
+        if self.game_mode == crate::chat::GameMode::Creative {
+            CARVE_BOX_SIZES_M.len() - 1
+        } else {
+            let base = match self.inventory.active_stack().map(|s| s.item) {
+                Some(crate::catalog::ITEM_STONE_SHOVEL) => 5, // 1.50 m geniş kazı
+                Some(crate::catalog::ITEM_WOOD_SHOVEL) => 4,  // 1.00 m geniş kazı
+                _ => crate::mining::SURVIVAL_MAX_CARVE_IDX,   // 0.50 m
+            };
+            base.min(CARVE_BOX_SIZES_M.len() - 1)
+        }
+    }
+
     pub(crate) fn carve_size_m(&self) -> f32 {
-        CARVE_BOX_SIZES_M[self.carve_size_idx.min(CARVE_BOX_SIZES_M.len() - 1)]
+        CARVE_BOX_SIZES_M[self.carve_size_idx.min(self.max_carve_size_idx())]
     }
 
     /// Normal modda sol tık kırma alanı: fare tekerleğiyle 1 voksel (6.25 cm) .. 5.00 m arası ayarlanır.
@@ -538,6 +570,7 @@ impl MirugengApp {
         if !lock {
             self.mining.held = false;
             self.mining.timer = 0.0;
+            self.mining.target_center = None;
         }
         let Some(state) = self.render.as_ref() else {
             return;

@@ -116,8 +116,13 @@ impl MirugengApp {
         self.build.paint_held = false;
         self.mining.held = false;
         self.mining.timer = 0.0;
+        self.mining.target_center = None;
         self.tree_chop = None;
         self.log_chop = None;
+        self.vitals.reset(self.sun_angle);
+        self.toasts.clear();
+        self.placed_torches.clear();
+        self.minimap.invalidate();
         self.pending_voxel_damages.clear();
         self.standing_tree_bodies.clear();
         if self.game_mode == crate::chat::GameMode::Survival {
@@ -129,6 +134,9 @@ impl MirugengApp {
         self.build.drag_start = None;
         self.build.drag_start_normal = None;
         self.build.last_placed_box = None;
+        self.build.locked_preview = None;
+        self.build.blueprint = None;
+        self.build.blueprint_active = false;
     }
 
     /// Nişangahın baktığı araziyi ve statik flora örneklerini (ağaç, kaya/kütük, bitki) 18 m menzilde tarar.
@@ -348,26 +356,160 @@ impl MirugengApp {
         Some((cl, sfx, stump_cluster))
     }
 
-    /// Sol tuş basılı tutularak kazma başlar: hedefteki malzemeye göre parça boyutu/hızı seçilir
-    /// ve ilk voxel parçası hemen koparılır.
+    #[inline]
+    pub(crate) fn active_hotbar_item_idx(&self) -> Option<usize> {
+        self.inventory.active_stack().map(|s| s.item)
+    }
+
+    /// Kırma temas noktasından (`hit_pos`, `hit_normal`) oyulacak/vurgulanacak kutu/küre merkezini hesaplar.
+    pub(crate) fn compute_mining_center(
+        hit_pos: DVec3,
+        hit_normal: Vec3,
+        sz: f32,
+        is_tree: bool,
+    ) -> DVec3 {
+        if is_tree {
+            return hit_pos;
+        }
+        let inset = if sz <= mirugeng_voxel::MICRO_VOXEL_M * 1.1 {
+            mirugeng_voxel::MICRO_VOXEL_M as f64 * 0.45
+        } else {
+            sz as f64 * 0.25
+        };
+        hit_pos - hit_normal.as_dvec3() * inset
+    }
+
+    /// Mevcut nişangâhın menzil içinde vurduğu arazi veya düşmüş blok temasını döndürür.
+    fn current_mining_aim_hit(&self) -> Option<(DVec3, Vec3, bool)> {
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        let fwd_d = fwd.as_dvec3();
+        let max_dist = crate::PLAYER_HIT_REACH_M;
+        let world_hit = self.raycast_break_target_with_reach(max_dist);
+        let world_t = world_hit
+            .as_ref()
+            .map(|(p, _, _)| (*p - eye).length())
+            .unwrap_or(max_dist + 1.0);
+        if let Some((_, bp, bn, bt)) = self.debris.raycast_resting_body(eye, fwd_d, max_dist) {
+            if bt < world_t {
+                return Some((bp, bn, false));
+            }
+        }
+        world_hit.map(|(wp, wn, fh)| (wp, wn, fh.is_some()))
+    }
+
+    fn lock_mining_target_from_hit(&mut self, hit_pos: DVec3, hit_normal: Vec3, is_tree: bool) {
+        let sz = self.mining_carve_size_m();
+        self.mining.target_center =
+            Some(Self::compute_mining_center(hit_pos, hit_normal, sz, is_tree));
+        self.mining.target_half_m = sz * 0.5;
+        self.mining.target_sphere = self.carve_sphere_mode;
+    }
+
+    /// Sol tuş basılı tutularak kazma başlar:
+    /// - Creative modda anında ilk parçayı kırar.
+    /// - Survival modda tek tıkla gecikmeli kırma yapmaz; basılı tutulan süre seçili alana (`size_m`)
+    ///   ve malzeme sertliğine göre dolduğunda kırar (ağaç/kütük kesimi basılı tutarak anında başlar).
     pub(crate) fn begin_hold_mining(&mut self) {
         if self.debris.has_held_body() || !self.cursor_locked {
             return;
         }
         self.mining.held = true;
         self.mining.timer = 0.0;
+        self.mining.hit_fx_timer = 0.0;
+        self.mining.target_center = None;
         self.log_chop = None;
         self.mining.last_mat = self.aim_material_hint();
-        self.mining.interval = crate::mining::hardness_interval(self.mining.last_mat);
-        self.perform_mining_chip();
-        self.mining.timer = 0.0;
+        let size_m = self.mining_carve_size_m();
+        if self.game_mode == crate::chat::GameMode::Creative {
+            self.mining.interval = crate::mining::effective_hardness_interval(
+                self.mining.last_mat,
+                self.active_hotbar_item_idx(),
+            );
+            self.perform_mining_chip();
+            self.mining.timer = 0.0;
+        } else {
+            self.mining.interval = crate::mining::break_duration_s(
+                self.mining.last_mat,
+                size_m,
+                self.active_hotbar_item_idx(),
+            );
+            // Dikili ağaç veya yerdeki kütüğe bakıyorsa kesim akışını hemen başlat;
+            // normal arazi/blokta hedef alanı kilitle ve hafif temas geri bildirimi ver, basılı tutunca kır!
+            if !self.try_begin_tree_or_log_chop() {
+                if let Some((hp, hn, is_tree)) = self.current_mining_aim_hit() {
+                    if !is_tree {
+                        self.lock_mining_target_from_hit(hp, hn, false);
+                    }
+                }
+                self.emit_aim_hit_feedback();
+            }
+        }
     }
 
     pub(crate) fn stop_hold_mining(&mut self) {
         self.mining.held = false;
         self.mining.timer = 0.0;
+        self.mining.hit_fx_timer = 0.0;
+        self.mining.target_center = None;
         self.log_chop = None;
         // `tree_chop` bilerek korunur: sol tık bırakılınca yarım kalan ağaç yavaşça iyileşir.
+    }
+
+    /// Nişangâhın baktığı arazi/blok noktasında kendi gerçek malzemesiyle hafif vuruş geri bildirimi verir.
+    fn emit_aim_hit_feedback(&mut self) {
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        let fwd_d = fwd.as_dvec3();
+        let forward_xz = Vec3::new(fwd.x, 0.0, fwd.z).normalize_or_zero();
+        let max_dist = crate::PLAYER_HIT_REACH_M;
+        let world_hit = self.raycast_break_target_with_reach(max_dist);
+        let world_t = world_hit
+            .as_ref()
+            .map(|(p, _, _)| (*p - eye).length())
+            .unwrap_or(max_dist + 1.0);
+        if let Some((body_id, body_hit_pos, _, body_t)) =
+            self.debris.raycast_resting_body(eye, fwd_d, max_dist)
+        {
+            if body_t < world_t {
+                let mat = self.debris.body_dominant_material(body_id);
+                if mat != mirugeng_voxel::material::AIR {
+                    self.emit_damage_crack(body_hit_pos.as_vec3(), mat, forward_xz);
+                }
+                return;
+            }
+        }
+        if let Some((hit_pos, hit_normal, None)) = world_hit {
+            let probe = hit_pos - hit_normal.as_dvec3() * (mirugeng_voxel::MICRO_VOXEL_M as f64 * 0.5);
+            let mat = self.world.sample_contact_material_f64(probe.x, probe.y, probe.z);
+            if mat != mirugeng_voxel::material::AIR && mat != mirugeng_voxel::material::WATER {
+                self.emit_damage_crack(hit_pos.as_vec3(), mat, forward_xz);
+            }
+        }
+    }
+
+    /// Survival ilk sol tıkta hedef dikili ağaç veya yerdeki kütükse kesimi başlatır (`true` döner).
+    fn try_begin_tree_or_log_chop(&mut self) -> bool {
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        let fwd_d = fwd.as_dvec3();
+        let max_dist = crate::PLAYER_HIT_REACH_M;
+        let world_hit = self.raycast_break_target_with_reach(max_dist);
+        let world_t = world_hit
+            .as_ref()
+            .map(|(p, _, _)| (*p - eye).length())
+            .unwrap_or(max_dist + 1.0);
+        if let Some((body_id, _, _, body_t)) =
+            self.debris.raycast_resting_body(eye, fwd_d, max_dist)
+        {
+            if body_t < world_t && self.debris.break_drop_items(body_id) > 0 {
+                return self.perform_mining_chip();
+            }
+        }
+        if let Some((_, _, Some((crate::flora_physics::FloraHitKind::Tree(_), _)))) = world_hit {
+            return self.perform_mining_chip();
+        }
+        false
     }
 
     fn tree_chop_still_exists(&self) -> bool {
@@ -424,13 +566,17 @@ impl MirugengApp {
             self.stop_hold_mining();
             return;
         }
-        // Dikili ağaçta aletsiz yumruk kesimi: basılı kaldıkça %10'luk vuruşlarla ilerler.
+        // Dikili ağaç kesimi: aktif balta varsa 3.0x hızla %10'luk vuruşlarla ilerler.
         if self.tree_chop.is_some() {
             if self.tree_chop_target_valid() {
+                let wood_mul = crate::mining::tool_speed_multiplier(
+                    self.active_hotbar_item_idx(),
+                    mirugeng_voxel::material::WOOD,
+                );
                 let mut beat_ev: Option<(crate::damage::TreeChopState, u8)> = None;
                 let mut fall_state: Option<crate::damage::TreeChopState> = None;
                 if let Some(chop) = self.tree_chop.as_mut() {
-                    chop.progress += dt;
+                    chop.progress += dt * wood_mul;
                     let beat_s = crate::mining::TREE_CHOP_TIME_S
                         / crate::mining::TREE_CHOP_STEPS as f32;
                     let target_beat = (((chop.progress / beat_s).floor() as u8) + 1)
@@ -464,10 +610,14 @@ impl MirugengApp {
             if !self.log_chop_target_valid() {
                 self.log_chop = None;
             } else {
+                let wood_mul = crate::mining::tool_speed_multiplier(
+                    self.active_hotbar_item_idx(),
+                    mirugeng_voxel::material::WOOD,
+                );
                 let mut beat_ev: Option<(crate::damage::LogChopState, u8)> = None;
                 let mut break_state: Option<crate::damage::LogChopState> = None;
                 if let Some(chop) = self.log_chop.as_mut() {
-                    chop.progress += dt;
+                    chop.progress += dt * wood_mul;
                     let beat_s = crate::mining::LOG_CHOP_TIME_S
                         / crate::mining::LOG_CHOP_STEPS as f32;
                     let target_beat = (((chop.progress / beat_s).floor() as u8) + 1)
@@ -493,10 +643,52 @@ impl MirugengApp {
                 return;
             }
         }
+        let cur_mat = self.aim_material_hint();
+        let size_m = self.mining_carve_size_m();
+        if self.game_mode == crate::chat::GameMode::Survival {
+            let Some((hit_pos, hit_normal, is_tree)) = self.current_mining_aim_hit() else {
+                // Nişangâh havaya veya menzil dışına çıktı: mevcut kırma ilerlemesini iptal et.
+                self.mining.timer = 0.0;
+                self.mining.hit_fx_timer = 0.0;
+                self.mining.target_center = None;
+                return;
+            };
+            if is_tree {
+                self.mining.timer = 0.0;
+                self.mining.target_center = None;
+                let _ = self.try_begin_tree_or_log_chop();
+                return;
+            }
+            let size_changed = (self.mining.target_half_m - size_m * 0.5).abs() > 0.005
+                || self.mining.target_sphere != self.carve_sphere_mode;
+            if self.mining.target_center.is_none() {
+                self.lock_mining_target_from_hit(hit_pos, hit_normal, false);
+                self.mining.timer = 0.0;
+                self.mining.hit_fx_timer = 0.0;
+            } else if size_changed || !self.mining.is_point_inside_target(hit_pos) {
+                // Nişangâh kilitli kırılma sınırının (outline) dışına çıktıysa iptal edip yeni hedefi kilitle.
+                self.mining.timer = 0.0;
+                self.mining.hit_fx_timer = 0.0;
+                self.lock_mining_target_from_hit(hit_pos, hit_normal, false);
+            }
+        }
+        self.mining.interval = if self.game_mode == crate::chat::GameMode::Creative {
+            crate::mining::effective_hardness_interval(cur_mat, self.active_hotbar_item_idx())
+        } else {
+            crate::mining::break_duration_s(cur_mat, size_m, self.active_hotbar_item_idx())
+        };
         self.mining.timer += dt;
+        self.mining.hit_fx_timer += dt;
         if self.mining.timer >= self.mining.interval {
             self.mining.timer = 0.0;
+            self.mining.hit_fx_timer = 0.0;
+            self.mining.target_center = None;
             self.perform_mining_chip();
+        } else if self.game_mode == crate::chat::GameMode::Survival
+            && self.mining.hit_fx_timer >= 0.22
+        {
+            self.mining.hit_fx_timer = 0.0;
+            self.emit_aim_hit_feedback();
         }
     }
 
@@ -540,6 +732,14 @@ impl MirugengApp {
                 state.hit_point,
                 mirugeng_voxel::material::WOOD,
                 item_idx,
+                1,
+            );
+        }
+        if drop_items >= 2 {
+            self.debris.spawn_item_drop(
+                state.hit_point,
+                mirugeng_voxel::material::RED_FLOWER,
+                crate::catalog::ITEM_BERRY,
                 1,
             );
         }
@@ -667,7 +867,10 @@ impl MirugengApp {
                     }
                     let mat = mirugeng_voxel::material::WOOD;
                     self.mining.last_mat = mat;
-                    self.mining.interval = crate::mining::hardness_interval(mat);
+                    self.mining.interval = crate::mining::effective_hardness_interval(
+                        mat,
+                        self.active_hotbar_item_idx(),
+                    );
                     self.mining.chip_count = self.mining.chip_count.wrapping_add(1);
                     return true;
                 }
@@ -689,23 +892,15 @@ impl MirugengApp {
                     }
                 };
                 let standing = self.standing_tree_bodies.contains_key(&body_id);
-                let base_y = self
-                    .standing_tree_bodies
-                    .get(&body_id)
-                    .map(|info| info.base_y)
-                    .unwrap_or(center.y as f32);
-                self.schedule_body_damage(
+                self.break_body_now(
                     body_id,
                     center.as_vec3(),
                     body_size_m,
                     self.carve_sphere_mode,
-                    mat,
-                    forward_xz,
                     standing,
-                    base_y,
+                    forward_xz,
                 );
                 self.mining.last_mat = mat;
-                self.mining.interval = crate::mining::hardness_interval(mat);
                 self.mining.chip_count = self.mining.chip_count.wrapping_add(1);
                 return true;
             }
@@ -782,7 +977,10 @@ impl MirugengApp {
                     self.tree_chop = Some(state);
                 }
                 self.mining.last_mat = mat;
-                self.mining.interval = crate::mining::hardness_interval(mat);
+                self.mining.interval = crate::mining::effective_hardness_interval(
+                    mat,
+                    self.active_hotbar_item_idx(),
+                );
                 self.mining.chip_count = self.mining.chip_count.wrapping_add(1);
                 return true;
             }
@@ -795,7 +993,7 @@ impl MirugengApp {
                 // İlk vuruşta ağaç pat diye devrilmez: dik ve sabit bir fiziksel gövdeye dönüşür.
                 self.debris.freeze_body_standing(body_id);
                 let is_tree = matches!(kind, crate::flora_physics::FloraHitKind::Tree(_));
-                let base_y = if is_tree {
+                let _base_y = if is_tree {
                     let low = self
                         .debris
                         .body_lowest_world_y(body_id)
@@ -820,18 +1018,15 @@ impl MirugengApp {
                         self.mining.last_mat
                     }
                 };
-                self.schedule_body_damage(
+                self.break_body_now(
                     body_id,
                     carve_center.as_vec3(),
                     size_m,
                     self.carve_sphere_mode,
-                    mat,
-                    forward_xz,
                     is_tree,
-                    base_y,
+                    forward_xz,
                 );
                 self.mining.last_mat = mat;
-                self.mining.interval = crate::mining::hardness_interval(mat);
                 self.mining.chip_count = self.mining.chip_count.wrapping_add(1);
                 self.audio.play(sfx);
                 return true;
@@ -858,15 +1053,12 @@ impl MirugengApp {
             size_m as f64 * 0.25
         };
         let center = hit_pos - hit_normal.as_dvec3() * inset;
-        self.schedule_terrain_damage(
-            center,
-            size_m,
-            self.carve_sphere_mode,
-            size_mat,
-            forward_xz,
-        );
+        self.break_terrain_now(center, size_m, self.carve_sphere_mode, forward_xz);
         self.mining.last_mat = size_mat;
-        self.mining.interval = crate::mining::hardness_interval(size_mat);
+        self.mining.interval = crate::mining::effective_hardness_interval(
+            size_mat,
+            self.active_hotbar_item_idx(),
+        );
         self.mining.chip_count = self.mining.chip_count.wrapping_add(1);
         true
     }

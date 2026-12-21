@@ -123,6 +123,14 @@ impl DebrisSystem {
         self.falling_bodies.iter().any(|b| b.held)
     }
 
+    /// Şu anda hareket halinde (uyumayan) düşen gövde sayısı.
+    pub fn active_moving_body_count(&self) -> usize {
+        self.falling_bodies
+            .iter()
+            .filter(|b| !b.resting && !b.held && b.crumble_stage == 0)
+            .count()
+    }
+
     /// Gravity Gun ile tutulan kütlenin oyuncudan uzaklığını (`2.0..=9.5` m) ayarlar.
     pub fn adjust_hold_dist(&mut self, delta: f64) {
         if let Some(b) = self.falling_bodies.iter_mut().find(|b| b.held) {

@@ -2,6 +2,7 @@
 
 use winit::event::{ElementState, MouseButton};
 use winit::event_loop::ActiveEventLoop;
+use winit::keyboard::KeyCode;
 
 use crate::ui_menu::menu_hit_test;
 use crate::MirugengApp;
@@ -28,10 +29,13 @@ impl MirugengApp {
                     if state == ElementState::Pressed {
                         if let Some(st) = self.render.as_ref() {
                             let ext = st.ctx.swapchain.extent;
+                            let shift_held = self.pressed_keys.contains(&KeyCode::ShiftLeft)
+                                || self.pressed_keys.contains(&KeyCode::ShiftRight);
                             self.handle_inventory_screen_click(
                                 ext.width,
                                 ext.height,
                                 true,
+                                shift_held,
                             );
                         }
                     }
@@ -64,10 +68,25 @@ impl MirugengApp {
                         self.build.last_paint_pos = None;
                         match self.tool_mode {
                             crate::build_mode::ToolMode::DestroyPhysics => {
-                                // Sağ tık Gravity Gun taşıma: Survival ve Creative'de nesneleri tut/bırak.
+                                // Elde yiyecek varsa sağ tıkla tüket; meşale varsa inşa moduna geçmeden direkt dik!
+                                if !self.debris.has_held_body() {
+                                    if self.try_consume_active_food() {
+                                        return;
+                                    }
+                                    if self.is_torch_selected() {
+                                        self.perform_build_single_place();
+                                        return;
+                                    }
+                                }
                                 self.perform_gravity_grab_or_drop();
                             }
                             crate::build_mode::ToolMode::Build => {
+                                // Kilitli hologram önizlemesi varsa sağ tık kilidi iptal eder.
+                                if self.build.locked_preview.take().is_some() {
+                                    self.menu_dirty = true;
+                                    self.audio.play(crate::audio::SoundId::UiClick);
+                                    return;
+                                }
                                 // İki adımlı hacim: 1. sağ tık başlangıcı kaydeder, 2. sağ tık bitişi onaylayıp inşa eder.
                                 self.stop_hold_mining();
                                 self.build.paint_held = false;
@@ -87,10 +106,13 @@ impl MirugengApp {
                     if state == ElementState::Pressed {
                         if let Some(st) = self.render.as_ref() {
                             let ext = st.ctx.swapchain.extent;
+                            let shift_held = self.pressed_keys.contains(&KeyCode::ShiftLeft)
+                                || self.pressed_keys.contains(&KeyCode::ShiftRight);
                             self.handle_inventory_screen_click(
                                 ext.width,
                                 ext.height,
                                 false,
+                                shift_held,
                             );
                         }
                     }
@@ -128,11 +150,21 @@ impl MirugengApp {
                                             let _ = self.debris.release_held_body();
                                         }
                                     } else {
+                                        if self.try_break_placed_torch_under_crosshair() {
+                                            return;
+                                        }
                                         self.begin_hold_mining();
                                     }
                                 }
                                 crate::build_mode::ToolMode::Build => {
-                                    // Sol tık inşa yerleştirmez; hacim sağ tık başlangıç/bitiş akışıyla yapılır.
+                                    // Kilitli hologram önizlemesini onaylarken boyama fırçasını açma (tek onay atışı).
+                                    let was_locked = self.build.locked_preview.is_some();
+                                    self.build.drag_start = None;
+                                    self.build.drag_start_normal = None;
+                                    self.build.drag_extra_y = 0;
+                                    self.build.paint_held = !was_locked;
+                                    self.build.last_paint_pos = None;
+                                    self.perform_build_single_place();
                                 }
                             }
                         }
@@ -152,11 +184,13 @@ impl MirugengApp {
                     && !self.mode_wheel.open
                 {
                     if self.tool_mode == crate::build_mode::ToolMode::Build {
-                        // Orta tık: bekleyen seçimi iptal et; seçim yoksa son inşa hamlesini geri al.
-                        if self.build.drag_start.is_some() {
+                        // Orta tık: bekleyen seçimi/kilidi iptal et; yoksa son inşa hamlesini geri al.
+                        if self.build.drag_start.is_some() || self.build.locked_preview.is_some() {
                             self.build.drag_start = None;
                             self.build.drag_start_normal = None;
                             self.build.drag_extra_y = 0;
+                            self.build.locked_preview = None;
+                            self.menu_dirty = true;
                             self.audio.play(crate::audio::SoundId::UiClick);
                         } else {
                             self.perform_build_undo();

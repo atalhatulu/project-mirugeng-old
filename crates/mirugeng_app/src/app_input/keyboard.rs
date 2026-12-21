@@ -76,11 +76,20 @@ impl MirugengApp {
                     if code == KeyCode::Escape {
                         if !event.repeat {
                             if self.tool_mode == crate::build_mode::ToolMode::Build
-                                && self.build.drag_start.is_some()
+                                && (self.build.drag_start.is_some()
+                                    || self.build.locked_preview.is_some()
+                                    || self.build.blueprint_active)
                             {
-                                self.build.drag_start = None;
-                                self.build.drag_start_normal = None;
-                                self.build.drag_extra_y = 0;
+                                if self.build.blueprint_active {
+                                    self.build.blueprint_active = false;
+                                    self.build.locked_preview = None;
+                                } else {
+                                    self.build.drag_start = None;
+                                    self.build.drag_start_normal = None;
+                                    self.build.drag_extra_y = 0;
+                                    self.build.locked_preview = None;
+                                }
+                                self.menu_dirty = true;
                                 self.audio.play(crate::audio::SoundId::UiClick);
                                 return;
                             }
@@ -122,6 +131,10 @@ impl MirugengApp {
                             return;
                         }
                         if self.inventory.open {
+                            if code == KeyCode::ShiftLeft || code == KeyCode::ShiftRight {
+                                self.pressed_keys.insert(code);
+                                return;
+                            }
                             let slot_opt = match code {
                                 KeyCode::Digit1 => Some(0),
                                 KeyCode::Digit2 => Some(1),
@@ -146,6 +159,10 @@ impl MirugengApp {
                             }
                             return;
                         }
+                        let ctrl_held = self.pressed_keys.contains(&KeyCode::ControlLeft)
+                            || self.pressed_keys.contains(&KeyCode::ControlRight);
+                        let shift_held = self.pressed_keys.contains(&KeyCode::ShiftLeft)
+                            || self.pressed_keys.contains(&KeyCode::ShiftRight);
                         match code {
                             KeyCode::Space => {
                                 let now = Instant::now();
@@ -189,6 +206,85 @@ impl MirugengApp {
                             KeyCode::KeyI => {
                                 // Ayrı inşa tuşu: Normal ↔ İnşa modu.
                                 self.toggle_build_mode();
+                            }
+                            KeyCode::KeyB => {
+                                if self.tool_mode == crate::build_mode::ToolMode::Build {
+                                    self.build.shape = self.build.shape.next();
+                                    self.menu_dirty = true;
+                                    self.audio.play(crate::audio::SoundId::UiClick);
+                                }
+                            }
+                            KeyCode::KeyE => {
+                                if self.tool_mode == crate::build_mode::ToolMode::Build {
+                                    self.toggle_build_lock_preview();
+                                }
+                            }
+                            KeyCode::KeyX => {
+                                if self.tool_mode == crate::build_mode::ToolMode::Build {
+                                    self.build.x_wheel_used = false;
+                                }
+                            }
+                            KeyCode::KeyQ => {
+                                if self.tool_mode == crate::build_mode::ToolMode::Build {
+                                    if self.build.blueprint_active {
+                                        if let Some(bp) = self.build.blueprint.as_mut() {
+                                            bp.rotate_yaw();
+                                            let sz = bp.rotated_size_m();
+                                            if let Some((bmin, _)) = self.build.locked_preview {
+                                                self.build.locked_preview = Some((bmin, bmin + sz));
+                                            }
+                                            self.menu_dirty = true;
+                                            self.audio.play(crate::audio::SoundId::UiClick);
+                                        }
+                                    } else {
+                                        if shift_held {
+                                            self.build.ramp_inverted = !self.build.ramp_inverted;
+                                        } else {
+                                            self.build.ramp_yaw = (self.build.ramp_yaw + 1) % 4;
+                                        }
+                                        self.menu_dirty = true;
+                                        self.audio.play(crate::audio::SoundId::UiClick);
+                                    }
+                                } else if self.tool_mode
+                                    == crate::build_mode::ToolMode::DestroyPhysics
+                                    && !self.debris.has_held_body()
+                                {
+                                    self.drop_active_hotbar_item();
+                                }
+                            }
+                            KeyCode::KeyC => {
+                                if self.tool_mode == crate::build_mode::ToolMode::Build {
+                                    if ctrl_held {
+                                        self.perform_build_copy_blueprint();
+                                    } else {
+                                        self.perform_build_eyedropper();
+                                    }
+                                }
+                            }
+                            KeyCode::KeyV => {
+                                if ctrl_held
+                                    && self.tool_mode == crate::build_mode::ToolMode::Build
+                                {
+                                    self.toggle_build_blueprint();
+                                }
+                            }
+                            KeyCode::KeyZ => {
+                                if ctrl_held
+                                    && self.tool_mode == crate::build_mode::ToolMode::Build
+                                {
+                                    if shift_held {
+                                        self.perform_build_redo();
+                                    } else {
+                                        self.perform_build_undo();
+                                    }
+                                }
+                            }
+                            KeyCode::KeyY => {
+                                if ctrl_held
+                                    && self.tool_mode == crate::build_mode::ToolMode::Build
+                                {
+                                    self.perform_build_redo();
+                                }
                             }
                             KeyCode::F8 => {
                                 self.weather.cycle_mode();
@@ -272,10 +368,56 @@ impl MirugengApp {
                             }
                             KeyCode::F11 => self.toggle_fullscreen(),
                             KeyCode::Tab => {}
-                            KeyCode::PageUp | KeyCode::Equal => {
+                            KeyCode::ArrowUp => {
+                                if self.tool_mode == crate::build_mode::ToolMode::Build
+                                    && self.build.locked_preview.is_some()
+                                {
+                                    self.nudge_locked_preview(1, 0, 0, shift_held);
+                                }
+                            }
+                            KeyCode::ArrowDown => {
+                                if self.tool_mode == crate::build_mode::ToolMode::Build
+                                    && self.build.locked_preview.is_some()
+                                {
+                                    self.nudge_locked_preview(-1, 0, 0, shift_held);
+                                }
+                            }
+                            KeyCode::ArrowRight => {
+                                if self.tool_mode == crate::build_mode::ToolMode::Build
+                                    && self.build.locked_preview.is_some()
+                                {
+                                    self.nudge_locked_preview(0, 1, 0, shift_held);
+                                }
+                            }
+                            KeyCode::ArrowLeft => {
+                                if self.tool_mode == crate::build_mode::ToolMode::Build
+                                    && self.build.locked_preview.is_some()
+                                {
+                                    self.nudge_locked_preview(0, -1, 0, shift_held);
+                                }
+                            }
+                            KeyCode::PageUp => {
+                                if self.tool_mode == crate::build_mode::ToolMode::Build
+                                    && self.build.locked_preview.is_some()
+                                {
+                                    self.nudge_locked_preview(0, 0, 1, shift_held);
+                                } else {
+                                    self.player.adjust_fly_speed(2.0);
+                                }
+                            }
+                            KeyCode::Equal => {
                                 self.player.adjust_fly_speed(2.0);
                             }
-                            KeyCode::PageDown | KeyCode::Minus => {
+                            KeyCode::PageDown => {
+                                if self.tool_mode == crate::build_mode::ToolMode::Build
+                                    && self.build.locked_preview.is_some()
+                                {
+                                    self.nudge_locked_preview(0, 0, -1, shift_held);
+                                } else {
+                                    self.player.adjust_fly_speed(-2.0);
+                                }
+                            }
+                            KeyCode::Minus => {
                                 self.player.adjust_fly_speed(-2.0);
                             }
                             _ => {}
@@ -286,6 +428,19 @@ impl MirugengApp {
                 ElementState::Released => {
                     if code == KeyCode::KeyF && self.mode_wheel.open {
                         self.close_mode_wheel(true);
+                    }
+                    if code == KeyCode::KeyX {
+                        if self.tool_mode == crate::build_mode::ToolMode::Build
+                            && !self.menu_open
+                            && !self.inventory.open
+                            && !self.mode_wheel.open
+                            && !self.build.x_wheel_used
+                        {
+                            self.build.axis_mode = self.build.axis_mode.next();
+                            self.menu_dirty = true;
+                            self.audio.play(crate::audio::SoundId::UiClick);
+                        }
+                        self.build.x_wheel_used = false;
                     }
                     self.pressed_keys.remove(&code);
                 }

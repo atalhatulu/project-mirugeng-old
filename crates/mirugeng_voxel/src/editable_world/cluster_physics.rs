@@ -303,6 +303,10 @@ pub fn build_cluster_sub_meshes_lod(
 }
 
 fn build_detached_cluster(cluster: &[(i32, i32, i32, u8)]) -> Option<DetachedCluster> {
+    build_detached_cluster_lod(cluster, 0)
+}
+
+fn build_detached_cluster_lod(cluster: &[(i32, i32, i32, u8)], lod: u8) -> Option<DetachedCluster> {
     if cluster.is_empty() {
         return None;
     }
@@ -355,7 +359,7 @@ fn build_detached_cluster(cluster: &[(i32, i32, i32, u8)]) -> Option<DetachedClu
         bmin[1] as f32 * MICRO_VOXEL_M,
         bmin[2] as f32 * MICRO_VOXEL_M,
     ];
-    let sub_chunks = build_cluster_sub_meshes(&local_voxels, origin[1]);
+    let sub_chunks = build_cluster_sub_meshes_lod(&local_voxels, origin[1], lod);
     if sub_chunks.is_empty() {
         return None;
     }
@@ -425,12 +429,12 @@ impl EditableMicroWorld {
         max_total_visits: usize,
         max_ms: Option<f32>,
     ) -> (Vec<([f32; 3], u8)>, Vec<DetachedCluster>) {
-        const MAX_DETACH_VOXELS: usize = 16_000;
+        const MAX_DETACH_VOXELS: usize = 32_000;
         const MAX_HORIZ_UP_DIST: i32 = 128; // 8.0 m yatay/yukarı arama sınırı
         const MAX_DOWN_ANCHOR_DROP: i32 = 128; // 8.0 m kesintisiz aşağı iniş = gerçek zemin ankrajı
-        const COLLAPSE_CHUNK_TARGET: usize = 3_600;
+        const COLLAPSE_CHUNK_TARGET: usize = 7_200;
         let t_budget_start = max_ms.map(|_| std::time::Instant::now());
-        const COLLAPSE_CHUNK_RADIUS: i32 = 16;
+        const COLLAPSE_CHUNK_RADIUS: i32 = 24;
         const MAX_COLLAPSE_CHUNKS: usize = 2;
         const DIRS: [(i32, i32, i32); 6] = [
             (0, -1, 0),
@@ -441,10 +445,10 @@ impl EditableMicroWorld {
             (0, 1, 0),
         ];
 
-        // Ağaç gövdesi/yaprakları kendi özel kesim fiziğiyle (`tree_ops::check_tree_severed`) yönetilir;
-        // arazi/kaya kopma BFS'i ağaç voksellerini yutmasın ve taş blokları yapraklara çapalayıp tutmasın.
-        let is_tree_mat = |m: u8| material::is_wood(m) || material::is_leaves(m);
-        let is_solid_mat = |m: u8| m != material::AIR && m != material::WATER && !is_tree_mat(m);
+        // Yalnızca yapraklar hariç tutulur (taş bloklar yapraklara çapalanmasın);
+        // inşa edilen ahşap/odun bloklar dahil tüm katı yapılar havada kalınca düşer.
+        let is_solid_mat =
+            |m: u8| m != material::AIR && m != material::WATER && !material::is_leaves(m);
         let sx0 = min_v[0] - 1;
         let sx1 = max_v[0] + 1;
         let sy0 = (min_v[1] - 1).max(1);
@@ -625,6 +629,19 @@ impl EditableMicroWorld {
                     material::AIR
                 }
             }
+            /// Bu voksel düzenlenmemiş (chunk tablosunda olmayan) doğal arazi tabanına mı ait?
+            #[inline]
+            fn is_unedited_ground(&mut self, vx: i32, vy: i32, vz: i32) -> bool {
+                if vy < -8000 {
+                    return true;
+                }
+                let (ckey, _) = EditableMicroWorld::voxel_to_chunk_local(vx, vy, vz);
+                if self.chunks.contains_key(&ckey) {
+                    return false;
+                }
+                let m = self.get(vx, vy, vz);
+                m != material::AIR && m != material::WATER
+            }
         }
         let mut reader = ChunkVoxelCache {
             chunks: &self.chunks,
@@ -645,7 +662,7 @@ impl EditableMicroWorld {
                         break 'scan;
                     }
                     if let (Some(t0), Some(lim_ms)) = (t_budget_start, max_ms) {
-                        if t0.elapsed().as_secs_f32() * 1000.0 >= lim_ms {
+                        if total_visits > 0 && t0.elapsed().as_secs_f32() * 1000.0 >= lim_ms {
                             break 'scan;
                         }
                     }
@@ -720,8 +737,9 @@ impl EditableMicroWorld {
                             break;
                         }
                         if total_visits >= max_total_visits {
-                            // Kare bütçesi doldu; eksik aramayla yanlış çökme tetikleme.
-                            is_anchored = true;
+                            // İnce BFS bütçesi doldu: körlemesine `is_anchored = true` demek yerine
+                            // 25 cm (4×4×4) kaba-hücre bağlantı analiziyle gerçekten zemine bağlı mı doğrula!
+                            hit_limit = true;
                             break;
                         }
 
@@ -751,6 +769,137 @@ impl EditableMicroWorld {
                         }
                     }
 
+                    // İnce BFS sınıra/bütçeye takıldıysa 25 cm (4×4×4 voksel) kaba-hücre BFS ile
+                    // zemine gerçek bağlantı olup olmadığını < 0.5 ms içinde kesinleştir.
+                    let mut whole_floating_cells: Option<Vec<(i32, i32, i32)>> = None;
+                    if !is_anchored && hit_limit {
+                        const COARSE_S: i32 = 4;
+                        const MAX_COARSE_CELLS: usize = 8_192;
+                        const MAX_WHOLE_BODY_CELLS: usize = 4_096; // ~64 m³: tek parça bütün düşer!
+                        const MAX_COARSE_HORIZ: i32 = 64; // 16 m yatay arama
+                        const MAX_COARSE_DROP: i32 = 32; // 8 m dikey iniş = gerçek zemin ankrajı
+                        let sc = (
+                            seed_v.0.div_euclid(COARSE_S),
+                            seed_v.1.div_euclid(COARSE_S),
+                            seed_v.2.div_euclid(COARSE_S),
+                        );
+                        let cut_cx0 = (min_v[0] - 1).div_euclid(COARSE_S);
+                        let cut_cx1 = (max_v[0] + 1).div_euclid(COARSE_S);
+                        let cut_cy0 = (min_v[1] - 1).div_euclid(COARSE_S);
+                        let cut_cy1 = (max_v[1] + 1).div_euclid(COARSE_S);
+                        let cut_cz0 = (min_v[2] - 1).div_euclid(COARSE_S);
+                        let cut_cz1 = (max_v[2] + 1).div_euclid(COARSE_S);
+
+                        let mut c_heap: BinaryHeap<Reverse<(i32, i32, i32)>> =
+                            BinaryHeap::with_capacity(256);
+                        let mut c_vis = FastCoordSet::new([sc.0, sc.1, sc.2], 512);
+                        let mut c_list: Vec<(i32, i32, i32)> = Vec::with_capacity(256);
+                        c_heap.push(Reverse((sc.1, sc.0, sc.2)));
+                        c_vis.insert(sc);
+                        let mut coarse_visits = 0usize;
+                        let mut coarse_anchored = false;
+
+                        while let Some(Reverse((cy, cx, cz))) = c_heap.pop() {
+                            coarse_visits += 1;
+                            if c_list.len() <= MAX_WHOLE_BODY_CELLS {
+                                c_list.push((cx, cy, cz));
+                            }
+                            let bx = cx * COARSE_S;
+                            let by = cy * COARSE_S;
+                            let bz = cz * COARSE_S;
+                            if cy <= 0
+                                || sc.1 - cy >= MAX_COARSE_DROP
+                                || reader.is_unedited_ground(bx + 2, by, bz + 2)
+                            {
+                                coarse_anchored = true;
+                                break;
+                            }
+                            if coarse_visits >= MAX_COARSE_CELLS {
+                                // 8192 kaba hücre (524k voksel = 128 m³) tarandı ve gerçek zemine
+                                // ulaşılamadı: havada asılı yapıdır!
+                                break;
+                            }
+                            let overlaps_cut = cx >= cut_cx0
+                                && cx <= cut_cx1
+                                && cy >= cut_cy0
+                                && cy <= cut_cy1
+                                && cz >= cut_cz0
+                                && cz <= cut_cz1;
+
+                            for &(dx, dy, dz) in &DIRS {
+                                let ncx = cx + dx;
+                                let ncy = cy + dy;
+                                let ncz = cz + dz;
+                                if (ncx - sc.0).abs() > MAX_COARSE_HORIZ
+                                    || (ncy - sc.1) > MAX_COARSE_HORIZ
+                                    || (ncz - sc.2).abs() > MAX_COARSE_HORIZ
+                                {
+                                    continue;
+                                }
+                                if c_vis.contains(&(ncx, ncy, ncz)) {
+                                    continue;
+                                }
+                                // İnce 1-voksel yatay kesiklerde kaba hücrenin kesiğin üstünden altına
+                                // köprü kurmasını engelle: kesik kutusuyla çakışan hücrede aşağı geçiş
+                                // için en az bir (x, z) sütununun 4 Y katmanı birden dolu olmalı.
+                                if dy == -1 && overlaps_cut {
+                                    let mut has_full_col = false;
+                                    'col_chk: for oz in 0..COARSE_S {
+                                        for ox in 0..COARSE_S {
+                                            if is_solid_mat(reader.get(bx + ox, by, bz + oz))
+                                                && is_solid_mat(reader.get(bx + ox, by + 1, bz + oz))
+                                                && is_solid_mat(reader.get(bx + ox, by + 2, bz + oz))
+                                                && is_solid_mat(reader.get(bx + ox, by + 3, bz + oz))
+                                                && is_solid_mat(reader.get(bx + ox, by - 1, bz + oz))
+                                            {
+                                                has_full_col = true;
+                                                break 'col_chk;
+                                            }
+                                        }
+                                    }
+                                    if !has_full_col {
+                                        continue;
+                                    }
+                                }
+                                // İki kaba hücre arasında yalnızca ortak yüzde karşılıklı dolu voksel çifti varsa geç.
+                                let mut face_connected = false;
+                                'face_chk: for u in 0..COARSE_S {
+                                    for v in 0..COARSE_S {
+                                        let (ax, ay, az, nbx, nby, nbz) = match (dx, dy, dz) {
+                                            (1, 0, 0) => (bx + 3, by + u, bz + v, bx + 4, by + u, bz + v),
+                                            (-1, 0, 0) => (bx, by + u, bz + v, bx - 1, by + u, bz + v),
+                                            (0, 1, 0) => (bx + u, by + 3, bz + v, bx + u, by + 4, bz + v),
+                                            (0, -1, 0) => (bx + u, by, bz + v, bx + u, by - 1, bz + v),
+                                            (0, 0, 1) => (bx + u, by + v, bz + 3, bx + u, by + v, bz + 4),
+                                            _ => (bx + u, by + v, bz, bx + u, by + v, bz - 1),
+                                        };
+                                        if is_solid_mat(reader.get(ax, ay, az))
+                                            && is_solid_mat(reader.get(nbx, nby, nbz))
+                                        {
+                                            face_connected = true;
+                                            break 'face_chk;
+                                        }
+                                    }
+                                }
+                                if face_connected {
+                                    c_vis.insert((ncx, ncy, ncz));
+                                    c_heap.push(Reverse((ncy, ncx, ncz)));
+                                }
+                            }
+                        }
+
+                        if coarse_anchored {
+                            is_anchored = true;
+                        } else if max_ms.is_some()
+                            && coarse_visits < MAX_COARSE_CELLS
+                            && c_list.len() <= MAX_WHOLE_BODY_CELLS
+                        {
+                            // <= 64 m³ inşa edilmiş duvar/kule tamamen havada: 15 küçük küpe bölmek yerine
+                            // kaba hücrelerdeki tüm dolu vokselleri tek bir bütün gövde olarak topla!
+                            whole_floating_cells = Some(c_list);
+                        }
+                    }
+
                     if is_anchored {
                         local_vis.drain_into(&mut anchored);
                     } else if !hit_limit && !cluster.is_empty() {
@@ -775,6 +924,79 @@ impl EditableMicroWorld {
                                 ));
                             }
                         }
+                    } else if let Some(ref cells) = whole_floating_cells {
+                        // <= 64 m³ havada kalan bütün yapı (örn. inşa edilmiş duvar/kule):
+                        // 15 küçük küpe parçalamak yerine tek bir ağır bütün `DetachedCluster` olarak düşür!
+                        let mut whole_vox: Vec<(i32, i32, i32, u8)> =
+                            Vec::with_capacity((cells.len() * 32).min(262_144));
+                        let mut overflowed = false;
+                        'collect_whole: for &(cx, cy, cz) in cells {
+                            let bx = cx * 4;
+                            let by = cy * 4;
+                            let bz = cz * 4;
+                            for oy in 0..4 {
+                                let vy = by + oy;
+                                if vy <= 0 {
+                                    continue;
+                                }
+                                for oz in 0..4 {
+                                    let vz = bz + oz;
+                                    for ox in 0..4 {
+                                        let vx = bx + ox;
+                                        if detached_set.contains(&(vx, vy, vz)) {
+                                            continue;
+                                        }
+                                        let m = reader.get(vx, vy, vz);
+                                        if is_solid_mat(m) {
+                                            whole_vox.push((vx, vy, vz, m));
+                                            if whole_vox.len() > 260_000 {
+                                                overflowed = true;
+                                                break 'collect_whole;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if !overflowed && whole_vox.len() >= 8 {
+                            for &(vx, vy, vz, _) in &whole_vox {
+                                detached_set.insert((vx, vy, vz));
+                                pending_clear.push((vx, vy, vz));
+                            }
+                            let lod = if whole_vox.len() > 32_000 { 1 } else { 0 };
+                            if let Some(dc) = build_detached_cluster_lod(&whole_vox, lod) {
+                                clusters_out.push(dc);
+                            }
+                            // Kopan bütün kütlenin çevresinde kalabilecek küçük havada kırıntıları
+                            // bir sonraki adımda temizlemek için komşu tohumları kuyruğa ekle.
+                            if new_collapse_seeds.len() < pending_seed_room {
+                                let step_n = (whole_vox.len() / 256).max(1);
+                                for &(vx, vy, vz, _) in whole_vox.iter().step_by(step_n) {
+                                    for &(dx, dy, dz) in &DIRS {
+                                        let nb = (vx + dx, vy + dy, vz + dz);
+                                        if nb.1 > 0
+                                            && !detached_set.contains(&nb)
+                                            && !anchored.contains(&nb)
+                                            && is_solid_mat(reader.get(nb.0, nb.1, nb.2))
+                                        {
+                                            new_collapse_seeds.push(nb);
+                                            if new_collapse_seeds.len() >= pending_seed_room {
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    if new_collapse_seeds.len() >= pending_seed_room {
+                                        break;
+                                    }
+                                }
+                            }
+                        } else {
+                            // 260k voksel üstü dev dağ tepesi: kademeli heyelan çökmesi için tohum bırak
+                            if new_collapse_seeds.len() < pending_seed_room {
+                                new_collapse_seeds.push(seed_v);
+                            }
+                        }
+                        local_vis.drain_into(&mut collapse_seen);
                     } else if hit_limit && !cluster.is_empty() {
                         // Limit üstü ama aşağıya (zemine) hiçbir bağlantısı bulunamayan devasa havada kütle
                         // (örn. altı tamamen oyulmuş dağ tepesi): alt/kenar kısımlardan gerçekçi boyutlu
@@ -795,6 +1017,10 @@ impl EditableMicroWorld {
                                     }
                                 }
                             }
+                        }
+
+                        if bottom_origins.is_empty() {
+                            bottom_origins.push(seed_v);
                         }
 
                         for orig in bottom_origins {
@@ -963,15 +1189,15 @@ impl EditableMicroWorld {
         }
     }
 
-    /// Kare başına bütçeli artımlı kopma & dağ çökme adımı (`<= 1.0 ms` / `2_000` ziyaret):
-    /// `pending_detach_boxes` ve `pending_collapse_seeds` kuyruklarını kare başına bütçeyle eritir,
+    /// Kare başına bütçeli artımlı kopma & çökme adımı (`<= 1.5 ms` / `4_000` ince ziyaret + 25 cm kaba-hücre doğrulama):
+    /// `pending_detach_boxes` (en yeni kesik öncelikli) ve `pending_collapse_seeds` kuyruklarını eritir,
     /// kirli chunk mesh'lerini `WorldWorkerPool`'a asenkron gönderir.
     pub fn step_pending_collapse(&mut self) -> Option<CarveResult> {
         let mut dirty_keys: HashSet<(i32, i32, i32)> = HashSet::new();
         let (detached_voxels, detached_clusters) = if let Some((bmin, bmax)) =
-            self.pending_detach_boxes.pop_front()
+            self.pending_detach_boxes.pop_back()
         {
-            self.detach_floating_clusters_budgeted(bmin, bmax, &mut dirty_keys, 2_000, Some(1.0))
+            self.detach_floating_clusters_budgeted(bmin, bmax, &mut dirty_keys, 4_000, Some(1.5))
         } else {
             let mut seed = None;
             while let Some(s) = self.pending_collapse_seeds.pop_front() {
@@ -986,8 +1212,8 @@ impl EditableMicroWorld {
                 [s.0, s.1, s.2],
                 [s.0, s.1, s.2],
                 &mut dirty_keys,
-                2_000,
-                Some(1.0),
+                4_000,
+                Some(1.5),
             )
         };
         if dirty_keys.is_empty() && detached_voxels.is_empty() && detached_clusters.is_empty() {
@@ -2282,5 +2508,101 @@ mod tests {
             "Zemine oturan sağlam dağ yanlışlıkla çökmemeli"
         );
         assert_eq!(world.get_voxel(24, 15, 24), material::STONE);
+    }
+
+    #[test]
+    fn test_async_budgeted_collapse_drops_large_floating_built_wall_and_wood() {
+        // Görseldeki senaryo: inşa edilmiş büyük taş/ahşap duvarın altı tamamen oyulduğunda
+        // `step_pending_collapse` (asenkron bütçeli yol) havada asılı bırakmamalı, tamamını çökertmeli!
+        let mut world = make_empty_test_world(0..=2, 0..=2, 0..=2);
+        // 32x24x12 = 9_216 voksellik (eski 2_000 bütçesini aşan!) inşa edilmiş ahşap/taş duvar
+        fill_box(&mut world, 8, 39, 12, 35, 10, 21, material::WOOD);
+        // Tek destek sütunu (y=0..=11)
+        fill_box(&mut world, 20, 23, 0, 11, 14, 17, material::STONE);
+
+        // Destek sütununu asenkron oyun yolundaki gibi (`carve_box_f64_async`) kes
+        let cut = DVec3::new(
+            22.0 * MICRO_VOXEL_M as f64,
+            8.0 * MICRO_VOXEL_M as f64,
+            16.0 * MICRO_VOXEL_M as f64,
+        );
+        let res = world.carve_box_async_f64(cut, 8.0 * MICRO_VOXEL_M, true);
+        assert!(res.carved_voxels > 0);
+
+        let mut total_detached = 0usize;
+        for _ in 0..32 {
+            if let Some(step) = world.step_pending_collapse() {
+                total_detached += step.detached_voxels.len();
+                total_detached += step
+                    .detached_clusters
+                    .iter()
+                    .map(|c| c.voxel_count)
+                    .sum::<usize>();
+            } else {
+                break;
+            }
+        }
+        assert!(
+            total_detached >= 32 * 24 * 12,
+            "Asenkron bütçeli çökme tüm havada kalan ahşap duvarı düşürmeli: detached={total_detached}"
+        );
+        assert_eq!(
+            world.get_voxel(24, 24, 15),
+            material::AIR,
+            "Havada kalan duvarın içi tamamen boşalmış olmalı"
+        );
+        assert_eq!(
+            world.get_voxel(21, 1, 15),
+            material::STONE,
+            "Zemine bağlı alt sütun yerinde kalmalı"
+        );
+    }
+
+    #[test]
+    fn test_floating_arch_with_overhanging_corners_below_cut_top_collapses() {
+        // Görseldeki kemer kesimi senaryosu: duvarın ortasından kubbeli bir oyuk açıldığında
+        // duvarın yan köşeleri kesik tavanından 2+ m aşağıda sarkar; kaba BFS bu sarkmayı
+        // yanlışlıkla zemin ankrajı sanmamalı ve tüm havada kalan duvarı çökertmelidir!
+        let mut world = make_empty_test_world(0..=2, 0..=2, 0..=2);
+        // 48x28x10 duvar (y=8..=35), alt uçları y=8'de havada, ortada tek kalın sütun (y=0..=15)
+        fill_box(&mut world, 4, 51, 8, 35, 10, 19, material::STONE);
+        fill_box(&mut world, 20, 35, 0, 7, 10, 19, material::STONE);
+
+        // Sütunu kemer şeklinde (y=6..=18) küreyle kes: kesik tavanı y=18, sarkan köşeler y=8!
+        let cut = DVec3::new(
+            28.0 * MICRO_VOXEL_M as f64,
+            10.0 * MICRO_VOXEL_M as f64,
+            15.0 * MICRO_VOXEL_M as f64,
+        );
+        let res = world.carve_sphere_async_f64(cut, 10.0 * MICRO_VOXEL_M, true);
+        assert!(res.carved_voxels > 0);
+
+        let mut total_detached = 0usize;
+        for _ in 0..64 {
+            if let Some(step) = world.step_pending_collapse() {
+                total_detached += step.detached_voxels.len();
+                total_detached += step
+                    .detached_clusters
+                    .iter()
+                    .map(|c| c.voxel_count)
+                    .sum::<usize>();
+            } else {
+                break;
+            }
+        }
+        assert!(
+            total_detached >= 8_000,
+            "Sarkan köşeli havada kemer duvar tamamen çökmeli: detached={total_detached}"
+        );
+        assert_eq!(
+            world.get_voxel(10, 20, 15),
+            material::AIR,
+            "Sarkan sol kanat havada kalmamalı"
+        );
+        assert_eq!(
+            world.get_voxel(45, 20, 15),
+            material::AIR,
+            "Sarkan sağ kanat havada kalmamalı"
+        );
     }
 }

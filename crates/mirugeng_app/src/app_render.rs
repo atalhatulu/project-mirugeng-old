@@ -54,14 +54,31 @@ impl MirugengApp {
             }
         }
         let ui_blocking = self.menu_open || self.inventory.open || self.chat.open;
+        let can_sprint = self.game_mode == crate::chat::GameMode::Creative
+            || self.vitals.energy > 1.0;
         if !ui_blocking {
             let world_ref = &self.world;
             let debris_ref = &self.debris;
             let flora_colliders_ref = &self.static_flora_colliders;
             let seed = self.seed;
+            let sprint_blocked = !can_sprint
+                && (self.pressed_keys.contains(&KeyCode::ShiftLeft)
+                    || self.pressed_keys.contains(&KeyCode::ShiftRight));
+            let filtered_keys;
+            let move_keys = if sprint_blocked {
+                filtered_keys = self
+                    .pressed_keys
+                    .iter()
+                    .copied()
+                    .filter(|&k| k != KeyCode::ShiftLeft && k != KeyCode::ShiftRight)
+                    .collect();
+                &filtered_keys
+            } else {
+                &self.pressed_keys
+            };
             self.player.update_with_terrain_queries_f64(
                 dt,
-                &self.pressed_keys,
+                move_keys,
                 |p| {
                     world_ref.is_solid_at_f64(p)
                         || debris_ref.is_point_in_resting_body(p.x, p.y, p.z)
@@ -99,6 +116,26 @@ impl MirugengApp {
             if self.build.paint_cooldown > 0.0 {
                 self.build.paint_cooldown = (self.build.paint_cooldown - dt).max(0.0);
             }
+            if self.build.paint_held
+                && self.tool_mode == crate::build_mode::ToolMode::Build
+                && self.cursor_locked
+                && !self.mode_wheel.open
+                && self.build.drag_start.is_none()
+                && self.build.paint_cooldown <= 0.0
+            {
+                if let Some((hp, hn)) = self.raycast_break_target().map(|(p, n, _)| (p, n)) {
+                    let (bmin, bmax, _) = self.resolve_single_build_box(hp, hn);
+                    let center = (bmin + bmax) * 0.5;
+                    let min_step = (self.build.size_m().min_element() as f64) * 0.75;
+                    let moved_enough = self
+                        .build
+                        .last_paint_pos
+                        .map_or(true, |prev| (center - prev).length() >= min_step);
+                    if moved_enough {
+                        self.perform_build_single_place();
+                    }
+                }
+            }
             if self.tool_mode == crate::build_mode::ToolMode::DestroyPhysics {
                 if !self.mode_wheel.open {
                     self.update_hold_mining(dt);
@@ -122,6 +159,18 @@ impl MirugengApp {
             let mut debris_dirty = self.debris.update(dt, |p| {
                 self.world.is_solid_at_f64(p) || flora_solid_ref.is_solid_point(p)
             });
+            // Dünyadaki dikili meşalelerden (tam alev ucundan) canlı 3B ateş + kıvılcım + duman fiziği
+            self.torch_fx_accum += dt;
+            if self.torch_fx_accum >= 0.048 {
+                self.torch_fx_accum = 0.0;
+                let wind_v = Vec3::new(self.weather.wind.x, 0.0, self.weather.wind.y);
+                for t in self.placed_torches.iter().take(24) {
+                    if (t.flame_pos - eye_now).length_squared() <= 32.0 * 32.0 {
+                        self.debris.spawn_torch_flame(t.flame_pos, wind_v);
+                        debris_dirty = true;
+                    }
+                }
+            }
             if self.debris.update_item_drops(dt, |p| {
                 self.world.is_solid_at_f64(p) || flora_solid_ref.is_solid_point(p)
             }) {
@@ -143,22 +192,31 @@ impl MirugengApp {
                             .get(item)
                             .map(|e| e.short)
                             .unwrap_or("ESYA");
+                        let qty_s = crate::inventory::format_compact_count(got as u64);
+                        self.toasts.push(
+                            format!("+{qty_s} {tag}"),
+                            mirugeng_render::hud::HUD_GREEN,
+                        );
                         self.chat.push_line(
-                            &format!("+{got} {tag}"),
+                            &format!("+{qty_s} {tag}"),
                             crate::chat::ChatLineKind::Success,
                         );
                         self.chat.show_timer = self.chat.show_timer.max(2.0);
                     }
                     if leftover > 0 {
-                        self.debris.spawn_item_drop(
+                        let drop_mat = crate::inventory::material_for_item(item);
+                        self.debris.spawn_item_drop_with_delay(
                             self.player.feet_position_f32(),
-                            mirugeng_voxel::material::WOOD,
+                            None,
+                            drop_mat,
                             item,
                             leftover,
+                            1.5,
                         );
                     }
                 }
                 if any_picked {
+                    self.apply_active_hotbar_item();
                     self.menu_dirty = true;
                     self.audio.play(crate::audio::SoundId::ItemPickup);
                 }
@@ -257,8 +315,13 @@ impl MirugengApp {
                     self.audio.play(sfx);
                 }
             }
+            // Kare başına en fazla 2 zemin/duvar krater işlemi ve 1 gövde remesh çalıştır:
+            // büyük çökmede yığılan bloklar aynı karede CPU'yu kilitlemesin.
+            let mut impact_erode_budget = 2usize;
+            let mut impact_remesh_budget = 1usize;
             for im in cluster_impacts {
-                if im.erode_depth_vox > 0 {
+                if im.erode_depth_vox > 0 && impact_erode_budget > 0 {
+                    impact_erode_budget -= 1;
                     let eroded = if let Some(ref occ) = im.footprint_occ {
                         self.world.erode_rotated_footprint_f64(
                             im.land_origin,
@@ -284,6 +347,24 @@ impl MirugengApp {
                         self.apply_carve_result(eroded, im.impact_center.as_vec3());
                     }
                 }
+                if let Some(dir_xz) = im.side_impact_dir {
+                    if im.side_erode_vox > 0 && impact_erode_budget > 0 {
+                        impact_erode_budget -= 1;
+                        let eroded = self.world.erode_side_face_f64(
+                            im.land_origin,
+                            im.size_m,
+                            dir_xz,
+                            im.side_erode_vox,
+                            im.can_erode_stone,
+                        );
+                        if eroded.carved_voxels > 0 {
+                            let hit_c = im.land_origin
+                                + im.size_m * 0.5
+                                + dir_xz * (im.size_m.x.max(im.size_m.z) * 0.5);
+                            self.apply_carve_result(eroded, hit_c);
+                        }
+                    }
+                }
                 if let Some((pile_c, pile_vel_xz, pile_vox)) = im.granular_pile {
                     let dirty = self
                         .world
@@ -301,7 +382,8 @@ impl MirugengApp {
                             drop_items,
                         );
                     }
-                } else if !im.shatter_all && im.remesh_body {
+                } else if !im.shatter_all && im.remesh_body && impact_remesh_budget > 0 {
+                    impact_remesh_budget -= 1;
                     let mut settled = im.land_origin;
                     // Aşınan taban izin içine tam otursun (havada kalma 0!)
                     settled.y -= (im.erode_depth_vox.max(0) as f32) * mirugeng_voxel::MICRO_VOXEL_M * 0.5;
@@ -322,7 +404,7 @@ impl MirugengApp {
                 }
             }
             self.update_distant_phys_lod(self.player.eye_position_f64().as_vec3());
-            if self.total_frames % 6 == 0 {
+            if self.total_frames % 4 == 0 && self.debris.active_moving_body_count() < 8 {
                 if let Some(collapse_res) = self.world.step_pending_collapse() {
                     let center = collapse_res
                         .detached_clusters
@@ -351,6 +433,7 @@ impl MirugengApp {
                 || self.pressed_keys.contains(&KeyCode::KeyS)
                 || self.pressed_keys.contains(&KeyCode::KeyD));
         let sprinting_for_fx = moving_for_fx
+            && can_sprint
             && (self.pressed_keys.contains(&KeyCode::ShiftLeft)
                 || self.pressed_keys.contains(&KeyCode::ShiftRight));
         {
@@ -441,6 +524,64 @@ impl MirugengApp {
             self.sun_angle += dt * 0.9;
             self.world_time += dt * 55.0;
         }
+        let sprinting_now = !ui_blocking
+            && can_sprint
+            && (self.pressed_keys.contains(&KeyCode::ShiftLeft)
+                || self.pressed_keys.contains(&KeyCode::ShiftRight));
+        let moving_now = !ui_blocking
+            && (self.pressed_keys.contains(&KeyCode::KeyW)
+                || self.pressed_keys.contains(&KeyCode::KeyA)
+                || self.pressed_keys.contains(&KeyCode::KeyS)
+                || self.pressed_keys.contains(&KeyCode::KeyD));
+        self.vitals.update(
+            dt,
+            self.sun_angle,
+            sprinting_now,
+            moving_now,
+            self.prev_in_water,
+            self.game_mode == crate::chat::GameMode::Creative,
+        );
+        if self.toasts.update(dt) {
+            self.menu_dirty = true;
+        }
+        // Survival yüksekten düşüş hasarı ve gerçek ölüm / başlangıca dönüş
+        let fall_impact = self.player.take_fall_impact_mps();
+        if self.game_mode == crate::chat::GameMode::Survival
+            && !self.player.fly_mode
+            && !self.player.glide_mode
+            && !self.player.is_in_water()
+            && fall_impact > 10.5
+        {
+            let dmg = ((fall_impact - 10.5) * 6.5).clamp(4.0, 95.0);
+            let _ = self.vitals.apply_damage(dmg);
+            self.audio.play_scaled(crate::audio::SoundId::Land, 1.15, 0.0);
+            self.toasts.push(
+                format!("-{} DUSUS HASARI", dmg.round() as i32),
+                mirugeng_render::hud::HUD_RED,
+            );
+            self.menu_dirty = true;
+        }
+        if self.game_mode == crate::chat::GameMode::Survival && self.vitals.health <= 0.0 {
+            let (scenic_feet, _) = crate::spawn::find_scenic_spawn(self.seed);
+            let safe_feet = crate::spawn::ensure_safe_spawn_above_world(&self.world, scenic_feet);
+            self.player.feet_pos = safe_feet.as_dvec3();
+            self.player.vel_y = 0.0;
+            self.player.glide_vel = Vec3::ZERO;
+            self.player.grounded = false;
+            self.player.glide_mode = false;
+            self.vitals.respawn_restore();
+            self.audio.play(crate::audio::SoundId::Land);
+            self.toasts.push(
+                "OLDUN - BASLANGICA DONDUN",
+                mirugeng_render::hud::HUD_RED,
+            );
+            self.chat.push_line(
+                "HAYATTA KALMA: OLDUN, BASLANGIC NOKTASINA DONDUN.",
+                crate::chat::ChatLineKind::Error,
+            );
+            self.chat.show_timer = self.chat.show_timer.max(5.0);
+            self.menu_dirty = true;
+        }
 
         let overlay_open = self.menu_open
             || self.inventory.open
@@ -461,8 +602,7 @@ impl MirugengApp {
             || self.menu_dirty
             || self.mode_wheel.open
             || (self.screenshot_path.is_some() && self.total_frames == 30)
-            || (self.show_hud && self.hud_timer.elapsed().as_secs_f32() >= 0.12)
-            || (self.chat.show_timer > 0.0 && self.hud_timer.elapsed().as_secs_f32() >= 0.12)
+            || self.hud_timer.elapsed().as_secs_f32() >= 0.05
         {
             if let Some(state) = self.render.as_ref() {
                 if self.current_fps < 1.0 && self.fps_frames > 0 {
@@ -521,12 +661,20 @@ impl MirugengApp {
                 let half = ((bmax - bmin) * 0.5).as_vec3();
                 let rel = (center - eye_f64).as_vec3();
                 let dragging = self.build.drag_start.is_some();
-                let use_sphere = self.build.shape == crate::build_mode::BuildShape::Sphere
-                    && !dragging;
-                let est_voxels = self
-                    .build
-                    .estimate_preview_voxels(bmin, bmax, use_sphere, dragging)
-                    .min(mirugeng_voxel::EditableMicroWorld::MAX_BUILD_VOXELS + 1);
+                let bp_active = self.build.blueprint_active && self.build.blueprint.is_some();
+                let use_sphere = !bp_active && self.build.shape == crate::build_mode::BuildShape::Sphere;
+                let est_voxels = if bp_active {
+                    self.build
+                        .blueprint
+                        .as_ref()
+                        .map(|bp| bp.voxels.len())
+                        .unwrap_or(0)
+                        .min(mirugeng_voxel::EditableMicroWorld::MAX_BUILD_VOXELS + 1)
+                } else {
+                    self.build
+                        .estimate_preview_voxels(bmin, bmax, use_sphere, dragging)
+                        .min(mirugeng_voxel::EditableMicroWorld::MAX_BUILD_VOXELS + 1)
+                };
                 let over_limit =
                     est_voxels > mirugeng_voxel::EditableMicroWorld::MAX_BUILD_VOXELS;
                 let cost_units = crate::inventory::item_amount_for_voxels(est_voxels);
@@ -536,29 +684,39 @@ impl MirugengApp {
                     .unwrap_or(0);
                 let stock_units =
                     crate::inventory::item_amount_for_voxels(total_stock_voxels as usize);
-                let insufficient = est_voxels as u64 > total_stock_voxels;
+                let is_creative = self.game_mode == crate::chat::GameMode::Creative;
+                let insufficient = if is_creative {
+                    false
+                } else {
+                    est_voxels as u64 > total_stock_voxels
+                };
                 let invalid = over_limit || insufficient;
-                // hud.frag gerçek 3B ray-box kodları:
-                // 1.0 = tek blok (camgöbeği), 1.25 = küre (camgöbeği), 1.5 = çek-doldur (altın),
-                // 1.75 = geçersiz kutu (kırmızı: LIMIT/stok yetersiz), 1.92 = geçersiz küre (kırmızı).
-                brush_sphere = [
-                    rel.x,
-                    rel.y,
-                    rel.z,
-                    if use_sphere {
-                        if invalid {
-                            1.92
-                        } else {
-                            1.25
-                        }
-                    } else if invalid {
-                        1.75
-                    } else if dragging {
-                        1.5
-                    } else {
-                        1.0
-                    },
-                ];
+                let locked = self.build.locked_preview.is_some();
+                // hud.frag 3B hologram paketleme: w = 1.0 + packed_u * 0.0001 (1.0000..=1.4095)
+                // bits 0..2 : shape_id (0=Kutu, 1=Küre, 2=Boş Kutu, 3=Rampa, 4=Silindir, 5=Boş Silindir, 6=Koni)
+                // bits 3..4 : ramp_yaw (0=+X, 1=-X, 2=+Z, 3=-Z)
+                // bit  5    : ramp_inverted (0=normal, 1=ters)
+                // bits 6..7 : durum (0=canlı malzeme, 1=çek-doldur/kilitli/şablon, 2=geçersiz kırmızı)
+                // bits 8..11: mat_idx (0..=11 BUILD_MATERIALS indeksi)
+                let state_code: u32 = if invalid {
+                    2
+                } else if dragging || locked || bp_active {
+                    1
+                } else {
+                    0
+                };
+                let shape_id: u32 = if bp_active {
+                    0
+                } else {
+                    self.build.shape.shader_id() & 7
+                };
+                let mat_code: u32 = (self.build.mat_idx as u32) & 15;
+                let packed_u: u32 = shape_id
+                    | (((self.build.ramp_yaw as u32) & 3) << 3)
+                    | ((self.build.ramp_inverted as u32) << 5)
+                    | ((state_code & 3) << 6)
+                    | (mat_code << 8);
+                brush_sphere = [rel.x, rel.y, rel.z, 1.0 + (packed_u as f32) * 0.0001];
                 brush_half_ext = [half.x, half.y, half.z];
                 self.build_preview_extents = Some(half * 2.0);
                 self.build_snapped = snapped;
@@ -596,52 +754,72 @@ impl MirugengApp {
                     self.inspected_body_info = Some((ivox, ikg, imat));
                 }
             }
-            // Normal modda sol tık kırma alanı gerçek voksellerin üzerine ince voksel outline
-            // olarak çizdirilir (shader tarafında; 3B debug küresi/kutusu çizilmez).
+            // Normal modda sol tık kırma alanı:
+            // - Tek bütün nesneye (dikili meşale) bakarken: voksel kırma debug ızgarası ÇİZİLMEZ,
+            //   yalnızca temiz dış kutu çerçevesi (`w = 2.5`) gösterilir.
+            // - Araziye boşta bakarken: hangi voksellerin kırılacağını gösteren şeffaf turuncu önizleme (`w = 3.0 / 4.0`).
+            // - Basılı tutarak kırarken (`mining.held && target_center.is_some()`): kilitli hedefte yalnız
+            //   dış hat (outline) + %0..%100 ilerleyen çatlak dokusu (`w = base + prog * 0.46`).
             if hovered_keys.is_empty() && !self.debris.has_held_body() {
-                let body_hit = self.debris.raycast_resting_body(eye_f64, fwd_f64, interact_reach);
-                let chosen = match (body_hit, world_hit) {
-                    (Some((_, bp, bn, bt)), _) if bt < world_t => Some((bp, bn, false)),
-                    (_, Some((wp, wn, th))) => Some((wp, wn, th.is_some())),
-                    _ => None,
-                };
-                if let Some((hit_pos, hit_normal, is_tree)) = chosen {
-                    let preview_mat = if is_tree {
-                        mirugeng_voxel::material::WOOD
+                if let Some((t_idx, tt)) =
+                    self.raycast_placed_torch(eye_f64, fwd_f64, interact_reach)
+                {
+                    if tt <= world_t + 0.12 {
+                        let t = &self.placed_torches[t_idx];
+                        let center = (t.aabb_min + t.aabb_max) * 0.5;
+                        let half = ((t.aabb_max - t.aabb_min) * 0.5).as_vec3();
+                        let rel = (center - eye_f64).as_vec3();
+                        // w = 2.6: voxel_mesh.frag bu AABB içindeki gerçek meşale voksellerine out_alpha = 30.0 yazar ->
+                        // post_process.frag tam 3B meşale silüetini fiziksel obje tutarkenki gibi beyaz tek outline çizer!
+                        brush_sphere = [rel.x, rel.y, rel.z, 2.6];
+                        brush_half_ext = [half.x, half.y, half.z];
+                    }
+                }
+                if brush_sphere[3] <= 0.01 {
+                    let locked_active = if self.mining.held
+                        && self.tree_chop.is_none()
+                        && self.log_chop.is_none()
+                    {
+                        self.mining.target_center
                     } else {
-                        let probe = hit_pos
-                            - hit_normal.as_dvec3()
-                                * (mirugeng_voxel::MICRO_VOXEL_M as f64 * 0.5);
-                        let m = self.world.sample_contact_material_f64(probe.x, probe.y, probe.z);
-                        if m == mirugeng_voxel::material::AIR
-                            || m == mirugeng_voxel::material::WATER
-                        {
-                            self.mining.last_mat
-                        } else {
-                            m
+                        None
+                    };
+                    if let Some(locked_center) = locked_active {
+                        let rel = (locked_center - self.player.eye_position_f64()).as_vec3();
+                        let base = if self.mining.target_sphere { 4.0 } else { 3.0 };
+                        let prog = self.mining.progress_01().clamp(0.02, 1.0);
+                        brush_sphere = [rel.x, rel.y, rel.z, base + prog * 0.46];
+                        let h = self.mining.target_half_m;
+                        brush_half_ext = [h, h, h];
+                    } else {
+                        let body_hit =
+                            self.debris.raycast_resting_body(eye_f64, fwd_f64, interact_reach);
+                        let chosen = match (body_hit, world_hit) {
+                            (Some((_, bp, bn, bt)), _) if bt < world_t => Some((bp, bn, false)),
+                            (_, Some((wp, wn, th))) => Some((wp, wn, th.is_some())),
+                            _ => None,
+                        };
+                        if let Some((hit_pos, hit_normal, is_tree)) = chosen {
+                            if is_tree {
+                                // Dikili ağaç (tek bütün nesne): voksel kırma debug ızgarası yerine temiz ince dış çerçeve
+                                let rel = (hit_pos - eye_f64).as_vec3();
+                                brush_sphere = [rel.x, rel.y, rel.z, 2.5];
+                                brush_half_ext = [0.36, 0.55, 0.36];
+                            } else {
+                                let sz = self.mining_carve_size_m();
+                                let center = Self::compute_mining_center(hit_pos, hit_normal, sz, false);
+                                let rel = (center - self.player.eye_position_f64()).as_vec3();
+                                brush_sphere = [
+                                    rel.x,
+                                    rel.y,
+                                    rel.z,
+                                    if self.carve_sphere_mode { 4.0 } else { 3.0 },
+                                ];
+                                let h = sz * 0.5;
+                                brush_half_ext = [h, h, h];
+                            }
                         }
-                    };
-                    let _ = preview_mat;
-                    let sz = self.mining_carve_size_m();
-                    let inset = if sz <= mirugeng_voxel::MICRO_VOXEL_M * 1.1 {
-                        mirugeng_voxel::MICRO_VOXEL_M as f64 * 0.45
-                    } else {
-                        sz as f64 * 0.25
-                    };
-                    let center = if is_tree {
-                        hit_pos
-                    } else {
-                        hit_pos - hit_normal.as_dvec3() * inset
-                    };
-                    let rel = (center - self.player.eye_position_f64()).as_vec3();
-                    brush_sphere = [
-                        rel.x,
-                        rel.y,
-                        rel.z,
-                        if self.carve_sphere_mode { 4.0 } else { 3.0 },
-                    ];
-                    let h = sz * 0.5;
-                    brush_half_ext = [h, h, h];
+                    }
                 }
             }
         }
@@ -834,11 +1012,51 @@ impl MirugengApp {
             fog_rgb = fog_rgb.lerp(Vec3::new(0.014, 0.017, 0.024), cave_fog_t);
         }
 
-        let point_lights_pos_rad = gi_out.pos_rad;
-        let point_lights_col_int = gi_out.col_int;
-        let point_lights_occ_a = gi_out.occ_a;
-        let point_lights_occ_b = gi_out.occ_b;
-        let active_pl = gi_out.active_pl as u32;
+        let mut point_lights_pos_rad = gi_out.pos_rad;
+        let mut point_lights_col_int = gi_out.col_int;
+        let mut point_lights_occ_a = gi_out.occ_a;
+        let mut point_lights_occ_b = gi_out.occ_b;
+        let mut active_pl = gi_out.active_pl as u32;
+        // Dikili meşalelerin (placed_torches) doğrudan anlık sıcak titreşen nokta ışığı
+        for (ti, t) in self.placed_torches.iter().enumerate() {
+            if (active_pl as usize) >= point_lights_pos_rad.len() {
+                break;
+            }
+            let rel = t.flame_pos - eye;
+            if rel.length_squared() > 36.0 * 36.0 {
+                continue;
+            }
+            let flk = 1.0
+                + 0.08 * (elapsed * 12.1 + ti as f32 * 1.7).sin()
+                + 0.05 * (elapsed * 19.3 + ti as f32 * 2.9).cos();
+            let slot = active_pl as usize;
+            point_lights_pos_rad[slot] = [rel.x, rel.y, rel.z, 12.5];
+            point_lights_col_int[slot] = [1.0, 0.58, 0.18, 2.25 * flk];
+            point_lights_occ_a[slot] = [0.0; 4];
+            point_lights_occ_b[slot] = [0.0; 4];
+            active_pl += 1;
+        }
+        // Elde Meşale / Işık Küresi (CatalogKind::LightOrb) tutulduğunda canlı sıcak nokta ışığı yay
+        let holding_torch = self
+            .inventory
+            .active_stack()
+            .and_then(|s| crate::catalog::CATALOG_ITEMS.get(s.item))
+            .is_some_and(|e| e.kind == crate::catalog::CatalogKind::LightOrb);
+        if holding_torch && !point_lights_pos_rad.is_empty() {
+            let (fwd_t, right_t, up_t) = self.player.basis();
+            let rel_pos = right_t * 0.28 + fwd_t * 0.48 - up_t * 0.16;
+            let flicker = 1.0
+                + 0.07 * (elapsed * 11.3).sin()
+                + 0.04 * (elapsed * 19.7).cos();
+            let slot = (active_pl as usize).min(point_lights_pos_rad.len() - 1);
+            point_lights_pos_rad[slot] = [rel_pos.x, rel_pos.y, rel_pos.z, 13.5];
+            point_lights_col_int[slot] = [1.0, 0.62, 0.24, 2.35 * flicker];
+            point_lights_occ_a[slot] = [0.0; 4];
+            point_lights_occ_b[slot] = [0.0; 4];
+            if (active_pl as usize) < point_lights_pos_rad.len() {
+                active_pl += 1;
+            }
+        }
         let point_light_meta = [
             active_pl as f32,
             brush_half_ext[0],

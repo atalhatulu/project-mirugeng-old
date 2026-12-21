@@ -262,6 +262,13 @@ pub fn sample_local_water_y_m(wx: f32, wz: f32, seed: u64) -> f32 {
     sample_landscape_full_m(wx, wz, seed).2
 }
 
+/// Verilen `(wx, wz)` konumundaki makro biyom kimliğini döndürür.
+pub fn sample_biome_at(wx: f32, wz: f32, seed: u64) -> crate::biome_gen::BiomeId {
+    let s = sample_macro_terrain(wx, wz, seed);
+    let abs_lat = (1.0 - s.temp_base).clamp(0.0, 1.0);
+    crate::biome_gen::classify_biome_dithered(abs_lat, s.temp_base, s.moisture, wx, wz, seed)
+}
+
 #[inline]
 fn mc_spline(x: f32, knots: &[(f32, f32)]) -> f32 {
     if x <= knots[0].0 {

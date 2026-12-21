@@ -15,6 +15,9 @@ impl MirugengApp {
     ) {
         match event {
             WindowEvent::CloseRequested => {
+                if crate::save_system::autosave_enabled() {
+                    self.save_game_now(false);
+                }
                 event_loop.exit();
             }
             WindowEvent::Focused(false) => {
@@ -131,7 +134,20 @@ impl MirugengApp {
                                 // 2-nokta sürüklerken tekerlek katman yüksekliğini (Y) artırır/azaltır (planet modu!)
                                 self.build.drag_extra_y = (self.build.drag_extra_y + step).clamp(-12, 24);
                             } else {
-                                self.build.adjust_size(step, false, false, false);
+                                let hold_x = self
+                                    .pressed_keys
+                                    .contains(&winit::keyboard::KeyCode::KeyX);
+                                let hold_y = self
+                                    .pressed_keys
+                                    .contains(&winit::keyboard::KeyCode::KeyY);
+                                let hold_z = self
+                                    .pressed_keys
+                                    .contains(&winit::keyboard::KeyCode::KeyZ);
+                                if hold_x {
+                                    self.build.x_wheel_used = true;
+                                }
+                                self.build.adjust_size(step, hold_x, hold_y, hold_z);
+                                self.menu_dirty = true;
                             }
                         }
                     } else if self.debris.has_held_body() {
@@ -140,8 +156,12 @@ impl MirugengApp {
                             self.debris.adjust_hold_dist(dy.signum() as f64 * 0.55);
                         }
                     } else {
-                        // Normal modda kırma alanı: 1 voksel (6.25 cm) .. maksimum (5.00 m).
-                        if dy > 0.05 && self.carve_size_idx + 1 < crate::CARVE_BOX_SIZES_M.len() {
+                        // Normal modda kırma alanı: Survival'da 1 voksel (6.25 cm) .. 0.50 m, Creative'de 5.00 m.
+                        let max_idx = self.max_carve_size_idx();
+                        if self.carve_size_idx > max_idx {
+                            self.carve_size_idx = max_idx;
+                        }
+                        if dy > 0.05 && self.carve_size_idx < max_idx {
                             self.carve_size_idx += 1;
                             println!(
                                 "[Mirugeng] Kirma alani: {:.4} m ({} voksel)",

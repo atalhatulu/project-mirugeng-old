@@ -273,6 +273,7 @@
 
         // Kaya renklerinin kömür-siyah olmadığını ve 6 strata bandında okunabilir orta-açık tonlar verdiğini doğrula
         let mut lumas = Vec::new();
+        let mut colors = Vec::new();
         for band in 0..6 {
             let y_m = band as f32 / 0.09 + 1.0;
             let [r, g, b, _] = material_color_rgba(material::STONE, y_m, 0);
@@ -282,10 +283,23 @@
                 "STONE band {band} orta-acik okunabilir tonda olmali: [{r}, {g}, {b}]"
             );
             lumas.push(avg);
+            colors.push([r, g, b]);
         }
         let min_l = *lumas.iter().min().unwrap();
         let max_l = *lumas.iter().max().unwrap();
         assert!(max_l - min_l >= 16, "STONE strata bantlari belirgin varyasyona sahip olmali");
+        for band in 0..6 {
+            let next = (band + 1) % 6;
+            for ch in 0..3 {
+                let diff = colors[band][ch].abs_diff(colors[next][ch]);
+                assert!(
+                    diff <= 7,
+                    "STONE band {band}->{next} kanal {ch} gecisi yumusak olmali: {} -> {} (fark={diff})",
+                    colors[band][ch],
+                    colors[next][ch]
+                );
+            }
+        }
 
         let [br, bg, bb, _] = material_color_rgba(material::BASALT, 80.0, 0);
         assert!(

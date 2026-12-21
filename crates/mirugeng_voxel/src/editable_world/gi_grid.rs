@@ -118,34 +118,60 @@ impl EditableMicroWorld {
                     let gz1 = ((ch_vz0 + cs - base_vz + step_v - 1).div_euclid(step_v)).clamp(0, dim_xz as i32) as usize;
 
                     if let Some(ch) = self.chunks.get(&(cx, cy, cz)) {
+                        // Konservatif 3×3×3 örnekleme (X, Y ve Z boyunca ör. step_v=12 için {2, 6, 10}):
+                        // ince duvar ve tavanların 0.75 m GI hücresinden kaçıp ışık sızdırmasını önler.
+                        let o0 = (step_v / 6).clamp(0, step_v - 1);
+                        let o1 = (step_v / 2).clamp(0, step_v - 1);
+                        let o2 = ((step_v * 5) / 6).clamp(0, step_v - 1);
+                        let offs = [o0, o1, o2];
+                        let solid = |m: u8| m != material::AIR && m != material::WATER;
+                        let is_emissive = |m: u8| m == material::CAMPFIRE_EMBER;
+
                         for gz in gz0..gz1 {
-                            let vz_c = base_vz + (gz as i32) * step_v + step_v / 2;
-                            let lz = (vz_c - ch_vz0).clamp(0, cs - 1) as usize + 1;
-                            let lz_lo = (vz_c - ch_vz0 - 2).clamp(0, cs - 1) as usize + 1;
-                            let lz_hi = (vz_c - ch_vz0 + 2).clamp(0, cs - 1) as usize + 1;
+                            let vz0 = base_vz + (gz as i32) * step_v;
+                            let lzs = [
+                                (vz0 + offs[0] - ch_vz0).clamp(0, cs - 1) as usize + 1,
+                                (vz0 + offs[1] - ch_vz0).clamp(0, cs - 1) as usize + 1,
+                                (vz0 + offs[2] - ch_vz0).clamp(0, cs - 1) as usize + 1,
+                            ];
                             for gy in gy0..gy1 {
-                                let vy_c = base_vy + (gy as i32) * step_v + step_v / 2;
-                                let ly = (vy_c - ch_vy0).clamp(0, cs - 1) as usize + 1;
+                                let vy0 = base_vy + (gy as i32) * step_v;
+                                let lys = [
+                                    (vy0 + offs[0] - ch_vy0).clamp(0, cs - 1) as usize + 1,
+                                    (vy0 + offs[1] - ch_vy0).clamp(0, cs - 1) as usize + 1,
+                                    (vy0 + offs[2] - ch_vy0).clamp(0, cs - 1) as usize + 1,
+                                ];
                                 let row_base = (gz * dim_y + gy) * dim_xz;
                                 for gx in gx0..gx1 {
-                                    let vx_c = base_vx + (gx as i32) * step_v + step_v / 2;
-                                    let lx = (vx_c - ch_vx0).clamp(0, cs - 1) as usize + 1;
-                                    let lx_lo = (vx_c - ch_vx0 - 2).clamp(0, cs - 1) as usize + 1;
-                                    let lx_hi = (vx_c - ch_vx0 + 2).clamp(0, cs - 1) as usize + 1;
+                                    let cell_idx = row_base + gx;
+                                    let prev = out[cell_idx];
+                                    if prev == 255 {
+                                        continue;
+                                    }
+                                    let vx0 = base_vx + (gx as i32) * step_v;
+                                    let lxs = [
+                                        (vx0 + offs[0] - ch_vx0).clamp(0, cs - 1) as usize + 1,
+                                        (vx0 + offs[1] - ch_vx0).clamp(0, cs - 1) as usize + 1,
+                                        (vx0 + offs[2] - ch_vx0).clamp(0, cs - 1) as usize + 1,
+                                    ];
 
-                                    let m0 = ch.voxels[(lz * stride + ly) * stride + lx];
-                                    let m1 = ch.voxels[(lz_lo * stride + ly) * stride + lx_lo];
-                                    let m2 = ch.voxels[(lz_hi * stride + ly) * stride + lx_hi];
-                                    let solid = |m: u8| m != material::AIR && m != material::WATER;
-                                    let is_emissive = |m: u8| m == material::CAMPFIRE_EMBER;
-                                    let v = if is_emissive(m0) || is_emissive(m1) || is_emissive(m2) {
-                                        255u8
-                                    } else if solid(m0) || (solid(m1) && solid(m2)) {
-                                        1u8
-                                    } else {
-                                        0u8
-                                    };
-                                    out[row_base + gx] = v;
+                                    let mut v = prev;
+                                    'sample: for &lz in &lzs {
+                                        let z_off = lz * stride;
+                                        for &ly in &lys {
+                                            let zy_off = (z_off + ly) * stride;
+                                            for &lx in &lxs {
+                                                let m = ch.voxels[zy_off + lx];
+                                                if is_emissive(m) {
+                                                    v = 255;
+                                                    break 'sample;
+                                                } else if solid(m) {
+                                                    v = 1;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    out[cell_idx] = v;
                                 }
                             }
                         }

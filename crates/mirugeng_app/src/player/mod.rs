@@ -49,6 +49,7 @@ pub struct PlayerController {
     was_grounded: bool,
     was_in_water: bool,
     prev_vel_y: f32,
+    last_fall_impact_mps: f32,
 }
 
 impl PlayerController {
@@ -86,6 +87,7 @@ impl PlayerController {
             was_grounded: false,
             was_in_water: false,
             prev_vel_y: 0.0,
+            last_fall_impact_mps: 0.0,
         }
     }
 
@@ -123,6 +125,17 @@ impl PlayerController {
     #[inline]
     pub fn bob_phase(&self) -> f32 {
         self.bob_phase
+    }
+
+    #[inline]
+    pub fn bob_amp(&self) -> f32 {
+        self.bob_amp
+    }
+
+    /// Yere sert iniş hızını (m/s, pozitif) okuyup sıfırlar; Survival düşüş hasarı için kullanılır.
+    #[inline]
+    pub fn take_fall_impact_mps(&mut self) -> f32 {
+        std::mem::take(&mut self.last_fall_impact_mps)
     }
 
     #[inline]
@@ -669,6 +682,7 @@ impl PlayerController {
 
         if !self.was_grounded && self.grounded && self.prev_vel_y < -2.5 {
             self.landing_dip = (self.prev_vel_y * 0.018).clamp(-0.24, -0.04);
+            self.last_fall_impact_mps = self.last_fall_impact_mps.max(-self.prev_vel_y);
         }
         self.was_grounded = self.grounded;
 

@@ -705,6 +705,118 @@ impl FallingClusterBody {
         false
     }
 
+    /// Dönmüş veya savrulmuş bloğun üst/yan dış kabuğu dikey bir duvara gömüldüyse
+    /// ortalama temas vektörünün tersine (yatay XZ düzleminde) duvar dışına iter.
+    /// Tabandaki normal zemin temasını bozmamak için en alt `0.25 m` bandını yoksayar.
+    pub(super) fn push_out_of_wall<F: Fn(DVec3) -> bool>(
+        &mut self,
+        is_solid_at: &F,
+    ) -> Option<Vec3> {
+        if self.hull_samples.is_empty() {
+            return None;
+        }
+        let step_n = (self.hull_samples.len() / 64).max(1);
+        let pivot = self.origin + self.com_local;
+        let (wmin, _) = self.world_aabb();
+        let floor_cut_y = wmin.y + 0.25;
+        let mut push_accum = Vec3::ZERO;
+        let mut hit_count = 0u32;
+        for &[lx, ly, lz] in self.hull_samples.iter().step_by(step_n) {
+            let lp = Vec3::new(
+                (lx as f32 + 0.5) * MICRO_VOXEL_M,
+                (ly as f32 + 0.5) * MICRO_VOXEL_M,
+                (lz as f32 + 0.5) * MICRO_VOXEL_M,
+            );
+            let wp = pivot + self.rot * (lp - self.com_local);
+            if wp.y <= floor_cut_y {
+                continue;
+            }
+            if is_solid_at(DVec3::new(wp.x as f64, wp.y as f64, wp.z as f64)) {
+                let away = Vec3::new(pivot.x - wp.x, 0.0, pivot.z - wp.z);
+                if away.length_squared() > 1e-4 {
+                    push_accum += away.normalize_or_zero();
+                    hit_count += 1;
+                }
+            }
+        }
+        if hit_count == 0 {
+            return None;
+        }
+        let push_dir = push_accum.normalize_or_zero();
+        if push_dir.length_squared() < 0.25 {
+            return None;
+        }
+        for _ in 0..12 {
+            self.origin.x += push_dir.x * 0.05;
+            self.origin.z += push_dir.z * 0.05;
+            let p_now = self.origin + self.com_local;
+            let mut still_in = false;
+            for &[lx, ly, lz] in self.hull_samples.iter().step_by(step_n) {
+                let lp = Vec3::new(
+                    (lx as f32 + 0.5) * MICRO_VOXEL_M,
+                    (ly as f32 + 0.5) * MICRO_VOXEL_M,
+                    (lz as f32 + 0.5) * MICRO_VOXEL_M,
+                );
+                let wp = p_now + self.rot * (lp - self.com_local);
+                if wp.y <= floor_cut_y {
+                    continue;
+                }
+                if is_solid_at(DVec3::new(wp.x as f64, wp.y as f64, wp.z as f64)) {
+                    still_in = true;
+                    break;
+                }
+            }
+            if !still_in {
+                break;
+            }
+        }
+        // Duvara doğru giden hız bileşenini kes ki bir sonraki adımda tekrar gömülmesin.
+        let vn_wall = self.vel.dot(push_dir);
+        if vn_wall < 0.0 {
+            self.vel -= push_dir * vn_wall;
+        }
+        Some(push_dir)
+    }
+
+    /// Hareket yönündeki (`dir_world`) ön/yan dış kabuk örneklerinden herhangi biri katı duvara değiyor mu?
+    pub(super) fn front_hull_hits_solid<F: Fn(DVec3) -> bool>(
+        &self,
+        test_origin: Vec3,
+        dir_world: Vec3,
+        is_solid_at: &F,
+    ) -> bool {
+        if self.hull_samples.is_empty() {
+            return false;
+        }
+        let dir_xz = Vec3::new(dir_world.x, 0.0, dir_world.z).normalize_or_zero();
+        if dir_xz.length_squared() < 0.1 {
+            return false;
+        }
+        let pivot = test_origin + self.com_local;
+        let (wmin, _) = self.world_aabb();
+        let floor_cut_y = wmin.y + 0.18;
+        let step_n = (self.hull_samples.len() / 40).max(1);
+        for &[lx, ly, lz] in self.hull_samples.iter().step_by(step_n) {
+            let lp = Vec3::new(
+                (lx as f32 + 0.5) * MICRO_VOXEL_M,
+                (ly as f32 + 0.5) * MICRO_VOXEL_M,
+                (lz as f32 + 0.5) * MICRO_VOXEL_M,
+            );
+            let rel = self.rot * (lp - self.com_local);
+            if rel.dot(dir_xz) < 0.05 {
+                continue;
+            }
+            let wp = pivot + rel + dir_xz * 0.03;
+            if wp.y <= floor_cut_y {
+                continue;
+            }
+            if is_solid_at(DVec3::new(wp.x as f64, wp.y as f64, wp.z as f64)) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Destek yüzeyiyle aradaki ölü bandı kapatıp bloğu zemine tam oturtur.
     /// Yalnızca alt temas örneklerinin en fazla 10 cm altındaki ilk katı yüzeye iner.
     pub(super) fn snap_down_to_support<F: Fn(DVec3) -> bool>(&mut self, is_solid_at: &F) {
@@ -779,23 +891,31 @@ impl FallingClusterBody {
     }
 
     /// Devrilme/oturma sırasında bloğun tabanı katı zemine gömüldüyse yumuşakça yukarı çıkarır.
-    /// İnce adım (`0.02 m`) ile tabanı havaya sıçratmadan tam yüzeye oturtur.
+    /// En fazla `0.32 m` (`8 × 0.04 m`) kaldırır; bu mesafede hâlâ katı içindeyse temas zemin değil
+    /// dikey duvardır — bloğu duvarın tepesine ışınlamak yerine `origin.y`'yi geri alır!
     pub(super) fn lift_out_of_solid<F: Fn(DVec3) -> bool>(&mut self, is_solid_at: &F) {
-        let mut lifted = false;
-        for _ in 0..48 {
+        if !self.any_bottom_voxel_penetrating(self.origin, is_solid_at) {
+            return;
+        }
+        let start_y = self.origin.y;
+        let mut cleared = false;
+        for _ in 0..8 {
+            self.origin.y += 0.04;
             if !self.any_bottom_voxel_penetrating(self.origin, is_solid_at) {
+                cleared = true;
                 break;
             }
-            self.origin.y += 0.04;
-            lifted = true;
         }
-        if lifted {
-            self.origin.y -= 0.02;
-            if self.any_bottom_voxel_penetrating(self.origin, is_solid_at) {
-                self.origin.y += 0.02;
-            }
-            self.vel.y = self.vel.y.min(0.0);
+        if !cleared {
+            // 32 cm yukarı çıkmakla kurtulmadı: dikey duvar teması! Duvar tepesine tırmanma.
+            self.origin.y = start_y;
+            return;
         }
+        self.origin.y -= 0.02;
+        if self.any_bottom_voxel_penetrating(self.origin, is_solid_at) {
+            self.origin.y += 0.02;
+        }
+        self.vel.y = self.vel.y.min(0.0);
     }
 
     /// İki malzeme arasındaki dinamik yüzey sürtünme katsayısını döndürür (`0.10` buz .. `0.85` toprak/kum).
@@ -869,18 +989,19 @@ impl FallingClusterBody {
         self.snap_down_to_support(is_solid_at);
         let stability_margin = self.stability_margin();
         let is_tall = self.is_tall_elongated();
-        // Ağır/dev kütlelerin devrilmesi daha uzun sürebilir; erken uykuya kilitleme.
+        // Ağır/dev kütlelerin devrilmesi daha uzun sürebilir; sınırda kalan mikro-salınım için yaş sınırı.
         let max_tip_age = 4.5 + (self.mass_kg / 2000.0).clamp(0.0, 4.0);
-        let tip_damping = if is_tall { 0.90 } else { 2.6 };
-        // Uzun ağaç gövdesi 75°+ yattıktan sonra 360° takla atmasın; ancak yatay ağaç
-        // destek kenarında havada asılı kalıyorsa (CoM destek dışı) yine devrilmeli.
+        let tip_damping = if is_tall { 0.20 } else { 0.65 };
+        // Uzun gövdeler yere gerçekten yatana veya ağırlık merkezi desteğe girene kadar devrilmeye devam etsin;
+        // ~75° eğimde `up_y <= 0.25` yüzünden havada/çapraz donmasın.
         let up_y = (self.rot * Vec3::Y).y;
-        let can_tip_tall = !is_tall || up_y > 0.25 || self.is_felled_tree;
+        let can_tip_tall = !is_tall || up_y.abs() > 0.08 || self.is_felled_tree;
         // Kesilmiş ama henüz yatmamış ağaç: kesim vuruşuyla başlayan devrilme açısal hızı,
         // düz taban sürtünmesi tarafından söndürülmemeli; aksi halde ağaç dik asılı kalır.
         let upright_felled_tree = self.is_felled_tree && up_y.abs() > 0.25;
         let support_info = self.support_footprint_at(self.origin, is_solid_at);
         let supported = support_info.is_some();
+        let mut balanced = true;
 
         if let Some((sup_center, min_xz, max_xz)) = support_info {
             let w_com = self.world_com();
@@ -889,17 +1010,24 @@ impl FallingClusterBody {
             let dx = w_com.x - clamped_x;
             let dz = w_com.z - clamped_z;
             let outside_dist = (dx * dx + dz * dz).sqrt();
+            // Ağırlık merkezi destek alanının bariz dışındaysa (köşe üstünde 45° dengesiz blok)
+            // süre dolsa bile yerçekimi kapanmaz; gerçekten yatana kadar devrilmeye devam eder!
+            let clearly_unstable = outside_dist > stability_margin * 1.25;
+            if clearly_unstable && can_tip_tall {
+                balanced = false;
+            }
 
-            if can_tip_tall && outside_dist > stability_margin && self.age < max_tip_age {
+            if can_tip_tall
+                && outside_dist > stability_margin
+                && (clearly_unstable || self.age < max_tip_age)
+            {
                 let pivot = Vec3::new(clamped_x, sup_center.y, clamped_z);
                 let lever = w_com - pivot;
-                // Gerçek devrilme torku: r x (-Y) -> ağırlık merkezi yönüne doğru doğal yatma
+                // Gerçek devrilme torku: r x (m * g) -> ağırlık merkezi yönüne doğal, kütle/kol orantılı yatma
                 let torque = lever.cross(Vec3::NEG_Y);
-                let excess = (outside_dist - stability_margin).min(1.5);
-                // Gerçek yerçekimi torku: ağır gövde kendi ağırlığıyla devrilir (hafif/balon hissi yok).
-                let torque_scaled = torque.normalize_or_zero()
-                    * (self.mass_kg * GRAVITY_MPS2.abs() * excess);
-                let ang_accel = self.world_inv_inertia_mul(torque_scaled);
+                let torque_scaled = torque * (self.mass_kg * GRAVITY_MPS2.abs());
+                // Küçük blokların tek karede patlamaması için açısal ivme üst sınırı
+                let ang_accel = self.world_inv_inertia_mul(torque_scaled).clamp_length_max(35.0);
 
                 self.ang_vel += ang_accel * step_dt;
                 if is_tall {
@@ -908,20 +1036,23 @@ impl FallingClusterBody {
                 }
                 // Açısal sönümleme: sonsuz dönme/titreşimi önler
                 self.ang_vel *= (-step_dt * tip_damping).exp();
-                self.ang_vel = self.ang_vel.clamp_length_max(4.0);
+                self.ang_vel = self.ang_vel.clamp_length_max(8.0);
                 self.sleep_timer = 0.0;
 
                 let dq = Quat::from_scaled_axis(self.ang_vel * step_dt);
                 self.rot = (dq * self.rot).normalize();
 
                 // Destek kenarındaki pivot etrafında dönme: CoM kenardan doğal yay çizerek taşar
-                let pivot_shift = (dq * lever - lever).clamp_length_max(0.15);
+                let pivot_shift = (dq * lever - lever).clamp_length_max(0.45);
                 self.origin += pivot_shift;
                 self.lift_out_of_solid(is_solid_at);
+                if self.push_out_of_wall(is_solid_at).is_some() {
+                    self.ang_vel *= 0.65;
+                }
 
                 let tang_vel = pivot_shift / step_dt.max(1e-4);
                 self.vel = Vec3::new(tang_vel.x, tang_vel.y.min(0.0), tang_vel.z)
-                    .clamp_length_max(3.5);
+                    .clamp_length_max(12.0);
                 self.resting = false;
                 return true;
             }
@@ -1027,6 +1158,9 @@ impl FallingClusterBody {
                 let dq = Quat::from_scaled_axis(self.ang_vel * step_dt);
                 self.rot = (dq * self.rot).normalize();
                 self.lift_out_of_solid(is_solid_at);
+                if self.push_out_of_wall(is_solid_at).is_some() {
+                    self.ang_vel *= 0.65;
+                }
             }
             self.sleep_timer = 0.0;
             self.resting = false;
@@ -1056,7 +1190,9 @@ impl FallingClusterBody {
                     self.ang_vel = Vec3::ZERO;
                 }
             }
-            if self.vel.length_squared() < 0.04 && self.ang_vel.length_squared() < 0.04 {
+            if self.vel.length_squared() < 0.09 && self.ang_vel.length_squared() < 0.09 {
+                self.vel *= 0.45;
+                self.ang_vel *= 0.50;
                 self.sleep_timer += step_dt;
             } else {
                 self.sleep_timer = 0.0;
@@ -1068,9 +1204,16 @@ impl FallingClusterBody {
             0.25
         };
 
+        let hard_settle = balanced
+            && self.age >= 6.0
+            && !upright_felled_tree
+            && self.vel.length_squared() < 0.25
+            && self.ang_vel.length_squared() < 0.35;
         let can_sleep = supported
+            && balanced
             && !upright_felled_tree
             && (self.sleep_timer >= sleep_thresh
+                || hard_settle
                 || (self.age >= max_tip_age
                     && self.vel.length_squared() < 1.0
                     && self.ang_vel.length_squared() < 2.0));
@@ -1083,6 +1226,9 @@ impl FallingClusterBody {
                 let dq = Quat::from_scaled_axis(self.ang_vel * step_dt);
                 self.rot = (dq * self.rot).normalize();
                 self.lift_out_of_solid(is_solid_at);
+                if self.push_out_of_wall(is_solid_at).is_some() {
+                    self.ang_vel *= 0.65;
+                }
             }
             self.vel.x *= 0.55;
             self.vel.z *= 0.55;
@@ -1233,6 +1379,9 @@ pub struct ClusterImpact {
     pub impact_center: DVec3,
     pub erode_depth_vox: i32,
     pub can_erode_stone: bool,
+    /// Fırlatılan cisim dikey bir duvara çarptığında duvar yönü ve yatay krater derinliği (voksel).
+    pub side_impact_dir: Option<Vec3>,
+    pub side_erode_vox: i32,
     pub shatter_all: bool,
     pub remesh_body: bool,
     pub dominant_material: u8,
